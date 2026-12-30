@@ -33,7 +33,10 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     assert not page.eval("infoBox.querySelector('.btn')")
     click(page, '.session-info .switch')
     page.wait_for('view.state.compaction.enabled')
+    assert page.eval("infoBox.querySelector('.threshold-fields input').value") == '120000'
+    assert page.eval("infoBox.querySelector('.threshold-fields input + input').value") == '93.75'
     click(page, '.threshold-fields input')
+    page.eval('document.activeElement.select()')
     page.call('Input.insertText', {'text': '32000'})
     page.eval('setState({...view.state, context_tokens: 16000})')
     page.wait_for("infoBox.textContent.includes('12.5%')")
@@ -59,6 +62,7 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     page.eval("freehandPanels.openPanel('sessionInfo')")
     page.wait_for(f"{PANEL}?.textContent.includes('超限时尝试')")
     assert page.eval(f"{PANEL}.querySelector('.threshold-fields input').value") == ''
+    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input').placeholder") == '超限时尝试'
     assert page.eval(f"{PANEL}.querySelectorAll('.threshold-fields input:not([hidden])').length") == 1
     assert page.eval("$('context-usage').hidden")
     assert '日常杂事' not in page.eval(f'{PANEL}.textContent')
@@ -84,9 +88,36 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     page.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Backspace', 'windowsVirtualKeyCode': 8})
     press(page, 'Enter')
     page.wait_for("view.state.compaction_status.threshold_tokens === null")
+    page.wait_for(f"{PANEL}.querySelector('.threshold-fields input').value === '83616'")
+    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input + input').value") == '83.62'
     saved = c.agent.cfg['compaction']
     assert saved['model_overrides'][key] == {'threshold_tokens': None, 'keep_recent_tokens': 9000}
     assert saved['threshold_tokens'] == 30000
+    assert not page.exceptions
+
+
+def test_automatic_threshold_tracks_headroom_without_saving_a_fixed_limit(client, chrome_page, monkeypatch):
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
+    sid = web.create(client)
+    c = client.hub.controller(sid)
+    c._save_config({'context_window': 1000000, 'compaction': {'enabled': True, 'threshold_tokens': None}})
+    session.set_title(c.dir, '自动压缩')
+    web.start(page, client, sid)
+    page.set_viewport(1440, 960)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo'); pickModelAndEffort()")
+    page.wait_for("!view.modelsLoading && document.querySelector('.compact-slider b')?.textContent === '98.36%'")
+    page.wait_for("document.querySelector('.threshold-fields input')?.value === '983616'")
+    assert page.eval("document.querySelector('.threshold-fields input + input').value") == '98.36'
+    review_screenshots(page, 'automatic-threshold')
+    click(page, '.session-info input[name=reserve_tokens]')
+    page.eval('document.activeElement.select()')
+    page.call('Input.insertText', {'text': '30000'})
+    press(page, 'Enter')
+    page.wait_for("document.querySelector('.threshold-fields input').value === '970000'")
+    assert page.eval("document.querySelector('.threshold-fields input + input').value") == '97'
+    assert json.loads((c.dir / 'config.json').read_text())['compaction']['threshold_tokens'] is None
     assert not page.exceptions
 
 

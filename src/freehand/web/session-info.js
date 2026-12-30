@@ -48,7 +48,9 @@
     const key = `${st.provider}/${st.model}`;
     const override = saved.model_overrides?.[key];
     const perModel = override && "threshold_tokens" in override;
-    return { key, pending, saved, override, perModel, current: perModel ? override : saved };
+    const reserve = override?.reserve_tokens ?? saved.reserve_tokens ?? st.compaction_status.reserve_tokens;
+    const automatic = st.context_window ? Math.max(1, st.context_window - reserve) : null;
+    return { key, pending, saved, override, perModel, current: perModel ? override : saved, automatic };
   }
 
   // A drawer edit updates the existing scope. The slider instead sets a conversation-wide threshold.
@@ -121,7 +123,6 @@
     });
     percent.step = "any";
     percent.min = 0;
-    threshold.placeholder = percent.placeholder = tr("Auto");
     const suffix = el("span", "", "%");
     fields.append(threshold, percent, suffix);
     function syncPercent() {
@@ -169,13 +170,14 @@
         windowField.value = (waiting ? st.pending.session_window : size) ?? "";
         windowField.placeholder = waiting ? tr("Auto") : tr("Unknown");
       }
-      const { pending, saved, override, perModel, current } = compactionFor(st);
+      const { pending, saved, override, perModel, current, automatic } = compactionFor(st);
       auto.setAttribute("aria-checked", String(Boolean(saved.enabled)));
       title.textContent = perModel ? tr("Model threshold (tokens)") : tr("Trigger threshold (tokens)");
       threshold.setAttribute("aria-label", title.textContent);
+      threshold.placeholder = size ? "" : tr("On overflow");
       percent.hidden = suffix.hidden = !size;
       if (!fields.contains(document.activeElement)) {
-        threshold.value = current.threshold_tokens ?? "";
+        threshold.value = current.threshold_tokens ?? automatic ?? "";
         syncPercent();
       }
       for (const { input } of budgets) {
@@ -184,7 +186,9 @@
       }
       note.textContent = !saved.enabled ? tr(
         "Off: the fixed threshold is ignored. Compaction may still run near the limit.")
-        : !size ? tr("Context window unknown") : tr("Saved as tokens. Leave blank for the window minus headroom.");
+        : !size ? tr("Context window unknown")
+        : current.threshold_tokens == null ? `${tr("Context window")} − ${tr("Headroom")} = ${tokens(automatic)}`
+        : tr("Saved as tokens. Leave blank for the window minus headroom.");
       waitingNote.hidden = !pending && !waiting;
     };
     body.update();
@@ -232,8 +236,8 @@
         if (!box.isConnected || draft.scope !== scope) return;
       }
       if (!st) return;
-      const { key, saved, override, current } = compactionFor(st);
-      const size = st.context_window, opts = st.compaction_status;
+      const { key, saved, current, automatic } = compactionFor(st);
+      const size = st.context_window;
       const picked = !view.session && view.next?.compactThreshold;
       const signature = JSON.stringify([key, saved, size, picked]);
       if (last === signature) return;
@@ -250,12 +254,11 @@
         detail.textContent = saved.enabled ? tr("Context window unknown") : tr("Automatic compaction is off");
         return;
       }
-      const limit = Math.max(1, size - (override?.reserve_tokens ?? opts.reserve_tokens));
-      const ratio = threshold.threshold_percent || (threshold.threshold_tokens ?? limit) * 100 / size;
+      const ratio = threshold.threshold_percent || (threshold.threshold_tokens ?? automatic) * 100 / size;
       slider.value = Math.round(ratio || 1);
       function preview(n) {
         percent.textContent = n ? `${Number(n.toFixed(2))}%` : "—";
-        const count = Math.min(limit, Math.max(1, percentToTokens(size, n)));
+        const count = Math.min(automatic, Math.max(1, percentToTokens(size, n)));
         detail.textContent = !saved.enabled ? tr("Automatic compaction is off")
           : `${count.toLocaleString("en-US")} / ${tokens(size)}`;
       }
