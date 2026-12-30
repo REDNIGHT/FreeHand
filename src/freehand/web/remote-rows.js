@@ -6,14 +6,14 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
   pane.append(list);
   for (const item of expected.items) {
     const { name, address } = item;
-    const entry = el('div', 'remote-entry');
+    const entry = freehandCheckoutActivity.entry('remote-entry');
     entry.dataset.name = name;
     const submit = (action, extra) => op(action, { confirm: true, name, expected, ...extra });
     const alias = el('span', 'remote-alias raw', name);
     alias.title = name;
-    const title = el('div', 'remote-title');
+    const title = el('div', 'vcs-title');
     title.append(icon('cloud'), alias);
-    const tools = el('div', 'remote-tools');
+    const tools = el('div', 'vcs-tools remote-tools');
     const duplicate = iconButton('copy', tr('Copy link address'), () => copy(address), 'remote-copy');
     duplicate.disabled = !address;
     if (expected.branch !== undefined) {
@@ -49,18 +49,13 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
       }, 'remote-remove');
       tools.append(edit, duplicate, remove);
     }
-    const url = el('div', 'remote-address raw', address || tr('Unavailable'));
+    const url = el('div', 'vcs-caption remote-address raw', address || tr('Unavailable'));
     url.title = address;
     if (item.pushAddress && item.pushAddress !== address) {
       url.title = `${tr('Push')}: ${item.pushAddress}\n${tr('Pull')}: ${address}`;
     }
     entry.append(title, tools, url);
     if (preview) preview(entry, item);
-    entry.onpointerdown = e => {
-      if (e.pointerType === 'touch' && !e.target.closest('button')) {
-        entry.querySelector('button:enabled')?.focus({ preventScroll: true });
-      }
-    };
     list.append(entry);
   }
 };
