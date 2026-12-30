@@ -560,6 +560,234 @@ pub fn worktree_form_options(
     Ok(options)
 }
 
+
+/// `hg-draft.js` `branchKey`: JSON `[kind, name, path]`; branches have no path suffix.
+pub fn hg_key(kind: &str, name: &str, path: &str) -> String {
+    if kind == "branch" {
+        json!([kind, name, ""]).to_string()
+    } else {
+        json!([kind, name, path]).to_string()
+    }
+}
+
+/// `validName` in `hg-draft.js`: 1–80 letters/numbers/`_` first, then letters/numbers/`_ . / -`,
+/// rejecting all-digit names and the reserved Mercurial names `tip`, `null`, `wdir`.
+pub fn valid_hg_bookmark_name(name: &str) -> bool {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.is_empty() || chars.len() > 80 {
+        return false;
+    }
+    let first = chars[0];
+    if !(first.is_alphabetic() || first.is_numeric() || first == '_') {
+        return false;
+    }
+    if !chars[1..]
+        .iter()
+        .all(|c| c.is_alphabetic() || c.is_numeric() || matches!(c, '_' | '.' | ' ' | '/' | '-'))
+    {
+        return false;
+    }
+    if name.chars().all(|c| c.is_ascii_digit()) || matches!(name, "tip" | "null" | "wdir") {
+        return false;
+    }
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkStatus {
+    pub value: String,
+    pub available: Vec<String>,
+    pub state: &'static str,
+    pub reason: String,
+}
+
+/// `bookmarkStatus` in `hg-draft.js`. `refs` holds `{"bookmarks":[{"bookmark","branch"}]}`;
+/// `branch_names` is the project branch list (`p.branches`) when loaded.
+pub fn hg_bookmark_status(
+    fresh: bool,
+    branch: &str,
+    tree_branch: &str,
+    tree_bookmark: &str,
+    refs: Option<&Value>,
+    edits_bookmark: Option<&str>,
+    branch_names: Option<&[String]>,
+) -> BookmarkStatus {
+    let using_branch = !fresh && branch == tree_branch;
+    let value = match edits_bookmark {
+        Some(edit) => edit.to_string(),
+        None if using_branch => tree_bookmark.to_string(),
+        None => String::new(),
+    };
+    let name = value.trim();
+    let mut available: Vec<String> = Vec::new();
+    let mut conflict_branch: Option<String> = None;
+    if !fresh {
+        if let Some(bookmarks) = refs
+            .and_then(|r| r.get("bookmarks"))
+            .and_then(Value::as_array)
+        {
+            for mark in bookmarks {
+                let Some(bookmark) = mark.get("bookmark").and_then(Value::as_str) else {
+                    continue;
+                };
+                let owner = if bookmark == tree_bookmark {
+                    tree_branch
+                } else {
+                    mark.get("branch").and_then(Value::as_str).unwrap_or("")
+                };
+                if using_branch && owner == branch {
+                    if !available.iter().any(|existing| existing == bookmark) {
+                        available.push(bookmark.to_string());
+                    }
+                } else if bookmark == name {
+                    conflict_branch = Some(owner.to_string());
+                }
+            }
+        }
+    }
+    let result = |state, reason: String| BookmarkStatus {
+        value: value.clone(),
+        available: available.clone(),
+        state,
+        reason,
+    };
+    if name.is_empty() || available.iter().any(|existing| existing == name) {
+        return result("", String::new());
+    }
+    if let Some(owner) = conflict_branch {
+        let reason = if owner.is_empty() {
+            "Name already in use.".to_string()
+        } else {
+            format!("Name already in use. Branch: {owner}")
+        };
+        return result("conflict", reason);
+    }
+    if branch == name || branch_names.is_some_and(|names| names.iter().any(|b| b == name)) {
+        return result(
+            "conflict",
+            "Choose different names for the branch and bookmark.".to_string(),
+        );
+    }
+    if valid_hg_bookmark_name(name) {
+        result("new", String::new())
+    } else {
+        result("invalid", "Bookmark name: Invalid".to_string())
+    }
+}
+
+/// `bookmarkPlan` in `hg-draft.js`: adjust a checkout plan for the edited bookmark field.
+/// When `edits_bookmark` is `None` the plan is returned unchanged. `refs` is `tree.refs`.
+pub fn hg_bookmark_plan(
+    plan: &Value,
+    tree_bookmark: &str,
+    tree_node: &str,
+    refs: Option<&Value>,
+    edits_bookmark: Option<&str>,
+) -> Value {
+    let Some(raw) = edits_bookmark else {
+        return plan.clone();
+    };
+    let name = raw.trim();
+    if plan.get("action").and_then(Value::as_str) != Some("use") {
+        if name.is_empty() {
+            return plan.clone();
+        }
+        let mut next = plan.clone();
+        next["newBookmark"] = json!(name);
+        return next;
+    }
+    if name == tree_bookmark {
+        return plan.clone();
+    }
+    if name.is_empty() {
+        return json!({"action": "deactivate", "node": tree_node});
+    }
+    let mark_node = refs
+        .and_then(|r| r.get("bookmarks"))
+        .and_then(Value::as_array)
+        .and_then(|bookmarks| {
+            bookmarks.iter().find(|mark| {
+                mark.get("bookmark").and_then(Value::as_str) == Some(name)
+            })
+        })
+        .and_then(|mark| mark.get("node"))
+        .cloned();
+    match mark_node {
+        Some(node) => json!({
+            "action": "activate",
+            "activateBookmark": name,
+            "bookmarkNode": node,
+            "node": tree_node,
+        }),
+        None => json!({"action": "bookmark", "newBookmark": name, "node": tree_node}),
+    }
+}
+
+/// Merge one newline-delimited `/api/workbench/worktree-snapshot` part into the accumulated
+/// snapshot (`worktree-snapshot.js` `run`). Returns the data that should be handed to the UI.
+pub fn apply_snapshot_part(
+    accumulated: Option<&Value>,
+    part: Value,
+    expected_project_key: &str,
+) -> Result<Value, String> {
+    if let Some(error) = part.get("error").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return Err(error.to_string());
+    }
+    let key = part.get("projectKey").and_then(Value::as_str).unwrap_or("");
+    if key != expected_project_key {
+        return Err("Project changed.".to_string());
+    }
+    if part.get("stage").and_then(Value::as_str) == Some("ref") {
+        let mut next = accumulated.cloned().unwrap_or(Value::Null);
+        if let Some(row) = part.get("row") {
+            let path = row.get("path").cloned().unwrap_or(Value::Null);
+            if let Some(rows) = next.get_mut("worktrees").and_then(Value::as_array_mut) {
+                if let Some(slot) = rows.iter_mut().find(|w| w.get("path") == Some(&path)) {
+                    *slot = row.clone();
+                }
+            }
+        }
+        return Ok(next);
+    }
+    Ok(part)
+}
+
+/// Whether the snapshot stream ended cleanly (`data?.stage === 'done'`).
+pub fn snapshot_stream_done(data: Option<&Value>) -> bool {
+    data.and_then(|d| d.get("stage"))
+        .and_then(Value::as_str)
+        == Some("done")
+}
+
+/// `watch` snapshot projection: keep the host's root/cwd and compute `worktree` from the new main.
+pub fn snapshot_with_host_context(next: Value, host_root: &str, host_cwd: &str) -> Value {
+    let is_worktree = next.get("main").is_some_and(Value::is_string)
+        && next.get("main").and_then(Value::as_str) != Some(host_root);
+    let mut result = next;
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("root".into(), json!(host_root));
+        obj.insert("cwd".into(), json!(host_cwd));
+        obj.insert("worktree".into(), json!(is_worktree));
+    }
+    result
+}
+
+/// Request body for the worktree snapshot refresh endpoint.
+pub fn snapshot_request_body(
+    session: Option<&str>,
+    cwd: &str,
+    discover: bool,
+    project_key: &str,
+) -> Value {
+    let mut body = match session {
+        Some(id) => json!({"session": id, "cwd": cwd}),
+        None => json!({"folder": cwd}),
+    };
+    body["discover"] = json!(discover);
+    body["projectKey"] = json!(project_key);
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,5 +919,104 @@ mod tests {
         assert_eq!(bookmark["base"], "rev");
         let err = worktree_form_options(true, "abc", "dir", "same", false, Some("same"), false, "").unwrap_err();
         assert_eq!(err, "Choose different names for the branch and bookmark.");
+    }
+
+    #[test]
+    fn hg_bookmark_names_status_and_plan() {
+        assert!(valid_hg_bookmark_name("feat/x"));
+        assert!(valid_hg_bookmark_name("书签_1"));
+        assert!(!valid_hg_bookmark_name("123"));
+        assert!(!valid_hg_bookmark_name("tip"));
+        assert!(!valid_hg_bookmark_name("-bad"));
+        assert!(!valid_hg_bookmark_name(""));
+        assert_eq!(hg_key("branch", "main", "/ignored"), r#"["branch","main",""]"#);
+        assert_eq!(hg_key("bookmark", "bm", "/w"), r#"["bookmark","bm","/w"]"#);
+        let refs = json!({"bookmarks": [
+            {"bookmark": "bm", "branch": "main", "node": "n1"},
+            {"bookmark": "other", "branch": "side", "node": "n2"}
+        ]});
+        let in_branch = hg_bookmark_status(false, "main", "main", "bm", Some(&refs), None, None);
+        assert_eq!(in_branch.value, "bm");
+        assert_eq!(in_branch.available, vec!["bm"]);
+        assert_eq!(in_branch.state, "");
+        let conflict = hg_bookmark_status(false, "main", "main", "bm", Some(&refs), Some("other"), Some(&[]));
+        assert_eq!(conflict.state, "conflict");
+        assert_eq!(conflict.reason, "Name already in use. Branch: side");
+        let same_as_branch = hg_bookmark_status(true, "main", "main", "bm", Some(&refs), Some("main"), None);
+        assert_eq!(same_as_branch.state, "conflict");
+        assert_eq!(same_as_branch.reason, "Choose different names for the branch and bookmark.");
+        let invalid = hg_bookmark_status(true, "main", "main", "bm", Some(&refs), Some("999"), None);
+        assert_eq!(invalid.state, "invalid");
+        let (state, reason) = (invalid.state, invalid.reason);
+        assert_eq!((state, reason.as_str()), ("invalid", "Bookmark name: Invalid"));
+        let new = hg_bookmark_status(true, "main", "main", "bm", Some(&refs), Some("newbm"), None);
+        assert_eq!(new.state, "new");
+
+        let use_plan = json!({"action": "use"});
+        assert_eq!(
+            hg_bookmark_plan(&use_plan, "bm", "n0", Some(&refs), Some("")),
+            json!({"action": "deactivate", "node": "n0"})
+        );
+        assert_eq!(
+            hg_bookmark_plan(&use_plan, "bm", "n0", Some(&refs), Some("bm")),
+            use_plan
+        );
+        assert_eq!(
+            hg_bookmark_plan(&use_plan, "bm", "n0", Some(&refs), Some("other")),
+            json!({"action": "activate", "activateBookmark": "other", "bookmarkNode": "n2", "node": "n0"})
+        );
+        assert_eq!(
+            hg_bookmark_plan(&use_plan, "bm", "n0", Some(&refs), Some("fresh")),
+            json!({"action": "bookmark", "newBookmark": "fresh", "node": "n0"})
+        );
+        let delete_plan = json!({"action": "delete"});
+        assert_eq!(
+            hg_bookmark_plan(&delete_plan, "bm", "n0", Some(&refs), Some("fresh")),
+            json!({"action": "delete", "newBookmark": "fresh"})
+        );
+        assert_eq!(hg_bookmark_plan(&delete_plan, "bm", "n0", Some(&refs), None), delete_plan);
+    }
+
+    #[test]
+    fn worktree_snapshot_stream_and_host_context() {
+        let base = json!({
+            "projectKey": "p1", "root": "/w", "cwd": "/w",
+            "worktrees": [{"path": "/w", "branch": "main"}, {"path": "/w/x", "branch": "x"}]
+        });
+        let ref_row = json!({
+            "projectKey": "p1", "stage": "ref",
+            "row": {"path": "/w/x", "branch": "x", "node": "n2"}
+        });
+        let merged = apply_snapshot_part(Some(&base), ref_row, "p1").unwrap();
+        assert_eq!(merged["worktrees"][1]["node"], "n2");
+        assert_eq!(merged["worktrees"][0]["branch"], "main");
+        assert_eq!(apply_snapshot_part(Some(&base), json!({"error": "boom"}), "p1"), Err("boom".into()));
+        assert_eq!(
+            apply_snapshot_part(Some(&base), json!({"projectKey": "p2"}), "p1"),
+            Err("Project changed.".into())
+        );
+        assert!(!snapshot_stream_done(Some(&merged)));
+        let done = apply_snapshot_part(Some(&merged), json!({"projectKey": "p1", "stage": "done"}), "p1")
+            .unwrap();
+        assert!(snapshot_stream_done(Some(&done)));
+        assert!(!snapshot_stream_done(None));
+        let host = snapshot_with_host_context(
+            json!({"main": "/w", "stage": "done"}),
+            "/w",
+            "/w/x",
+        );
+        assert_eq!(host["root"], "/w");
+        assert_eq!(host["cwd"], "/w/x");
+        assert_eq!(host["worktree"], false);
+        let child = snapshot_with_host_context(
+            json!({"main": "/w/x"}),
+            "/w",
+            "/w/x",
+        );
+        assert_eq!(child["worktree"], true);
+        let body = snapshot_request_body(Some("s1"), "/w", true, "p1");
+        assert_eq!(body, json!({"session": "s1", "cwd": "/w", "discover": true, "projectKey": "p1"}));
+        let folder = snapshot_request_body(None, "/w", false, "p2");
+        assert_eq!(folder, json!({"folder": "/w", "discover": false, "projectKey": "p2"}));
     }
 }
