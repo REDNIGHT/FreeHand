@@ -33,8 +33,10 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     assert not page.eval("infoBox.querySelector('.btn')")
     click(page, '.session-info .switch')
     page.wait_for('view.state.compaction.enabled')
-    assert page.eval("infoBox.querySelector('.threshold-fields input').value") == '120000'
-    assert page.eval("infoBox.querySelector('.threshold-fields input + input').value") == '93.75'
+    page.wait_for("infoBox.querySelector('.threshold-fields input').value === '102400'")
+    assert page.eval("infoBox.querySelector('.threshold-fields input + input').value") == '80'
+    assert first.state()['compaction_status']['limit'] == 102400
+    review_screenshots(page, 'enable-compaction')
     click(page, '.threshold-fields input')
     page.eval('document.activeElement.select()')
     page.call('Input.insertText', {'text': '32000'})
@@ -44,7 +46,7 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     assert page.eval("$('context-usage').title.includes('12.5%')")
     assert page.eval("document.activeElement.value") == '32000'
     assert page.eval("infoBox.querySelector('.threshold-fields input + input').value") == '25'
-    assert first.state()['compaction'].get('threshold_tokens') is None
+    assert first.state()['compaction']['threshold_tokens'] == 102400
     click(page, '.threshold-fields input + input')
     page.wait_for('view.state.compaction.threshold_tokens === 32000')
     page.eval('document.activeElement.select()')
@@ -55,6 +57,11 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     assert json.loads((first.dir / 'config.json').read_text())['compaction'] == {
         'enabled': True, 'threshold_tokens': 48000, 'reserve_tokens': 8000}
     assert 'compaction_percent' not in json.loads((first.dir / 'config.json').read_text())
+    click(page, '.session-info .switch')
+    page.wait_for('!view.state.compaction.enabled')
+    click(page, '.session-info .switch')
+    page.wait_for('view.state.compaction.enabled')
+    assert first.state()['compaction']['threshold_tokens'] == 48000
     assert session.read_settings().get('compaction') == defaults
     assert first.agent.meta['model_calls'] == 0
     page.eval(f"void openSession({json.dumps(two)})")
@@ -66,6 +73,33 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     assert page.eval(f"{PANEL}.querySelectorAll('.threshold-fields input:not([hidden])').length") == 1
     assert page.eval("$('context-usage').hidden")
     assert '日常杂事' not in page.eval(f'{PANEL}.textContent')
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('window,default,expected', [
+    (200000, {'threshold_percent': 62.5}, 125000),
+    (None, {'threshold_tokens': 42000}, 42000),
+    (None, {'threshold_percent': 80}, None),
+    (200000, {'threshold_tokens': None}, None),
+])
+def test_enabling_compaction_seeds_only_missing_model_threshold(client, chrome_page, window, default, expected):
+    page = chrome_page
+    sid = web.create(client)
+    c = client.hub.controller(sid)
+    key = f"{c.state()['provider']}/{c.state()['model']}"
+    c._save_config({'context_window': window, 'compaction': {
+        'enabled': False, 'threshold_tokens': 30000, 'reserve_tokens': 9000,
+        'model_overrides': {key: {'threshold_tokens': None, 'keep_recent_tokens': 7500}}}})
+    session.save_setting('compaction', {**default, 'reserve_tokens': 1234})
+    web.start(page, client, sid)
+    page.eval("freehandPanels.openPanel('sessionInfo')")
+    page.wait_for(f"{PANEL}?.querySelector('.switch')?.getAttribute('aria-checked') === 'false'")
+    click(page, '.session-info .switch')
+    page.wait_for('view.state.compaction.enabled')
+    saved = json.loads((c.dir / 'config.json').read_text())['compaction']
+    assert saved == {'enabled': True, 'threshold_tokens': 30000, 'reserve_tokens': 9000,
+                     'model_overrides': {key: {'threshold_tokens': expected, 'keep_recent_tokens': 7500}}}
+    assert session.read_settings()['compaction'] == {**default, 'reserve_tokens': 1234}
     assert not page.exceptions
 
 

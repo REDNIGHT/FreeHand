@@ -18,7 +18,7 @@
     const sid = st.id;
     const previous = writes.get(sid) || Promise.resolve(st);
     const request = previous.catch(() => st).then(async state => {
-      const value = edit(state);
+      const value = await edit(state);
       const result = await api(`/api/sessions/${sid}/config`, { key, value });
       if (view.session === sid) setState(result.state);
       return result.state;
@@ -35,7 +35,13 @@
 
   const percentToTokens = (size, percent) => Math.round(size * percent / 100);
 
-  // Pending edits take precedence. A model-specific null threshold means automatic, not inheritance.
+  // A model-specific null threshold means automatic, not inheritance.
+  function thresholdFor(settings, key) {
+    const override = settings.model_overrides?.[key];
+    return override && "threshold_tokens" in override ? override : settings;
+  }
+
+  // Pending edits take precedence.
   function compactionFor(st) {
     const pending = st.pending?.session_compaction || st.pending?.compaction;
     let saved = pending || st.compaction || {};
@@ -47,10 +53,10 @@
     }
     const key = `${st.provider}/${st.model}`;
     const override = saved.model_overrides?.[key];
-    const perModel = override && "threshold_tokens" in override;
+    const current = thresholdFor(saved, key);
     const reserve = override?.reserve_tokens ?? saved.reserve_tokens ?? st.compaction_status.reserve_tokens;
     const automatic = st.context_window ? Math.max(1, st.context_window - reserve) : null;
-    return { key, pending, saved, override, perModel, current: perModel ? override : saved, automatic };
+    return { key, pending, saved, override, perModel: current === override, current, automatic };
   }
 
   // A drawer edit updates the existing scope. The slider instead sets a conversation-wide threshold.
@@ -61,6 +67,20 @@
       return { ...saved, model_overrides: { ...saved.model_overrides, [key]: local } };
     }
     return { ...saved, [name]: next };
+  }
+
+  async function toggleCompaction(state, enabled) {
+    const { key, saved, current } = compactionFor(state);
+    if (!enabled || current.threshold_tokens != null) return { ...saved, enabled };
+
+    // Only seed the threshold on enable. Clearing it while enabled still selects automatic headroom.
+    const { values } = await api("/api/workbench/advanced");
+    const defaults = thresholdFor(values.compaction, key);
+    const size = state.context_window;
+    const initial = defaults.threshold_percent && size
+      ? Math.max(1, percentToTokens(size, defaults.threshold_percent)) : defaults.threshold_tokens;
+    const value = initial == null ? saved : changeBudget(state, "threshold_tokens", initial);
+    return { ...value, enabled };
   }
 
   function changeThreshold(state, threshold) {
@@ -114,7 +134,9 @@
       return saveSetting(view.state, "session_compaction", state => changeBudget(state, name, next));
     }
     const label = tr("Automatic compaction");
-    const auto = toggle(false, guard(on => change("enabled", on)), label);
+    const auto = toggle(false, guard(on => {
+      if (view.session === sid) return saveSetting(view.state, "session_compaction", st => toggleCompaction(st, on));
+    }), label);
     const title = el("span"), fields = el("div", "threshold-fields");
     const setThreshold = n => change("threshold_tokens", n);
     const threshold = numberField(tr("Trigger threshold (tokens)"), setThreshold);
