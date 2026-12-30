@@ -171,7 +171,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     })()""")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))""") == [
-            ['Copy', 'Rename…', 'Deactivate'], ['Copy', 'Switch', 'Rename…', 'Delete…'], ['Copy', 'Close']]
+            ['Copy', 'Rename…', 'Deactivate'], ['Copy', 'Switch', 'Rename…', 'Delete…'], ['Copy', 'Close branch']]
     page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
     page.eval("document.querySelector('[data-ref-name=second] .ref-copy').focus()")
     review_screenshots(page, 'hg-bookmark-copy')
@@ -547,6 +547,12 @@ def test_hg_merge_into_current_branch(client, repo, chrome_page):
     merges = "[...document.querySelectorAll('.hg-merge')]"
     page.wait_for(merges + '.length === 2', timeout=30)
     assert page.eval(merges + '.map(b => b.title)') == ['preview → default', 'feature → default']
+    assert page.eval("""[...document.querySelectorAll('.hg-merge')].every(button => {
+        const last = button.parentElement.lastElementChild;
+        return last.matches('.ref-remove, .hg-close') && last.querySelector('path').getAttribute('d') === ICONS.trash;
+    })""")
+    page.eval("document.querySelector('[data-ref-name=preview] .ref-remove').focus()")
+    review_screenshots(page, 'hg-bookmark-trash')
     page.eval("document.querySelector('.workbench').style.width = '300px'")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].every(r =>
         r.scrollWidth <= r.clientWidth && r.querySelector('code').clientWidth > 0)""")
@@ -676,7 +682,7 @@ def test_close_another_hg_branch(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=Branches]').click()")
     page.wait_for("document.querySelectorAll('.hg-close').length === 2", timeout=30)
     row = "[...document.querySelectorAll('.hg-ref')].find(r => r.querySelector('code').innerText.startsWith('side'))"
-    assert page.eval(row + ".querySelector('.hg-close').title") == 'Close'
+    assert page.eval(row + ".querySelector('.hg-close').title") == 'Close branch'
     page.eval(row + ".querySelector('.hg-close').click()")
     page.wait_for("dialog.open && dialog.innerText.includes('side (1:')")
     assert 'without switching' in page.eval('dialog.innerText')

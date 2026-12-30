@@ -1123,12 +1123,14 @@
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
         if (item.active) tools.append(iconButton("close", tr("Deactivate"), () => ok("bookmark-deactivate", args)));
-        if (!item.active) tools.append(iconButton("trash", tr("Delete…"), async () => {
-          if (await danger(tr("Delete bookmark?"), item.bookmark, tr("Delete"))) {
-            await ok("bookmark-delete", args);
-          }
-        }, "ref-remove"));
-        if (!item.active) addMerge(tools, "bookmark", item);
+        else {
+          addMerge(tools, "bookmark", item);
+          tools.append(iconButton("trash", tr("Delete…"), async () => {
+            if (await danger(tr("Delete bookmark?"), item.bookmark, tr("Delete"))) {
+              await ok("bookmark-delete", args);
+            }
+          }, "ref-remove"));
+        }
       }
       const setBranchName = button("Set branch name…", async () => {
         const { cwd, branch, node, new_branch: pending, merging } = data;
@@ -1160,7 +1162,8 @@
         const { tools } = refRow(label, b, current);
         if (!current) tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
         if (!b.closed) {
-          tools.append(iconButton("close", tr("Close"), async () => {
+          addMerge(tools, "branch", b);
+          tools.append(iconButton("trash", tr("Close branch"), async () => {
             if (data.merging) return toast(tr("Finish the merge first."));
             const note = b.branch === data.branch
               ? tr("This creates a closing commit on the current branch.")
@@ -1171,7 +1174,6 @@
             }
           }, "hg-close"));
         }
-        addMerge(tools, "branch", b);
       }
       pane.append(noRefs);
       filterRefs();
@@ -1610,19 +1612,20 @@
             if (branch === data.branch) continue;
             tools.append(
               iconButton("switchRef", tr("Switch"), () => op("switch", { branch })),
-              iconButton("trash", tr("Delete…"), async () => {
-                const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
-                if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
-                  await op("branch-delete", { branch, confirm: true });
-                }
-              }, "ref-remove"), iconButton("gitmerge", tr("Merge…"), async () => {
+              iconButton("gitmerge", tr("Merge…"), async () => {
                 const { cwd, branch: target, node, branch_commits } = data;
                 const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
                 if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
                   await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
                     expected_branch: target, expected_node: node });
                 }
-              }));
+              }, "ref-merge"),
+              iconButton("trash", tr("Delete…"), async () => {
+                const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
+                if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
+                  await op("branch-delete", { branch, confirm: true });
+                }
+              }, "ref-remove"));
           }
           branchRows.append(noBranches);
           filterBranches();

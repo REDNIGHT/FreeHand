@@ -260,6 +260,7 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
     hover_branch(page, 'second')
     assert page.eval("getComputedStyle(document.querySelector('[data-branch=main] .ref-copy')).opacity === '0'")
     assert page.eval("[...document.querySelectorAll('[data-branch=second] button')].every(b => b.title && b.ariaLabel)")
+    assert page.eval("!!document.querySelector('[data-branch=second] .ref-remove:last-child')")
     review_screenshots(page, 'git-branch-hover')
     click(page, '[data-branch=second] .ref-copy')
     page.wait_for("window.copied === 'second'")
@@ -376,7 +377,7 @@ def test_git_merge_checks_the_target_shown_before_confirmation(project, chrome_p
     before = git(root, 'show-ref', '--heads')
     watch(page, project, create(project), 'Branches')
     hover_branch(page, 'topic')
-    click(page, '[data-branch=topic] button:last-child')
+    click(page, '[data-branch=topic] .ref-merge')
     assert 'Merge topic into main?' in page.eval('dialog.innerText')
     git(root, 'switch', 'release')  # Same commit, different branch.
     click(page, 'dialog .danger')
