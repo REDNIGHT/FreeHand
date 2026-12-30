@@ -9,12 +9,10 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
     const entry = el('div', 'remote-entry');
     entry.dataset.name = name;
     const push = expected.push === name, pull = expected.pull === name, both = push && pull;
-    const state = both ? 'both' : push ? 'push' : pull ? 'pull' : '';
-    entry.dataset.selected = state;
+    entry.dataset.selected = both ? 'both' : push ? 'push' : pull ? 'pull' : '';
     const submit = (action, extra) => op(action, { confirm: true, name, expected, ...extra });
     const choose = direction => submit('remote-select', { direction });
-    const left = iconButton(both || !state ? 'check' : push ? 'pushArrow' : 'pullArrow',
-      tr('Use for push and pull'), () => choose('both'), 'remote-both');
+    const left = iconButton('check', tr('Use for push and pull'), () => choose('both'), 'remote-both');
     left.setAttribute('aria-pressed', String(both));
     left.disabled = !expected.branch;
     const alias = el('span', 'remote-alias raw', name);

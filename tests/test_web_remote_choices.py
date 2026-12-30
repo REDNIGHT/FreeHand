@@ -1,4 +1,4 @@
-"""Exercise the persistent left marker and hover controls in the real Remotes tab."""
+"""Exercise the left check and persistent directional controls in the real Remotes tab."""
 from browser_ui import click, key, review_screenshots
 import test_remote_choices as fixtures
 import test_web_e2e as e2e
@@ -26,18 +26,29 @@ def hover(page, name):
     page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
 
 
+def check_idle_rows(page, expected):
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 5, 'y': 5})
+    assert page.eval("""[...document.querySelectorAll('.remote-entry')].map(row => {
+      const left = row.querySelector('.remote-both');
+      const visible = element => getComputedStyle(element).opacity === '1';
+      if (left.querySelector('path').getAttribute('d') !== ICONS.check) return 'unexpected left icon';
+      const arrows = ['push', 'pull'].filter(dir => visible(row.querySelector('.remote-' + dir)));
+      return (visible(left) ? 'both' : '') + arrows.join();
+    })""") == expected
+
+
 def test_git_hover_choose_split_edit_and_restore(project, chrome_page):
     root, page = project.hub.cwd, chrome_page
     fixtures.git_targets.repo(root)
     fixtures.git_remotes(root)
     open_remotes(page, project)
     fork, origin = '.remote-entry[data-name=fork]', '.remote-entry[data-name=origin]'
-    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 5, 'y': 5})
-    assert page.eval("getComputedStyle(document.querySelector('.remote-tools')).opacity") == '0'
+    check_idle_rows(page, ['', ''])
     height = page.eval("document.querySelector('.remote-entry').offsetHeight")
     hover(page, 'fork')
     click(page, fork + ' .remote-push')
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=push]')")
+    check_idle_rows(page, ['push', ''])
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.mainline-push')")
     assert not page.eval("!!document.querySelector('.mainline-pull')")
@@ -45,11 +56,10 @@ def test_git_hover_choose_split_edit_and_restore(project, chrome_page):
     hover(page, 'fork')
     click(page, fork + ' .remote-both')
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=both]')")
-    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 5, 'y': 5})
-    assert page.eval("getComputedStyle(document.querySelector('.remote-both')).opacity") == '1'
+    check_idle_rows(page, ['both', ''])
     review_screenshots(page, 'remote-selected')
     hover(page, 'origin')
-    page.wait_for("getComputedStyle(document.querySelector('[data-name=origin] .remote-tools')).opacity === '1'")
+    page.wait_for("getComputedStyle(document.querySelector('[data-name=origin] .remote-edit')).opacity === '1'")
     assert page.eval("document.querySelector('[data-name=origin]').offsetHeight") == height
     review_screenshots(page, 'remote-hover')
     page.eval("window.copied = ''; navigator.clipboard.writeText = async value => { window.copied = value; }")
@@ -58,7 +68,14 @@ def test_git_hover_choose_split_edit_and_restore(project, chrome_page):
     click(page, origin + ' .remote-pull')
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=push]')")
     assert page.eval("!!document.querySelector('[data-name=origin][data-selected=pull]')")
+    check_idle_rows(page, ['push', 'pull'])
+    x = page.eval("document.querySelector('[data-name=origin] .remote-pull').getBoundingClientRect().x")
     review_screenshots(page, 'remote-split-panel')
+    hover(page, 'origin')
+    page.wait_for("""[...document.querySelectorAll('[data-name=origin] .remote-tools button')]
+      .every(b => getComputedStyle(b).opacity === '1')""")
+    assert page.eval("document.querySelector('[data-name=origin] .remote-pull').getBoundingClientRect().x") == x
+    review_screenshots(page, 'remote-split-hover')
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.mainline-pull')")
     assert page.eval("document.querySelector('.mainline-pull').textContent") == 'main ← origin/main'
@@ -91,5 +108,6 @@ def test_hg_select_and_keep_existing_previews(client, repo, tmp_path, chrome_pag
     click(page, '[data-name=origin] .remote-push')
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=pull]')", 30)
     assert page.eval("document.querySelectorAll('.remote-preview button').length") == 4
+    check_idle_rows(page, ['pull', 'push'])
     review_screenshots(page, 'hg-remote-panel')
     assert not page.exceptions

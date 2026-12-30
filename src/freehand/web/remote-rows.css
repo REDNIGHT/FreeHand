@@ -7,17 +7,20 @@
 .remote-title .i { color: var(--muted); flex: none; width: 15px; height: 15px; }
 .remote-address, .remote-alias { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-address { grid-column: 2 / -1; padding-inline-start: 21px; color: var(--muted); font-size: 12px; }
-.remote-tools { grid-column: 3; grid-row: 1; gap: 2px; opacity: 0; pointer-events: none; }
-.remote-entry:is(:hover, :focus-within) .remote-tools { opacity: 1; pointer-events: auto; }
-.remote-entry:is(:hover, :focus-within) .remote-title { grid-column-end: 3; }
+.remote-tools { grid-column: 3; grid-row: 1; gap: 2px; }
+.remote-tools > * { opacity: 0; pointer-events: none; }
+.remote-entry:is(:hover, :focus-within) .remote-tools > *,
+.remote-entry:not([data-selected=both]) .remote-tools [aria-pressed=true] { opacity: 1; pointer-events: auto; }
+.remote-entry:is(:hover, :focus-within, [data-selected=push], [data-selected=pull]) .remote-title {
+  grid-column-end: 3; }
 .remote-entry .icon { width: 26px; height: 26px; color: var(--muted); border-radius: 6px; }
 .remote-entry .icon .i { width: 16px; height: 16px; }
 .remote-entry .remote-both { grid-row: 1; grid-column: 1; color: var(--accent); }
-.remote-entry[data-selected='']:not(:hover, :focus-within) .remote-both { opacity: 0; }
-.remote-entry[data-selected=''] .remote-both .i { display: none; }
-.remote-entry[data-selected=''] .remote-both::before { content: ''; width: 12px; height: 12px;
+.remote-entry:not(:hover, :focus-within) .remote-both[aria-pressed=false] { opacity: 0; }
+.remote-both[aria-pressed=false] .i { display: none; }
+.remote-both[aria-pressed=false]::before { content: ''; width: 12px; height: 12px;
   border: 1px solid var(--muted); border-radius: 4px; }
-.remote-entry[data-selected=''] .remote-both:hover::before { border-color: var(--accent); }
+.remote-both[aria-pressed=false]:hover::before { border-color: var(--accent); }
 .remote-entry .icon:hover { background: var(--press); color: var(--ink); }
 .remote-entry .remote-tools [aria-pressed=true] { color: var(--accent);
   background: color-mix(in srgb, var(--accent) 11%, transparent); }
