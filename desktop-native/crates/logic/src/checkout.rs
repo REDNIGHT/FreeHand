@@ -109,7 +109,12 @@ pub fn full_name(prefix: &str, name: &str) -> String {
 }
 
 /// Suggested branch when typing a new directory name (`previewDirectory`).
-pub fn suggested_branch(source_branch: &str, source_path: &str, directory: &str, editing_directory: bool) -> Option<String> {
+pub fn suggested_branch(
+    source_branch: &str,
+    source_path: &str,
+    directory: &str,
+    editing_directory: bool,
+) -> Option<String> {
     if !editing_directory {
         return None;
     }
@@ -415,6 +420,146 @@ pub fn snapshot_tags(tree: &DraftTree, occupancy: Option<&Value>) -> String {
     tags.join(" · ")
 }
 
+
+/// A checkout row before activity ordering. `committed` is Unix seconds; invalid stamps sort last.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityRow {
+    pub path: String,
+    pub stamp: Option<f64>,
+    pub current: bool,
+    pub index: usize,
+}
+
+/// `valid(stamp)`: finite and within the JS Date range in milliseconds.
+pub fn valid_stamp(stamp: f64) -> bool {
+    stamp.is_finite() && stamp.abs() <= 8_640_000_000_000.0
+}
+
+/// `sorted(rows, data)`: current checkout first, then newest committed timestamp descending.
+/// Rows with invalid dates share `-Infinity` and keep their original order.
+pub fn sort_activity(rows: &[Value], project_view: bool, main: Option<&str>, root: Option<&str>) -> Vec<ActivityRow> {
+    let mut items: Vec<ActivityRow> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, tree)| {
+            let path = tree
+                .get("path")
+                .and_then(Value::as_str)
+                .or_else(|| tree.get("worktree").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string();
+            let stamp = tree.get("committed").and_then(Value::as_f64).filter(|s| valid_stamp(*s));
+            let current_path = if project_view { main } else { root };
+            let current = current_path.map(|p| p == path).unwrap_or(false);
+            ActivityRow { path, stamp, current, index }
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        b.current.cmp(&a.current).then_with(|| {
+            let sa = a.stamp.unwrap_or(f64::NEG_INFINITY);
+            let sb = b.stamp.unwrap_or(f64::NEG_INFINITY);
+            sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal).then(a.index.cmp(&b.index))
+        })
+    });
+    items
+}
+
+/// Relative-time bucket (`time`/`show`): nearest unit with `|delta| >= unit`, truncated toward zero.
+/// `None` means the UI's "Just now" label.
+pub fn relative_time_parts(delta_seconds: f64) -> Option<(i64, &'static str)> {
+    const UNITS: [(f64, &str); 5] = [
+        (31_536_000.0, "year"),
+        (2_592_000.0, "month"),
+        (86_400.0, "day"),
+        (3_600.0, "hour"),
+        (60.0, "minute"),
+    ];
+    UNITS
+        .iter()
+        .find(|(seconds, _)| delta_seconds.abs() >= *seconds)
+        .map(|(seconds, unit)| ((delta_seconds / seconds).trunc() as i64, *unit))
+}
+
+/// `inheritedBranch`: starting from the current commit keeps the parent/current branch, otherwise
+/// a matching bookmark or open branch ref supplies the branch name.
+pub fn inherited_branch(start: &str, source: &Value) -> Option<String> {
+    let node = source.get("node").and_then(Value::as_str).unwrap_or("");
+    if start.is_empty() || start == "." || start == node {
+        if let Some(parent) = source.get("parent_branch").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            return Some(parent.to_string());
+        }
+        let new_branch = source.get("new_branch").and_then(Value::as_bool).unwrap_or(false);
+        if !new_branch {
+            if let Some(branch) = source.get("branch").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                return Some(branch.to_string());
+            }
+        }
+        return None;
+    }
+    let refs = source.get("refs")?;
+    if let Some(bookmarks) = refs.get("bookmarks").and_then(Value::as_array) {
+        if let Some(branch) = bookmarks
+            .iter()
+            .find(|b| b.get("bookmark").and_then(Value::as_str) == Some(start))
+            .and_then(|b| b.get("branch"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(branch.to_string());
+        }
+    }
+    let branches = refs.get("branches").and_then(Value::as_array)?;
+    branches
+        .iter()
+        .find(|b| {
+            !b.get("closed").and_then(Value::as_bool).unwrap_or(false)
+                && b.get("branch").and_then(Value::as_str) == Some(start)
+        })
+        .and_then(|b| b.get("branch"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Build the submit options from the worktree/share form (`worktree-form.js`). Returns an error
+/// when the branch and bookmark names collide.
+pub fn worktree_form_options(
+    hg: bool,
+    source_node: &str,
+    directory: &str,
+    branch_value: &str,
+    branch_read_only: bool,
+    bookmark_value: Option<&str>,
+    bookmark_read_only: bool,
+    base_value: &str,
+) -> Result<Value, String> {
+    let dir = directory.trim();
+    let name = if branch_read_only { "" } else { branch_value.trim() };
+    let mark = match bookmark_value {
+        Some(value) if !bookmark_read_only => value.trim(),
+        _ => "",
+    };
+    if !name.is_empty() && name == mark {
+        return Err("Choose different names for the branch and bookmark.".into());
+    }
+    let branch = if name.is_empty() { mark } else { name };
+    let mut options = json!({"directory": dir, "branch": branch});
+    if hg {
+        let base = base_value.trim();
+        options["vcs"] = json!("hg");
+        options["base"] = json!(if base.is_empty() { source_node } else { base });
+        options["mode"] = json!(if !name.is_empty() {
+            "branch"
+        } else if !mark.is_empty() {
+            "bookmark"
+        } else {
+            "folder"
+        });
+        options["alsoBookmark"] = json!(if name.is_empty() { "" } else { mark });
+    }
+    Ok(options)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,5 +636,60 @@ mod tests {
         assert_eq!(choices[0], ("fix".to_string(), "Recently used"));
         assert!(choices.iter().any(|(name, _)| name == "feature"));
         assert_eq!(next_worktree_name("/w/proj name", &["proj-name-01".into()]), "proj-name-02");
+    }
+
+    #[test]
+    fn checkout_activity_sorts_and_formats() {
+        assert!(valid_stamp(1_700_000_000.0));
+        assert!(!valid_stamp(f64::NAN));
+        assert!(!valid_stamp(8_640_000_000_001.0));
+        assert_eq!(relative_time_parts(45.0), None);
+        assert_eq!(relative_time_parts(90.0), Some((1, "minute")));
+        assert_eq!(relative_time_parts(-7200.0), Some((-2, "hour")));
+        let rows = vec![
+            json!({"path": "/w/.wt/old", "committed": 100}),
+            json!({"path": "/w/.wt/new", "committed": 300}),
+            json!({"worktree": "/w", "committed": 50}),
+            json!({"path": "/w/.wt/bad", "committed": "bad"}),
+        ];
+        let sorted = sort_activity(&rows, false, Some("/project"), Some("/w"));
+        let paths: Vec<&str> = sorted.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, vec!["/w", "/w/.wt/new", "/w/.wt/old", "/w/.wt/bad"]);
+        let project = sort_activity(&rows, true, Some("/w"), Some("/ignored"));
+        assert_eq!(project[0].path, "/w");
+        assert!(project[0].current);
+    }
+
+    #[test]
+    fn worktree_form_inherits_and_builds_hg_options() {
+        let source = json!({
+            "node": "abc123",
+            "branch": "main",
+            "new_branch": false,
+            "parent_branch": "feat/parent",
+            "bookmarks": [{"bookmark": "old"}],
+            "refs": {
+                "bookmarks": [{"bookmark": "bm", "branch": "feat/bm"}],
+                "branches": [{"branch": "feat/open", "closed": false}, {"branch": "feat/closed", "closed": true}]
+            }
+        });
+        assert_eq!(inherited_branch("", &source).as_deref(), Some("feat/parent"));
+        assert_eq!(inherited_branch("abc123", &source).as_deref(), Some("feat/parent"));
+        assert_eq!(inherited_branch("bm", &source).as_deref(), Some("feat/bm"));
+        assert_eq!(inherited_branch("feat/open", &source).as_deref(), Some("feat/open"));
+        assert_eq!(inherited_branch("feat/closed", &source), None);
+        let opts = worktree_form_options(true, "abc123", " dir ", "feat/x", false, Some("bm"), false, "")
+            .unwrap();
+        assert_eq!(opts["vcs"], "hg");
+        assert_eq!(opts["base"], "abc123");
+        assert_eq!(opts["mode"], "branch");
+        assert_eq!(opts["alsoBookmark"], "bm");
+        let folder = worktree_form_options(false, "abc", "dir", "", false, None, false, "").unwrap();
+        assert_eq!(folder, json!({"directory": "dir", "branch": ""}));
+        let bookmark = worktree_form_options(true, "abc", "dir", "", true, Some("bm"), false, "rev").unwrap();
+        assert_eq!(bookmark["mode"], "bookmark");
+        assert_eq!(bookmark["base"], "rev");
+        let err = worktree_form_options(true, "abc", "dir", "same", false, Some("same"), false, "").unwrap_err();
+        assert_eq!(err, "Choose different names for the branch and bookmark.");
     }
 }
