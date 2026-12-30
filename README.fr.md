@@ -29,7 +29,7 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 | [01 Chronologie et signets](#01-chronologie-et-signets) | Retrouver une question ou une ligne de réponse |
 | [02 Répertoires de travail et versions](#02-répertoires-de-travail-et-versions) | Choisir le sens de la fusion |
 | [03 Aperçu et annotation des images](#03-aperçu-et-annotation-des-images) | Citer une zone ou une image précise |
-| [04 Mémoire et règles du projet](#04-mémoire-et-règles-du-projet) | Partager les conventions du projet |
+| [04 Projets](#04-projets) | Charger les conversations, suivre les commits et gérer les règles du projet |
 | [05 Compétences en ligne](#05-compétences-en-ligne) | Choisir une compétence dans une bibliothèque GitHub |
 | [06 Arborescence des conversations](#06-arborescence-des-conversations) | Regrouper et citer des discussions |
 | [07 Panneau des tâches](#07-panneau-des-tâches) | Transformer les documents en tâches à valider |
@@ -140,9 +140,55 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 </details>
 
-## 04 Mémoire et règles du projet
+## 04 Projets
 
-**Partager les conventions du projet entre conversations.**
+**Cliquez sur le nom du projet dans l’arborescence pour ouvrir son panneau à droite sans ouvrir de conversation.**
+
+[Chargement à la demande](#chargement-à-la-demande) ·
+[Statistiques des commits](#statistiques-des-commits) ·
+[Mémoire et règles du projet](#mémoire-et-règles-du-projet)
+
+### Chargement à la demande
+
+- **Amélioration** : Dans le menu latéral, choisissez **Unload project**. Le nom du projet reste visible et
+  permet d’ouvrir sa page. Aucune conversation n’est supprimée ni archivée. Les tâches planifiées continuent.
+- **Nouveauté** : Cliquez sur **Unloaded** pour recharger les conversations. Ouvrir un résultat de la recherche
+  globale dans ce projet le recharge aussi.
+
+> **Exemple** : Déchargez `edge-atlas` pendant la rédaction dans `release-notes`. Rouvrez ensuite *Cache policy*
+> pour retrouver votre brouillon.
+
+| Avant le déchargement | Après le déchargement |
+| --- | --- |
+| ![Arbre ouvert](docs/assets/rednight/loaded-en.png) | ![Projet seul](docs/assets/rednight/unloaded-en.png) |
+
+### Statistiques des commits
+
+> Cette vue est disponible sur la
+> [branche de développement](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability),
+> mais pas encore sur la branche par défaut `local-dev`.
+
+Dans le panneau de droite, ouvrez **Commit stats** pour consulter les commits du jour, de la semaine et du mois
+pour le dépôt Git ou Mercurial local. Il n’est pas nécessaire de charger les conversations du projet.
+
+- **Par jour ou par semaine** : chaque page présente la courbe, le total, la moyenne et le maximum sur 30 jours
+  ou 12 semaines. Survolez un point pour voir la date et le nombre de commits. Les flèches donnent accès aux
+  périodes précédentes.
+- **Exclure les commits de fusion** : les compteurs et le graphique se mettent à jour ensemble. Dans cet exemple,
+  le total sur 30 jours passe de 187 à 130.
+
+![Commits du jour, de la semaine et du mois et évolution sur 30 jours](docs/assets/rednight/commits-day-en.png)
+
+<details>
+<summary>Voir les tendances par jour et par semaine hors fusions</summary>
+
+![130 commits en 30 jours hors fusions](docs/assets/rednight/commits-filtered-en.png)
+
+![Évolution sur 12 semaines hors fusions](docs/assets/rednight/commits-week-en.png)
+
+</details>
+
+### Mémoire et règles du projet
 
 - **Amélioration** : Affichez et modifiez `AGENTS.md` dans le panneau des règles du projet. Consulter un autre
   fichier ne change pas les règles chargées par la conversation.

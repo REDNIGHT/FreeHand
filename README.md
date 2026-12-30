@@ -32,7 +32,7 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 | [01 Timeline and bookmarks](#01-timeline-and-bookmarks) | Jump back to a question or a line in a long reply |
 | [02 Worktrees and version control](#02-worktrees-and-version-control) | Check the direction before merging |
 | [03 Image previews and annotations](#03-image-previews-and-annotations) | Quote an image region or animation frame |
-| [04 Project memory and rules](#04-project-memory-and-rules) | Share conventions across a project |
+| [04 Projects](#04-projects) | Load chats on demand, review commits and share project rules |
 | [05 Network skills](#05-network-skills) | Choose a skill from a trusted GitHub library |
 | [06 Conversation tree](#06-conversation-tree) | Organize related chats and reference another discussion |
 | [07 Task panel](#07-task-panel) | Turn source documents into tasks you can review |
@@ -141,9 +141,53 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 </details>
 
-## 04 Project memory and rules
+## 04 Projects
 
-**Share conventions across a project.**
+**Click a project name in the conversation tree to open its panel without opening a chat.**
+
+[On-demand loading](#on-demand-loading) ·
+[Commit stats](#commit-stats) ·
+[Project memory and rules](#project-memory-and-rules)
+
+### On-demand loading
+
+- **Improved**: Choose **Unload project** in the sidebar menu. The project row stays visible. Select its name
+  to view the project page. No chats are deleted or archived, and scheduled tasks keep running.
+- **New**: Select **Unloaded** to load the conversations again. Opening a global search result from the project
+  also loads it.
+
+> **Example**: Unload `edge-atlas` while writing in `release-notes`. Reopen *Cache policy* later to pick up
+> your unsent draft.
+
+| Before unloading | After unloading |
+| --- | --- |
+| ![Open tree](docs/assets/rednight/loaded-en.png) | ![Project row](docs/assets/rednight/unloaded-en.png) |
+
+### Commit stats
+
+> Available on the [development branch](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability),
+> not yet on the default `local-dev` branch.
+
+Select **Commit stats** to see local Git or Mercurial commit counts for today, this week and this month.
+You can check the repository even when the project’s conversations are unloaded.
+
+- **Day or week**: Each page covers 30 days or 12 weeks and shows the total, average and peak. Hover over
+  a point for the date and count. Use the arrows to browse earlier periods.
+- **Exclude merge commits**: The summary and chart update together. In this example the 30-day total drops
+  from 187 to 130.
+
+![Daily commits over 30 days and totals for today, this week and this month](docs/assets/rednight/commits-day-en.png)
+
+<details>
+<summary>Daily and weekly trends without merge commits</summary>
+
+![130 commits over 30 days excluding merges](docs/assets/rednight/commits-filtered-en.png)
+
+![12 weeks of commits excluding merges](docs/assets/rednight/commits-week-en.png)
+
+</details>
+
+### Project memory and rules
 
 - **Improved**: Open **AI project rules** to preview and edit `AGENTS.md` in the project panel. Selecting another
   file to read does not change which rules a chat loads.
