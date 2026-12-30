@@ -22,9 +22,9 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "dispatch", "trim", "worktree",
-                          "simplify", "refactor", "optimize", "ui-polish", "verify", "acceptance", "qa",
-                          "debug", "test", "impact", "commit", "handoff",
+    assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
+                          "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish", "verify",
+                          "acceptance", "qa", "debug", "test", "impact", "commit", "handoff",
                           "cleanup", "docs", "explore", "compare"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
@@ -57,9 +57,15 @@ def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path,
 
 def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_path, isolated_home):
     duties = {
+        "simple-design": ("只读调查", "不修改文件", "不创建任务", "不派发", "方案确认不代表授权执行",
+                          "用户目标", "未经确认的假设", "可验证的验收标准", "可复用能力", "假想需求",
+                          "去掉这项设计", "简单方案为什么不可行", "数据完整性", "部分失败", "低成本的验证方式",
+                          "维护成本", "自行补全", "推荐答案和理由", "简单问题直接给出简单方案"),
         "review": ("未提交的改动", "暂存", "新增文件", "比较基准", "不擅自扩大范围", "需求符合度", "不修改文件",
                    "边界条件", "功能回归", "职责划分", "编码规范", "资源使用", "权限边界", "断言有效性",
                    "本次引入的问题和已有问题", "严重程度", "触发条件", "未验证"),
+        "logic-review": ("只读", "本次任务的改动", "不修改文件", "需求", "条件分支", "失败后重试", "响应乱序",
+                         "持久化数据", "断言", "最短复现步骤", "预期与实际结果", "修复建议", "未验证的疑点"),
         "simplify": ("本次任务", "没有明确收益就不改", "更容易理解和维护", "而不是减少代码行数",
                      "重复逻辑", "假想需求", "深层嵌套", "中间状态", "公开接口", "错误处理", "必要的保护措施",
                      "不为消除表面重复而强行抽象", "只要求分析", "验证功能和外部行为不变"),
