@@ -1868,6 +1868,8 @@ export default {
   "restored": "Восстановлено",
   "Load project": "Загрузить проект",
   "Unload project": "Выгрузить проект",
+  "Project loaded: $1": "Проект загружен: $1",
+  "Project unloaded: $1": "Проект выгружен: $1",
   "Unloaded": "Выгружен",
   "A conversation is running in this project.": "В этом проекте идет разговор.",
   " ($1 behind)": " (отставание: $1)",
