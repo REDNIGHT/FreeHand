@@ -863,3 +863,34 @@ def test_force_rewind_after_unignoring_uses_first_known_version_instead_of_delet
     assert paths == ['notes.local']
     snaps.restore_paths(saved, paths)
     assert notes.read_text() == 'manual\n'
+
+
+def test_interactive_undo_reports_snapshot_error_from_changes_since_without_dropping_checkpoint():
+    from freehand.ui import Interactive
+
+    class BrokenSnapshots:
+        disabled = None
+        overwritten = None
+
+        def __init__(self):
+            self.dropped = []
+
+        def entries(self):
+            return [{"commit": "deadbeef", "label": "last turn"}]
+
+        def changes_since(self, commit):
+            raise SnapshotError("bad object deadbeef")
+
+        def drop(self, commit):
+            self.dropped.append(commit)
+
+    said = []
+    ui = object.__new__(Interactive)
+    ui._wait_snapshot = lambda: None
+    ui.snaps = BrokenSnapshots()
+    ui.say = lambda msg, style="": said.append((msg, style))
+
+    ui.undo()
+
+    assert said == [("The files could not be checked: bad object deadbeef", "err")]
+    assert ui.snaps.dropped == []

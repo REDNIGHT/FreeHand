@@ -4,12 +4,12 @@ set -euo pipefail
 
 die() { echo "github-publish: $*" >&2; exit 1; }
 [[ $# == 2 ]] || die '用法：homepage-tree.sh 首页提交 已核对的远端local-dev完整SHA'
-[[ $(git symbolic-ref -q HEAD) == refs/heads/sync/upstream-stability ]] || die '不是指定开发分支'
+dev_ref=$(bash "$(dirname "$0")/development-ref.sh")
 cd "$(git rev-parse --show-toplevel)"
 page=$(git rev-parse --verify --end-of-options "$1^{commit}")
 base=$(git rev-parse --verify refs/remotes/fork/local-dev^{commit})
 [[ $base == "$2" ]] || die 'fork/local-dev 与已核对版本不同，请重新检查'
-git merge-base --is-ancestor "$page" HEAD || die '首页提交不在当前开发分支历史中'
+git merge-base --is-ancestor "$page" "$dev_ref" || die '首页提交不在当前开发分支历史中'
 parent=$(git show -s --format=%P "$page")
 [[ -n $parent && $parent != *' '* ]] || die '必须指定单父的独立首页提交'
 

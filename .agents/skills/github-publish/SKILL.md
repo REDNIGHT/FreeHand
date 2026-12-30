@@ -6,8 +6,8 @@ disable-model-invocation: true
 
 # FreeHand 项目发布
 
-仅按本次明确要求操作。先读仓库根目录的 `AGENTS.md`，全程留在指定工作树的 `sync/upstream-stability`。
-这是 Git 分支名，`sync-upstream-stability` 是目录名。分支不符立即停止，不自行切换、建分支或建工作树。
+先读当前工作树根目录的 `AGENTS.md`。以本次对话实际检出的 Git 分支为开发分支，不根据目录名或跟踪分支猜测。
+若与用户指定的工作树或分支不符，立即停止。不自行切换、建分支或建工作树。
 
 更新或发布首页前，先读 [首页维护与验收](references/homepage.md)。
 
@@ -24,7 +24,7 @@ disable-model-invocation: true
 
 默认流程先按首页指南核对并更新内容，在开发分支单独提交首页改动，再固定 `dev` 和 `page`。
 无新改动时核对是否有待发布的独立首页提交；若首页已同步则跳过该目标，不将普通开发提交当作 `page`。
-`sync/upstream-stability` 推完整历史（含已有提交），GitHub `local-dev` 只收首页差异。
+当前开发分支的完整历史（含已有提交）只推往 `fork` 上的同名分支，GitHub `local-dev` 只收首页差异。
 “只发布首页”使用已审查的首页提交，可指定 SHA，不编辑内容、不推开发分支。
 范围或要发布的提交不清楚时先列差异询问。不要把“推送”推断为合并到默认分支、发布版本或打标签。
 不移动本地 `local-dev`，由用户自行合回。不得推送微软上游、`main`、PR 分支、其他仓库或标签。
@@ -36,13 +36,24 @@ disable-model-invocation: true
 
 ```bash
 git status -sb --untracked-files=all
+git symbolic-ref -q HEAD
 git log -1 --oneline HEAD
 git ls-remote --symref fork HEAD 'refs/heads/*'
 ```
 
 - 记录默认 HEAD 和全部分支原始 SHA。默认分支应为 `local-dev`。只检查时不 fetch，缺对象说明未核实。
   用 `git rev-list --left-right --count <远端SHA>...HEAD` 核对分叉。只检查时到此为止，报告差异，不提交、不推送。
-- 发布前用 `git fetch --no-tags fork <分支名>` 更新所需的跟踪引用，与线上 SHA 对照。
+
+发布前先固定当前工作树和完整分支引用。分离 HEAD、`local-dev`、`main` 和 `pr/*` 不用作开发分支，
+校验失败立即停止。接下来的 Bash 片段使用同一组已核实的值，不要在发布中途重新选择目标。
+
+```bash
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+dev_ref=$(bash .agents/skills/github-publish/scripts/development-ref.sh)
+```
+
+- 只更新所需的远端跟踪引用（`git fetch --no-tags fork <完整分支引用>`），与线上 SHA 对照。
   检查分支、HEAD、索引、工作区、进行中的合并或变基；不清理或夹带并行改动。
   确认待推的每个提交、差异、提交身份及授权范围，不自动合并或强推。
 - 如需认证，优先用系统中已登录的 `gh`，确认 `gh api user --jq .login` 为 `REDNIGHT` 及目标仓库可写。
@@ -52,9 +63,9 @@ git ls-remote --symref fork HEAD 'refs/heads/*'
 
 ## 准备两个独立目标
 
-**开发分支**：仅在默认流程中，用 `dev=$(git rev-parse HEAD)` 固定目标。若同名远端分支已存在，
-必须确认原 SHA 是 `dev` 的祖先，检查 `git log --oneline <原SHA>..HEAD` 和 `git diff --stat <原SHA> HEAD`。
-首次建远端同名分支需明确授权。不得使用本地 `local-dev` 代替开发分支。
+**开发分支**：默认流程先核对 `fork` 的 `$dev_ref`，首页提交完成后用 `dev=$(git rev-parse HEAD)` 固定提交。
+若同名远端分支已存在，确认原 SHA 是 `dev` 的祖先，检查 `git log --oneline <原SHA>..HEAD` 及完整差异。
+首次创建同名远端分支需明确授权。不得沿用其他分支的授权或使用本地 `local-dev` 代替开发分支。
 
 **默认首页**：只使用经审查的单父首页提交 `page`，
 不能直接将 `dev` 推到 `local-dev`。将 `base` 设为刚核实的 GitHub `local-dev` 完整 SHA，
@@ -86,12 +97,15 @@ home=$(git commit-tree "$tree" -p "$base" -m "Update the six REDNIGHT landing pa
 set -euo pipefail
 refs=()
 case "${scope:-}" in
-  dev)  refs=("${dev:?}:refs/heads/sync/upstream-stability") ;;
+  dev)  refs=("${dev:?}:${dev_ref:?}") ;;
   home) refs=("${home:?}:refs/heads/local-dev") ;;
-  both) refs=("${dev:?}:refs/heads/sync/upstream-stability" "${home:?}:refs/heads/local-dev") ;;
+  both) refs=("${dev:?}:${dev_ref:?}" "${home:?}:refs/heads/local-dev") ;;
   *) exit 1 ;;
 esac
 publish() {
+  [[ $(git rev-parse --show-toplevel) == "${root:?}" ]] || return 1
+  [[ $(bash .agents/skills/github-publish/scripts/development-ref.sh) == "${dev_ref:?}" ]] || return 1
+  [[ $scope == home || $(git rev-parse HEAD) == "${dev:?}" ]] || return 1
   git -c http.version=HTTP/1.1 -c http.postBuffer=16777216 -c push.followTags=false \
     push --atomic --porcelain --no-follow-tags --recurse-submodules=no "$@" fork "${refs[@]}"
 }

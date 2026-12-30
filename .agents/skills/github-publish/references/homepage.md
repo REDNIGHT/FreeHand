@@ -21,7 +21,7 @@
 
 不要提交临时 HTML、脚本或压缩包。只暂存审核过的具体路径。范围为六个 `README*.md`、上述目录的中英文 PNG/GIF、必要时的
 `scripts/check_readme_i18n.py` 和 `tests/test_readme_i18n.py`。不包含技能本身、产品代码或 CI。
-检查 `git diff --cached --check` 和完整差异。验证后只在 `sync/upstream-stability` 提交本次首页改动。
+检查 `git diff --cached --check` 和完整差异。验证后复核工作树和 `dev_ref` 未变，只在该开发分支提交本次首页改动。
 
 ## 逐份验证
 
