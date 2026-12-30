@@ -1905,6 +1905,8 @@ export default {
   "restored": "Wiederhergestellt",
   "Load project": "Projekt laden",
   "Unload project": "Projekt entladen",
+  "Project loaded: $1": "Projekt geladen: $1",
+  "Project unloaded: $1": "Projekt entladen: $1",
   "Unloaded": "Entladen",
   "A conversation is running in this project.": "Es gibt ein Gespräch in diesem Projekt.",
   " ($1 behind)": " ($1 zurück)",

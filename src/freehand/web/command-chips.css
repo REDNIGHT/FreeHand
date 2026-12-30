@@ -1,3 +1,13 @@
+.command-menu-header { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 3px 6px 3px 15px; font-size: var(--text-s); color: var(--muted); }
+.command-menu-header:has(+ .menu:not(:empty)) { border-bottom: 1px solid var(--hair); }
+.command-refresh.icon { width: 26px; height: 26px; padding: 0; }
+.command-refresh .i { width: 15px; height: 15px; }
+@media (prefers-reduced-motion: no-preference) {
+  .command-refresh:disabled .i { animation: command-reload .8s linear infinite; }
+}
+@keyframes command-reload { to { transform: rotate(360deg); } }
+
 /* No in-flow borders, padding or icons: the mirror must wrap exactly like the textarea. */
 #command-marks {
   position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;

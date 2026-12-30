@@ -4281,14 +4281,18 @@ function noticeFinished(data) {
 
 // The slash commands that are messages (the person's own, the project's, the skills), for the / menu.
 let commandRequest = 0;
-async function loadCommands(cwd = view.cwd) {
+async function loadCommands(cwd = view.cwd, refresh = false) {
   const request = ++commandRequest;
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
-  const data = await api(`/api/commands?${query}`).catch(() => null);
+  const data = await api(`/api/commands?${query}`).catch(e => {
+    if (refresh && request === commandRequest) throw e;
+    return null;
+  });
   if (request !== commandRequest) return;
   view.commands = data?.commands || [];
   drawCommandMarks();
+  return true;
 }
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
@@ -4476,10 +4480,35 @@ function renameProject(p) {
   field.select();
 }
 
-async function setProjectLoaded(path, loaded) {
+async function setProjectLoaded(path, loaded, project = null) {
   await api("/api/projects/load", { path, loaded });
+  // Only an explicit load should unfold the project, not opening a search result.
+  if (loaded && project) {
+    if (view.folded.delete(path)) keep("folded", [...view.folded]);
+    view.treeUI.expandProject(project);
+  }
   if (!loaded && (view.state?.project ?? place()) === path) return openFolder(null);
   await loadOverview();
+}
+
+async function unloadProject({ path, name }) {
+  await setProjectLoaded(path, false);
+  toast(freehandI18n.tr("Project unloaded: $1", name));
+}
+
+const pendingProjectLoads = new Set();
+async function loadProjectFromSidebar(project) {
+  const { path, name } = project;
+  if (pendingProjectLoads.has(path)) return;
+  pendingProjectLoads.add(path);
+  try {
+    drawSessions();
+    await setProjectLoaded(path, true, project);
+    toast(freehandI18n.tr("Project loaded: $1", name));
+  } finally {
+    pendingProjectLoads.delete(path);
+    if (view.overview.unloaded.includes(path)) drawSessions();
+  }
 }
 
 function projectHead(p, open, toggle = null, browse = false) {
@@ -4498,15 +4527,15 @@ function projectHead(p, open, toggle = null, browse = false) {
     tools.append(button);
     return button;
   };
-  const toggleLoad = guard(() => setProjectLoaded(p.path, Boolean(p.unloaded)));
+  const loadProject = guard(() => loadProjectFromSidebar(p));
   if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
   const more = tool("more", "Project menu", (button) => popMenu(button, [
-    ...(p.unloaded ? [["Load project", toggleLoad]] : []),
+    ...(p.unloaded ? [["Load project", pendingProjectLoads.has(p.path) ? null : loadProject]] : []),
     ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ...(p.path && !p.missing ? [["Rename…", () => renameProject(p)]] : []),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
-    ...(p.path && !p.unloaded ? ["-", ["Unload project", toggleLoad]] : []),
+    ...(p.path && !p.unloaded ? ["-", ["Unload project", guard(() => unloadProject(p))]] : []),
     ...(p.path ? [["Remove from the sidebar", () => removeProject(p)]] : []),
   ]));
   more.dataset.menu = `project:${p.path}`;
@@ -4521,10 +4550,12 @@ function projectHead(p, open, toggle = null, browse = false) {
   } else if (!open && !toggle) addFoldedDot(head.querySelector(".name"), p.sessions);
   if (p.unloaded) {
     head.classList.add("unloaded");
-    const load = el("button", "load-project", "Unloaded");
+    const pending = pendingProjectLoads.has(p.path);
+    const load = el("button", "load-project", pending ? "Loading…" : "Unloaded");
     load.type = "button";
-    load.title = "Load project";
-    load.onclick = event => { event.stopPropagation(); toggleLoad(); };
+    load.disabled = pending;
+    load.title = pending ? "Loading…" : "Load project";
+    load.onclick = event => { event.stopPropagation(); loadProject(); };
     tools.before(load);
   }
   const fold = () => {
@@ -6481,14 +6512,14 @@ function fadeEdges(node) {
 }
 
 let fileQuery = 0, fileSuggestPending = false;
-function showPopup(items, pick) {
+function showPopup(items, pick, prefix = "") {
   if (items.length) window.freehandSuggestions?.editing();
   const popup = $("popup");
   view.popupItems = items;
   view.popupPick = pick;
   view.popupAt = Math.min(view.popupAt, Math.max(items.length - 1, 0));
   popup.replaceChildren();
-  popup.hidden = !items.length;
+  popup.hidden = !items.length && !prefix;
   items.forEach((item, i) => {
     const button = el("button", i === view.popupAt ? "on" : "");
     button.type = "button";
@@ -6498,6 +6529,15 @@ function showPopup(items, pick) {
     button.append(el("span", "k", item.label || item.key), el("span", "d", item.detail || ""));
     button.addEventListener("mousedown", (event) => { event.preventDefault(); pick(item); });
     popup.append(button);
+  });
+  commandMenuHeader(popup, prefix, async () => {
+    const draft = draftKey();
+    if (prefix === "//") {
+      if (!await window.freehandNetSkills.load(true)) return;
+      drawCommandMarks();
+    } else if (!await loadCommands(place(), true)) return;
+    if (draft === draftKey() && document.activeElement === input && !popup.hidden
+        && popup.previousElementSibling?.dataset.prefix === prefix) await suggest();
   });
   popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   fadeEdges(popup);
@@ -6546,7 +6586,7 @@ async function suggest() {
       setInput(input.value.slice(input.selectionStart).replace(/^\s+/, ""), 0);
       grow();
       item.run();
-    });
+    }, network ? "//" : "/");
     return;
   }
   const mention = before.match(/(^|\s)@([^\s@]*)$/);
@@ -8243,11 +8283,16 @@ input.addEventListener("keydown", (event) => {
     event.preventDefault();
     const n = view.popupItems.length;
     view.popupAt = (view.popupAt + (event.key === "ArrowDown" ? 1 : n - 1)) % n;
-    showPopup(view.popupItems, view.popupPick);
+    const popup = $("popup"), previous = popup.querySelector(".on"), current = popup.children[view.popupAt];
+    previous.classList.remove("on");
+    previous.setAttribute("aria-selected", "false");
+    current.classList.add("on");
+    current.setAttribute("aria-selected", "true");
+    current.scrollIntoView({ block: "nearest" });
   } else if (menu && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
     event.preventDefault();
     view.popupPick(view.popupItems[view.popupAt]);
-  } else if ((menu || fileSuggestPending) && event.key === "Escape") {
+  } else if ((!$("popup").hidden || fileSuggestPending) && event.key === "Escape") {
     event.stopPropagation();
     hidePopup();
   } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey

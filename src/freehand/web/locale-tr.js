@@ -1860,6 +1860,8 @@ export default {
   "restored": "Geri yüklendi",
   "Load project": "Projeyi yükle",
   "Unload project": "Projeyi bellekten kaldır",
+  "Project loaded: $1": "Proje yüklendi: $1",
+  "Project unloaded: $1": "Proje bellekten çıkarıldı: $1",
   "Unloaded": "Bellekten kaldırıldı",
   "A conversation is running in this project.": "Bu proje içinde bir konuşma var.",
   " ($1 behind)": " ($1 geride)",

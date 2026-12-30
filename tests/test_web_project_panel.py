@@ -571,13 +571,52 @@ def test_unload_project_keeps_project_page_and_restores_tree_and_draft(client, c
     page.wait_for("$('wf-projects').children.length === 1 && $('wf-projects').textContent === 'Atlas'")
     page.eval("$('list-view').click()")
     page.wait_for("document.querySelector('#projects .load-project')?.checkVisibility()")
+    page.eval("view.folded.add(view.overview.projects[0].path)")
     click(page, '#projects .load-project')
     page.wait_for('!view.overview.unloaded.length')
+    assert '设计讨论' in page.eval("$('project-list').innerText")
     page.eval("$('tree-view').click()")
     row = f'#tree-groups .tree-children .tree-children [data-sid="{child.name}"]'
     page.wait_for(f"!!document.querySelector('{row}')")
     click(page, row)
     page.wait_for(f"view.session === '{child.name}' && draftText() === '保留的草稿'")
+
+
+def test_reload_unfolds_project_but_not_children_and_can_retry(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    parent = saved(root, '设计讨论', 2)
+    saved(root, '界面调整', 1, parent.name)
+    start(page, client, parent.name)
+    page.eval("freehandLanguage('zh'); $('tree-view').click()")
+    page.wait_for("!!document.querySelector('.tree-fold')")
+    click(page, '.tree-fold')
+    click(page, head + ' .fold-mark')
+    click(page, head + ' [data-menu]')
+    page.wait_for("[...document.querySelectorAll('.pop button')].some(b => b.innerText === '卸载项目')")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.innerText === '卸载项目').click()")
+    page.wait_for("!!document.querySelector('#tree-groups .load-project')")
+    assert '项目已卸载：project' in page.eval("$('toasts').innerText")
+    page.eval("""const original = api; window.attempts = 0;
+      api = async (path, body, signal) => {
+        if (path === '/api/projects/load' && ++attempts === 1) {
+          await new Promise(resolve => window.finishLoad = resolve);
+          throw new Error('load interrupted');
+        }
+        return original(path, body, signal);
+      }""")
+    click(page, '#tree-groups .load-project')
+    page.eval('drawSessions()')
+    page.wait_for("document.querySelector('.load-project:disabled')?.innerText === '加载中…'")
+    page.eval("document.querySelector('.load-project').click()")
+    assert page.eval('attempts') == 1
+    page.eval('finishLoad()')
+    page.wait_for("$('notice').innerText.includes('load interrupted') && "
+                  "!!document.querySelector('.load-project:enabled')")
+    click(page, '#tree-groups .load-project')
+    page.wait_for("$('toasts').innerText.includes('项目已加载：project')")
+    assert page.eval("document.querySelector('.tree-row').checkVisibility()")
+    assert page.eval("!document.querySelector('.tree-row + .tree-children .tree-row').checkVisibility()")
+    assert page.eval('attempts === 2 && !view.session') and not page.exceptions
 
 
 def test_unloaded_project_skips_restore_but_opens_from_search(client, chrome_page):

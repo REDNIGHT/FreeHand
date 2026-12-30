@@ -1,6 +1,7 @@
 """The Bot tab in a real browser: a mode of the open conversation, its modules and the jump to Scheduled tasks."""
 import json
 
+from browser_ui import click, review_screenshots
 from fakes import say
 from freehand import bot_panel, net_skills, server, session
 import test_net_skills as net
@@ -169,6 +170,10 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
     p.eval("$('bot-memory').focus()")
     type_into(p, MEMORY, "预览中用 /rev")
     p.wait_for("!!document.querySelector('.bot-suggestions:not([hidden]) #bot-option-review')")
+    (base / "SKILL.md").write_text("---\nname: review\ndescription: Updated review\n---\n")
+    click(p, '.bot-editor .command-refresh')
+    p.wait_for("$('bot-option-review').textContent.includes('Updated review')")
+    assert p.eval("document.activeElement === $('bot-memory') && $('bot-memory').value === '预览中用 /rev'")
     p.eval("$('bot-option-review').click()")
     assert p.eval("$('bot-memory').value") == "预览中用 /review "
     p.eval("$('bot-memory').blur(); window.dispatchEvent(new Event('pagehide'))")
@@ -235,8 +240,20 @@ def test_memory_completes_commands_and_local_and_network_skills(client, chrome_p
     p.wait_for(f"{options}.includes('/plan')")
     assert {"/docs", "/review", "/test", "/custom"} <= set(p.eval(options))
     assert "//web-design" not in p.eval(options) and "/trim" not in p.eval(options)
+    (isolated_home / 'commands' / 'custom.md').write_text('Latest custom command')
+    click(p, '.bot-editor .command-refresh')
+    p.wait_for("$('bot-option-custom').textContent.includes('Latest custom command')")
+    review_screenshots(p, 'refresh-bot-memory')
     key("Escape")
     assert p.eval(options) == [] and p.eval("document.activeElement === $('bot-memory')")
+    type_into(p, MEMORY, "验证 /fresh-check")
+    p.wait_for("!$('memory-options').hidden && !$('memory-options').childElementCount")
+    (isolated_home / 'commands/fresh-check.md').write_text('New command')
+    click(p, '.bot-editor .command-refresh')
+    p.wait_for(f"{options}.includes('/fresh-check')")
+    assert p.eval("$('bot-memory').value === '验证 /fresh-check' && document.activeElement === $('bot-memory')")
+    key("Tab")
+    assert p.eval("$('bot-memory').value") == "验证 /fresh-check "
     type_into(p, MEMORY, "先 /cu")
     p.wait_for(f"{options}.includes('/custom')")
     key("Enter")

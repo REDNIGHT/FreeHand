@@ -1,5 +1,29 @@
 "use strict";
 
+// Keep the refresh action outside the scrollable listbox and its keyboard selection.
+function commandMenuHeader(menu, prefix, refresh) {
+  menu.parentElement.querySelector(".command-menu-header")?.remove();
+  if (!prefix) return;
+  const { tr } = window.freehandI18n;
+  const label = prefix === "//" ? tr("Network skills") : `${tr("Commands")} · ${tr("Skills")}`;
+  const bar = el("div", "command-menu-header", menu.childElementCount ? label : tr("No matches"));
+  bar.dataset.prefix = prefix;
+  const button = el("button", "icon command-refresh");
+  button.type = "button";
+  button.title = tr("Refresh");
+  button.setAttribute("aria-label", button.title);
+  button.append(icon("refresh"));
+  bar.onmousedown = event => event.preventDefault();  // Keep the caret and avoid autosaving a memory on blur.
+  button.onclick = async () => {
+    button.disabled = true;
+    try { await refresh(); }
+    catch (e) { toast(e.message); }
+    finally { button.disabled = false; }
+  };
+  bar.append(button);
+  menu.before(bar);
+}
+
 // Match usercommands.prose/TOKEN without moving the caret offsets of the surrounding text.
 function commandProse(text) {
   if (!text.includes("`") && !text.includes("~~~")) return text;

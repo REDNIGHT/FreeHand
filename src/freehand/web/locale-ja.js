@@ -1687,6 +1687,8 @@ export default {
   "restored": "復元しました",
   "Load project": "プロジェクトを読み込む",
   "Unload project": "プロジェクトをアンロード",
+  "Project loaded: $1": "プロジェクトを読み込みました: $1",
+  "Project unloaded: $1": "プロジェクトをアンロードしました: $1",
   "Unloaded": "読み込み解除済み",
   "A conversation is running in this project.": "このプロジェクトでは会話が実行中です。",
   " ($1 behind)": " ($1 コミット遅れ)",
