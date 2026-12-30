@@ -566,7 +566,18 @@ def test_unload_project_keeps_project_page_and_restores_tree_and_draft(client, c
     click(page, '#tree-groups .unloaded .name')
     page.wait_for("!!document.querySelector('.project-info')")
     assert page.eval('view.overview.projects[0].unloaded && !view.session')
+    page.wait_for("document.querySelector('.load-project').innerText === '未加载'")
     review_screenshots(page, 'project-unloaded')
+    x, y, width = page.eval("""(() => {
+      const r = document.querySelector('.load-project').getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2, r.width];
+    })()""")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    page.wait_for("document.querySelector('.load-project').innerText === '加载'")
+    assert page.eval("document.querySelector('.load-project').getBoundingClientRect().width") == width
+    review_screenshots(page, 'project-load-hover')
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 0, 'y': 0})
+    page.wait_for("document.querySelector('.load-project').innerText === '未加载'")
     page.eval("$('waterfall-view').click()")
     page.wait_for("$('wf-projects').children.length === 1 && $('wf-projects').textContent === 'Atlas'")
     page.eval("$('list-view').click()")

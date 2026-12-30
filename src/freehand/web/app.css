@@ -252,6 +252,10 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 .proj-head .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-head.unloaded > :is(.name, .fold-mark) { color: var(--muted); }
 .proj-head .load-project { margin-left: auto; flex: none; color: var(--muted); font-size: 12px; padding: 2px 4px; }
+/* Share one grid cell so switching labels cannot move the button out from under the pointer. */
+.load-project:enabled { display: grid; }
+.load-project > span { grid-area: 1 / 1; }
+.load-project:hover > :first-child, .load-project:not(:hover) > :last-child { visibility: hidden; }
 .proj-head .load-project:hover { color: var(--ink); background: var(--hover); border-radius: 4px; }
 .proj-head.unloaded .tools { margin-left: 0; }
 .proj-head input { flex: 1; min-width: 0; background: var(--raised); border: 1px solid var(--muted);

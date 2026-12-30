@@ -1903,6 +1903,7 @@ export default {
   "Remove worktree?": "Worktree entfernen?",
   "Remove skill?": "Skill entfernen?",
   "restored": "Wiederhergestellt",
+  "Load": "Laden",
   "Load project": "Projekt laden",
   "Unload project": "Projekt entladen",
   "Project loaded: $1": "Projekt geladen: $1",

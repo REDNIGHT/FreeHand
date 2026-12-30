@@ -1909,6 +1909,7 @@ export default {
   "Remove worktree?": "Rimuovere l’albero di lavoro?",
   "Remove skill?": "Rimuovere la competenza?",
   "restored": "Ripristinato",
+  "Load": "Carica",
   "Load project": "Carica progetto",
   "Unload project": "Scarica dalla memoria",
   "Project loaded: $1": "Progetto caricato: $1",

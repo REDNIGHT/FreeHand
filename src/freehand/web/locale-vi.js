@@ -1853,6 +1853,7 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "Load": "Tải",
   "Load project": "Tải dự án",
   "Unload project": "Dỡ dự án",
   "Project loaded: $1": "Đã tải dự án: $1",

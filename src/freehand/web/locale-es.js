@@ -1885,6 +1885,7 @@ export default {
   "Remove worktree?": "¿Eliminar el árbol de trabajo?",
   "Remove skill?": "¿Eliminar la habilidad?",
   "restored": "Restaurado",
+  "Load": "Cargar",
   "Load project": "Cargar proyecto",
   "Unload project": "Descargar de memoria",
   "Project loaded: $1": "Proyecto cargado: $1",

@@ -1871,6 +1871,7 @@ export default {
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
+  "Load": "Завантажити",
   "Load project": "Завантажити проєкт",
   "Unload project": "Вивантажити проєкт",
   "Project loaded: $1": "Проєкт завантажено: $1",

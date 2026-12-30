@@ -1685,6 +1685,7 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "Load": "読み込む",
   "Load project": "プロジェクトを読み込む",
   "Unload project": "プロジェクトをアンロード",
   "Project loaded: $1": "プロジェクトを読み込みました: $1",
