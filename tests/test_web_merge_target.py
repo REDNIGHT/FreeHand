@@ -218,6 +218,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.dataset.count)") == ['2', '1']
     assert page.eval("[...document.querySelectorAll('.mainline-gap')].map(e => e.textContent)") == ['1']
     assert page.eval("getComputedStyle(document.querySelector('.merge-now'), '::after').content") == '"2"'
+    assert not page.eval("!!document.querySelector('.merge-actions button > svg')")
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -380,9 +381,20 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page, tm
                          ".merge-target[data-status=merged]')")
     assert not page.eval("document.querySelector('.no-mainline, .checkout-current .checkout-tools')")
     check_arrows(page, 'unknown', 'unknown')
+    assert page.eval("""[...document.querySelectorAll('.merge-actions button')].every(b => {
+      const svg = b.querySelector(':scope > svg.i');
+      const remote = svg.nextElementSibling;
+      b.style.maxWidth = '150px';
+      const visible = remote.scrollWidth > remote.clientWidth && svg.getBoundingClientRect().width === 14;
+      b.style.maxWidth = '';
+      return visible && remote.textContent === 'origin/feature/login' && svg.getAttribute('aria-hidden') === 'true'
+        && svg.querySelector('path').getAttribute('d') === ICONS.cloud
+        && getComputedStyle(svg).color === getComputedStyle(b).color;
+    })""")
     review_screenshots(page, 'no-mainline')
     click(page, '.mainline-pull')
     page.wait_for("document.querySelector('.mainline-pull:disabled')?.textContent.includes('0 个提交')")
+    assert page.eval("!!document.querySelector('.mainline-pull:disabled > svg.i')")
     assert targets.status(client, c)['noMainline']
     click(page, '.targets-menu button[title=release]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
@@ -562,6 +574,7 @@ def test_select_current_mainline_updates_branches_and_shows_push(client, checkou
     page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('未设置')")
     assert page.eval("document.querySelector('.merge-target').disabled === false")
     assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main, .merge-footer .ai-merge-option')")
+    assert not page.eval("!!document.querySelector('.mainline-push > svg')")
     review_screenshots(page, 'same-mainline-git')
     click(page, '.no-mainline')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '无主线'")

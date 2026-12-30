@@ -353,6 +353,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       const remote = pull ? plan.pullRemote : plan.remote;
       const url = pull ? plan.pullUrl : plan.url;
       direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
+      control.lastElementChild.before(icon('cloud'));
       control.title = `${label}: ${control.title}`;
       control.setAttribute('aria-label', control.title);
       control.disabled = false;
@@ -369,7 +370,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           if (!row.isConnected) return;
           if (check.total === 0) {
             delete control.dataset.count;
-            control.textContent = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
+            const status = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
+            control.replaceChildren(icon('cloud'), el('span', '', status));
             control.setAttribute('aria-label', control.textContent);
             control.title = control.textContent;
             return;

@@ -132,6 +132,7 @@
 .pop .merge-actions button[data-count]::before { visibility: hidden; margin-inline-end: auto; }
 .pop .merge-actions button[data-count]::after { margin-inline-start: auto; }
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
+.merge-actions button > .i { flex: none; width: 14px; height: 14px; color: inherit; }
 .pop .merge-actions :is(.merge-from-main, .mainline-pull) { background: var(--fill); color: var(--accent); }
 .merge-footer .merge-actions:has(.mainline-push) { margin-top: 6px; }
 .pop .merge-actions :is(.merge-now, .mainline-push) { background: var(--accent); color: white; }
