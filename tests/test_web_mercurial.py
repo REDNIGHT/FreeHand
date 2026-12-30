@@ -171,7 +171,12 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     })()""")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))""") == [
-            ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close']]
+            ['Copy', 'Rename…', 'Deactivate'], ['Copy', 'Switch', 'Rename…', 'Delete…'], ['Copy', 'Close']]
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.eval("document.querySelector('[data-ref-name=second] .ref-copy').focus()")
+    review_screenshots(page, 'hg-bookmark-copy')
+    page.eval("document.querySelector('[data-ref-name=second] .ref-copy').click()")
+    page.wait_for("window.copied === 'second'")
     page.eval("document.querySelector('.branch-tools button').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
@@ -596,7 +601,7 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
     page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelector('.hg-ref code')?.title.includes('Pending first commit')", timeout=30)
     assert page.eval("document.querySelector('.hg-ref[aria-current] code').innerText") == 'feature/login'
-    assert not page.eval("!!document.querySelector('.hg-ref:first-of-type button')")
+    assert not page.eval("!!document.querySelector('.hg-ref[aria-current] button:not(.ref-copy)')")
     assert 'feature/login' not in hg(repo, 'branches')
     (repo / 'code').write_text('local work')
     for confirm in (False, True):
@@ -678,5 +683,8 @@ def test_close_another_hg_branch(client, repo, chrome_page):
     page.eval("dialog.querySelector('.danger').click()")
     page.wait_for(row + "?.innerText.includes('side · closed')", timeout=30)
     assert not page.eval(row + ".querySelector('.hg-close') !== null")
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.eval(row + ".querySelector('.ref-copy').click()")
+    page.wait_for("window.copied === 'side'")
     assert hgflow.current(repo) == before and (repo / 'code').read_text() == 'local work'
     assert not page.exceptions

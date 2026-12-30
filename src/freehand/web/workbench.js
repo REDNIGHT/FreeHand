@@ -968,13 +968,9 @@
   }
 
   function branchRow(name, stamp, current, bookmark = false) {
-    const label = el("code", "file-name raw", name);
-    label.title = name;
-    const line = activity.ref(label, stamp, bookmark, current);
+    const line = activity.ref(name, stamp, bookmark, current);
     line.classList.add("wb-row");
-    const tools = el("div", "vcs-tools");
-    line.append(tools);
-    return { line, tools, label };
+    return { line, tools: line.querySelector(".vcs-tools") };
   }
 
   function hgPanel(body, sid, data, panel) {
@@ -1092,8 +1088,10 @@
       const refs = data.refs;
       pane.replaceChildren();
       const refRow = (name, item, current) => {
-        const ref = branchRow(name, item.date?.[0], current, Boolean(item.bookmark));
-        ref.label.title = `${name} · ${revision(item)}`;
+        const ref = branchRow(item.bookmark || item.branch, item.date?.[0], current, Boolean(item.bookmark));
+        const label = ref.line.querySelector("code");
+        label.textContent = name;
+        label.title = `${name} · ${revision(item)}`;
         ref.line.classList.add("hg-ref");
         ref.line.dataset.refName = item.bookmark || item.branch;
         pane.append(ref.line);
@@ -1154,7 +1152,7 @@
       pane.append(named);
       if (data.new_branch) {
         const pending = refRow(data.branch, { ...data, bookmark: "" }, true);
-        pending.label.title += " · " + tr("Pending first commit");
+        pending.line.querySelector("code").title += " · " + tr("Pending first commit");
       }
       for (const b of refs.branches) {
         const current = b.node === data.node && b.branch === data.branch;

@@ -169,9 +169,7 @@ window.freehandProject = (() => {
       if (!found.length) return;
       if (title) list.append(el('h3', '', title));
       for (const item of found) {
-        const name = el('code', 'file-name', item[key]);
-        name.title = item[key];
-        list.append(freehandCheckoutActivity.ref(name, item.date?.[0], key === 'bookmark'));
+        list.append(freehandCheckoutActivity.ref(item[key], item.date?.[0], key === 'bookmark'));
       }
     }
     function draw() {

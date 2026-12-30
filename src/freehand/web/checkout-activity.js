@@ -38,7 +38,21 @@ window.freehandCheckoutActivity = (() => {
     };
     return line;
   }
-  function ref(label, stamp, bookmark = false, current = false) {
+  function copyButton(value, title = tr("Copy"), cls = "ref-copy") {
+    const button = el("button", `icon ${cls}`);
+    button.type = "button";
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.append(icon("copy"));
+    button.disabled = !value;
+    // A mouse click should not pin the hover tools or take focus from the search field.
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => copy(value, "copied", button);
+    return button;
+  }
+  function ref(name, stamp, bookmark = false, current = false) {
+    const label = el("code", "file-name raw", name);
+    label.title = name;
     const line = entry("checkout-ref"), title = el("div", "vcs-title");
     if (current) {
       const selected = el("span", "ref-current");
@@ -55,6 +69,9 @@ window.freehandCheckoutActivity = (() => {
       date.classList.add("vcs-caption");
       line.append(date);
     }
+    const tools = el("div", "vcs-tools");
+    tools.append(copyButton(name));
+    line.append(tools);
     return line;
   }
   function treeTime(card, date) {
@@ -94,5 +111,5 @@ window.freehandCheckoutActivity = (() => {
     row.querySelector(".what").append(info);
   }
   const refresh = body => body.querySelectorAll(".checkout-time").forEach(show);
-  return { entry, ref, treeTime, sorted, conversations, refresh };
+  return { entry, ref, copyButton, treeTime, sorted, conversations, refresh };
 })();

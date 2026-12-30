@@ -14,8 +14,7 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
     const title = el('div', 'vcs-title');
     title.append(icon('cloud'), alias);
     const tools = el('div', 'vcs-tools remote-tools');
-    const duplicate = iconButton('copy', tr('Copy link address'), () => copy(address), 'remote-copy');
-    duplicate.disabled = !address;
+    const duplicate = freehandCheckoutActivity.copyButton(address, tr('Copy link address'), 'remote-copy');
     if (expected.branch !== undefined) {
       const push = expected.push === name, pull = expected.pull === name, both = push && pull;
       entry.dataset.selected = both ? 'both' : push ? 'push' : pull ? 'pull' : '';

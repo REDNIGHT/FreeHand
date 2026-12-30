@@ -58,6 +58,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/native')")
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     page.wait_for("document.querySelector('.project-panel .branch-tools .refresh')?.innerText === '刷新'")
+    page.eval("document.querySelector('.project-refs .ref-copy').focus()")
     review_screenshots(page, 'project-branches')
     git(root, 'branch', 'feature/added')
     click(page, '.project-panel .wb-filter + .refresh')
@@ -67,7 +68,11 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.wait_for("!!document.querySelector('.project-refs code')")
     assert page.eval("document.querySelector('.project-panel .wb-filter').value") == 'main'
     assert page.eval("document.querySelectorAll('.project-refs code').length") == 1
-    assert not page.eval("!!document.querySelector('.project-refs button')")
+    assert page.eval("document.querySelectorAll('.project-refs button').length") == 1
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.eval("document.querySelector('.project-refs .ref-copy').focus()")
+    key(page, 'Enter')
+    page.wait_for("window.copied === 'main'")
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
@@ -180,6 +185,11 @@ def test_hg_project(hg_client, repo, chrome_page):
               "filter.value = ' TEST '; filter.oninput()")
     assert page.eval("[...document.querySelectorAll('.project-refs code')].map(n => n.textContent)") == ['testing']
     assert page.eval("document.querySelectorAll('.project-refs h3').length") == 1
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.eval("document.querySelector('.project-refs .ref-copy').focus()")
+    review_screenshots(page, 'project-hg-bookmark-copy')
+    click(page, '.project-refs .ref-copy')
+    page.wait_for("window.copied === 'testing'")
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     page.wait_for("!!document.querySelector('.hg-worktree')")
