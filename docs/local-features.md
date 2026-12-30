@@ -81,6 +81,7 @@
 | F065 | 项目记忆：按项目共享的自由文本、`/` 命令和技能、`//` 网络技能引用 | `net-skills` | 适配 | 无 |
 | F066 | 对话内静态大图缩略图缓存，点开查看原图 | `long-chat-dev` | 应用层 | 无 |
 | F067 | 项目右侧提交统计：今日、本周、本月及日、周趋势 | `FreeHand-项目unload` | 应用层 | 无 |
+| F068 | 对话分支菜单按检出授权 AI 自动提交 | `local-dev-分支` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -137,7 +138,7 @@
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
-| F028、F037、F041、F065 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
+| F028、F037、F041、F065、F068 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
@@ -187,6 +188,7 @@
 | F065 | `extensions/project_memory.py`、`extensions/turn_prompt.py`、`workbench.py` | `config.json` 按项目保存，默认关闭 |
 | F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
 | F067 | `commit_stats.py`、`workbench.py`、`web/commit-stats.js`、`web/project-panel.*` | 按需统计本地 Git/Hg 提交，可排除合并，不加载对话 |
+| F068 | `extensions/auto_commit.py`、`conversation_branch.py`、`web/checkout-bar.js` | `worktree.json` 保存当前检出授权 |
 | F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
 
 F066 原图权限与回复快照先于缩略图；缩略图只用于行内显示，不改发送、下载、框选坐标或原图预览。动图和 SVG 保持原流程。
@@ -419,6 +421,11 @@ Git 按对话选择本地分支，不切换检出。在刷新和打开菜单时�
 允许当前分支或当前 Hg 检出作为主线；同一目标时两个箭头和合并按钮
 都置灰，服务端拒绝双向自合并。Hg 按当前工作父提交与主线实际指向的提交判断包含关系。
 菜单首项「无主线」按对话记住取消选择，隐藏两个合并按钮与「AI 自动合并」。
+F068 底栏「分支」菜单的「AI 自动提交」默认关闭、每对话独立，与「AI 自动合并」分开；开启时显示星标。
+后续回合复核当前工作树、分支与 Hg 活动书签，仅为匹配的可写回合追加内置 `/commit` 规则。
+AI 只提交本轮开发的改动，不推送、不自动合并。与自动合并同开时先提交再合入，不重复提交。
+只读、显式 `/commit` 或 `/merge` 回合不追加自动提交规则；关闭时不为此功能读取版本库。
+
 F028「AI 自动合并」仅在已有对话底栏主线菜单中设置，默认关闭。新对话首发不授权自动合并。
 开关按对话保存。开启后底栏显示星标；取消或更换主线清除授权，来源目录、分支或
 活动书签不匹配时不生效。同一目标不能开启。
@@ -673,6 +680,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |
 | F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 | F067 | `test_commit_stats.py`、`test_web_project_panel.py` |
+| F068 | `test_ai_commit.py`、`test_web_checkout_menus.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

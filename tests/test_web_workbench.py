@@ -643,6 +643,57 @@ def test_a_turn_says_what_it_is_doing():
     assert doing({"type": "turn_end"}, now) is None
 
 
+def test_project_plus_reloads_project_skills_without_reusing_session_permissions(client, chrome_page):
+    p = chrome_page
+    root = client.hub.cwd
+    skill = root / '.agents/skills/project-report/SKILL.md'
+    skill.parent.mkdir(parents=True)
+    skill.write_text('---\nname: project-report\ndisable-model-invocation: true\n---\n', encoding='utf-8')
+    folder = session.create(root, interactive=True, web=True, overrides={'project_instructions': False},
+                            metadata={'keep_empty': True, 'title': 'Earlier conversation'})
+    start(p, client, folder.name)
+    p.wait_for("view.commands.some(c => c.name === 'review') && !view.commands.some(c => c.name === 'project-report')")
+    p.eval("$('tree-view').click()")
+    head = '#tree-groups .proj-head'
+    p.wait_for(f"!!document.querySelector('{head}') && view.overview.trust === true")
+    p.eval(f"document.querySelector('{head}').focus()")
+    click(p, head + ' [aria-label^="New conversation in"]')
+    p.wait_for("!view.session && !view.opening")
+    p.wait_for("view.commands.some(c => c.name === 'project-report')", timeout=4)
+    p.call('Input.insertText', {'text': '/project-r'})
+    assert p.eval('view.popupItems.map(item => item.key)') == ['/project-report']
+    assert not client.hub.controller(folder.name).agent.cfg['project_instructions']
+    assert not p.exceptions
+
+
+def test_late_command_list_updates_the_open_slash_menu_at_the_current_caret(client, chrome_page):
+    p = chrome_page
+    skill = client.hub.cwd / '.agents/skills/revise/SKILL.md'
+    skill.parent.mkdir(parents=True)
+    skill.write_text('---\nname: revise-old\n---\n', encoding='utf-8')
+    start(p, client, create(client))
+    p.wait_for("view.commands.some(c => c.name === 'revise-old') && view.stream?.readyState === 1")
+    skill.write_text('---\nname: revise\ndescription: Review notes\n---\n', encoding='utf-8')
+    other = create(client)
+    p.eval("""const realApi = api;
+      api = async (path, ...args) => {
+        if (path.startsWith('/api/commands?')) await new Promise(resolve => { window.releaseList = resolve; });
+        return realApi(path, ...args);
+      }""")
+    p.eval(f"openSession('{other}')")
+    p.wait_for('!!window.releaseList')
+    p.eval("input.focus(); setInput('/rev notes', 4); suggest()")
+    p.call('Input.insertText', {'text': 'is'})
+    assert p.eval("!$('popup').hidden && !view.popupItems.length")
+    p.eval('releaseList()')
+    p.wait_for("view.commands.some(c => c.name === 'revise')")
+    assert p.eval('view.popupItems.map(item => item.key)') == ['/revise']
+    assert p.eval('[input.value, input.selectionStart, document.activeElement === input]') == ['/revis notes', 6, True]
+    press_key(p, 'Tab')
+    assert p.eval('input.value') == '/revise notes'
+    assert not p.exceptions
+
+
 def test_refresh_slash_candidates_in_open_session(client, chrome_page, isolated_home):
     p = chrome_page
     sid = create(client)

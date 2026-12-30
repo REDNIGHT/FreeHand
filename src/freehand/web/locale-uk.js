@@ -1904,6 +1904,9 @@ export default {
     "Після відповіді пропонує наступне повідомлення. Tab або → приймає пропозицію. Без автоматичного "
       + "надсилання. Типово вимкнено.",
   "AI Cleanup": "Очищення з ШІ",
+  "AI auto-commit": "Автоматичний коміт із ШІ",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Перед здачею ШІ комітить лише зміни цього завдання, без надсилання.",
   "AI auto-merge": "Автозлиття з ШІ",
   "AI auto-merge enabled": "Автозлиття з ШІ ✓",
   "AI decision: ": "Рішення AI: ",

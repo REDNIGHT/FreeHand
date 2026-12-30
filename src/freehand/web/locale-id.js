@@ -1907,6 +1907,9 @@ export default {
     "Saran pesan setelah balasan. Tekan Tab atau → untuk menerima. Tidak dikirim otomatis. Nonaktif "
       + "secara default.",
   "AI Cleanup": "Pembersihan AI",
+  "AI auto-commit": "Commit otomatis AI",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Sebelum penyerahan, AI hanya membuat commit atas perubahan tugas ini, tanpa push.",
   "AI auto-merge": "Gabung otomatis AI",
   "AI auto-merge enabled": "Gabung otomatis AI ✓",
   "AI decision: ": "Keputusan AI: ",

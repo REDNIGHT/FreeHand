@@ -110,6 +110,13 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         const key = placeKey();
         shown = previous?.key === key && previous.branch === assigned ? previous
           : { key, branch: assigned, actual: s.preview ? null : s.branch };
+        if (s.aiCommit) {
+          const star = icon('star');
+          star.classList.add('ai-commit-mark');
+          branchChip.lastChild.before(star);
+          branchChip.title += `\n${tr('AI auto-commit')}`;
+          branchChip.setAttribute('aria-label', branchChip.title);
+        }
         shown.title = branchChip.title;
         if (shown.actual !== null) showMismatch();
       }
@@ -174,7 +181,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
     pop.setAttribute("role", "dialog");
-    if (footer) pop.classList.add("targets-menu");
+    if (footer && anchor !== branchChip) pop.classList.add("targets-menu");
     const refs = hg ? tr("Branches and bookmarks") : tr("Branches");
     pop.setAttribute("aria-label", title || (trees ? tr("Choose a worktree") : refs));
     const actions = (rows, cls) => {
@@ -346,8 +353,19 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       reconcileMenu(data);
       redraw(rows(data));
     });
-    const heading = el('div', 'ref-heading');
+    const heading = el('div', 'ref-heading'), footer = el('div', 'branch-footer');
     function rows(s) {
+      const disabled = !s.branch || s.branch_error || s.assigned_branch !== s.branch;
+      const hint = tr('AI commits only the changes from this task before delivery, without pushing.');
+      footer.replaceChildren(aiCheckoutOption('commit', tr('AI auto-commit'), hint, s.aiCommit, disabled,
+        async enabled => {
+          if (!footer.isConnected || key !== placeKey()) throw new Error(tr('Reopen the menu.'));
+          const saved = await post('ai-commit', { aiCommit: enabled, expected_cwd: s.cwd,
+            root: s.root, branch: s.branch, bookmark: s.bookmark });
+          if (key !== placeKey()) return;
+          s.aiCommit = saved.aiCommit;
+          await refresh({ pr: false });
+        }));
       reload.stamp(s);
       heading.replaceChildren();
       const select = guard((name, kind) => key === placeKey() && switchBranch(s, name, kind));
@@ -374,7 +392,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       return [...bookmarks.filter(b => b !== s.bookmark).map(b => choice(b, true)),
         ...branches.map(b => choice(b, false))];
     }
-    const redraw = picker(branchChip, heading, rows(initial), { hg, reload });
+    const redraw = picker(branchChip, heading, rows(initial), { hg, reload, footer });
   }
 
   treeChip.addEventListener("click", guard(async () => {

@@ -1907,6 +1907,9 @@ export default {
     "Sugere a próxima mensagem após uma resposta. Aceite com Tab ou →. Não há envio automático. "
       + "Desativado por padrão.",
   "AI Cleanup": "Limpeza com IA",
+  "AI auto-commit": "Commit automático com IA",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Antes da entrega, a IA faz commit só das alterações desta tarefa, sem fazer push.",
   "AI auto-merge": "Merge automático com IA",
   "AI auto-merge enabled": "Merge automático com IA ✓",
   "AI decision: ": "Decisão da AI: ",

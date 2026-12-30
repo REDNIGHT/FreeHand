@@ -1,6 +1,6 @@
-function aiMergeOption(tr, enabled, disabled, save) {
-  const label = el('label', 'ai-merge-option');
-  label.title = tr('AI syncs before work and again before delivery, tests the result, merges and syncs back.');
+function aiCheckoutOption(kind, name, hint, enabled, disabled, save) {
+  const label = el('label', `ai-checkout-option ai-${kind}-option`);
+  label.title = hint;
   const input = el('input');
   input.type = 'checkbox';
   input.checked = enabled;
@@ -12,7 +12,6 @@ function aiMergeOption(tr, enabled, disabled, save) {
     catch (err) { input.checked = !value; throw err; }
     finally { input.disabled = false; }
   });
-  const name = tr('AI auto-merge');
   input.setAttribute('aria-label', name);
   label.append(input, name);
   return label;
@@ -423,7 +422,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes')));
     if (intoMain || fromMain) footer.append(el('div', 'sub',
       tr('On conflict, ask AI in this chat to take over.')));
-    footer.append(aiMergeOption(tr, s.aiMerge, !allowAuto, async enabled => {
+    const hint = tr('AI syncs before work and again before delivery, tests the result, merges and syncs back.');
+    footer.append(aiCheckoutOption('merge', tr('AI auto-merge'), hint, s.aiMerge, !allowAuto, async enabled => {
       if (here !== placeKey() || anchor.disabled) throw new Error(tr('Reopen the menu.'));
       setActionsBusy(true);
       try {

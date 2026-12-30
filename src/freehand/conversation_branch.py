@@ -52,9 +52,15 @@ def save_merge(folder: Path, prefs: dict) -> None:
     session._atomic_write_json(folder / FILE, {**saved, 'merge': prefs})
 
 
+def commit_source(state: dict) -> list:
+    return [state.get('root'), state.get('branch'), state.get('bookmark') or '']
+
+
 def save(folder: Path, cwd: Path, branch: str, *, moved_from: Path | None = None,
          selection: dict | None = None) -> None:
     saved = read(folder, moved_from or cwd)
+    if saved.get('cwd') != str(cwd) or saved.get('branch') != branch:
+        saved.pop('aiCommit', None)
     if selection is not None:
         prefs = saved.setdefault('merge', {})
         prefs.update(selection)
@@ -123,7 +129,8 @@ def describe(c, cwd: Path, data: dict) -> dict:
     if not c or not isinstance(data.get('branch'), str) or data.get('error'):
         return data
     try:
-        name = assigned(c.dir, cwd)
+        saved = read(c.dir, cwd)
+        name = saved.get('branch')
         if name is None:
             # A repository may have been initialized after this conversation was opened.
             with c.lock:
@@ -136,6 +143,7 @@ def describe(c, cwd: Path, data: dict) -> dict:
         data['assigned_branch'] = name
         if c.waterfall_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
+        data['aiCommit'] = bool(name and name == data['branch'] and saved.get('aiCommit') == commit_source(data))
     except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data

@@ -1716,6 +1716,8 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "返信後に次の質問を提案します。Tab または → で採用。自動送信はしません。既定ではオフです。",
   "AI Cleanup": "AI クリーンアップ",
+  "AI auto-commit": "AI 自動コミット",
+  "AI commits only the changes from this task before delivery, without pushing.": "AI は提出前にこのタスクの変更だけをコミットし、プッシュしません。",
   "AI auto-merge": "AI 自動マージ",
   "AI auto-merge enabled": "AI 自動マージが有効です",
   "AI decision: ": "AI の判断： ",

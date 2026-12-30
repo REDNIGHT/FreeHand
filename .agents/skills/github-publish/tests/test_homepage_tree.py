@@ -10,21 +10,24 @@ REMOTE = 'refs/remotes/fork/local-dev'
 
 
 @pytest.fixture
-def repo(tmp_path):
-    env = dict(PATH=os.environ['PATH'], HOME=str(tmp_path), GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file')
+def env(tmp_path):
+    return dict(PATH=os.environ['PATH'], HOME=str(tmp_path), GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file')
 
+
+@pytest.fixture
+def repo(tmp_path, env):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=tmp_path, env=env, text=True).strip()
 
-    def prepare(page, base, *, reject=False):
-        result = subprocess.run(['bash', SCRIPT, page, base], cwd=tmp_path, env=env, capture_output=True, text=True)
+    def prepare(page, base, *, cwd=tmp_path, reject=False):
+        result = subprocess.run(['bash', SCRIPT, page, base], cwd=cwd, env=env, capture_output=True, text=True)
         if reject:
             assert result.returncode and not result.stdout
         else:
             assert not result.returncode, result.stderr
         return result.stdout.strip()
 
-    git('init', '-q', '-b', 'sync/upstream-stability')
+    git('init', '-q', '-b', 'project-skill-loading')
     git('config', 'user.name', 'Offline test')
     git('config', 'user.email', 'test@example.org')
     (tmp_path / 'README.md').write_text('original')
@@ -65,3 +68,25 @@ def test_refuses_product_files_stale_base_and_overlapping_edits(repo, tmp_path):
     git('update-ref', REMOTE, concurrent)
     prepare('HEAD', base, reject=True)
     prepare('HEAD', concurrent, reject=True)
+
+
+@pytest.mark.parametrize('name', ['feature/发布首页', 'sync/upstream-stability'])
+def test_uses_the_checked_out_branch_in_a_linked_worktree(repo, tmp_path, env, name):
+    git, prepare, base = repo
+    checkout = tmp_path / 'different-folder-name'
+    git('worktree', 'add', '-q', '-b', name, str(checkout), 'HEAD')
+    ref = subprocess.check_output(['bash', SCRIPT.with_name('development-ref.sh')], cwd=checkout, env=env, text=True)
+    assert ref.strip() == f'refs/heads/{name}'
+    tree = prepare('HEAD', base, cwd=checkout)
+    assert git('ls-tree', '--name-only', tree) == 'README.md'
+    assert git('show', f'{tree}:README.md') == 'reviewed'
+
+
+@pytest.mark.parametrize('name', ['local-dev', 'main', 'pr/729-svg-preview', None])
+def test_refuses_protected_branches_and_detached_head(repo, name):
+    git, prepare, base = repo
+    if name:
+        git('branch', '-m', name)
+    else:
+        git('checkout', '-q', '--detach')
+    prepare('HEAD', base, reject=True)
