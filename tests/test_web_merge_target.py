@@ -355,8 +355,12 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.merge-now').disabled")
 
 
-def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
+def test_no_mainline_persists_until_reselected(client, checkout, chrome_page, tmp_path):
     c, sent = checkout
+    remote = tmp_path / 'upstream.git'
+    wb.git(tmp_path, 'init', '--bare', str(remote))
+    wb.git(c.cwd, 'remote', 'add', 'origin', str(remote))
+    wb.git(c.cwd, 'push', '-u', 'origin', 'feature/login')
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -369,16 +373,23 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.quick-merge').disabled")
     click(page, '.merge-target')
     page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === '无主线'")
-    assert not page.eval("document.querySelector('.merge-actions, .mainline-gap, .merge-sync, "
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled')")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
+        'feature/login → origin/feature/login', 'feature/login ← origin/feature/login']
+    assert not page.eval("document.querySelector('.merge-now, .merge-from-main, .ai-merge-option, .mainline-gap, "
                          ".merge-target[data-status=merged]')")
     assert not page.eval("document.querySelector('.no-mainline, .checkout-current .checkout-tools')")
     check_arrows(page, 'unknown', 'unknown')
     review_screenshots(page, 'no-mainline')
+    click(page, '.mainline-pull')
+    page.wait_for("document.querySelector('.mainline-pull:disabled')?.textContent.includes('0 个提交')")
+    assert targets.status(client, c)['noMainline']
     click(page, '.targets-menu button[title=release]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-actions')")
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
+    assert not page.eval("!!document.querySelector('.mainline-push, .mainline-pull')")
     assert not sent
 
 

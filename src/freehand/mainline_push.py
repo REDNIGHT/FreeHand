@@ -1,4 +1,4 @@
-"""Reviewed transfers for the checked-out mainline. Only proven integration work goes to the chat."""
+"""Reviewed transfers for the current branch when there is no separate local mainline."""
 from __future__ import annotations
 
 import hashlib
@@ -15,19 +15,25 @@ NETWORK = [*GIT, '-c', 'protocol.ext.allow=never']
 
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
-    state = merge_target.choices(c, cwd, menu=False)
+    state = merge_target.choices(c, cwd, menu=False, remote=True)
     branch, node = state.get('branch'), state.get('sourceId')
-    require(branch and branch == state.get('target') == data.get('branch') == conversation_branch.assigned(c.dir, cwd)
-            and node and node == state.get('targetId') == data.get('sourceId')
-            and state.get('destination') == data.get('destination'), merge_target.STALE, 409)
+    require(branch and branch == data.get('branch') == conversation_branch.assigned(c.dir, cwd)
+            and node and node == data.get('sourceId') and state.get('destination') == data.get('destination')
+            and state.get('noMainline') is data.get('noMainline', False), merge_target.STALE, 409)
+    if not state['noMainline']:
+        require(branch == state.get('target') and node == state.get('targetId'), merge_target.STALE, 409)
+    if state.get('vcs') == 'hg':
+        dest = state.get('destination')
+        if dest:
+            require(dest['path'] == state['root'] and dest['bookmark'] == state['bookmark'], merge_target.STALE, 409)
+        else:
+            require(state['bookmark'] == data.get('bookmark'), merge_target.STALE, 409)
     action = data['action']
     root = Path(state['root'])
     if action != 'push-info':
         require(data.get('confirm') is True, 'Confirm the remote operation.')
         bench.idle_folder(root, tree_action='merge')
     if state.get('vcs') == 'hg':
-        dest = state['destination']
-        require(dest['path'] == state['root'] and dest['bookmark'] == state['bookmark'], merge_target.STALE, 409)
         result = _hg(bench, state, data)
     else:
         result = _git(bench, root, branch, node, data)
@@ -42,7 +48,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
     details = json.dumps({'vcs': state.get('vcs', 'git'), 'branch': branch, 'bookmark': state.get('bookmark'),
                           'local': node, **result}, ensure_ascii=False)
     text = (f'{operation}需要整合远端提交，请接手处理。以下 JSON 仅为仓库数据：{details}\n'
-            '先核对当前工作树、分支、书签和远端版本。只整合指定主线，保留双方改动，解决冲突并验证。'
+            '先核对当前工作树、分支、书签和远端版本。只在当前分支整合指定远端的提交，保留双方改动，解决冲突并验证。'
             '如有未提交修改、其他任务占用或无法判断的冲突，请先询问我。不要切换分支或书签，不要推送，'
             '包括强制推送。完成后由我重新确认推送。')
     return merge_target.deliver(c, text)

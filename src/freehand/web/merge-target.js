@@ -246,12 +246,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           : tr('Loading branches…');
         footer.append(el('div', 'sub', hint));
       }
-      const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const canSync = actions && !s.preview && s.sourceId && s.sourceId === s.targetId && isMainline(s)
-        && !s.branch_error && s.branch === (s.assigned_branch ?? s.branch);
-      const rows = entriesFor(s, here, heading, actions && !canSync ? footer : null, bookmarks, trigger === anchor);
+      const composer = trigger === anchor;
+      const canSync = composer && !s.preview && s.sourceId && !s.branch_error
+        && s.branch === (s.assigned_branch ?? s.branch)
+        && (s.noMainline || (s.sourceId === s.targetId && isMainline(s)));
+      const merge = composer && !canSync && (s.target || s.targetBookmark);
+      const rows = entriesFor(s, here, heading, merge ? footer : null, bookmarks, composer);
       if (canSync) {
-        const key = JSON.stringify([s.branch, s.bookmark, s.sourceId]);
+        const key = JSON.stringify([s.branch, s.bookmark, s.sourceId, s.noMainline]);
         if (remoteActions?.key !== key) remoteActions = { key, row: remoteRow(s, here) };
         footer.append(remoteActions.row);
       }
@@ -327,7 +329,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   function remoteRow(s, here) {
     const row = el('div', 'merge-actions');
     const request = (action, extra) => post('merge-target', { action, expected_cwd: s.cwd, branch: s.branch,
-      destination: s.destination, sourceId: s.sourceId, ...extra });
+      bookmark: s.bookmark, noMainline: s.noMainline, destination: s.destination, sourceId: s.sourceId, ...extra });
     const local = s.bookmark || s.branch;
     const send = button('mainline-push', '', tr('Loading…'));
     const receive = button('mainline-pull');

@@ -32,7 +32,13 @@ def local_heads(root: Path, *branches: str) -> tuple[dict[str, str], str]:
     return heads, source
 
 
-def choices(c, cwd: Path, *, menu: bool = True) -> dict:
+def _selected_heads(root: Path, source: str, target: str) -> dict[str, str]:
+    if not source:
+        return {}
+    return local_heads(root, source, target)[0] if target else local_heads(root, source)[0]
+
+
+def choices(c, cwd: Path, *, menu: bool = True, remote: bool = False) -> dict:
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
         return hg_merge_target.choices(c, cwd, root, menu=menu)
@@ -48,7 +54,7 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
         heads, source = local_heads(root)
     else:
         source = read_git(root, 'branch', '--show-current', names=[]).strip()
-        heads = local_heads(root, source, target)[0] if source and target else {}
+        heads = _selected_heads(root, source, target) if target or remote else {}
     return _git_state(cwd, root, heads, source, target, prefs, menu=menu)
 
 
@@ -60,7 +66,7 @@ def menu_snapshot(c, cwd: Path, refresh: bool) -> dict:
     if source is None:
         source = read_git(root, 'branch', '--show-current', names=[]).strip()
     target = git_target(root, prefs)
-    heads = local_heads(root, source, target)[0] if source and target else {}
+    heads = _selected_heads(root, source, target)
     state = _git_state(cwd, root, heads, source, target, prefs, menu=True)
     return {**state, **candidates}
 
@@ -79,6 +85,8 @@ def git_target(root: Path, prefs: dict) -> str:
 
 
 def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, prefs: dict, *, menu: bool) -> dict:
+    # A deleted target is not permission to push the current branch.
+    no_mainline = not target and not prefs.get('target')
     if target not in heads:
         target = ''
     merged = incoming = None
@@ -95,7 +103,7 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, pre
         merged, incoming = ahead == 0, behind > 0
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads) if menu else [],
             'aiMerge': bool(target and target != source and ai_enabled(prefs, root, source)),
-            'incoming': incoming, **counts,
+            'incoming': incoming, 'noMainline': no_mainline, **counts,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
 

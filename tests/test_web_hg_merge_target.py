@@ -227,8 +227,13 @@ def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monke
     review_screenshots(page, 'hg-after-return')
 
 
-def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
+def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page, tmp_path):
+    from freehand import hgremote, session
     c, sent = task
+    remote = tmp_path / 'remote'
+    targets.hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
     targets.edit(c.cwd, 'commit on topic')
     before = targets.info(client, c)
     page = chrome_page
@@ -242,9 +247,17 @@ def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === '无主线'", 35)
     assert not page.eval("document.querySelector('.no-mainline, .checkout-current .checkout-tools')")
-    assert not page.eval("document.querySelector('.merge-target .ref-bookmark, .merge-actions, .merge-sync')")
+    page.wait_for("!!document.querySelector('.mainline-push:enabled')", 35)
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
+        'topic → default', 'topic ← default']
+    assert not page.eval("document.querySelector('.merge-target .ref-bookmark, .merge-now, .ai-merge-option')")
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
     review_screenshots(page, 'hg-no-mainline')
+    click(page, '.mainline-push')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')", 35)
+    assert page.eval("dialog.textContent.includes('topic') && dialog.textContent.includes('default')")
+    click(page, 'dialog[open] .btn:not(.ink)')
+    assert targets.info(client, c)['noMainline']
     assert targets.submit(client, c, before)[0] == 409
     assert (repo / 'code').read_text() == 'initial\n' and not sent
 

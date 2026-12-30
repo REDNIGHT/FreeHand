@@ -16,7 +16,8 @@ task = hg_targets.task
 
 def operation(client, c, state, action, **kwargs):
     return post(client, 'merge-target', c.dir.name, action=action, branch=state['branch'],
-                destination=state.get('destination'), sourceId=state['sourceId'], expected_cwd=str(c.cwd), **kwargs)
+                noMainline=state['noMainline'], bookmark=state.get('bookmark'), destination=state.get('destination'),
+                sourceId=state['sourceId'], expected_cwd=str(c.cwd), **kwargs)
 
 
 def test_only_selected_git_branch_can_push(project, checkout):
@@ -237,3 +238,60 @@ def test_hg_pull_multiple_remote_heads_does_not_choose_one(client, repo, tmp_pat
     assert operation(client, c, state, 'pull', **args) == (200, {'handoff': 'started'})
     assert len(sent) == 1 and '多个分支头' in sent[0] and (repo / 'code').read_text() == 'initial\n'
     assert len(hg(repo, 'heads', '-T', '{node} ').split()) == 2
+
+
+def test_no_mainline_git_transfer_uses_current_branch_only(project, checkout, tmp_path):
+    c, sent = checkout
+    remote = tmp_path / 'origin.git'
+    git(tmp_path, 'init', '--bare', str(remote))
+    git(c.cwd, 'remote', 'add', 'origin', str(remote))
+    git_targets.commit(c.cwd, 'local feature')
+    main = git(c.cwd, 'rev-parse', 'main')
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    state = git_targets.status(project, c)
+    code, plan = operation(project, c, state, 'push-info')
+    assert code == 200 and plan['remote'] == plan['pullRemote'] == 'origin/feature/login'
+    code, review = operation(project, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 2
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    conversation_branch.save_merge(c.dir, {'target': 'feature/login'})
+    assert operation(project, c, state, 'push', **args)[0] == 409
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    assert operation(project, c, state, 'push', **args)[0] == 200
+    assert git(remote, 'rev-parse', 'feature/login').strip() == state['sourceId']
+    assert git(remote, 'branch', '--list', 'main') == ''
+    git(tmp_path, 'clone', '-b', 'feature/login', str(remote), 'peer')
+    git_targets.commit(tmp_path / 'peer', 'peer feature')
+    git(tmp_path / 'peer', 'push', 'origin', 'feature/login')
+    code, preview = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and preview['total'] == 1
+    assert operation(project, c, state, 'pull', plan=plan, confirm=True, preview=preview['preview'])[0] == 200
+    assert git(c.cwd, 'rev-parse', 'main') == main and (c.cwd / 'a.txt').read_text() == 'peer feature'
+    assert git_targets.status(project, c)['noMainline'] and not sent
+    conversation_branch.save_merge(c.dir, {'target': 'deleted'})
+    stale = git_targets.status(project, c)
+    assert not stale['noMainline'] and operation(project, c, stale, 'push-info')[0] == 409
+
+
+def test_no_mainline_hg_requires_same_active_bookmark(client, repo, task, tmp_path):
+    c, sent = task
+    remote = tmp_path / 'upstream'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    hg_targets.edit(c.cwd, 'share work')
+    state = hg_targets.info(client, c)
+    code, plan = operation(client, c, state, 'push-info')
+    assert code == 200 and state['noMainline'] and state['bookmark'] == 'topic'
+    code, review = operation(client, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    hg(c.cwd, 'bookmark', 'other')
+    assert operation(client, c, state, 'push', **args)[0] == 409
+    hg(c.cwd, 'update', 'topic')
+    assert operation(client, c, state, 'push', **args) == (200, {'total': 1})
+    assert hg(remote, 'log', '-r', 'tip', '-T', '{node}') == state['sourceId']
+    assert hg_targets.info(client, c)['noMainline'] and (repo / 'code').read_text() == 'initial\n' and not sent
+    conversation_branch.save_merge(c.dir, {'hg': {}, 'hgRef': {'kind': 'bookmark', 'name': 'gone', 'path': str(repo)}})
+    assert not hg_targets.info(client, c)['noMainline']
