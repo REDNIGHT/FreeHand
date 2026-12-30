@@ -284,10 +284,9 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
-`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、
-`/explore`、`/compare`
-作为内置消息命令，不自动列入新对话的技能列表。
+F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、
+`/optimize`、`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、
+`/docs`、`/explore`、`/compare` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；对话引用随正文排布，文件附件仍属于整条消息。
@@ -310,6 +309,8 @@ F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merg
 `/handoff` 只整理可独立使用的交接说明，不默认创建对话、工作树或派发任务。实际交接使用 `/worktree`。
 `/cleanup` 默认只清理本次任务确认无用的遗留项。`/docs` 按实际实现同步相关文档。两者只要求检查时不改文件。
 `/explore` 只读追踪代码和调用关系。`/compare` 只读对比方案、实现或版本，不切换分支或改动工作区。
+`/simple-design` 默认只读分析需求，设计或精简已有方案，明确范围、关键假设、取舍及可验证的验收标准。
+优先复用已有能力，不为简化削减已确认需求。确认方案不代表授权执行，也不自动进入 `/plan`。
 首次 `/plan` 开始规划，普通讨论不算开启。规划中再次调用只汇总、不授权执行；明确要求动手后在当前对话组织执行。
 对照需求和现有实现按需拆分可独立验收的任务，按依赖和关键路径安排顺序，权衡并行收益、协调成本及修改冲突后建议分工。
 方案详略按任务规模决定，区分预算和预计耗时；用 `/worktree` 交接时传递完整方案，包括时间预算和退出条件。

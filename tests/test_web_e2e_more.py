@@ -1001,6 +1001,11 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         stop(httpd, srv)
 
 
+def test_simple_design_completion_and_impact_scope(tmp_path, page):
+    steps = {'simple-design': '分析技能列表刷新需求，优先复用现有能力', 'impact': '检查对其他输入框的影响'}
+    check_command_message(tmp_path, page, steps, ('simple-design',), 'design-commands')
+
+
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
              'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
