@@ -10,6 +10,10 @@
 #checkout-bar:has(~ #model:not([hidden])) { max-width: 56%; }
 #checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px var(--chip-padding);
   color: var(--muted); height: 30px; }
+/* A long branch and mainline should not squeeze a short folder name down to a lone ellipsis. */
+@container (min-width: 421px) {
+  #checkout-bar .chip.worktree { flex-shrink: 0; max-width: min(56%, 20cqi); }
+}
 #checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
   margin-inline-end: calc(-1 * var(--menu-gap)); }
 #checkout-bar:enabled .chip.quick-merge:disabled { opacity: 1; background: none; }

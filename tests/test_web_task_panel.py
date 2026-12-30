@@ -277,6 +277,30 @@ def test_status_actions_completion_rate_and_archive_order(client, chrome_page, t
     assert not p.exceptions
 
 
+def test_narrow_panel_preserves_task_actions_and_full_expanded_title(client, chrome_page):
+    page = chrome_page
+    title = '检查跨窗口的阅读位置和草稿恢复' * 5
+    task_panel.Board(client.hub.cwd / '.tasks').add([{'title': title, 'status': 'pending_review'}])
+    page.set_viewport(1080, 820)
+    open_task_panel(page, web.create(client), client)
+    page.eval("qp('.tp-refresh').click()")
+    page.wait_for("!!qp('.tp-accept')")
+    for width in (415, 340):
+        page.eval(f"$('app').style.setProperty('--drawer-width', '{width}px')")
+        assert page.eval("""(() => {
+          const card = qp('.tp-card'), name = card.querySelector('strong');
+          const field = qp('.tp-folders input'), choose = qp('.tp-folders .tp-row:last-child button');
+          return card.scrollWidth <= card.clientWidth && name.scrollWidth > name.clientWidth &&
+            qp('.tp-accept').getBoundingClientRect().right <= card.getBoundingClientRect().right &&
+            Math.abs(field.offsetHeight - choose.offsetHeight) <= 1 &&
+            getComputedStyle(qp('select')).backgroundImage !== 'none';
+        })()"""), width
+    page.eval("qp('.tp-card summary').click()")
+    assert page.eval("qp('.tp-card strong').scrollWidth <= qp('.tp-card strong').clientWidth")
+    assert page.eval("qp('.tp-card strong').textContent") == title
+    assert not page.exceptions
+
+
 def test_corrupt_task_file_shown_and_other_tasks_still_work(client, chrome_page, tmp_path):
     p = chrome_page
     sid = web.create(client)
