@@ -3596,20 +3596,25 @@ function showMergeSendTip() {
   const button = $("send");
   if (!button.classList.contains("stop") && !mergeSendTip?.isConnected) mergeSendTip = toast(button.title);
 }
+function isSendLocked() {
+  return Boolean(view.state?.input_locked || view.state?.waterfall_locked);
+}
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
   const reading = Boolean(pendingAttachments().length);
   const typed = Boolean($("input").value.trim() || view.images.length || view.files.length || reading);
-  const sendLocked = view.state?.input_locked || view.state?.waterfall_locked;
+  const sendLocked = isSendLocked();
   const stop = busy && (!typed || sendLocked);
   const send = $("send");
   $("create-session").hidden = Boolean(view.session);
   $("create-session").disabled = reading;
   $("attach").hidden = !view.session;
   // A manual send lock still allows drafting. Flow execution and archive locks also disable editing.
-  const flowLocked = Boolean(view.state?.waterfall_stage && sendLocked);
-  $("input").disabled = $("attach").disabled = $("thumbs").inert = flowLocked;
+  const draftLocked = sendLocked && Boolean(view.state.waterfall_stage);
+  $("input").disabled = draftLocked;
+  $("attach").disabled = draftLocked;
+  $("thumbs").inert = draftLocked;
   const merging = !stop && mergingHere();
   if (!merging) mergeSendTip?.remove();
   send.disabled = stop ? stopping : sendLocked || merging || view.savingMode || reading;
@@ -6232,7 +6237,7 @@ async function createWithoutSending() {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingMode || view.state?.input_locked || input.disabled) return;
+  if (view.projectView || view.sending || view.savingMode || isSendLocked()) return;
   if (mergingHere()) return showMergeSendTip();
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
