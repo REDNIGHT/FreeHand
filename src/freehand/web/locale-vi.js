@@ -2099,12 +2099,11 @@ export default {
   "Initial branch": "Chi nhánh ban đầu",
   "Initial named branch": "Tên chi nhánh ban đầu",
   "Input is disabled.": "Nhập không hoạt động.",
-  "Input locked": "Đã khóa nhập liệu",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Nhập khóa. Nhấp vào biểu tượng bàn phím để thay đổi chế độ.",
-  "Input locked. Scheduling is disabled.": "Nhập khóa, lập kế hoạch bị vô hiệu hóa.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Nhập khóa. mở khóa để kích hoạt lại các nhiệm vụ theo lịch trình bằng tay.",
+  "Sending disabled": "Đã tắt gửi",
+  "Sending disabled. You can still edit your draft.": "Đã tắt gửi. Bạn vẫn có thể chỉnh sửa bản nháp.",
+  "Scheduling is unavailable while sending is disabled.": "Không thể lên lịch khi đã tắt gửi.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Đã tắt gửi. Hãy cho phép gửi trước khi bật lại tác vụ theo lịch.",
   "Invalid branch name.": "Tên chi nhánh không hợp lệ.",
   "Invalid branch settings": "Cài đặt nhánh không hợp lệ",
   "Invalid local time": "Thời gian địa phương không hợp lệ",

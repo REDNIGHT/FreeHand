@@ -645,7 +645,7 @@ class Controller:
         if self.agent.cfg.get("input_locked"):
             if self.waterfall_stage:
                 raise ControlError("已归档，取消归档后可发送消息。")
-            raise ControlError("当前对话已禁止输入，请先切换对话模式。")
+            raise ControlError("当前对话已禁止发送，请先切换对话模式。")
 
     def check_input(self) -> None:
         self._check_input_mode()
