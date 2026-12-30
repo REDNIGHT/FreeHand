@@ -40,6 +40,7 @@ const ICONS = {
   pencilOff: "M8.5 12.5 5.5 15.5 4 20l4.5-1 3-3M15.5 12l3-3a2.1 2.1 0 0 0-3-3l-3 3M14 7l3 3M3 3l18 18",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
+  pushArrow: "M12 20V4m-7 7 7-7 7 7", pullArrow: "M12 4v16m-7-7 7 7 7-7",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",

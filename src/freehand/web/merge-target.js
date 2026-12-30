@@ -340,13 +340,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     row.append(link);
     request('push-info').then(plan => {
       link.title = plan.pushAddress || tr('Remotes');
-      if (!plan.remote) {
+      if (!plan.remote && !plan.pullRemote) {
         caption.textContent = plan.chooseRemote ? tr('Choose a remote') : tr('Add remote');
         return;
       }
       caption.textContent = [plan.remoteName, plan.repository].filter(Boolean).join(' · ');
       const actions = el('div', 'merge-actions');
-      actions.append(transfer(plan, false), transfer(plan, true));
+      if (plan.remote) actions.append(transfer(plan, false));
+      if (plan.pullRemote) actions.append(transfer(plan, true));
       row.append(actions);
     }).catch(err => {
       caption.textContent = tr('Unavailable');
