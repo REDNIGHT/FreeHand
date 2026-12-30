@@ -1158,6 +1158,8 @@ class Controller:
                 raise ControlError("The file checkpoint is still being saved. Please try again shortly.")
             if self.workbench is not None:
                 take(self.workbench.lock)
+                if self.waterfall_stage == "running":
+                    take(self.workbench.hub.waterfall.lock)
             # Another process can still be writing after its session lock has been released.
             try:
                 stack.enter_context(session.checkpointing(self.dir, exclusive=True))

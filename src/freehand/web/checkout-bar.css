@@ -57,15 +57,20 @@
 .worktree-list .checkout-tools { position: sticky; right: 4px; background: var(--raised); border-radius: 6px; }
 .worktree-list .checkout-option:hover .checkout-tools { background: linear-gradient(var(--hover), var(--hover)),
   var(--raised); }
-.checkout-option { display: flex; align-items: center; border-radius: 6px; }
-.checkout-option > [role=menuitem] { flex: 1; }
-.branches-menu .checkout-option > [role=menuitem] { min-width: 0; }
+/* Keep the whole row clickable, reserving the middle column for independent shortcut buttons. */
+.checkout-option { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 5px;
+  border-radius: 6px; padding-inline-end: 10px; }
+.pop .checkout-option > [role=menuitem] { display: grid; grid-area: 1 / 1 / 2 / -1; grid-template-columns: subgrid;
+  min-width: 0; padding-inline-end: 0; gap: inherit; }
+.worktree-list .checkout-option .menu-label { display: contents; }
+.checkout-option .tree-count, .checkout-option > [role=menuitem] > .i { grid-column: 3; }
 .checkout-option:hover { background: var(--hover); }
 .pop .checkout-option > button:hover { background: none; }
 .checkout-tools { display: inline-flex; flex: none; opacity: 0; pointer-events: none; }
-.checkout-option > .checkout-tools { visibility: hidden; margin-inline-end: 4px; }
+.checkout-option > .checkout-tools { grid-area: 1 / 2; visibility: hidden; }
 .checkout-option:is(:hover, :focus-within) .checkout-tools,
-.checkout-current :is(.picker-ref, .branch-pair):is(:hover, :focus-within) .checkout-tools,
+.ref-heading:is(:hover, :focus-within) > .checkout-tools,
+.branch-pair:is(:hover, :focus-within) .checkout-tools,
 .worktrees-menu .checkout-current:is(:hover, :focus-within) .checkout-tools {
   visibility: visible; opacity: 1; pointer-events: auto; }
 .pop.checkout-menu .checkout-tools .icon { width: 24px; height: 24px; min-width: 0; padding: 4px; flex: none;
@@ -77,8 +82,10 @@
   white-space: nowrap; }
 .picker-ref { display: inline-flex; align-items: center; min-width: 0; gap: 5px; overflow: hidden; }
 .picker-ref .ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.branches-menu .checkout-current { gap: 12px; align-items: center; }
-.branches-menu .ref-heading { display: contents; }
+.branches-menu .checkout-current { align-items: center; }
+.branches-menu .ref-heading { display: flex; flex: 1; min-width: 0; align-items: center; gap: 5px; }
+.ref-heading > .checkout-tools, .branch-pair .checkout-tools { margin-inline-start: auto; }
+.ref-heading > .checkout-tools + .checkout-tools { margin-inline-start: 0; }
 .pop.checkout-menu .checkout-current .ref-refresh { width: 26px; height: 26px; padding: 4px; flex: none;
   margin-inline-start: auto; justify-content: center; color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
@@ -139,4 +146,4 @@
 .hg-target-folder { margin-inline-start: auto; max-width: 45%; color: var(--muted); font-size: 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .targets-menu button:has(.hg-target) > .i { flex: none; width: 15px; }
-.targets-menu button:has(.hg-target):not(:has(> .i))::after { content: ''; flex: 0 0 15px; }
+.targets-menu button:has(.hg-target):not(:has(> .i))::after { content: ''; grid-column: 3; width: 15px; flex: none; }
