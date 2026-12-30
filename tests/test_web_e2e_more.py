@@ -1002,12 +1002,13 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
 
 
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
-    steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
+    steps = {'logic-review': '检查导出取消后重试的状态变化', 'review': '检查导出功能的边界条件',
+             'simplify': '只简化重复的校验逻辑',
              'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
              'ui-polish': '精修导出弹窗的间距和按钮对齐',
              'verify': '运行导出相关测试', 'qa': '连续导出并中途取消', 'acceptance': '按原始需求逐项验收导出结果'}
-    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'ui-polish', 'qa', 'acceptance'),
-                          'quality-commands')
+    complete = ('logic-review', 'refactor', 'optimize', 'ui-polish', 'qa', 'acceptance')
+    check_command_message(tmp_path, page, steps, complete, 'quality-commands')
 
 
 def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
@@ -1121,7 +1122,8 @@ def check_command_message(tmp_path, page, steps, complete, group):
         remaining = text
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            _type(page, before + '/' + name[:4])
+            prefix = 'logic' if name == 'logic-review' else name[:4]  # /logi also matches /login.
+            _type(page, before + '/' + prefix)
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
             review_screenshots(page, f'{group if name == "acceptance" else name}-menu')
             _press(page, 'Tab', 9)

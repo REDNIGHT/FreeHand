@@ -284,9 +284,9 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
-`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、
-`/explore`、`/compare`
+F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/logic-review`、`/simplify`、`/refactor`、
+`/optimize`、`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、
+`/docs`、`/explore`、`/compare`
 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
@@ -296,6 +296,7 @@ F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merg
 各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径、界面命令和内置 `/trim`。
 复制、撤回和回退使用原文。日志保留发送时的命令类型，旧记录不反推命令。
 `/review` 默认只读审核暂存、未暂存及新增文件，也可指定提交、分支或文件。检查需求符合度和代码质量，区分新增与已有问题，按严重程度说明位置、触发条件和影响。
+`/logic-review` 默认只读审查本次任务的功能逻辑，沿操作流程核对需求、边界、时序和状态一致性，区分已确认问题和未验证疑点。
 `/simplify` 只在有明确收益时简化指定代码或本次任务的改动，以可读性和可维护性而非行数为准，验证行为不变。
 `/refactor` 重构指定范围的代码，避免过度设计和夹带功能变更。较大重构分步验证行为不变，性能优化尽可能提供前后实测对比。
 `/optimize` 优先实测定位瓶颈，保持行为不变，在可比条件下报告优化前后数据。无法实测时明确说明。
