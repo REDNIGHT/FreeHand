@@ -319,6 +319,31 @@ function initConversationTree() {
     markEmptySelection();
     for (const box of groups.children) box.classList.toggle("here", box.projectPath === view.cwd);
   }
+  const emptyCounts = () => Object.fromEntries(kinds.map(k => [k, 0]));
+  function projectNodes(project) {
+    const id = projectKey(project);
+    const top = {id, project, count: 0, depth: 0, total: emptyCounts()};
+    const ordered = [];
+    // The server sends parents before their children, including children promoted past archived rows.
+    const entries = [...project.sessions];
+    for (const item of project.empty_nodes || []) entries.splice(item.index, 0, {...item, empty: true});
+    for (const s of entries) {
+      const parent = nodes.get(s.parent) || top;
+      if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
+      const own = s.empty ? emptyCounts() : states(s);
+      const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
+      n.inFlow = Boolean(s.flow || parent.inFlow);
+      nodes.set(n.id, n);
+      ordered.push(n);
+    }
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const n = ordered[i];
+      n.parent.count += n.count + 1;
+      for (const k of kinds) n.parent.total[k] += n.total[k];
+    }
+    return { top, ordered };
+  }
+
   function render() {
     if (pressed !== null) { deferred = true; return; }
     if (!view.session) lastOpened = null;
@@ -329,31 +354,14 @@ function initConversationTree() {
     const projects = sessionGroups(data).filter(p => p.path || p.count || p.archived);
     let reveal;
     for (const project of projects) {
-      const id = projectKey(project);
-      const top = {id, project, count: 0, depth: 0, total: Object.fromEntries(kinds.map(k => [k, 0]))};
-      const ordered = [];
-      // The server sends parents before their children, including children promoted past archived rows.
-      const entries = [...project.sessions];
-      for (const item of project.empty_nodes || []) entries.splice(item.index, 0, {...item, empty: true});
-      for (const s of entries) {
-        const parent = nodes.get(s.parent) || top;
-        if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
-        const own = s.empty ? Object.fromEntries(kinds.map(k => [k, 0])) : states(s);
-        const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
-        n.inFlow = Boolean(s.flow || parent.inFlow);
-        nodes.set(n.id, n);
-        ordered.push(n);
-        if (n.id === view.session && lastOpened !== n.id) {
-          for (let p = parent; p; p = p.parent) folded.delete(p.id);
-          lastOpened = n.id;
-          reveal = n;
-          save();
-        }
-      }
-      for (let i = ordered.length - 1; i >= 0; i--) {
-        const n = ordered[i];
-        n.parent.count += n.count + 1;
-        for (const k of kinds) n.parent.total[k] += n.total[k];
+      const { top, ordered } = projectNodes(project);
+      const id = top.id;
+      const selected = nodes.get(view.session);
+      if (selected?.project === project && lastOpened !== selected.id) {
+        for (let p = selected.parent; p; p = p.parent) folded.delete(p.id);
+        lastOpened = selected.id;
+        reveal = selected;
+        save();
       }
       const open = !project.unloaded && !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));

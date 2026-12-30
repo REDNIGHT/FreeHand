@@ -62,18 +62,24 @@ window.freehandCommitStats = (body, latest, reload) => {
     }
   }
 
+  function periodStats(points) {
+    const values = points.map(point => point.count);
+    const total = values.reduce((sum, n) => sum + n, 0);
+    return { total, average: total / values.length, peak: Math.max(...values) };
+  }
+
   function draw() {
     const selected = data => exclude.checked ? data.without_merges : data;
     const points = selected(current)[unit], daily = unit === 'day';
-    summary.querySelectorAll('strong').forEach((node, i) => { node.textContent = selected(latest).summary[i]; });
+    const { total, average, peak } = periodStats(points);
+    const latestCounts = selected(latest).summary;
+    summary.querySelectorAll('strong').forEach((node, i) => { node.textContent = latestCounts[i]; });
     day.setAttribute('aria-pressed', String(daily));
     week.setAttribute('aria-pressed', String(!daily));
     interval.textContent = range(points[0].start, points.at(-1).end);
-    const values = points.map(p => p.count), total = values.reduce((sum, n) => sum + n, 0);
-    const peak = Math.max(...values);
     const labels = daily ? [tr('Period total'), tr('Daily average'), tr('Daily peak')]
       : [tr('Period total'), tr('Weekly average'), tr('Weekly peak')];
-    trend.replaceChildren(chart(points, peak), numbers(labels, [total, (total / points.length).toFixed(1), peak]));
+    trend.replaceChildren(chart(points, peak), numbers(labels, [total, average.toFixed(1), peak]));
   }
 
   function chart(points, peak) {

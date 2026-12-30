@@ -348,14 +348,36 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
     });
   }
+  function mainlineChoices(s, bookmarks) {
+    const live = !!s.cwd && !s.preview;
+    const selected = s.destination || { branch: s.target || s.pendingTarget, bookmark: s.targetBookmark };
+    const branches = [], marks = [];
+    if (live && s.vcs === 'hg') {
+      for (const ref of [...(s.targets || []), ...bookmarks]) {
+        const sameFolder = ref.path === selected.path;
+        if (ref.bookmark) {
+          if (!sameFolder || ref.bookmark !== selected.bookmark) marks.push(ref);
+        } else if (!sameFolder || selected.bookmark || ref.branch !== selected.branch) branches.push(ref);
+      }
+    } else if (live) {
+      for (const branch of s.branches || []) if (branch !== s.target) branches.push({ branch });
+    }
+    return { live, selected, branches, marks };
+  }
+
+  function mergeActions(s, live) {
+    const dest = s.destination;
+    const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
+    // Unknown ancestry is not permission to merge into the mainline.
+    return { intoMain: s.merged === false, fromMain: !!s.incoming, allowAuto: live && !same };
+  }
+
   function entriesFor(s, here, footer, bookmarks, composer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
-    const live = !!s.cwd && !s.preview;
+    const { live, selected, branches, marks } = mainlineChoices(s, bookmarks);
     const entries = [];
     const hg = s.vcs === 'hg';
-    const selected = s.destination || { branch: s.target || s.pendingTarget, bookmark: s.targetBookmark };
-    const refs = hg && live ? [...(s.targets || []), ...bookmarks] : [];
-    const duplicates = hg && duplicateHgBookmarks([selected, ...refs]);
+    const duplicates = hg && duplicateHgBookmarks([selected, ...marks]);
     function add(ref, checked) {
       const name = ref.bookmark || ref.branch;
       const label = hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase, duplicates) : refLabel(name);
@@ -368,19 +390,10 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(), disabled: !live,
       selected: !hasTarget && (live || s.target === ''), run: act('select', '') });
     if (hasTarget) add(selected, true);
-    if (hg) {
-      for (const marks of [false, true]) {
-        for (const ref of refs) {
-          if (!!ref.bookmark !== marks) continue;
-          const same = marks ? ref.path === selected.path && ref.bookmark === selected.bookmark
-            : !selected.bookmark && ref.branch === selected.branch && ref.path === selected.path;
-          if (!same) add(ref, false);
-        }
-      }
-    } else if (live) {
-      for (const branch of s.branches || []) if (branch !== s.target) add({ branch }, false);
-    }
+    for (const ref of branches) add(ref, false);
+    for (const ref of marks) add(ref, false);
     if (!footer) return entries;
+    const { intoMain, fromMain, allowAuto } = mergeActions(s, live);
     const dest = s.destination;
     const [current, main] = live ? mergeLabels(s) : [s.branch, s.targetBookmark || s.target];
     function direction(b, arrow, count) {
@@ -394,21 +407,20 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     const incoming = button('merge-from-main');
     direction(incoming, '←', s.incoming && s.behind);
-    incoming.disabled = !s.incoming;
-    if (live && !s.incoming) incoming.title += tr(' (already included)');
+    incoming.disabled = !fromMain;
+    if (live && !fromMain) incoming.title += tr(' (already included)');
     incoming.addEventListener('click', act('merge-from-main', s.target, s.destination));
     const action = button('merge-now');
     direction(action, '→', !s.merged && s.ahead);
-    action.disabled = s.merged !== false;
+    action.disabled = !intoMain;
     action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
     if (s.merged && s.ahead > 0) footer.append(el('div', 'sub', tr(
       'History includes return merges. No merge into main needed.')));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes')));
-    if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
+    if (intoMain || fromMain) footer.append(el('div', 'sub',
       tr('On conflict, ask AI in this chat to take over.')));
-    const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
-    footer.append(aiMergeOption(tr, s.aiMerge, !live || same, async enabled => {
+    footer.append(aiMergeOption(tr, s.aiMerge, !allowAuto, async enabled => {
       if (here !== placeKey() || anchor.disabled) throw new Error(tr('Reopen the menu.'));
       setActionsBusy(true);
       try {
