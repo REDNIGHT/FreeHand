@@ -7,6 +7,8 @@
 pub mod api;
 pub mod checkout;
 pub mod checkout_bar;
+pub mod checkout_draft;
+pub mod checkout_reopen;
 pub mod command;
 pub mod drafts;
 pub mod gitops;

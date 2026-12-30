@@ -329,7 +329,6 @@ pub fn checkout_plan(
     directory: &str,
     branch: &str,
     from_parent: bool,
-    hg: bool,
 ) -> Value {
     let action = if creating {
         "worktree"
@@ -339,18 +338,12 @@ pub fn checkout_plan(
         base_action
     };
     match action {
-        "worktree" => {
-            let mut body = json!({
-                "action": "worktree",
-                "directory": directory,
-                "branch": branch,
-                "fromParent": from_parent,
-            });
-            if hg {
-                body["action"] = json!("share");
-            }
-            body
-        }
+        "worktree" => json!({
+            "action": "worktree",
+            "directory": directory,
+            "branch": branch,
+            "fromParent": from_parent,
+        }),
         "branch" => json!({"action": "branch", "branch": branch}),
         _ => json!({"action": "use"}),
     }
@@ -886,12 +879,17 @@ mod tests {
 
     #[test]
     fn plan_prefixes_and_form_names() {
-        let plan = checkout_plan("use", false, "main", true, "feat-x", "feat/x", true, false);
+        let plan = checkout_plan("use", false, "main", true, "feat-x", "feat/x", true);
         assert_eq!(plan["action"], "worktree");
         assert_eq!(plan["directory"], "feat-x");
-        let branch = checkout_plan("use", true, "main", false, "x", "feat/x", false, false);
+        let hg_plan = checkout_plan("use", false, "main", true, "dir", "feat/x", false);
+        assert_eq!(hg_plan["action"], "worktree");
+        let hg_bookmark = hg_bookmark_plan(&hg_plan, "", "n0", None, Some("bm"));
+        assert_eq!(hg_bookmark["action"], "worktree");
+        assert_eq!(hg_bookmark["newBookmark"], "bm");
+        let branch = checkout_plan("use", true, "main", false, "x", "feat/x", false);
         assert_eq!(branch, json!({"action": "branch", "branch": "feat/x"}));
-        let use_plan = checkout_plan("use", true, "main", false, "x", "main", false, false);
+        let use_plan = checkout_plan("use", true, "main", false, "x", "main", false);
         assert_eq!(use_plan, json!({"action": "use"}));
         let mut recent = vec!["fix".to_string()];
         remember_prefix(&mut recent, "feat");
