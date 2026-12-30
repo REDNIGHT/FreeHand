@@ -278,6 +278,8 @@ F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merg
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；对话引用随正文排布，文件附件仍属于整条消息。
+聊天、Bot 记忆（含整理预览）、项目记忆和流记忆的候选框右上角可手动刷新，保留草稿和筛选词，无匹配时也可刷新。
+`/` 重读对应目录的命令和技能，`//` 仅重读已激活的网络技能索引，不下载仓库；刷新失败保留原列表。`@` 文件补全不显示刷新按钮。
 各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径、界面命令和内置 `/trim`。
 复制、撤回和回退使用原文。日志保留发送时的命令类型，旧记录不反推命令。
 `/review` 默认只读审核暂存、未暂存及新增文件，也可指定提交、分支或文件。检查需求符合度和代码质量，区分新增与已有问题，按严重程度说明位置、触发条件和影响。
@@ -581,6 +583,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py`、`test_server.py` |
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 对话调度 | `test_dispatch.py`、`test_web_e2e_more.py` |
+| F018 候选刷新 | `test_web_workbench.py`、`test_web_bot_panel.py`、`test_project_memory.py`、`test_flow_memory.py`、F063 回归 |
 | F018 行内标签 | `test_web_composer.py`、`test_web_e2e_more.py`、`test_web_server_extras.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree.py`、`test_web_model_worktree.py`、`test_workspace_context.py`、`test_packaging.py` |

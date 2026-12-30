@@ -97,10 +97,12 @@
   }
 
   let commands = null, pending = null;
-  function load() {
-    if (!pending) {
+  function load(refresh = false) {
+    if (refresh || !pending) {
       const current = request("commands").then(data => {
-        if (pending === current) commands = data.commands;
+        if (pending !== current) return;
+        commands = data.commands;
+        return true;
       }).catch(e => {
         if (pending === current) { pending = null; toast(e.message); }
       });

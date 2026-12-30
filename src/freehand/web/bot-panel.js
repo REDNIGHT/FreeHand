@@ -88,7 +88,9 @@
     area.setAttribute("aria-controls", menu.id);
     area.setAttribute("aria-autocomplete", "list");
     area.spellcheck = false;
-    box.append(menu);
+    const popup = el("div", "suggestion-popup");
+    popup.append(menu);
+    box.append(popup);
     let selected = 0, request = 0;
     const lists = {};
     const close = () => {
@@ -109,7 +111,7 @@
       area.setAttribute("aria-activedescendant", item.id);
       item.scrollIntoView({ block: "nearest" });
     }
-    async function suggest() {
+    async function suggest(refreshed = false) {
       close();
       if (area.selectionStart !== area.selectionEnd) return;
       const caret = area.selectionStart, text = area.value;
@@ -126,7 +128,7 @@
         choices = await lists[prefix];
       } catch (e) { delete lists[prefix]; toast(e.message); return; }
       if (request !== id || !area.isConnected || area.selectionStart !== caret) return;
-      if (caret === end && choices.some(s => prefix + s.name.toLowerCase() === word)) return;
+      if (!refreshed && caret === end && choices.some(s => prefix + s.name.toLowerCase() === word)) return;
       menu.replaceChildren();
       for (const { name, description } of choices) {
         const value = prefix + name;
@@ -145,16 +147,25 @@
         });
         menu.append(item);
       }
-      if (!menu.childElementCount) return;
+      commandMenuHeader(menu, prefix, async () => {
+        const previous = lists[prefix];
+        const data = await load(prefix);
+        if (lists[prefix] !== previous || !area.isConnected) return;
+        lists[prefix] = Promise.resolve(data.items);
+        if (!menu.hidden && document.activeElement === area && menu.previousElementSibling?.dataset.prefix === prefix) {
+          await suggest(true);
+        }
+      });
       menu.hidden = false;
-      highlight(0);
+      if (menu.childElementCount) highlight(0);
     }
-    area.addEventListener("input", suggest);
-    area.addEventListener("click", suggest);
+    area.addEventListener("input", () => suggest());
+    area.addEventListener("click", () => suggest());
     area.addEventListener("blur", close);
     area.addEventListener("keydown", event => {
       if (menu.hidden || composing(event)) return;
       const key = event.key;
+      if (!menu.childElementCount && key !== "Escape") return;
       if (key === "ArrowDown" || key === "ArrowUp") highlight(selected + (key === "ArrowDown" ? 1 : -1));
       else if (key === "Tab" || (key === "Enter" && !event.shiftKey)) menu.children[selected].click();
       else if (key === "Escape") close();
