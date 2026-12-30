@@ -662,7 +662,8 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches", "project-commits", "project-agents", "project-references"):
+        if action in ("project-info", "project-branches", "project-remotes", "project-commits", "project-agents",
+                      "project-references"):
             from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
@@ -672,6 +673,9 @@ class Workbench:
                 require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
                 return project_memory.suggestions(cwd, controller, data.get('prefix'))
+            if action == "project-remotes":
+                from freehand import remote_choices
+                return remote_choices.project_panel(cwd)
             if action == "project-commits":
                 from freehand import commit_stats
                 return commit_stats.read(cwd, data)
@@ -1092,9 +1096,11 @@ class Workbench:
             _, cwd, _ = self.place(data)
             require(data.get("expected_cwd") == str(cwd) and session.trust(cwd) is True,
                     "Select a trusted project first. 请先选择受信任的项目。", 403)
-            allowed = {"worktree-add", "worktree-remove"}
+            allowed = {"worktree-add", "worktree-remove", "remote-add", "remote-remove", "remote-edit", "remote-select"}
             if vcs.hg_root(cwd):
                 allowed.update({"worktree-register", "worktree-forget", "worktree-hide", "worktree-dismiss"})
+                if data.get('mainPaths') is True:
+                    allowed.update({'incoming', 'outgoing', 'pull', 'push'})
             require(data.get("action") in allowed, "Select a conversation first.", 409)
         else:
             c, cwd = self.context(data)

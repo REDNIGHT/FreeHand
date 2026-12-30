@@ -2,7 +2,7 @@
 window.freehandProject = (() => {
   const { tr } = window.freehandI18n;
   const pages = [['project', 'Project'], ['projectTrees', 'Worktrees'],
-    ['projectBranches', 'Branches'], ['projectCommits', 'Commit stats']];
+    ['projectBranches', 'Branches'], ['projectRemotes', 'Remotes'], ['projectCommits', 'Commit stats']];
   const tabs = () => view.projectView.nodeId ? [] : view.projectView.vcs ? pages : pages.slice(0, 1);
   const { button, get } = freehandPanels;
   function select(p, nodeId = null) {
@@ -45,7 +45,7 @@ window.freehandProject = (() => {
     openDrawer(kind, tr(en), [reload], [body]);
     body.append(el('p', 'lede', tr('Loading…')));
     const action = { project: 'project-info', projectTrees: 'worktree-snapshot',
-      projectBranches: 'project-branches', projectCommits: 'project-commits' };
+      projectBranches: 'project-branches', projectRemotes: 'project-remotes', projectCommits: 'project-commits' };
     try {
       if (kind === 'project') await freehandBotPanel.flush(project.path);
       if (!current()) return;
@@ -57,6 +57,7 @@ window.freehandProject = (() => {
         freehandPanels.drawTabs(kind);
         settings(body, project, data, current);
       } else if (kind === 'projectBranches') branches(body, data, reload, branchFilter);
+      else if (kind === 'projectRemotes') freehandWorkbench.projectRemotes(body, data, current, () => open(kind));
       else if (kind === 'projectCommits') freehandCommitStats(body, data, reload);
       else if (data.repo) freehandWorkbench.projectTrees(body, data);
       else return open();

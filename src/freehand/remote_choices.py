@@ -7,7 +7,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from freehand import gitflow, hgflow, hgremote, hgshares, session
-from freehand.workbench import endpoint, git, push_target, read_git, read_json, require
+from freehand.vcs import hg_root
+from freehand.workbench import endpoint, git, git_root, push_target, read_git, read_json, require
 
 
 STALE = 'Remote or branch changed. Refresh first. 远端或分支已改变，请刷新。'
@@ -84,6 +85,17 @@ def panel(root: Path, branch: str, *, main: Path | None = None, remotes: list[st
         push, pull, _ = git_targets(root, branch, remotes) if branch else ('', '', '')
         items = [_git_address(root, name) for name in remotes]
     return {'push': push, 'pull': pull, 'branch': branch, 'items': items}
+
+
+def project_panel(cwd: Path) -> dict:
+    # Project selection has no conversation checkout; use only the selected folder and its live branch.
+    if root := hg_root(cwd):
+        here = hgflow.current(root)
+        info = panel(root, here['branch'], main=hgshares.main_root(root))
+        return {'cwd': str(cwd), 'vcs': 'hg', 'bookmark': here['bookmark'], 'remotePanel': info}
+    root = git_root(cwd)
+    branch = read_git(root, 'branch', '--show-current', names=[]).strip()
+    return {'cwd': str(cwd), 'vcs': 'git', 'remotePanel': panel(root, branch)}
 
 
 def git_url(url: str) -> None:

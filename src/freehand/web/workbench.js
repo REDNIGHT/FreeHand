@@ -898,6 +898,70 @@
     return post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
   }
 
+  function projectRemotes(body, data, current, refresh) {
+    const title = el("span", "git-branch");
+    const branch = data.remotePanel.branch || tr("Detached HEAD");
+    title.append(icon("gitbranch"), el("b", "raw", [branch, data.bookmark].filter(Boolean).join(" · ")));
+    const pane = el("div", "git-content");
+    body.append(title, pane);
+    remotePanel(pane, null, data, async (action, extra) => {
+      if (!current()) return;
+      const result = await worktreeAction(null, data, action, extra);
+      if (!current()) return;
+      if (result.total) toast(tr("Synchronized $1 changesets", result.total));
+      await refresh();
+    });
+  }
+
+  function remotePanel(pane, sid, data, op) {
+    if (data.vcs !== "hg") {
+      pane.replaceChildren(text("Git uses its own credentials. Do not put passwords in remote URLs."));
+      window.freehandRemoteRows({ pane, data, op, iconButton, danger });
+      pane.append(button("Add remote…", async () => {
+        const name = await askText("Remote name", "For example: origin");
+        if (!name) return;
+        const url = await askText("Remote URL", "HTTPS or git@host:repository; no embedded passwords.");
+        if (url) await op("remote-add", { name, url, confirm: true });
+      }));
+      return;
+    }
+    pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
+    const preview = (entry, path) => {
+      const detail = el("div", "remote-preview");
+      const target = { name: path.name, url: path.url, mainPaths: true };
+      const check = async (incoming) => {
+        const action = incoming ? "incoming" : "outgoing";
+        const label = incoming ? tr("Incoming") : tr("Outgoing");
+        if (!await confirmDialog(label, path.url, tr("Check"))) return;
+        const found = await worktreeAction(sid, data, action, { ...target, confirm: true });
+        const execute = incoming ? tr("Pull") : tr("Push");
+        detail.replaceChildren(heading(`${label} · ${found.total}`));
+        for (const c of found.changesets) {
+          detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
+        }
+        if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown")));
+        if (found.total) detail.append(button(execute + "…", async () => {
+          if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
+            await op(incoming ? "pull" : "push", { ...target, confirm: true, preview: found.preview });
+          }
+        }));
+      };
+      const tools = row(button(tr("Incoming"), () => check(true)), button(tr("Outgoing"), () => check(false)));
+      tools.classList.add("remote-preview");
+      entry.append(tools, detail);
+    };
+    window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview });
+    pane.append(button(tr("Add path…"), async () => {
+      const initial = data.remotePanel.items.length ? "" : "default";
+      const name = await askText(tr("Path name"), "default / default-push", initial);
+      if (!name) return;
+      const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords."));
+      if (url && await confirmDialog(tr("Save repository path?"), url, tr("Save"))) {
+        await op("remote-add", { name, url, mainPaths: true, confirm: true });
+      }
+    }));
+  }
+
   function hgPanel(body, sid, data, panel) {
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => w.node ? `${w.rev}:${w.node.slice(0, 12)}` : "";
@@ -1102,43 +1166,7 @@
       pane.append(noRefs);
       filterRefs();
     });
-    tab("Remotes", tr("Remotes"), (pane) => {
-      const { paths } = data;
-      pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
-      const preview = (entry, path) => {
-        const detail = el("div", "remote-preview");
-        const target = { name: path.name, url: path.url, mainPaths: true };
-        const check = async (incoming) => {
-          const action = incoming ? "incoming" : "outgoing";
-          const label = incoming ? tr("Incoming") : tr("Outgoing");
-          if (!await confirmDialog(label, path.url, tr("Check"))) return;
-          const found = await post("git", { action, expected_cwd: data.cwd, ...target, confirm: true }, sid);
-          const execute = incoming ? tr("Pull") : tr("Push");
-          detail.replaceChildren(heading(`${label} · ${found.total}`));
-          for (const c of found.changesets) {
-            detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
-          }
-          if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown")));
-          if (found.total) detail.append(button(execute + "…", async () => {
-            if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
-              await ok(incoming ? "pull" : "push", { ...target, preview: found.preview });
-            }
-          }));
-        };
-        const tools = row(button(tr("Incoming"), () => check(true)), button(tr("Outgoing"), () => check(false)));
-        tools.classList.add("remote-preview");
-        entry.append(tools, detail);
-      };
-      window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview });
-      pane.append(button(tr("Add path…"), async () => {
-        const name = await askText(tr("Path name"), "default / default-push", paths.length ? "" : "default");
-        if (!name) return;
-        const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords."));
-        if (url && await confirmDialog(tr("Save repository path?"), url, tr("Save"))) {
-          await ok("remote-add", { name, url, mainPaths: true });
-        }
-      }));
-    });
+    tab("Remotes", tr("Remotes"), pane => remotePanel(pane, sid, data, op));
     panel.createWorktree = () => window.freehandPanels.shareOptions(data, options => op("worktree-add", options));
     tab("Worktrees", tr("Worktrees"), () => {
       if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(data), "snapshot-empty"));
@@ -1588,16 +1616,7 @@
           branchRows.append(noBranches);
           filterBranches();
         },
-        Remotes() {
-          content.replaceChildren(text("Git uses its own credentials. Do not put passwords in remote URLs."));
-          window.freehandRemoteRows({ pane: content, data, op, iconButton, danger });
-          content.append(button("Add remote…", async () => {
-            const name = await askText("Remote name", "For example: origin");
-            if (!name) return;
-            const url = await askText("Remote URL", "HTTPS or git@host:repository; no embedded passwords.");
-            if (url) await op("remote-add", { name, url, confirm: true });
-          }));
-        },
+        Remotes() { remotePanel(content, sid, data, op); },
         Worktrees() {
           content.replaceChildren();
           // The primary checkout comes first even when this conversation is in a linked worktree.
@@ -3735,7 +3754,8 @@
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
     else if (adding) modelsView.adding = adding;
   };
-  window.freehandWorkbench = { open, render, feedback, editor, resetModels, branchHeader, selected: () => selected,
+  window.freehandWorkbench = { open, render, feedback, editor, resetModels, branchHeader, projectRemotes,
+    selected: () => selected,
     projectTrees: (body, snapshot) => checkoutPanel(body, null, "Worktrees", snapshot),
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings") : tr("Side panel"),

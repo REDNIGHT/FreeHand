@@ -108,3 +108,24 @@ def test_hg_choices_apply_to_mainline_without_changing_native_paths(client, repo
     assert change(client, c, split, 'fork', url='ssh://host.example.org/other') == 200
     assert change(client, c, split, 'fork', url='ssh://host.example.org/again') == 409
     assert panel(client, c)['items'][0]['url'] == 'ssh://host.example.org/other'
+
+
+def test_project_remotes_scope_and_selection(project, tmp_path):
+    root = project.hub.cwd
+    git_targets.repo(root)
+    git_remotes(root)
+    folder = str(root)
+    assert get(project, 'project-remotes', folder=str(tmp_path))[0] == 404
+    status, data = get(project, 'project-remotes', folder=folder)
+    assert status == 200 and data['remotePanel']['branch'] == 'main'
+    args = dict(folder=folder, expected_cwd=folder, confirm=True, expected=data['remotePanel'],
+                name='fork', direction='both')
+    assert post(project, 'git', action='push', **args)[0] == 409
+    assert post(project, 'git', action='pull', mainPaths=True, **args)[0] == 409
+    assert post(project, 'git', action='remote-select', **dict(args, expected_cwd=str(tmp_path)))[0] == 403
+    session.set_trust(root, False)
+    assert post(project, 'git', action='remote-select', **args)[0] == 403
+    session.set_trust(root, True)
+    git(root, 'switch', '-c', 'changed')
+    assert post(project, 'git', action='remote-select', **args)[0] == 409
+    assert not get(project, 'project-remotes', folder=folder)[1]['remotePanel']['push']

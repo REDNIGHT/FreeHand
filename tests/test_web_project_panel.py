@@ -39,7 +39,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.eval("setInput('unfinished'); keepDraft()")
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
-        'project', 'projectTrees', 'projectBranches', 'projectCommits']
+        'project', 'projectTrees', 'projectBranches', 'projectRemotes', 'projectCommits']
     assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').textContent") == '项目'
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
@@ -185,6 +185,67 @@ def test_hg_project(hg_client, repo, chrome_page):
     page.wait_for("!!document.querySelector('.hg-worktree')")
     assert not list(session.sessions_dir().glob('*/session.json'))
     assert not page.exceptions
+
+
+def test_project_remotes_without_conversation(client, chrome_page):
+    from test_remote_choices import git_remotes
+    from test_web_remote_choices import hover
+
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    git_remotes(root)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    click(page, '[data-panel=projectRemotes]')
+    page.wait_for("document.querySelectorAll('.project-panel .remote-entry').length === 2")
+    assert page.eval("document.querySelector('.project-panel .git-branch').textContent") == 'main'
+    hover(page, 'fork')
+    click(page, '[data-name=fork] .remote-both')
+    page.wait_for("!!document.querySelector('[data-name=fork][data-selected=both]')")
+    hover(page, 'origin')
+    review_screenshots(page, 'project-remotes')
+    click(page, '[data-name=origin] .remote-pull')
+    page.wait_for("!!document.querySelector('[data-name=origin][data-selected=pull]')")
+    assert git(root, 'config', 'branch.main.pushRemote').strip() == 'fork'
+    assert git(root, 'config', 'branch.main.remote').strip() == 'origin'
+    hover(page, 'origin')
+    click(page, '[data-name=origin] .remote-edit')
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('input').value='https://code.example.org/other/Repo.git'")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("document.querySelector('[data-name=origin] .remote-address')?.textContent.includes('other/Repo')")
+    click(page, '[data-panel=projectBranches]')
+    click(page, '[data-panel=projectRemotes]')
+    page.wait_for("!!document.querySelector('[data-name=fork][data-selected=push]')")
+    hover(page, 'origin')
+    review_screenshots(page, 'project-remotes-split')
+    assert not list(session.sessions_dir().glob('*/session.json')) and not page.exceptions
+
+
+def test_hg_project_remotes_without_conversation(hg_client, repo, tmp_path, chrome_page):
+    from test_remote_choices import hg_remotes
+    from test_web_remote_choices import hover
+
+    page = chrome_page
+    hg_remotes(repo, tmp_path)
+    hg(repo, 'bookmark', 'stable')
+    page.navigate(server.address(hg_client.httpd, hg_client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    click(page, '[data-panel=projectRemotes]')
+    page.wait_for("document.querySelectorAll('.project-panel .remote-entry').length === 2", 30)
+    assert page.eval("document.querySelector('.git-branch').textContent") == 'default · stable'
+    hover(page, 'fork')
+    click(page, '[data-name=fork] .remote-both')
+    page.wait_for("!!document.querySelector('[data-name=fork][data-selected=both]')", 30)
+    hover(page, 'origin')
+    review_screenshots(page, 'project-remotes-hg')
+    click(page, '[data-name=origin] .remote-preview button:last-child')
+    page.wait_for('dialog.open')
+    click(page, 'dialog[open] .ink')
+    page.wait_for("document.querySelector('.remote-preview h3')?.textContent.includes('1')", 30)
+    assert not list(session.sessions_dir().glob('*/session.json')) and not page.exceptions
 
 
 def test_project_worktree_management_without_session(client, chrome_page):
