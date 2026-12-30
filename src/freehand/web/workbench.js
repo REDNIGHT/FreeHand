@@ -854,7 +854,7 @@
           History: [data.history, data.log, data.stashes],
           Branches: [data.branch, data.branches, data.branch_commits, data.branch_dates, data.refs, data.node,
             data.new_branch, data.merging, data.bookmark],
-          Remotes: [data.remotes, data.paths],
+          Remotes: [data.remotePanel],
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
         };
         const next = JSON.stringify(fields[tab]);
@@ -1105,13 +1105,14 @@
     tab("Remotes", tr("Remotes"), (pane) => {
       const { paths } = data;
       pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
-      for (const path of paths) {
-        const detail = el("div");
-        const preview = async (incoming) => {
+      const preview = (entry, path) => {
+        const detail = el("div", "remote-preview");
+        const target = { name: path.name, url: path.url, mainPaths: true };
+        const check = async (incoming) => {
           const action = incoming ? "incoming" : "outgoing";
           const label = incoming ? tr("Incoming") : tr("Outgoing");
           if (!await confirmDialog(label, path.url, tr("Check"))) return;
-          const found = await post("git", { action, expected_cwd: data.cwd, ...path, confirm: true }, sid);
+          const found = await post("git", { action, expected_cwd: data.cwd, ...target, confirm: true }, sid);
           const execute = incoming ? tr("Pull") : tr("Push");
           detail.replaceChildren(heading(`${label} · ${found.total}`));
           for (const c of found.changesets) {
@@ -1120,23 +1121,21 @@
           if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown")));
           if (found.total) detail.append(button(execute + "…", async () => {
             if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
-              await ok(incoming ? "pull" : "push", { ...path, preview: found.preview });
+              await ok(incoming ? "pull" : "push", { ...target, preview: found.preview });
             }
           }));
         };
-        pane.append(card(path.name, path.url, row(button(tr("Incoming"), () => preview(true)),
-          button(tr("Outgoing"), () => preview(false)), button(tr("Remove…"), async () => {
-            if (await danger(tr("Remove path?"), path.url, tr("Remove"))) {
-              await ok("remote-remove", path);
-            }
-          }))), detail);
-      }
+        const tools = row(button(tr("Incoming"), () => check(true)), button(tr("Outgoing"), () => check(false)));
+        tools.classList.add("remote-preview");
+        entry.append(tools, detail);
+      };
+      window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview });
       pane.append(button(tr("Add path…"), async () => {
         const name = await askText(tr("Path name"), "default / default-push", paths.length ? "" : "default");
         if (!name) return;
         const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords."));
         if (url && await confirmDialog(tr("Save repository path?"), url, tr("Save"))) {
-          await ok("remote-add", { name, url });
+          await ok("remote-add", { name, url, mainPaths: true });
         }
       }));
     });
@@ -1372,7 +1371,7 @@
           if (!extra.branch.toLowerCase().includes(search.value.trim().toLowerCase())) search.value = "";
         }
         if (action.startsWith("worktree-")) return;
-        await freehandPanels.refresh();
+        await freehandPanels.refresh({ pr: !action.startsWith("remote-") });
       };
       const remote = async (action) => {
         const target = data;
@@ -1386,8 +1385,8 @@
         if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
           + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
           let upstream = "";
-          if (action === "push" && !info.upstream) {
-            upstream = await askText("Set upstream", "Remote name for this branch", info.remotes[0] || "origin");
+          if (action === "push" && !info.upstream && !info.remotePanel?.push) {
+            upstream = await askText("Set upstream", "Remote name for this branch");
             if (!upstream) return;
           }
           await op(action, { confirm: true, upstream,
@@ -1591,10 +1590,7 @@
         },
         Remotes() {
           content.replaceChildren(text("Git uses its own credentials. Do not put passwords in remote URLs."));
-          for (const name of data.remotes) content.append(card(name, "", button("Remove…", async () => {
-            if (await danger("Remove remote?", "Local branches and commits are kept.", "Remove"))
-              await op("remote-remove", { name, confirm: true });
-          })));
+          window.freehandRemoteRows({ pane: content, data, op, iconButton, danger });
           content.append(button("Add remote…", async () => {
             const name = await askText("Remote name", "For example: origin");
             if (!name) return;
@@ -1634,10 +1630,11 @@
         data = next;
         current.title = current.textContent = data.branch ?? "";
         if (data.branch === "") current.textContent = tr("Detached HEAD");
-        sync.textContent = name === "Worktrees" ? ""
+        const showTracking = name !== "Worktrees" && name !== "Remotes";
+        sync.textContent = !showTracking ? ""
           : data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
           : data.upstream ? tr("Up to date") : tr("No upstream");
-        summary.title = name === "Worktrees" ? data.root : [data.root,
+        summary.title = !showTracking ? data.root : [data.root,
           data.upstream || tr("No upstream")].join("\n");
         if (!same) for (const b of tabs.children) b.classList.toggle("on", b.dataset.name === name);
         if (same && name === "Changes") updateFiles(changed);
