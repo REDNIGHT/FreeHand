@@ -273,21 +273,41 @@ mod tests {
                 name: "Alpha Lib".into(),
                 enabled: true,
                 skills: vec![
-                    NetworkSkill { name: "Deploy".into(), description: "d1".into(), path: "p1".into(), model_invocation: true },
-                    NetworkSkill { name: "unique".into(), description: "u".into(), path: "p2".into(), model_invocation: false },
+                    NetworkSkill {
+                        name: "Deploy".into(),
+                        description: "d1".into(),
+                        path: "p1".into(),
+                        model_invocation: true,
+                    },
+                    NetworkSkill {
+                        name: "unique".into(),
+                        description: "u".into(),
+                        path: "p2".into(),
+                        model_invocation: false,
+                    },
                 ],
             },
             NetworkLibrary {
                 id: "bbbbbbbb2222".into(),
                 name: "Beta".into(),
                 enabled: true,
-                skills: vec![NetworkSkill { name: "deploy".into(), description: "d2".into(), path: "p3".into(), model_invocation: true }],
+                skills: vec![NetworkSkill {
+                    name: "deploy".into(),
+                    description: "d2".into(),
+                    path: "p3".into(),
+                    model_invocation: true,
+                }],
             },
             NetworkLibrary {
                 id: "cccccccc3333".into(),
                 name: "Off".into(),
                 enabled: false,
-                skills: vec![NetworkSkill { name: "hidden".into(), description: "".into(), path: "".into(), model_invocation: true }],
+                skills: vec![NetworkSkill {
+                    name: "hidden".into(),
+                    description: "".into(),
+                    path: "".into(),
+                    model_invocation: true,
+                }],
             },
         ];
         let all = network_commands(&libs, false);
@@ -295,12 +315,34 @@ mod tests {
         assert_eq!(names, vec!["Alpha-Lib/deploy", "Beta/deploy", "unique"]);
         assert_eq!(all[0].description, "[Alpha Lib] d1");
         let model = network_commands(&libs, true);
-        assert_eq!(model.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["Alpha-Lib/deploy", "Beta/deploy"]);
+        let model_names: Vec<&str> = model.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(model_names, vec!["Alpha-Lib/deploy", "Beta/deploy"]);
         // Duplicate name and prefix across libraries gets the library-key suffix.
         let dup = network_commands(&[
-            NetworkLibrary { id: "key12345678".into(), name: "L".into(), enabled: true, skills: vec![NetworkSkill { name: "x".into(), description: "".into(), path: "".into(), model_invocation: true }] },
-            NetworkLibrary { id: "key99999999".into(), name: "L".into(), enabled: true, skills: vec![NetworkSkill { name: "x".into(), description: "".into(), path: "".into(), model_invocation: true }] },
+            NetworkLibrary {
+                id: "key12345678".into(),
+                name: "L".into(),
+                enabled: true,
+                skills: vec![NetworkSkill {
+                    name: "x".into(),
+                    description: "".into(),
+                    path: "".into(),
+                    model_invocation: true,
+                }],
+            },
+            NetworkLibrary {
+                id: "key99999999".into(),
+                name: "L".into(),
+                enabled: true,
+                skills: vec![NetworkSkill {
+                    name: "x".into(),
+                    description: "".into(),
+                    path: "".into(),
+                    model_invocation: true,
+                }],
+            },
         ], false);
-        assert_eq!(dup.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["L-key12345/x", "L-key99999/x"]);
+        let dup_names: Vec<&str> = dup.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(dup_names, vec!["L-key12345/x", "L-key99999/x"]);
     }
 }
