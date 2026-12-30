@@ -19,8 +19,8 @@ def repo(tmp_path, env):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=tmp_path, env=env, text=True).strip()
 
-    def prepare(page, base, *, reject=False):
-        result = subprocess.run(['bash', SCRIPT, page, base], cwd=tmp_path, env=env, capture_output=True, text=True)
+    def prepare(page, base, *, cwd=tmp_path, reject=False):
+        result = subprocess.run(['bash', SCRIPT, page, base], cwd=cwd, env=env, capture_output=True, text=True)
         if reject:
             assert result.returncode and not result.stdout
         else:
@@ -72,12 +72,12 @@ def test_refuses_product_files_stale_base_and_overlapping_edits(repo, tmp_path):
 
 @pytest.mark.parametrize('name', ['feature/发布首页', 'sync/upstream-stability'])
 def test_uses_the_checked_out_branch_in_a_linked_worktree(repo, tmp_path, env, name):
-    git, _, base = repo
+    git, prepare, base = repo
     checkout = tmp_path / 'different-folder-name'
     git('worktree', 'add', '-q', '-b', name, str(checkout), 'HEAD')
     ref = subprocess.check_output(['bash', SCRIPT.with_name('development-ref.sh')], cwd=checkout, env=env, text=True)
     assert ref.strip() == f'refs/heads/{name}'
-    tree = subprocess.check_output(['bash', SCRIPT, 'HEAD', base], cwd=checkout, env=env, text=True).strip()
+    tree = prepare('HEAD', base, cwd=checkout)
     assert git('ls-tree', '--name-only', tree) == 'README.md'
     assert git('show', f'{tree}:README.md') == 'reviewed'
 
