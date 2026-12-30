@@ -17,7 +17,29 @@ use std::time::{Duration, Instant};
 pub enum ApiError {
     Unavailable(String),
     Status(u16, String),
+    /// An HTTP error that carried a machine-readable `code` from the service (e.g. `needs_trust`).
+    Refused {
+        status: u16,
+        code: String,
+        message: String,
+    },
     Invalid(String),
+}
+
+impl ApiError {
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            ApiError::Status(status, _) | ApiError::Refused { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            ApiError::Refused { code, .. } => Some(code),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for ApiError {
@@ -25,6 +47,7 @@ impl fmt::Display for ApiError {
         match self {
             ApiError::Unavailable(message) => write!(f, "{message}"),
             ApiError::Status(code, message) => write!(f, "HTTP {code}: {message}"),
+            ApiError::Refused { status, code, message } => write!(f, "HTTP {status} ({code}): {message}"),
             ApiError::Invalid(message) => write!(f, "{message}"),
         }
     }
@@ -236,6 +259,13 @@ impl Service {
                 .and_then(Value::as_str)
                 .unwrap_or("Unexpected response from the local service.")
                 .to_string();
+            if let Some(code) = parsed.get("code").and_then(Value::as_str) {
+                return Err(ApiError::Refused {
+                    status,
+                    code: code.to_string(),
+                    message,
+                });
+            }
             return Err(ApiError::Status(status, message));
         }
         if parsed.is_null() {
@@ -312,9 +342,246 @@ impl Service {
             return Err(ApiError::Invalid("Invalid session ID.".into()));
         }
         let query = if recent { "page=recent" } else { "" };
+        self.session_query(id, query)
+    }
+
+    /// `GET /api/sessions/{id}?{query}`; used for `page=recent&restore=1` and other session reads.
+    pub fn session_query(&self, id: &str, query: &str) -> Result<SessionPage> {
+        if !identifier(id) {
+            return Err(ApiError::Invalid("Invalid session ID.".into()));
+        }
         let value = self.get(&append_query(&format!("/api/sessions/{id}"), query))?;
         serde_json::from_value(value)
             .map_err(|_| ApiError::Invalid("Incompatible service response.".into()))
+    }
+
+    /// Read a non-JSON response (`file`, `download`, `export`, images) with its content type.
+    pub fn get_bytes(&self, path: &str) -> Result<(String, Vec<u8>)> {
+        let url = format!("{}{}", self.base, path);
+        let bearer = self.bearer();
+        let mut response = self
+            .http
+            .get(&url)
+            .header("Authorization", &bearer)
+            .call()
+            .map_err(|_| ApiError::Unavailable("Service unavailable. Refresh to reconnect.".into()))?;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| ApiError::Unavailable("Could not read the service response.".into()))?;
+        if status >= 400 {
+            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            let message = parsed
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Unexpected response from the local service.")
+                .to_string();
+            if let Some(code) = parsed.get("code").and_then(Value::as_str) {
+                return Err(ApiError::Refused {
+                    status,
+                    code: code.to_string(),
+                    message,
+                });
+            }
+            return Err(ApiError::Status(status, message));
+        }
+        Ok((content_type, bytes))
+    }
+
+    pub fn ping(&self) -> Result<Value> {
+        self.get("/api/ping")
+    }
+
+    pub fn archived(&self, location: Location<'_>, path: Option<&str>) -> Result<Value> {
+        let mut query = location.query();
+        if let Some(path) = path {
+            if !query.is_empty() {
+                query.push('&');
+            }
+            query.push_str(&format!("path={}", encode_component(path)));
+        }
+        self.get(&append_query("/api/archived", &query))
+    }
+
+    pub fn files(&self, location: Location<'_>, q: &str) -> Result<Value> {
+        let path = append_query("/api/files", &format!("q={}", encode_component(q)));
+        self.get(&append_query(&path, &location.query()))
+    }
+
+    pub fn compaction(&self, location: Location<'_>, model: Option<&str>) -> Result<Value> {
+        let path = match model {
+            Some(model) => append_query("/api/compaction", &format!("model={}", encode_component(model))),
+            None => "/api/compaction".into(),
+        };
+        self.get(&append_query(&path, &location.query()))
+    }
+
+    pub fn model_icons(&self, models: &[String]) -> Result<Value> {
+        self.post("/api/model-icons", json!({"models": models}))
+    }
+
+    pub fn session_models(&self, id: &str) -> Result<Value> {
+        self.session_get(id, "models")
+    }
+
+    pub fn session_flow(&self, id: &str) -> Result<Value> {
+        self.session_get(id, "flow")
+    }
+
+    pub fn session_context(&self, id: &str) -> Result<Value> {
+        self.session_get(id, "context")
+    }
+
+    pub fn rewind_preview(&self, id: &str, n: i64) -> Result<Value> {
+        self.session_get(id, &format!("rewind-preview?n={n}"))
+    }
+
+    pub fn session_changes(&self, id: &str, commit: Option<&str>) -> Result<Value> {
+        let resource = match commit {
+            Some(commit) => format!("changes?commit={}", encode_component(commit)),
+            None => "changes".into(),
+        };
+        self.session_get(id, &resource)
+    }
+
+    pub fn file_info(&self, id: &str, path: &str) -> Result<Value> {
+        self.session_get(id, &format!("file-info?path={}", encode_component(path)))
+    }
+
+    pub fn file_preview(&self, id: &str, path: &str) -> Result<Value> {
+        self.session_get(id, &format!("file-preview?path={}", encode_component(path)))
+    }
+
+    pub fn reply_image_path(&self, id: &str, path: &str, reply: &str) -> Result<Value> {
+        self.session_get(
+            id,
+            &format!(
+                "reply-image-path?path={}&reply={}",
+                encode_component(path),
+                encode_component(reply)
+            ),
+        )
+    }
+
+    pub fn session_file(&self, id: &str, path: &str, reply: &str, thumbnail: bool) -> Result<(String, Vec<u8>)> {
+        if !identifier(id) {
+            return Err(ApiError::Invalid("Invalid session ID.".into()));
+        }
+        let thumb = if thumbnail { "&thumbnail=1" } else { "" };
+        self.get_bytes(&format!(
+            "/api/sessions/{id}/file?path={}&reply={}{thumb}",
+            encode_component(path),
+            encode_component(reply)
+        ))
+    }
+
+    pub fn session_image(&self, id: &str, name: &str, queued: bool) -> Result<(String, Vec<u8>)> {
+        if !identifier(id) || !identifier(name) {
+            return Err(ApiError::Invalid("Invalid image name.".into()));
+        }
+        let kind = if queued { "queued-images" } else { "images" };
+        self.get_bytes(&format!("/api/sessions/{id}/{kind}/{name}"))
+    }
+
+    pub fn session_download(&self, id: &str, path: &str) -> Result<(String, Vec<u8>)> {
+        if !identifier(id) {
+            return Err(ApiError::Invalid("Invalid session ID.".into()));
+        }
+        self.get_bytes(&format!(
+            "/api/sessions/{id}/download?path={}",
+            encode_component(path)
+        ))
+    }
+
+    pub fn session_export(&self, id: &str, markdown: bool) -> Result<(String, Vec<u8>)> {
+        if !identifier(id) {
+            return Err(ApiError::Invalid("Invalid session ID.".into()));
+        }
+        let format = if markdown { "?format=md" } else { "" };
+        self.get_bytes(&format!("/api/sessions/{id}/export{format}"))
+    }
+
+    pub fn mcp_tools(&self, name: &str) -> Result<Value> {
+        self.get(&format!("/api/mcp/{}/tools", encode_component(name)))
+    }
+
+    pub fn save_setting(&self, location: Location<'_>, key: &str, value: Option<Value>) -> Result<Value> {
+        let path = append_query("/api/settings", &location.query());
+        self.post(&path, json!({"key": key, "value": value.unwrap_or(Value::Null)}))
+    }
+
+    pub fn open_settings(&self) -> Result<Value> {
+        self.post("/api/settings/open", json!({}))
+    }
+
+    pub fn login(&self, body: Value) -> Result<Value> {
+        self.post("/api/login", body)
+    }
+
+    pub fn provider(&self, service: &str) -> Result<Value> {
+        self.post("/api/provider", json!({"service": service}))
+    }
+
+    pub fn logout(&self, service: &str) -> Result<Value> {
+        self.post("/api/logout", json!({"service": service}))
+    }
+
+    pub fn mcp(&self, body: Value) -> Result<Value> {
+        self.post("/api/mcp", body)
+    }
+
+    pub fn net_skills(&self, body: Value) -> Result<Value> {
+        self.post("/api/net-skills", body)
+    }
+
+    pub fn project(&self, body: Value) -> Result<Value> {
+        self.post("/api/projects", body)
+    }
+
+    pub fn project_load(&self, path: &str, loaded: bool) -> Result<Value> {
+        self.post("/api/projects/load", json!({"path": path, "loaded": loaded}))
+    }
+
+    pub fn project_rename(&self, path: &str, name: &str) -> Result<Value> {
+        self.post("/api/projects/rename", json!({"path": path, "name": name}))
+    }
+
+    pub fn additional_directories(&self, location: Location<'_>) -> Result<Value> {
+        self.get(&append_query("/api/additional-directories", &location.query()))
+    }
+
+    pub fn set_additional_directory(&self, location: Location<'_>, path: &str, remove: bool) -> Result<Value> {
+        let query = append_query("/api/additional-directories", &location.query());
+        self.post(&query, json!({"path": path, "remove": remove}))
+    }
+
+    pub fn scheduler_action(&self, action: &str, body: Value) -> Result<Value> {
+        self.post(&format!("/api/scheduler/{}", encode_component(action)), body)
+    }
+
+    pub fn warm_snapshot(&self, cwd: Option<&str>) -> Result<Value> {
+        self.post("/api/warm-snapshot", json!({"cwd": cwd}))
+    }
+
+    pub fn shutdown(&self, only_if_idle: bool) -> Result<Value> {
+        self.post("/api/shutdown", json!({"only_if_idle": only_if_idle}))
+    }
+
+    pub fn ticket(&self, scope: &str, held: Option<&str>) -> Result<Value> {
+        let mut query = format!("scope={}", encode_component(scope));
+        if let Some(held) = held {
+            query.push_str(&format!("&held={}", encode_component(held)));
+        }
+        self.get(&append_query("/api/ticket", &query))
     }
 
     /// A backward page of history starting just before `cursor` (the page's `before` value).
@@ -357,6 +624,10 @@ impl Service {
             return Err(ApiError::Invalid("Invalid session ID.".into()));
         }
         self.post(&format!("/api/sessions/{id}/{action}"), body)
+    }
+
+    pub fn trim(&self, id: &str, body: Value) -> Result<Value> {
+        self.session_action(id, "trim", body)
     }
 
     pub fn create_session(&self, body: Value) -> Result<String> {
@@ -774,7 +1045,8 @@ mod tests {
         assert_eq!(page.state.unwrap().id, "one");
         assert!(service.interrupt("one").unwrap()["ok"].as_bool().unwrap());
         let refused = service.send_message("one", "hi", "steer").unwrap_err();
-        assert!(matches!(refused, ApiError::Status(409, _)));
+        assert_eq!(refused.status(), Some(409));
+        assert_eq!(refused.code(), Some("refused"));
         {
             let requests = server.requests.lock().unwrap();
             assert!(requests.iter().all(|(_, _, _)| true));

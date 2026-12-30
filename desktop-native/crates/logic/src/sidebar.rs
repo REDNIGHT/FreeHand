@@ -168,6 +168,210 @@ pub fn sidebar_group(
         .map(|group| group_view(group, search))
 }
 
+
+// ---------------------------------------------------------------------------
+// Sidebar history page paging (`loadSidebarPage` / `loadMoreSidebar`)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SidebarGroupRef {
+    pub path: String,
+    pub name: String,
+}
+
+/// State of the "all projects / conversations / project group" paged overlay.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct SidebarPage {
+    /// `projects`, `conversations` or `sessions` (a project group).
+    pub kind: String,
+    #[serde(default)]
+    pub group: Option<SidebarGroupRef>,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub pages: u64,
+    #[serde(default)]
+    pub rows: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub matches: Option<u64>,
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub failed: bool,
+    #[serde(default)]
+    pub loading: bool,
+    #[serde(default)]
+    pub refresh_queued: bool,
+    #[serde(default)]
+    pub scrolled: bool,
+    #[serde(default)]
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidebarRequest {
+    pub more: bool,
+    pub pages: u64,
+    pub generation: u64,
+    /// Query string without the leading `?`.
+    pub params: String,
+}
+
+impl SidebarPage {
+    pub fn new(kind: &str, group: Option<SidebarGroupRef>, query: &str) -> Self {
+        Self {
+            kind: kind.to_string(),
+            group,
+            query: query.to_string(),
+            ..Self::default()
+        }
+    }
+
+    fn build_params(&self, more: bool) -> String {
+        let mut parts = vec![
+            format!("kind={}", crate::api::encode_component(&self.kind)),
+            format!("q={}", crate::api::encode_component(&self.query)),
+        ];
+        if let Some(path) = self.group.as_ref().map(|g| g.path.as_str()).filter(|p| !p.is_empty()) {
+            parts.push(format!("path={}", crate::api::encode_component(path)));
+        }
+        if more {
+            parts.push(format!("offset={}", self.rows.len()));
+        } else if self.pages > 0 {
+            parts.push(format!("pages={}", self.pages));
+        }
+        parts.join("&")
+    }
+
+    /// Start a page request. A request already in flight is collapsed into one follow-up refresh.
+    pub fn begin(&mut self, more: bool) -> Option<SidebarRequest> {
+        if self.loading {
+            self.refresh_queued = true;
+            if more {
+                self.scrolled = true;
+            }
+            return None;
+        }
+        self.loading = true;
+        self.generation += 1;
+        let pages = if more { self.pages + 1 } else { self.pages.max(1) };
+        Some(SidebarRequest {
+            more,
+            pages,
+            generation: self.generation,
+            params: self.build_params(more),
+        })
+    }
+
+    /// Apply a successful response. Returns `true` when the rendered rows changed.
+    pub fn apply(&mut self, request: &SidebarRequest, data: &serde_json::Value) -> bool {
+        let retry = self.failed;
+        self.failed = false;
+        let rows = data
+            .get("rows")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let total = data.get("total").and_then(serde_json::Value::as_u64);
+        let matches = data.get("matches").and_then(serde_json::Value::as_u64);
+        let unchanged = !request.more
+            && !retry
+            && self.total == total
+            && self.matches == matches
+            && self.rows == rows;
+        self.pages = request.pages;
+        if request.more {
+            self.rows.extend(rows);
+        } else {
+            self.rows = rows;
+        }
+        self.matches = matches;
+        self.total = total;
+        self.loading = false;
+        let _ = request.generation;
+        self.refresh_queued = false;
+        self.scrolled = false;
+        !unchanged
+    }
+
+    pub fn fail(&mut self, request: &SidebarRequest) -> bool {
+        if request.generation != self.generation {
+            return false;
+        }
+        self.failed = true;
+        self.loading = false;
+        self.refresh_queued = false;
+        self.scrolled = false;
+        true
+    }
+
+    /// Consume queued follow-ups after a request settles: `(refresh, more)`.
+    pub fn follow_up(&mut self) -> (bool, bool) {
+        let refresh = self.refresh_queued;
+        let more = self.scrolled;
+        self.refresh_queued = false;
+        self.scrolled = false;
+        (refresh && !more, more)
+    }
+
+    pub fn title(&self) -> String {
+        match self.kind.as_str() {
+            "projects" => "All projects".into(),
+            "conversations" => "Conversations".into(),
+            _ => self.group.as_ref().map(|g| g.name.clone()).unwrap_or_default(),
+        }
+    }
+
+    pub fn empty_text(&self) -> String {
+        if self.failed {
+            "Try again".into()
+        } else if let Some(matches) = self.matches {
+            if self.rows.is_empty() && matches == 0 {
+                if self.query.is_empty() {
+                    format!("No {} yet", self.kind)
+                } else {
+                    "No matches".into()
+                }
+            } else {
+                String::new()
+            }
+        } else if self.rows.is_empty() {
+            "Loading…".into()
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// Period heading for a sidebar row (`sidebarPeriod`). `today` is local midnight in epoch seconds,
+/// `asked` the row timestamp in epoch seconds.
+pub fn sidebar_period(pinned: bool, asked: Option<u64>, today: u64) -> &'static str {
+    if pinned {
+        return "Pinned";
+    }
+    let Some(asked) = asked else { return "Earlier" };
+    let day = asked.saturating_sub(asked % 86_400);
+    let days = ((today as i64 - day as i64) as f64 / 86_400.0).round() as i64;
+    if days <= 0 {
+        "Today"
+    } else if days == 1 {
+        "Yesterday"
+    } else if days <= 7 {
+        "Previous 7 days"
+    } else {
+        "Earlier"
+    }
+}
+
+/// Text for a sidebar page row group (`Recently active` for projects, else `sidebarPeriod`).
+pub fn page_period(kind: &str, pinned: bool, asked: Option<u64>, today: u64) -> &'static str {
+    if kind == "projects" {
+        "Recently active"
+    } else {
+        sidebar_period(pinned, asked, today)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

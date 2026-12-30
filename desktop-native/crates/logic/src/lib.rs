@@ -5,15 +5,25 @@
 //! GPUI, so every module can be tested headlessly.
 
 pub mod api;
+pub mod checkout;
+pub mod command;
 pub mod drafts;
+pub mod gitops;
 pub mod history;
 pub mod markdown;
+pub mod merge;
 pub mod model;
 pub mod models;
+pub mod quotes;
 pub mod sidebar;
+pub mod timeline;
 pub mod state;
+pub mod tasks;
+pub mod waterfall;
+pub mod terminal;
 pub mod transcript;
 pub mod tree;
+pub mod usage;
 pub mod workbench;
 
 pub use api::{ApiError, EventMessage, EventStream, Service};

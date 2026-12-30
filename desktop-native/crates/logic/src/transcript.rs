@@ -100,6 +100,18 @@ pub struct Transcript {
     pub state: Option<SessionState>,
     pub last_seq: Option<u64>,
     pub last_event: Option<String>,
+    /// The session was deleted in another window (`deleted` event).
+    pub deleted: bool,
+    /// Latest `shared` note text shown to the model.
+    pub shared: Option<String>,
+    /// Context edits (`context_edit`) applied to the conversation in order.
+    pub context_edits: Vec<Value>,
+    /// Files changed payload from `changes` events (for the changed-files chip).
+    pub changes: Option<Value>,
+    /// Latest `waterfall_changed` payload (tasks changed in a project).
+    pub waterfall_changed: Option<Value>,
+    /// Latest `waterfall_queue` payload (queue state changed).
+    pub waterfall_queue: Option<Value>,
 }
 
 impl Transcript {
@@ -147,7 +159,7 @@ impl Transcript {
     fn refresh_state(&mut self, event: &Value) {
         if let Some(state) = event.get("state") {
             if let Ok(parsed) = serde_json::from_value::<SessionState>(state.clone()) {
-                self.busy = parsed.busy || parsed.elsewhere && false;
+                self.busy = parsed.at_work();
                 self.stopping = parsed.stopping;
                 self.title = parsed.title.clone();
                 self.queued = parsed.queued_messages.clone();
@@ -454,7 +466,7 @@ impl Transcript {
                         *self = Self::from_history(history);
                         self.last_seq = last_seq;
                         self.state = state;
-                        self.busy = self.state.as_ref().map(|s| s.busy).unwrap_or(false);
+                        self.busy = self.state.as_ref().map(|s| s.at_work()).unwrap_or(false);
                         self.title = self
                             .state
                             .as_ref()
@@ -467,7 +479,7 @@ impl Transcript {
                             .unwrap_or_default();
                     }
                 } else if let Some(state) = &self.state {
-                    self.busy = state.busy;
+                    self.busy = state.at_work();
                     self.stopping = state.stopping;
                 }
             }
@@ -519,6 +531,100 @@ impl Transcript {
                         }
                     }
                 }
+            }
+            "deleted" => {
+                self.deleted = true;
+                self.busy = false;
+                self.stopping = false;
+            }
+            "shared" => {
+                let text = event.get("text").and_then(Value::as_str).unwrap_or("");
+                let line = text.lines().nth(1).or_else(|| text.lines().next()).unwrap_or("");
+                self.shared = Some(line.to_string());
+                self.active_turn_mut()
+                    .items
+                    .push(Content::Note(format!("Shared with the model: {line}")));
+            }
+            "turn_resume" => {
+                if self.state.as_ref().map(|s| !s.busy).unwrap_or(true) {
+                    self.busy = true;
+                    self.stopping = false;
+                }
+            }
+            "compaction_start" => {
+                self.active_turn_mut()
+                    .items
+                    .push(Content::Note("Compacting context…".into()));
+            }
+            "context_edit" => {
+                self.context_edits.push(event.clone());
+                let note = event.get("note").and_then(Value::as_str).unwrap_or("");
+                let viewed = event.get("viewed").and_then(Value::as_bool).unwrap_or(false);
+                let you = event.get("you").and_then(Value::as_bool).unwrap_or(false);
+                let line = if viewed {
+                    format!("The model looked at {note}")
+                } else if you {
+                    format!("You edited the context: {note}")
+                } else {
+                    format!("The model edited its context: {note}")
+                };
+                self.active_turn_mut().items.push(Content::Note(line));
+                if event.get("state").is_some() {
+                    self.refresh_state(event);
+                }
+            }
+            "changes" => {
+                self.changes = Some(event.clone());
+                let count = event
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(Vec::len)
+                    .or_else(|| event.get("count").and_then(Value::as_u64).map(|n| n as usize))
+                    .unwrap_or(0);
+                self.active_turn_mut()
+                    .items
+                    .push(Content::Note(format!("Changes: {count} files")));
+            }
+            "interrupt" => {
+                self.active_turn_mut()
+                    .items
+                    .push(Content::Note("Stopped".into()));
+            }
+            "transport_fallback" => {
+                self.retry = None;
+                self.transport_notice = Some(event.clone());
+                self.busy = true;
+            }
+            "waterfall" => {
+                let stage = event.get("stage").and_then(Value::as_str);
+                let locked = event.get("locked").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(state) = &mut self.state {
+                    state.waterfall_stage = stage.map(str::to_string);
+                    state.waterfall_locked = locked;
+                }
+            }
+            "waterfall_changed" => {
+                self.waterfall_changed = Some(event.clone());
+            }
+            "waterfall_queue" => {
+                if let Some(locked) = event.get("locked").and_then(Value::as_bool) {
+                    if let Some(state) = &mut self.state {
+                        if state.waterfall_stage.as_deref() == Some("queued") {
+                            state.waterfall_locked = locked;
+                        }
+                    }
+                }
+                self.waterfall_queue = Some(event.clone());
+            }
+            "merge_success" => {
+                let note = event
+                    .get("merge")
+                    .and_then(|merge| merge.get("note"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Merged");
+                self.active_turn_mut()
+                    .items
+                    .push(Content::Note(note.to_string()));
             }
             _ => {}
         }

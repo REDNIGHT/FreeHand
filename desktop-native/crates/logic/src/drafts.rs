@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const MAX_IMAGES: usize = 8;
@@ -368,6 +368,539 @@ impl PreferenceSync {
         }
         self.pending = merged;
         self.last_error = Some(message.into());
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Browser-storage compatible shapes (`freehand.drafts`, `freehand.draftImages`, ...)
+// ---------------------------------------------------------------------------
+
+pub const STORAGE_KEYS: [&str; 6] = [
+    "freehand.drafts",
+    "freehand.draftImages",
+    "freehand.draftFiles",
+    "freehand.seen",
+    "freehand.treePendingMerge",
+    "freehand.hgMainlines",
+];
+
+pub fn is_known_storage_key(key: &str) -> bool {
+    key.starts_with("freehand.") || matches!(key, "folded" | "next" | "noside")
+}
+
+/// The text/image/file/seen view kept in localStorage (attachments on disk live on the service).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct BrowserDrafts {
+    /// session key -> draft text
+    #[serde(default)]
+    pub drafts: BTreeMap<String, String>,
+    /// draft key -> image attachment JSON values
+    #[serde(default, rename = "draft_images")]
+    pub draft_images: BTreeMap<String, Vec<Value>>,
+    #[serde(default, rename = "draft_files")]
+    pub draft_files: BTreeMap<String, Vec<Value>>,
+    #[serde(default)]
+    pub seen: BTreeMap<String, u64>,
+}
+
+impl BrowserDrafts {
+    /// Project the logic-layer store into the browser's localStorage JSON shape.
+    pub fn from_store(store: &DraftStore) -> Self {
+        let mut out = Self::default();
+        for (key, draft) in &store.drafts {
+            if !draft.text.is_empty() {
+                out.drafts.insert(key.clone(), draft.text.clone());
+            }
+            let mut images = Vec::new();
+            let mut files = Vec::new();
+            for attachment in &draft.attachments {
+                let value = serde_json::to_value(attachment).unwrap_or(Value::Null);
+                if attachment.kind == "image" {
+                    images.push(value);
+                } else {
+                    files.push(value);
+                }
+            }
+            for file in &draft.files {
+                files.push(Value::String(file.clone()));
+            }
+            if !images.is_empty() {
+                out.draft_images.insert(key.clone(), images);
+            }
+            if !files.is_empty() {
+                out.draft_files.insert(key.clone(), files);
+            }
+        }
+        out.seen = store.seen.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        out
+    }
+
+    /// Rebuild the logic-layer store from browser-storage values. Empty texts are dropped.
+    pub fn to_store(&self) -> DraftStore {
+        let mut store = DraftStore::default();
+        for (key, text) in &self.drafts {
+            if !text.is_empty() {
+                store.drafts.entry(key.clone()).or_default().text = text.clone();
+            }
+        }
+        for (key, values) in self.draft_images.iter().chain(self.draft_files.iter()) {
+            for value in values {
+                let attachment: Attachment = match value {
+                    Value::String(path) => Attachment {
+                        name: base_file_name(path),
+                        kind: "file".into(),
+                        size: 0,
+                        original_size: 0,
+                        path: Some(path.clone()),
+                        data: None,
+                    },
+                    other => match serde_json::from_value(other.clone()) {
+                        Ok(attachment) => attachment,
+                        Err(_) => continue,
+                    },
+                };
+                let draft = store.drafts.entry(key.clone()).or_default();
+                if draft.attachments.len() < MAX_IMAGES {
+                    draft.attachments.push(attachment);
+                }
+            }
+        }
+        store.seen = self.seen.clone();
+        store
+    }
+
+    /// Encode the four localStorage entries as strings.
+    pub fn to_local_storage(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        out.insert("freehand.drafts".into(), serde_json::to_string(&self.drafts).unwrap_or_default());
+        out.insert(
+            "freehand.draftImages".into(),
+            serde_json::to_string(&self.draft_images).unwrap_or_default(),
+        );
+        out.insert(
+            "freehand.draftFiles".into(),
+            serde_json::to_string(&self.draft_files).unwrap_or_default(),
+        );
+        out.insert("freehand.seen".into(), serde_json::to_string(&self.seen).unwrap_or_default());
+        out
+    }
+
+    /// Read legacy/browser localStorage entries, tolerating malformed individual keys.
+    pub fn from_local_storage(values: &BTreeMap<String, String>) -> Self {
+        fn parse<T: serde::de::DeserializeOwned + Default>(values: &BTreeMap<String, String>, key: &str) -> T {
+            values
+                .get(key)
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_default()
+        }
+        Self {
+            drafts: parse(values, "freehand.drafts"),
+            draft_images: parse(values, "freehand.draftImages"),
+            draft_files: parse(values, "freehand.draftFiles"),
+            seen: parse(values, "freehand.seen"),
+        }
+    }
+}
+
+fn base_file_name(path: &str) -> String {
+    path.replace('\\', "/")
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .next_back()
+        .unwrap_or("file")
+        .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Image budget planning and attachment read state machine
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResizeStep {
+    pub max_side: u32,
+    pub quality: f32,
+    pub estimated_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImagePlan {
+    pub original_bytes: u64,
+    pub budget: u64,
+    pub steps: Vec<ResizeStep>,
+}
+
+/// Produce the decode/re-encode ladder for an oversized image. `None` means it fits as-is.
+pub fn plan_image_resize(size: u64, width: u32, height: u32, budget: u64) -> Option<ImagePlan> {
+    let budget = image_budget(Some(budget));
+    if size <= budget {
+        return None;
+    }
+    let mut longest = width.max(height).max(1);
+    let mut quality = 0.9f32;
+    let mut estimate;
+    let mut steps = Vec::new();
+    for _ in 0..8 {
+        longest = ((longest as f64 * 0.8).round() as u32).max(64);
+        quality = (quality - 0.1).max(0.45);
+        // JPEG bytes grow roughly linearly with pixels once quality plateaus; keep a safety factor.
+        let scale = (longest as f64 / width.max(height).max(1) as f64).powi(2);
+        estimate = ((size as f64) * scale * (quality as f64 / 0.9)) as u64;
+        steps.push(ResizeStep {
+            max_side: longest,
+            quality,
+            estimated_bytes: estimate,
+        });
+        if estimate <= budget {
+            break;
+        }
+    }
+    Some(ImagePlan {
+        original_bytes: size,
+        budget,
+        steps,
+    })
+}
+
+/// Apply a step outcome: the resized attachment replaces the original in place.
+pub fn apply_resize(attachment: &mut Attachment, resized: Attachment) {
+    attachment.size = resized.size;
+    attachment.original_size = resized.original_size.max(attachment.original_size);
+    attachment.data = resized.data;
+    attachment.path = resized.path;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadStatus {
+    Reading,
+    Ready(Attachment),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachmentRead {
+    pub key: String,
+    pub name: String,
+    pub status: ReadStatus,
+}
+
+/// Pending attachment reads for the composer (`attachmentReads` in app.js).
+#[derive(Debug, Clone, Default)]
+pub struct AttachmentReads {
+    pub reads: Vec<AttachmentRead>,
+}
+
+impl AttachmentReads {
+    pub fn start(&mut self, key: &str, name: &str) {
+        self.reads.push(AttachmentRead {
+            key: key.to_string(),
+            name: name.to_string(),
+            status: ReadStatus::Reading,
+        });
+    }
+
+    pub fn finish(&mut self, key: &str, name: &str, attachment: Attachment) {
+        if let Some(read) = self.find(key, name) {
+            read.status = ReadStatus::Ready(attachment);
+        } else {
+            self.reads.push(AttachmentRead {
+                key: key.to_string(),
+                name: name.to_string(),
+                status: ReadStatus::Ready(attachment),
+            });
+        }
+    }
+
+    pub fn fail(&mut self, key: &str, name: &str, message: impl Into<String>) {
+        let message = message.into();
+        if let Some(read) = self.find(key, name) {
+            read.status = ReadStatus::Failed(message);
+        } else {
+            self.reads.push(AttachmentRead {
+                key: key.to_string(),
+                name: name.to_string(),
+                status: ReadStatus::Failed(message),
+            });
+        }
+    }
+
+    fn find(&mut self, key: &str, name: &str) -> Option<&mut AttachmentRead> {
+        self.reads.iter_mut().find(|read| read.key == key && read.name == name)
+    }
+
+    pub fn pending(&self, key: &str) -> bool {
+        self.reads
+            .iter()
+            .any(|read| read.key == key && matches!(read.status, ReadStatus::Reading))
+    }
+
+    pub fn error(&self, key: &str) -> Option<&str> {
+        self.reads.iter().find_map(|read| match &read.status {
+            ReadStatus::Failed(message) if read.key == key => Some(message.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Why sending is blocked for this draft key, if at all.
+    pub fn send_block(&self, key: &str) -> Option<String> {
+        if let Some(message) = self.error(key) {
+            return Some(format!("Attachment could not be read: {message}"));
+        }
+        if self.pending(key) {
+            return Some("Wait for attachments to finish reading.".into());
+        }
+        None
+    }
+
+    pub fn clear_key(&mut self, key: &str) {
+        self.reads.retain(|read| read.key != key);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Storage sync handshake (`state.js`: returns / ackReturns / flush)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct UiSync {
+    pub client: String,
+    pub seq: u64,
+    pub pending: BTreeMap<String, Value>,
+    pub sending: BTreeMap<String, Value>,
+    pub returns: BTreeMap<String, String>,
+    pub imported: BTreeSet<String>,
+    pub received: BTreeSet<String>,
+    /// localStorage `draftReturn:<id>` entries (list of keys that were imported).
+    pub draft_returns: BTreeMap<String, Vec<String>>,
+    /// Current values of the known keys (mirrors `values` in state.js).
+    pub values: BTreeMap<String, String>,
+    pub last_error: String,
+}
+
+fn parse_json_or_string(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_string()))
+}
+
+fn dictionary_delta(
+    key: &str,
+    before: &Value,
+    after: &Value,
+    pending: &mut BTreeMap<String, Value>,
+) {
+    if let (Some(before_map), Some(after_map)) = (before.as_object(), after.as_object()) {
+        let delta = pending
+            .entry(key.to_string())
+            .or_insert_with(|| Value::Object(Default::default()));
+        let Some(delta_map) = delta.as_object_mut() else {
+            *delta = after.clone();
+            return;
+        };
+        let mut names: BTreeSet<&String> = before_map.keys().collect();
+        names.extend(after_map.keys());
+        for name in names {
+            if before_map.get(name) == after_map.get(name) {
+                continue;
+            }
+            if key == "freehand.drafts" {
+                // Keep edit order: a later save of the same draft replaces the earlier pending entry.
+                delta_map.remove(name);
+            }
+            let value = after_map.get(name).cloned().unwrap_or(Value::Null);
+            delta_map.insert(name.clone(), value);
+        }
+    } else {
+        pending.insert(key.to_string(), after.clone());
+    }
+}
+
+impl UiSync {
+    pub fn new(client: impl Into<String>) -> Self {
+        Self {
+            client: client.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Track a localStorage write/remove; dictionary keys store per-entry deltas.
+    pub fn enqueue(&mut self, key: &str, value: Option<&str>, old: Option<&str>) {
+        if !is_known_storage_key(key) || old == value {
+            return;
+        }
+        let Some(value) = value else {
+            self.pending.insert(key.to_string(), Value::Null);
+            return;
+        };
+        let after = parse_json_or_string(value);
+        if matches!(key, "freehand.drafts" | "freehand.draftImages" | "freehand.draftFiles" | "freehand.seen") {
+            let before = old.map(parse_json_or_string).unwrap_or_else(|| Value::Object(Default::default()));
+            if before.is_object() && after.is_object() {
+                dictionary_delta(key, &before, &after, &mut self.pending);
+                if let Some(delta) = self.pending.get(key) {
+                    if delta.as_object().map(|m| m.is_empty()).unwrap_or(false) {
+                        self.pending.remove(key);
+                    }
+                }
+                return;
+            }
+        }
+        self.pending.insert(key.to_string(), after);
+    }
+
+    /// Set a local value and enqueue the change, keeping the latest copy for comparisons.
+    pub fn set_local(&mut self, key: &str, value: Option<&str>) {
+        let old = self.values.get(key).cloned();
+        if let Some(value) = value {
+            self.values.insert(key.to_string(), value.to_string());
+        } else {
+            self.values.remove(key);
+        }
+        self.enqueue(key, value, old.as_deref());
+    }
+
+    pub fn merge_changes(
+        older: BTreeMap<String, Value>,
+        newer: &BTreeMap<String, Value>,
+    ) -> BTreeMap<String, Value> {
+        let mut result = older;
+        for (key, value) in newer {
+            let dictionary = matches!(
+                key.as_str(),
+                "freehand.drafts" | "freehand.draftImages" | "freehand.draftFiles" | "freehand.seen"
+            );
+            if dictionary && value.is_object() {
+                if let Some(Value::Object(previous)) = result.get_mut(key) {
+                    let mut merged = previous.clone();
+                    if key == "freehand.drafts" {
+                        // Edits are reinserted last so retry order is preserved.
+                        if let Some(map) = value.as_object() {
+                            for name in map.keys() {
+                                merged.remove(name);
+                            }
+                        }
+                    }
+                    if let Some(map) = value.as_object() {
+                        for (name, item) in map {
+                            merged.insert(name.clone(), item.clone());
+                        }
+                    }
+                    *previous = merged;
+                    continue;
+                }
+            }
+            result.insert(key.clone(), value.clone());
+        }
+        result
+    }
+
+    /// Prepare a flush body. `leaving` folds any in-flight changes into pending with a newer revision.
+    pub fn begin_flush(&mut self, leaving: bool) -> Option<Value> {
+        if !self.pending.is_empty() && leaving {
+            let pending = std::mem::take(&mut self.pending);
+            let sending = std::mem::take(&mut self.sending);
+            let merged = Self::merge_changes(sending, &pending);
+            self.pending = merged;
+        }
+        if self.pending.is_empty() && self.returns.is_empty() {
+            return None;
+        }
+        self.sending = std::mem::take(&mut self.pending);
+        self.seq += 1;
+        let returns = if self.returns.is_empty() {
+            None
+        } else {
+            Some(
+                self.returns
+                    .iter()
+                    .map(|(id, sid)| (id.clone(), Value::String(sid.clone())))
+                    .collect::<serde_json::Map<_, _>>(),
+            )
+        };
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "changes".into(),
+            serde_json::to_value(&self.sending).unwrap_or(Value::Null),
+        );
+        body.insert("client".into(), Value::String(self.client.clone()));
+        body.insert("seq".into(), Value::from(self.seq));
+        if let Some(returns) = returns {
+            body.insert("returns".into(), Value::Object(returns));
+        }
+        Some(Value::Object(body))
+    }
+
+    /// Successful response: drop the acknowledged receipts and clear the error for the latest seq.
+    pub fn acknowledge(&mut self, sent_seq: u64, acknowledgements: &[String]) {
+        if sent_seq == self.seq {
+            self.sending.clear();
+            self.last_error.clear();
+        }
+        for id in acknowledgements {
+            self.returns.remove(id);
+            self.draft_returns.remove(id);
+        }
+    }
+
+    /// Failed response: only the latest attempt restores pending changes and reports an error.
+    pub fn fail(&mut self, sent_seq: u64, message: &str, abort: bool) {
+        if sent_seq != self.seq {
+            return;
+        }
+        let sending = std::mem::take(&mut self.sending);
+        let pending = std::mem::take(&mut self.pending);
+        self.pending = Self::merge_changes(sending, &pending);
+        let why = if abort { "the local service did not respond" } else { message };
+        self.last_error = format!(
+            "Changes have not synced to the local service: {why}. Retrying automatically; keep this window open or export your draft."
+        );
+    }
+
+    /// Whether a server return of `sid` is already present locally and should be skipped.
+    pub fn imported_return(&self, id: &str, key: &str, sid: Option<&str>, current: &Value) -> bool {
+        let Some(keys) = self.draft_returns.get(id) else { return false };
+        if !keys.iter().any(|k| k == key) {
+            return false;
+        }
+        if self.imported.contains(key) {
+            return true;
+        }
+        let Some(sid) = sid else { return false };
+        if !self.received.contains(key) {
+            return false;
+        }
+        let Some(Value::Object(map)) = self.values.get(key).map(|v| parse_json_or_string(v)) else {
+            return false;
+        };
+        map.get(sid) == Some(current)
+    }
+
+    /// Record return receipts: persist local copies if another tab's save may still be in flight.
+    pub fn ack_returns(&mut self, sid: &str, ids: &[String], draft: &BTreeMap<String, Vec<String>>) {
+        for (key, values) in draft {
+            if !values.is_empty() && self.received.contains(key) {
+                let has_pending = self
+                    .pending
+                    .get(key)
+                    .and_then(Value::as_object)
+                    .map(|m| m.contains_key(sid))
+                    .unwrap_or(false);
+                if !has_pending {
+                    if let Ok(text) = serde_json::to_string(&serde_json::json!({ sid: values })) {
+                        let old = self.values.get(key).cloned();
+                        self.values.insert(key.clone(), text.clone());
+                        self.enqueue(key, Some(&text), old.as_deref());
+                    }
+                }
+            }
+        }
+        for id in ids {
+            self.returns.insert(id.clone(), sid.to_string());
+            let keys: Vec<String> = ["freehand.drafts", "freehand.draftImages"]
+                .into_iter()
+                .filter(|key| self.values.contains_key(*key))
+                .map(str::to_string)
+                .collect();
+            self.draft_returns.insert(id.clone(), keys);
+        }
     }
 }
 
