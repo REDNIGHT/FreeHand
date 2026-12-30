@@ -168,6 +168,11 @@
 
   const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";
 
+  function syncInput() {
+    const button = document.querySelector(".bot-organize");
+    if (button) button.disabled = $("bot-memory").readOnly || (view.state?.waterfall_stage && $("input").disabled);
+  }
+
   async function open(body, sid) {
     body.classList.add("bot-panel");
     if (!sid) {
@@ -237,7 +242,8 @@
           update();
         } catch (e) { warning.textContent = e.message; }
         finally {
-          organize.disabled = area.readOnly = false;
+          area.readOnly = false;
+          syncInput();
           organize.textContent = tr("Organize with AI");
         }
       };
@@ -256,6 +262,7 @@
         } catch (e) { warning.textContent = e.message; }
         finally {
           cancel.disabled = area.readOnly = false;
+          syncInput();
           update();
         }
       };
@@ -310,6 +317,7 @@
         editor(sid, "memory", data.memory, tr("Memory"), referenceHint(), 6, { setup: memoryEditor }),
         scheduleModule());
       body.replaceChildren(...nodes);
+      syncInput();
     }
 
     body.replaceChildren(el("p", "bot-hint", tr("Loading…")));
@@ -368,5 +376,5 @@
     body.append(section);
   }
 
-  window.freehandBotPanel = { open, sharedMemory, flush };
+  window.freehandBotPanel = { open, sharedMemory, flush, syncInput };
 })();

@@ -133,35 +133,39 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     }
   }
 
-  function showBookmark(p, fresh, branch) {
-    const { tree, fields, edits } = p;
+  function bookmarkStatus(p, fresh, branch) {
+    const { tree, edits } = p;
     // A Share has private bookmarks. Only the current branch can activate one without switching branches.
     const usingBranch = !fresh && branch === tree.branch;
-    const field = fields.bookmark;
     const value = edits.bookmark ?? (usingBranch ? tree.bookmark || '' : '');
-    if (field.value !== value) field.value = value;
-    const name = value.trim();
-    field.title = name || tr('No bookmark');
-
-    p.availableBookmarks = new Set();
+    const name = value.trim(), available = new Set();
     let conflictBranch;
     if (!fresh) {
       for (const mark of tree.refs?.bookmarks || []) {
         // On a pending branch the active bookmark still points to the parent revision.
         const owner = mark.bookmark === tree.bookmark ? tree.branch : mark.branch;
-        if (usingBranch && owner === branch) p.availableBookmarks.add(mark.bookmark);
+        if (usingBranch && owner === branch) available.add(mark.bookmark);
         else if (mark.bookmark === name) conflictBranch = owner;
       }
     }
-    if (!name || p.availableBookmarks.has(name)) return status(field, '');
+    if (!name || available.has(name)) return { value, available, state: '' };
     if (conflictBranch) {
-      return status(field, 'conflict', `${tr('Name already in use.')} ${tr('Branch')}: ${conflictBranch}`);
+      return { value, available, state: 'conflict',
+        reason: `${tr('Name already in use.')} ${tr('Branch')}: ${conflictBranch}` };
     }
     if (branch === name || p.branches?.some(b => b.branch === name)) {
-      return status(field, 'conflict', tr('Choose different names for the branch and bookmark.'));
+      return { value, available, state: 'conflict', reason: tr('Choose different names for the branch and bookmark.') };
     }
-    if (validName(name)) status(field, 'new');
-    else status(field, 'invalid', `${tr('Bookmark name')}: ${tr('Invalid')}`);
+    if (validName(name)) return { value, available, state: 'new' };
+    return { value, available, state: 'invalid', reason: `${tr('Bookmark name')}: ${tr('Invalid')}` };
+  }
+
+  function showBookmark(p, fresh, branch) {
+    const field = p.fields.bookmark;
+    const result = p.bookmarkStatus = bookmarkStatus(p, fresh, branch);
+    if (field.value !== result.value) field.value = result.value;
+    field.title = result.value.trim() || tr('No bookmark');
+    status(field, result);
   }
 
   function bookmarks(p, list, query) {
@@ -178,11 +182,11 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       };
       list.append(row);
     }
-    for (const name of p.availableBookmarks) {
+    for (const name of p.bookmarkStatus.available) {
       if (name.toLowerCase().includes(query)) add(name);
     }
     if (!query) add('');
-    if (!list.childElementCount && field.parentNode.dataset.state === 'new') {
+    if (!list.childElementCount && p.bookmarkStatus.state === 'new') {
       const row = el('div', 'draft-branch-row');
       row.append(icon('bookmark'), el('bdi', 'raw', field.value.trim()), el('small', '', tr('New bookmark')));
       list.append(row);

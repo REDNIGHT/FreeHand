@@ -628,6 +628,9 @@ def test_project_commit_stats_are_on_demand_and_independent_of_conversations(cli
     total = "Number(document.querySelector('.commit-trend strong').textContent)"
     assert not page.eval(checked)
     all_commits = page.eval(total)
+    counts = [(i * 7 + i // 4 * 3 + 5) % 13 for i in range(30)]
+    stats = "[...document.querySelectorAll('.commit-trend strong')].map(node => node.textContent)"
+    assert page.eval(stats) == [str(sum(counts)), f'{sum(counts) / len(counts):.1f}', str(max(counts))]
     review_screenshots(page, 'commit-stats-day')
     click(page, '.commit-filter')
     assert page.eval(summary)[0] == '3' and page.eval(total) < all_commits

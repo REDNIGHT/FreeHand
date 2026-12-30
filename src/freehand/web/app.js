@@ -3631,6 +3631,7 @@ function drawStopping() {
   tick();
   drawSendButton();
   window.freehandTaskPanel?.syncInput();
+  window.freehandBotPanel?.syncInput();
   const state = view.state;
   $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
     ? (freehandI18n.tr("Queued, waiting for this flow"))

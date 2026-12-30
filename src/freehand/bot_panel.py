@@ -43,6 +43,7 @@ def operate(c, data: dict, hub) -> dict:
     if action == 'organize':
         with c.lock:
             c._check_open()
+            c.check_input()
             config = load(c.dir)
             _check_memory(config, data)
             result = bot_memory.start(c, config['memory'], MEMORY_PROMPT_MAX)

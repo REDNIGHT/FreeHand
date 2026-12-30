@@ -445,6 +445,18 @@ def stats(plan: Manifest) -> str:
             f'清理图片副本 {images} 个、工具输出 {len(plan.files) - images} 个')
 
 
+def preview_text(plan: Manifest, reason: str) -> str:
+    return (f'裁剪预览 · 预计释放 {space(plan.saved)}\nAI 分析：{reason}\n'
+            f'拟{stats(plan)}。\n'
+            '确认后不可撤销。不会删除原始文件或修改模型上下文。\n'
+            '回复「确认裁剪」执行，或「取消裁剪」放弃。调整方案请重新输入 /trim。')
+
+
+def completion_text(plan: Manifest, cleaned: bool) -> str:
+    suffix = f'，释放 {space(plan.saved)}。' if cleaned else '。临时备份未清除，空间尚未完全释放。'
+    return '已' + stats(plan) + suffix
+
+
 class Dialogue:
     def __init__(self):
         self.lock = threading.Lock()
@@ -454,11 +466,7 @@ class Dialogue:
     def preview(self, plan: Manifest, reason: str) -> dict:
         self.key = uuid.uuid4().hex
         self.pending = plan
-        text = (f'裁剪预览 · 预计释放 {space(plan.saved)}\nAI 分析：{reason}\n'
-                f'拟{stats(plan)}。\n'
-                '确认后不可撤销。不会删除原始文件或修改模型上下文。\n'
-                '回复「确认裁剪」执行，或「取消裁剪」放弃。调整方案请重新输入 /trim。')
-        return {'plan': self.key, 'text': text}
+        return {'plan': self.key, 'text': preview_text(plan, reason)}
 
     def send(self, agent, text: str, key: str, access) -> dict:
         if not self.lock.acquire(blocking=False):
@@ -480,8 +488,7 @@ class Dialogue:
                 return {'text': '已取消裁剪，未删除任何内容。'}
             with access():
                 cleaned = commit(agent.h, plan)
-                suffix = f'，释放 {space(plan.saved)}。' if cleaned else '。临时备份未清除，空间尚未完全释放。'
-                return {'text': '已' + stats(plan) + suffix, 'done': True}
+                return {'text': completion_text(plan, cleaned), 'done': True}
         except Refused as exc:
             return {'text': str(exc)}
         except SessionBusy:

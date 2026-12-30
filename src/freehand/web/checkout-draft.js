@@ -315,7 +315,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     draw(p);
   }
 
-  function status(field, state, reason) {
+  function status(field, { state, reason }) {
     const badge = field.nextElementSibling;
     badge.textContent = state === 'new' ? tr('New') : state === 'conflict' ? tr('Conflict')
       : state === 'invalid' ? tr('Invalid') : '';
@@ -325,40 +325,46 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     badge.title = reason || '';
   }
 
+  function directoryStatus(p, name, matches) {
+    if (p.edits.directory !== undefined && (matches > 1 ||
+        (p.fromParent && name === p.data.child.directory && matches))) {
+      return { state: 'conflict', reason: tr('Worktree name in use.') };
+    }
+    if (matches) return { state: '' };
+    if (name.split('/').some(part =>
+      !/^[\p{L}\p{N}_.-][\p{L}\p{N}_. -]{0,99}$/u.test(part) || /\.$|^\.(git|hg)$/i.test(part))) {
+      return { state: 'invalid', reason: tr('Invalid worktree path.') };
+    }
+    return { state: 'new' };
+  }
+
+  function branchStatus(p, ref, fresh) {
+    const exists = p.hg ? p.branches?.some(b => b.branch === ref) : p.names.includes(ref);
+    if (exists || (ref && p.data.worktrees.some(w => w.branch === ref))) {
+      return { state: 'conflict', reason: tr('Branch already exists. Select its worktree.') };
+    }
+    if (!p.hg && ref && p.names.some(n => n.startsWith(ref + '/') || ref.startsWith(n + '/'))) {
+      return { state: 'conflict', reason: tr('Conflicting branch path.') };
+    }
+    if (p.hg && !fresh && p.tree.refs?.bookmarks.some(b => b.bookmark === ref)) {
+      return { state: 'conflict', reason: tr('Name already in use.') };
+    }
+    const valid = p.hg ? mercurial.validName(ref)
+      : ref && ref.length <= 200 && !/^-|^HEAD$|[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\/\//.test(ref)
+        && !/(^|\/)\.|\.lock(\/|$)|[./]$|^\//.test(ref);
+    return valid ? { state: 'new' } : { state: 'invalid', reason: tr('Invalid branch name.') };
+  }
+
   function showStatus(p) {
     const { directory, branch, target } = p.fields;
     const name = fullName(p.fields, 'directory'), ref = fullName(p.fields, 'branch');
-    const trees = p.data.worktrees;
-    const matches = matchingTrees(p, name);
-    const fresh = !matches.length;
-    if (p.edits.directory !== undefined && (matches.length > 1 ||
-        (p.fromParent && name === p.data.child.directory && !fresh))) {
-      status(directory, 'conflict', tr('Worktree name in use.'));
-    } else if (fresh && name.split('/').some(part =>
-      !/^[\p{L}\p{N}_.-][\p{L}\p{N}_. -]{0,99}$/u.test(part) || /\.$|^\.(git|hg)$/i.test(part))) {
-      status(directory, 'invalid', tr('Invalid worktree path.'));
-    } else status(directory, fresh ? 'new' : '');
-
-    const exists = p.hg ? p.branches?.some(b => b.branch === ref) : p.names.includes(ref);
-    const usingBranch = !fresh && (ref === p.tree.branch || p.edits.branch === undefined);
-    if (usingBranch) {
-      status(branch, '');
-    } else if (exists || (ref && trees.some(w => w.branch === ref))) {
-      status(branch, 'conflict', tr('Branch already exists. Select its worktree.'));
-    } else if (!p.hg && ref && p.names.some(n => n.startsWith(ref + '/') || ref.startsWith(n + '/'))) {
-      status(branch, 'conflict', tr('Conflicting branch path.'));
-    } else if (p.hg && !fresh && p.tree.refs?.bookmarks.some(b => b.bookmark === ref)) {
-      status(branch, 'conflict', tr('Name already in use.'));
-    } else {
-      const valid = p.hg ? mercurial.validName(ref)
-        : ref && ref.length <= 200 && !/^-|^HEAD$|[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\/\//.test(ref)
-          && !/(^|\/)\.|\.lock(\/|$)|[./]$|^\//.test(ref);
-      if (valid) status(branch, 'new');
-      else status(branch, 'invalid', tr('Invalid branch name.'));
-    }
-    if (p.hg) mercurial.showBookmark(p, fresh, usingBranch ? p.tree.branch : ref);
-    if (p.target === null) status(target, 'invalid', tr('Choose an existing mainline.'));
-    else status(target, '');
+    const matches = matchingTrees(p, name).length;
+    const usingBranch = matches > 0 && (ref === p.tree.branch || p.edits.branch === undefined);
+    status(directory, directoryStatus(p, name, matches));
+    status(branch, usingBranch ? { state: '' } : branchStatus(p, ref, !matches));
+    if (p.hg) mercurial.showBookmark(p, !matches, usingBranch ? p.tree.branch : ref);
+    status(target, p.target === null
+      ? { state: 'invalid', reason: tr('Choose an existing mainline.') } : { state: '' });
   }
 
   function fields(p) {
@@ -523,6 +529,13 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       prefixes.remember(splitName(worktree.branch).prefix);
     }
   });
+  function checkoutPlan(p, tree, { creating, directory, branch }) {
+    let plan = p.plan;
+    if (creating) plan = { action: 'worktree', directory, branch, fromParent: p.fromParent };
+    else if (p.manualBranch && branch !== tree.branch) plan = { action: 'branch', branch };
+    return p.hg ? mercurial.bookmarkPlan(p, tree, plan) : plan;
+  }
+
   window.freehandNewSession = async firstSend => {
     sync();
     const p = page;
@@ -534,7 +547,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     if (!p.data) return {};
     if (p.invalidTree) throw new Error(tr('Select a worktree again.'));
     const { data, fields, hg } = p;
-    let { tree, plan } = p;
+    let tree = p.tree;
+    const selection = p.plan;
     const directory = fullName(fields, 'directory');
     if (!fields.directory.value.trim()) throw new Error(tr('Name the worktree.'));
     const typed = p.edits.directory !== undefined;
@@ -544,7 +558,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     let creating = p.fromParent && directory === data.child.directory;
     if (typed && !creating) {
       const live = await get('checkout-picker', { picker: 'draft' }, p.controller.signal);
-      if (!current(p) || plan !== p.plan) return null;
+      if (!current(p) || selection !== p.plan) return null;
       const matches = matchingTrees(p, directory, live.worktrees);
       if (matches.length > 1) throw new Error(tr('Select a worktree from the list.'));
       creating = !matches.length;
@@ -555,18 +569,12 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     if (tree.needsTrust && (!await ask(p, trustShare, tree) || !current(p))) return null;
     if (hg) {
       await mercurial.ready(p, tree);
-      if (!current(p) || plan !== p.plan) return null;
+      if (!current(p) || selection !== p.plan) return null;
       if (tree.failed) throw new Error(tree.failed);
     }
-    const branch = fullName(fields, 'branch');
-    if (creating || p.manualBranch) {
-      if (!fields.branch.value.trim()) throw new Error(tr('Name the branch.'));
-      if (creating) {
-        if (p.fromParent) tree = data.child.source;
-        plan = { action: 'worktree', directory, branch, fromParent: p.fromParent };
-      } else if (branch !== tree.branch) plan = { action: 'branch', branch };
-    }
-    if (hg) plan = mercurial.bookmarkPlan(p, tree, plan);
+    if ((creating || p.manualBranch) && !fields.branch.value.trim()) throw new Error(tr('Name the branch.'));
+    if (creating && p.fromParent) tree = data.child.source;
+    const plan = checkoutPlan(p, tree, { creating, directory, branch: fullName(fields, 'branch') });
     const key = p.target === null && !hg ? fields.target.value.trim() : p.target;
     if (key === null) throw new Error(tr('Choose an existing mainline.'));
     p.submittedTarget = key;

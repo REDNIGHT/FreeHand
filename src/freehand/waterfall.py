@@ -57,6 +57,10 @@ def load_task(folder):
     return task_state(state)
 
 
+def task_busy(c):
+    return c.busy or c.stopping or c.elsewhere or c.wait_message or c.waiting or c.shell_proc is not None
+
+
 def set_archived(info, on, *, save_task=None):
     if bool(info.get('archived')) == on:
         return
@@ -400,8 +404,7 @@ class Waterfall:
         def save_task(state):
             # Locking input also pauses any scheduled wake, so reject busy turns before changing the mode.
             if on:
-                require(not (c.busy or c.stopping or c.elsewhere or c.wait_message or c.waiting
-                             or c.shell_proc is not None), ARCHIVE_BUSY, 409)
+                require(not task_busy(c), ARCHIVE_BUSY, 409)
             c.configure('input_locked' if on else 'read_only', True)
             self.save(c, state)
 
@@ -414,9 +417,8 @@ class Waterfall:
         if c.waterfall_stage:
             if not sync_read_only(c):
                 self.pending.add(c)
-        elif c.busy or c.elsewhere:
-            self.pending.add(c)
         else:
+            self.pending.discard(c)
             if c.agent.cfg.get('input_locked'):
                 c.configure('read_only', True)
             with c.session_lock():
@@ -475,6 +477,8 @@ class Waterfall:
         choices = checkout_draft.choices(root)
         target = next((w for w in choices['worktrees'] if w['path'] == flow['worktree']), None)
         require(target, checkout_draft.STALE, 409)
+        cwd = Path(target['path'])
+        conversation_branch.check_flow(flow, cwd, conversation_branch.current(cwd))
         binding = dict(action='use', path=target['path'], identity=target['identity'], cwd=path,
                        vcs=flow['vcs'], target='')
         c = self.hub.create(root, binding, parent=fid, flow_task=True, session_options=session_options)
@@ -595,6 +599,14 @@ class Waterfall:
         self.finish(tree, fid, rows, task_row(rows, sid), stop, pause=pause)
         return rows
 
+    def settle_before_removal(self, sid):
+        # lock_for_removal holds the board and idle conversation until the move to trash completes.
+        tree = self.layout()
+        fid = tree.parents.get(sid)
+        require(self.active.get(fid) == sid, STALE, 409)
+        self.settle(tree, fid, sid)
+        self.notify(tree.empty_nodes[fid]['project'])
+
     def tick(self):
         with self.lock:
             if self.active or self.pending:
@@ -686,6 +698,26 @@ class Waterfall:
         else:
             raise WorkbenchError('Unknown waterfall action.')
 
+    def delete_flow(self, tree, fid, path, flow, confirmation):
+        require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
+        children = self.rows(tree, fid, archived=True)
+        with self.hub.workbench.lock, ExitStack() as locks:
+            # Check every task before detaching any, and keep new sends out until the tree is updated.
+            controllers = []
+            for child in children:
+                c = self.hub.controller(child['id'])
+                locks.enter_context(c.lock)
+                require(not task_busy(c) and not c.locked_elsewhere(),
+                        f"对话正忙，请等待完成或停止后再删除流：{child['title'] or child['id']}", 409)
+                controllers.append(c)
+            if confirmation:
+                tree_delete._remove_checkout(self.hub, fid, confirmation, flow=Path(flow['worktree']))
+            self.layout(node=dict(project=path, id=fid, action='delete', revision=tree.revision))
+            self.problems.pop(fid, None)
+            for c in controllers:
+                self.save(c, None)
+            flow_memory.path(fid).unlink(missing_ok=True)
+
     def action(self, action, data):
         root = self.hub.folder(data.get('path'))
         require(project_access.listed(self.hub, root), 'Choose a listed project. 请选择项目。')
@@ -729,17 +761,7 @@ class Waterfall:
                         return {'worktrees': waterfall_checkout.available(tree, fid, choices)}
                     waterfall_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
             elif action == 'delete':
-                require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
-                if data.get('confirmation'):
-                    with self.hub.workbench.lock:
-                        tree_delete._remove_checkout(self.hub, fid, data['confirmation'], flow=Path(flow['worktree']))
-                children = self.rows(tree, fid, archived=True)
-                self.layout(node=dict(project=path, id=fid, action='delete', revision=tree.revision))
-                self.problems.pop(fid, None)
-                # Promoted children are ordinary conversations. Keep their read-only setting, not the queue lock.
-                for child in children:
-                    self.save(self.hub.controller(child['id']), None)
-                flow_memory.path(fid).unlink(missing_ok=True)
+                self.delete_flow(tree, fid, path, flow, data.get('confirmation'))
             elif action == 'start':
                 require(fid not in self.active, 'Already running. 本流已在运行。', 409)
                 # Reserve before checking controllers: a concurrent send must either see the lock or be seen busy.

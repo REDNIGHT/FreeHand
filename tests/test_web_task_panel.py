@@ -258,6 +258,8 @@ def test_status_actions_completion_rate_and_archive_order(client, chrome_page, t
     p.eval("$('dialog').querySelector('.ink').click()")
     p.wait_for("!qp('.tp-card[data-status=pending_review]')")
     assert task_panel.Board(root).active[by_title['Review']]['status'] == 'completed'
+    assert p.eval("qp('strong').textContent") == '完成率 3 / 6'
+    assert p.eval("qp('progress').value") == 50
     assert not any(b['action'] == 'execute' for b in p.eval('taskBodies'))
     # The hint explains completed active tasks are in the archive.
     assert '归档' in p.eval("tp.textContent")
