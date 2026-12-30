@@ -1954,6 +1954,7 @@ export default {
   "Branch already exists. Select its worktree.": "Oddział już istnieje. Wybierz jego Drzewo Robocze.",
   "Branch mismatch": "Niezgodność gałęzi",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Niezgodność gałęzi. Rozmowa: $1\nBieżący: $2",
+  "Branch created: $1": "Utworzono gałąź: $1",
   "Branch name set: ": "Zestaw nazw oddziałów: ",
   "Branch tip commit": "Wskaźnik oddziału",
   "Branch unavailable": "Oddział nie dostępny",

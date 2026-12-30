@@ -1685,6 +1685,7 @@
     "Branch already exists. Select its worktree.": "分支已存在，请选择对应工作树。",
     "Branch mismatch": "分支不一致",
     "Branch mismatch. Conversation: $1\nCurrent: $2": "分支不一致。对话指定：$1\n实际分支：$2",
+    "Branch created: $1": "分支已创建：$1",
     "Branch name set: ": "已设置分支名： ",
     "Branch tip commit": "分支最新提交",
     "Branch unavailable": "分支不可用",

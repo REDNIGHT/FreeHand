@@ -1950,6 +1950,7 @@ export default {
   "Branch already exists. Select its worktree.": "O ramo já existe. Selecione sua árvore de trabalho.",
   "Branch mismatch": "Branch divergente",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch divergente. Conversa: $1\nAtual: $2",
+  "Branch created: $1": "Branch criada: $1",
   "Branch name set: ": "Conjunto de nomes de agências: ",
   "Branch tip commit": "Comprometo de ponta de ramo",
   "Branch unavailable": "Filiale indisponível",

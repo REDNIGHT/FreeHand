@@ -1980,6 +1980,7 @@ export default {
   "Branch already exists. Select its worktree.": "Branch existiert bereits. Wählen Sie seinen Worktree aus.",
   "Branch mismatch": "Branch stimmt nicht überein",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch stimmt nicht überein. Unterhaltung: $1\nAktuell: $2",
+  "Branch created: $1": "Branch erstellt: $1",
   "Branch name set: ": "Name der Branchstelle: ",
   "Branch tip commit": "Verknüpfung der Branchstelle",
   "Branch unavailable": "Branchstelle nicht verfügbar",

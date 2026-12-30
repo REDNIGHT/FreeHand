@@ -1947,6 +1947,7 @@ export default {
   "Branch already exists. Select its worktree.": "Відділ вже існує. Виберіть його Дерево роботи.",
   "Branch mismatch": "Гілки не збігаються",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Гілки не збігаються. Розмова: $1\nПоточний: $2",
+  "Branch created: $1": "Створено гілку: $1",
   "Branch name set: ": "Набір назв філіалів: ",
   "Branch tip commit": "Визначення витоку філії",
   "Branch unavailable": "Відділ недоступний",

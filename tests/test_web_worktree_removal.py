@@ -246,7 +246,7 @@ def test_ai_cleanup_drafts_only_and_keeps_the_snapshot_until_manual_refresh(requ
     page.wait_for(count + ' === 2', timeout=35)
     assert page.eval("[...document.querySelector('.worktree-tools').children]"
                      ".filter(n => !n.matches('.hg-discover')).map(n => n.textContent || "
-                     "n.querySelector('input')?.placeholder)") == ['搜索工作树', '新建', 'AI清理', '刷新']
+                     "n.querySelector('input')?.placeholder)") == ['搜索工作树', '新建', 'AI 清理', '刷新']
     assert page.eval("document.querySelector('.worktree-cleanup span').getClientRects().length > 0")
     review_screenshots(page, f'{kind}-worktree-ai-cleanup')
     page.eval('''setInput('原有草稿');

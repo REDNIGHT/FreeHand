@@ -26,7 +26,7 @@ window.freehandProject = (() => {
   $('log').addEventListener('click', () => {
     if (view.projectView && $('drawer').hidden) open();
   });
-  async function open(key = 'project') {
+  async function open(key = 'project', branchFilter = '') {
     const project = view.projectView;
     if (!project) return;
     if (project.nodeId) {
@@ -56,7 +56,7 @@ window.freehandProject = (() => {
         project.vcs = data.vcs;
         freehandPanels.drawTabs(kind);
         settings(body, project, data, current);
-      } else if (kind === 'projectBranches') branches(body, data, reload);
+      } else if (kind === 'projectBranches') branches(body, data, reload, branchFilter);
       else if (kind === 'projectCommits') freehandCommitStats(body, data, reload);
       else if (data.repo) freehandWorkbench.projectTrees(body, data);
       else return open();
@@ -153,9 +153,11 @@ window.freehandProject = (() => {
     form.append(fieldInput, choose, el('button', 'btn', tr('Save')));
     body.append(form, el('p', 'lede', tr('Shared by all worktrees. Separate relative paths with semicolons.')));
   }
-  function branches(body, data, reload) {
+  function branches(body, data, reload, branchFilter) {
     const search = el('input', 'wb-filter');
     search.type = 'search';
+    search.value = branchFilter;
+    reload.onclick = () => open('projectBranches', search.value);
     search.placeholder = data.refs ? tr('Search branches and bookmarks')
       : tr('Search branches');
     const list = el('div', 'project-refs');

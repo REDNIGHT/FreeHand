@@ -1763,6 +1763,7 @@ export default {
   "Branch already exists. Select its worktree.": "부문이 이미 존재합니다. 그 작업 나무를 선택하세요.",
   "Branch mismatch": "브랜치 불일치",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "브랜치 불일치. 대화: $1\n현재: $2",
+  "Branch created: $1": "브랜치 생성됨: $1",
   "Branch name set: ": "브랜치 이름 세트: ",
   "Branch tip commit": "브랜치 끝을 설정합니다",
   "Branch unavailable": "브랜치이 사용되지 않습니다",

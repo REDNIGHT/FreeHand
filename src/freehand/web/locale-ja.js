@@ -1758,6 +1758,7 @@ export default {
   "Branch already exists. Select its worktree.": "ブランチは既に存在します。該当するワークツリーを選択してください。",
   "Branch mismatch": "ブランチの不一致",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "ブランチの不一致。会話： $1\n現在： $2",
+  "Branch created: $1": "ブランチを作成しました: $1",
   "Branch name set: ": "ブランチ名セット: ",
   "Branch tip commit": "ブランチの先端コミット",
   "Branch unavailable": "ブランチは利用できません",

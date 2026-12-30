@@ -661,6 +661,11 @@ class Workbench:
             except (ValueError, OSError) as exc:
                 info["directory_error"] = str(exc)
             return {**info, "scripts": scripts(project), "memory": project_memory.read(project)}
+        if action == "worktree-source":
+            from freehand import gitflow
+            _, cwd, _ = self.place(data)
+            require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            return gitflow.worktree_source(git_root(cwd))
         if action == "worktree-snapshot":
             from freehand import worktree_snapshot
             controller, cwd, _ = self.place(data)
@@ -1264,7 +1269,8 @@ class Workbench:
                     if "directory" in data:
                         from freehand import gitflow
                         require(checkout_guard.valid_directory(data["directory"]), "Choose a single directory name.")
-                        target = gitflow.new_worktree(root, ref, directory=data["directory"])
+                        base = gitflow.checked_head(root, data)
+                        target = gitflow.new_worktree(root, ref, base, directory=data["directory"])
                         self.hub.list_project(str(target), True)
                         return {"path": str(target)}
                     parent = auth.home() / "worktrees"
@@ -1275,6 +1281,15 @@ class Workbench:
                     git_worktrees.register(target)
                     self.hub.list_project(str(target), True)
                     return {"output": out, "path": str(target)}
+                if operation == "merge":
+                    from freehand import gitflow
+                    require(ref.startswith("refs/heads/") and ref != "refs/heads/" + str(data.get("expected_branch")),
+                            "Choose another local branch.")
+                    node = read_git(root, "rev-parse", "--verify", ref, names=[]).strip()
+                    require(node == data.get("source_node"),
+                            "Source branch changed. 来源分支已变化，请刷新。", 409)
+                    gitflow.checked_head(root, data)
+                    return {"output": git(root, "merge", "--no-edit", ref, timeout=120)}
                 switch = ['switch', '--no-overwrite-ignore', ref]
                 if operation == 'switch' and data.get('candidate'):
                     name = 'refs/heads/' + ref
@@ -1282,8 +1297,7 @@ class Workbench:
                     require(name in found.splitlines(),
                             'Branch no longer available. Refresh branches. 分支已失效，请刷新分支。', 409)
                     switch.insert(1, '--no-guess')
-                out = git(root, *({"switch": switch, "branch": ["switch", "-c", ref],
-                                  "merge": ["merge", "--no-edit", ref]}[operation]), timeout=120)
+                out = git(root, *(switch if operation == "switch" else ["switch", "-c", ref]), timeout=120)
             elif operation == "worktree-remove":
                 raw = data.get("path")
                 require(isinstance(raw, str), "Select a worktree.")

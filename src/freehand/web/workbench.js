@@ -560,10 +560,12 @@
     grow(); keepDraft(); saveDrafts();
   }
 
+  const cleanupText = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
+
   function gitCleanupDraft({ root, mainline, branch, branches, settings }) {
     const facts = Object.entries(branches).map(([name, stamp]) =>
       `${JSON.stringify(name)} · ${draftTime(stamp)}`).join("\n");
-    return tr(
+    return cleanupText(
       `Review local Git branches in ${JSON.stringify(root)} for cleanup. Mainline: ${JSON.stringify(mainline)}. ` +
       `Current branch: ${JSON.stringify(branch)}.\n` +
       "In this turn, only inspect and list recommended deletions with their tip IDs, last commit times and reasons. " +
@@ -600,7 +602,7 @@
     }).join("\n");
     const target = JSON.stringify({ ...mainline, node: mainlineNode });
     const current = JSON.stringify({ branch, bookmark });
-    return tr(
+    return cleanupText(
       `Review Mercurial refs in ${JSON.stringify(root)} (main checkout ${JSON.stringify(mainRoot)}). ` +
       `Selected mainline: ${target}. Current checkout: ${current}.\n` +
       "This turn is read-only. List bookmarks to delete and named branches to close separately, with names, " +
@@ -660,7 +662,7 @@
       `local service on port ${location.port}; read its URL and Bearer token from the instance's web.json ` +
       "(two levels above the session folder) within a script. Send requests only to that loopback port, " +
       "URL-encode query values, and never print credentials or include them in command arguments.";
-    return tr(
+    return cleanupText(
       `Inspect the ${kind} worktrees of this conversation (${where}). This turn is read-only: ` +
       "list recommended cleanup targets with their numbered paths, commit IDs, last commit times and reasons. " +
       "Wait for a separate message from me confirming which targets to clean.\n\n" +
@@ -803,7 +805,7 @@
               : deleting ? tr("Worktree removed") : tr("Removed from list");
             toast(`${message}: ${worktreeName(path)}`);
             if (result.snapshot_error) toast(tr("Could not update the worktree list. Click refresh."));
-            panel.removeRow(tree);
+            freehandWorktrees.removed(data.projectKey, tree);
           } finally { remove.textContent = label; }
         }, data.vcs === "hg" ? "hg-remove danger" : "danger");
         return remove;
@@ -844,8 +846,8 @@
         const fields = {
           Changes: [data.files, data.merging, data.new_branch],
           History: [data.history, data.log, data.stashes],
-          Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
-            data.merging, data.bookmark],
+          Branches: [data.branch, data.branches, data.branch_commits, data.branch_dates, data.refs, data.node,
+            data.new_branch, data.merging, data.bookmark],
           Remotes: [data.remotes, data.paths],
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
         };
@@ -1358,6 +1360,10 @@
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ") + result.path);
+        if (action === "branch-new") {
+          toast(tr("Branch created: $1", extra.branch));
+          if (!extra.branch.toLowerCase().includes(search.value.trim().toLowerCase())) search.value = "";
+        }
         if (action.startsWith("worktree-")) return;
         await freehandPanels.refresh();
       };
@@ -1395,7 +1401,14 @@
       const heading = row(summary, more);
       heading.classList.add("git-heading");
       if (sid) body.replaceChildren(heading, tabs, content); else body.replaceChildren(content);
-      panel.createWorktree = () => window.freehandPanels.gitOptions(data, options => op("worktree-add", options));
+      panel.createWorktree = async () => {
+        const { cwd } = data;
+        const source = await freehandPanels.get("worktree-source", { cwd });
+        if (!active(body) || panel.tab !== "Worktrees" || data.cwd !== cwd) return;
+        return freehandPanels.gitOptions(source, options => op("worktree-add", {
+          ...options, expected_branch: source.branch, expected_node: source.node,
+        }));
+      };
       const { field: searchField, search } = checkoutSearch("Search");
       const branchTools = el("div", "branch-tools");
       const branchRows = el("div", "git-content branch-rows");
@@ -1544,13 +1557,19 @@
             const item = row(activity.ref(el("code", "file-name",
               (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
               button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
-                if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
-                  "Delete"))
+                const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
+                if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
                   await op("branch-delete", { branch, confirm: true });
+                }
               }), button("Merge…", async () => {
-                if (await danger("Merge branch?", `Merge ${branch} into ${data.branch}?`, "Merge"))
-                  await op("merge", { branch: `refs/heads/${branch}` });
+                const { cwd, branch: target, node, branch_commits } = data;
+                const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
+                if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
+                  await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
+                    expected_branch: target, expected_node: node });
+                }
               }));
+            if (branch === data.branch) for (const b of item.querySelectorAll("button")) b.disabled = true;
             item.dataset.branch = branch;
             branchRows.append(item);
           }

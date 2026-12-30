@@ -1951,6 +1951,7 @@ export default {
   "Branch already exists. Select its worktree.": "Cabang sudah ada. Pilih Worktree nya.",
   "Branch mismatch": "Branch tidak cocok",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch tidak cocok. Percakapan: $1\nSaat ini: $2",
+  "Branch created: $1": "Cabang dibuat: $1",
   "Branch name set: ": "Set nama cabang: ",
   "Branch tip commit": "Sambungkan ujung cabang",
   "Branch unavailable": "Cabang tidak tersedia",

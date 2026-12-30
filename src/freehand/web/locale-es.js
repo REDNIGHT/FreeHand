@@ -1963,6 +1963,7 @@ export default {
   "Branch already exists. Select its worktree.": "Ya existe una rama. Seleccione su árbol de trabajo.",
   "Branch mismatch": "La rama no coincide",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "La rama no coincide. Conversación: $1\nActual: $2",
+  "Branch created: $1": "Rama creada: $1",
   "Branch name set: ": "Nombre de la rama: ",
   "Branch tip commit": "Compromiso de la punta de la rama",
   "Branch unavailable": "No hay una rama disponible",

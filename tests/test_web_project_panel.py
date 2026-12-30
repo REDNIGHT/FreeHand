@@ -62,6 +62,9 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     click(page, '.project-panel .wb-filter + .refresh')
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/added')")
     page.eval("const q=document.querySelector('.project-panel input'); q.value='main'; q.oninput()")
+    click(page, '.project-panel .wb-filter + .refresh')
+    page.wait_for("!!document.querySelector('.project-refs code')")
+    assert page.eval("document.querySelector('.project-panel .wb-filter').value") == 'main'
     assert page.eval("document.querySelectorAll('.project-refs code').length") == 1
     assert not page.eval("!!document.querySelector('.project-refs button')")
     click(page, '[data-panel=projectTrees]')
@@ -184,6 +187,8 @@ def test_hg_project(hg_client, repo, chrome_page):
 
 
 def test_project_worktree_management_without_session(client, chrome_page):
+    from freehand import checkout_guard
+
     root = client.hub.cwd
     git_repo(root)
     page = chrome_page
@@ -193,8 +198,14 @@ def test_project_worktree_management_without_session(client, chrome_page):
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-branch').value") == root.name + '-01'
     click(page, '.worktree-form .ink')
     page.wait_for('!dialog.open')
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-branch').value") == root.name + '-02'
+    click(page, '.worktree-form .btn:not(.ink)')
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     click(page, '.git-worktree .danger:not(:disabled)')
@@ -212,8 +223,51 @@ def test_project_worktree_management_without_session(client, chrome_page):
     page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
     refresh_worktrees(page)
     assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-branch').value") == root.name + '-02'  # The branch survives removal.
+    click(page, '.worktree-form .btn:not(.ink)')
+    (checkout_guard.worktree_base(root, 'git') / (root.name + '-02')).mkdir()
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-directory').value") == root.name + '-03'
     assert not list(session.sessions_dir().glob('*/session.json'))
     assert not page.exceptions
+
+
+def test_reopened_worktree_panel_receives_pending_removal(client, chrome_page, monkeypatch, tmp_path):
+    import threading
+
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    target = tmp_path / 'side'
+    git(root, 'worktree', 'add', '-b', 'topic', str(target))
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    click(page, '[data-panel=projectTrees]')
+    refresh_worktrees(page)
+    removing, finish = threading.Event(), threading.Event()
+    remove = client.hub.workbench.remove_git_worktree
+
+    def delayed(*args, **kwargs):
+        removing.set()
+        assert finish.wait(20)
+        return remove(*args, **kwargs)
+
+    monkeypatch.setattr(client.hub.workbench, 'remove_git_worktree', delayed)
+    click(page, '.git-worktree .danger:enabled')
+    click(page, 'dialog .danger')
+    try:
+        assert removing.wait(5)
+        click(page, '[data-panel=projectBranches]')
+        page.wait_for("!!document.querySelector('.project-refs code')")
+        click(page, '[data-panel=projectTrees]')
+        page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
+    finally:
+        finish.set()
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
+    assert not target.exists() and not page.exceptions
 
 
 def test_project_trust_and_additional_folders(client, chrome_page):

@@ -1999,6 +1999,7 @@ export default {
   "Branch already exists. Select its worktree.": "Cette branche existe déjà. Sélectionnez son worktree.",
   "Branch mismatch": "Branche différente",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branche différente. Conversation : $1\nActuel : $2",
+  "Branch created: $1": "Branche créée : $1",
   "Branch name set: ": "Ensemble de noms de branches : ",
   "Branch tip commit": "Dernier commit de la branche",
   "Branch unavailable": "Filiale indisponible",

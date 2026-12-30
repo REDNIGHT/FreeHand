@@ -108,7 +108,8 @@ def branch_view(root: Path) -> dict[str, Any]:
     if counts is None:
         upstream = ""
     ahead, behind = counts or (0, 0)
-    return {"repo": True, "root": str(root), "branch": branch, "branches": list(commits),
+    node = commits.get(branch) if branch else read_git(root, "rev-parse", "HEAD", names=[]).strip()
+    return {"repo": True, "root": str(root), "branch": branch, "node": node, "branches": list(commits),
             "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
@@ -312,6 +313,30 @@ def branch_name(raw: Any) -> str:
     name = raw.strip()
     require(not name.startswith("-") and len(name) <= 200, "Invalid branch name.")
     return name
+
+
+def worktree_source(root: Path) -> dict:
+    """Only read live refs and names when opening the form, never the display snapshot."""
+    from freehand import merge_target
+
+    rows = workbench.registered_worktrees(root, details=True, snapshot=True)
+    here = next((row for row in rows if row['path'] == str(root)), None)
+    require(here and here['node'].strip('0'), 'Create an initial commit first. 请先创建首次提交。', 409)
+    heads, _ = merge_target.local_heads(root)
+    names = {Path(row['path']).name for row in rows}
+    names.update(name.split('/', 1)[0] for name in heads)
+    parent = checkout_guard.worktree_base(root, 'git')
+    if parent.is_dir() and parent.resolve() == parent:
+        names.update(entry.name for entry in parent.iterdir())
+    return {**here, 'reserved': sorted(name for name in names if re.search(r'-[0-9]+$', name))}
+
+
+def checked_head(root: Path, data: dict) -> str:
+    branch = read_git(root, 'branch', '--show-current', names=[]).strip()
+    node = read_git(root, 'rev-parse', '--verify', 'HEAD', names=[]).strip()
+    require(branch == data.get('expected_branch') and node == data.get('expected_node'),
+            'Checkout changed. Refresh first. 当前分支或提交已变化，请刷新后重试。', 409)
+    return node
 
 
 def check_new_branch(root: Path, name: str) -> None:

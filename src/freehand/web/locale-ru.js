@@ -1943,6 +1943,7 @@ export default {
   "Branch already exists. Select its worktree.": "Уже существует отрасль.Выберите свою рабочую строку.",
   "Branch mismatch": "Ветки не совпадают",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Ветки не совпадают. Беседа: $1\nТекущий: $2",
+  "Branch created: $1": "Ветка создана: $1",
   "Branch name set: ": "Набор наименований филиалов: ",
   "Branch tip commit": "Бранч Тип Коммисс",
   "Branch unavailable": "Недоступный филиал",

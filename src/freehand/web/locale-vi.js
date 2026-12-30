@@ -1929,6 +1929,7 @@ export default {
   "Branch already exists. Select its worktree.": "Cành đã tồn tại. Chọn cây công việc của nó.",
   "Branch mismatch": "Nhánh không khớp",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Nhánh không khớp. Cuộc trò chuyện: $1\nHiện tại: $2",
+  "Branch created: $1": "Đã tạo nhánh: $1",
   "Branch name set: ": "Đặt tên chi nhánh: ",
   "Branch tip commit": "Lưu ý đầu nhánh",
   "Branch unavailable": "Nhánh không khả dụng",

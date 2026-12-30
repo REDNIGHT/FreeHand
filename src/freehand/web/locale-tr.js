@@ -1934,6 +1934,7 @@ export default {
   "Branch already exists. Select its worktree.": "Şube zaten var. Çalışma ağacını seçin.",
   "Branch mismatch": "Dal uyuşmazlığı",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Dal uyuşmazlığı. Sohbet: $1\nGeçerli: $2",
+  "Branch created: $1": "Dal oluşturuldu: $1",
   "Branch name set: ": "Şube adı seti: ",
   "Branch tip commit": "Şube ucu yetkilendirilmiş",
   "Branch unavailable": "Çevre mevcut değil",

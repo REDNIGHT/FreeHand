@@ -1701,6 +1701,7 @@ export default {
   "Branch already exists. Select its worktree.": "分支已存在，請選擇對應工作樹。",
   "Branch mismatch": "分支不一致",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "分支不一致。對話指定：$1\n實際分支：$2",
+  "Branch created: $1": "已建立分支：$1",
   "Branch name set: ": "已設定分支名： ",
   "Branch tip commit": "分支最新提交",
   "Branch unavailable": "分支不可用",
