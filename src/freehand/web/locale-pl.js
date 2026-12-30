@@ -153,6 +153,8 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Dodaj obrazy lub pliki (możesz je też tutaj wkleić lub upuścić)",
   "Add model override": "Dodaj ustawienia zastępcze modelu",
+  "Add remote": "Dodaj zdalne repozytorium",
+  "Choose a remote": "Wybierz zdalne repozytorium",
   "Add remote…": "Dodaj zdalne repozytorium…",
   "Add script…": "Dodaj skrypt…",
   "Add server": "Dodaj serwer",

@@ -154,6 +154,8 @@ export default {
   "Add connection": "Tambah koneksi",
   "Add images or files (or paste, or drop them here)": "Tambahkan gambar atau berkas (atau tempel atau seret ke sini)",
   "Add model override": "Tambah pengaturan khusus model",
+  "Add remote": "Tambah remote",
+  "Choose a remote": "Pilih remote",
   "Add remote…": "Tambah remote…",
   "Add script…": "Tambah skrip…",
   "Add server": "Tambah server",

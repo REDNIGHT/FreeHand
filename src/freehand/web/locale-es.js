@@ -157,6 +157,8 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Añade imágenes o archivos (también puedes pegarlos o soltarlos aquí)",
   "Add model override": "Añadir configuración específica del modelo",
+  "Add remote": "Añadir remoto",
+  "Choose a remote": "Elegir un remoto",
   "Add remote…": "Añadir remoto…",
   "Add script…": "Añadir script…",
   "Add server": "Añadir servidor",

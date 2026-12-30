@@ -139,7 +139,10 @@
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
 .merge-actions button > .i { flex: none; width: 14px; height: 14px; color: inherit; }
 .pop .merge-actions :is(.merge-from-main, .mainline-pull) { background: var(--fill); color: var(--accent); }
-.merge-footer .merge-actions:has(.mainline-push) { margin-top: 6px; }
+.pop .mainline-remote { gap: 6px; margin-block: 3px; color: var(--muted); font-size: 13px; }
+.pop .mainline-remote:hover, .pop .mainline-remote:focus-visible { color: var(--accent); }
+.mainline-remote .i { flex: none; width: 14px; height: 14px; }
+.mainline-remote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop .merge-actions :is(.merge-now, .mainline-push) { background: var(--accent); color: white; }
 .pop .merge-actions button:disabled { background: var(--fill); color: var(--muted); cursor: default; }
 @container (max-width: 420px) {

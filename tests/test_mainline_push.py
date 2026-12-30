@@ -295,3 +295,43 @@ def test_no_mainline_hg_requires_same_active_bookmark(client, repo, task, tmp_pa
     assert hg_targets.info(client, c)['noMainline'] and (repo / 'code').read_text() == 'initial\n' and not sent
     conversation_branch.save_merge(c.dir, {'hg': {}, 'hgRef': {'kind': 'bookmark', 'name': 'gone', 'path': str(repo)}})
     assert not hg_targets.info(client, c)['noMainline']
+
+
+def test_menu_requires_a_choice_and_shows_only_safe_addresses(project, checkout):
+    c, _ = checkout
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    root = c.cwd
+    state = git_targets.status(project, c)
+    git(root, 'remote', 'add', 'origin', 'https://code.example.org/upstream/editor.git')
+    code, single = operation(project, c, state, 'push-info')
+    assert code == 200 and single['remoteName'] == 'origin' and single['repository'] == 'upstream/editor'
+    git(root, 'remote', 'add', 'fork', 'git@code.example.org:team/editor.git')
+    assert operation(project, c, state, 'push-info') == (200, {'chooseRemote': True})
+    assert operation(project, c, state, 'push-preview', plan=single, confirm=True)[0] == 409
+    git(root, 'config', 'remote.pushDefault', 'fork')
+    git(root, 'config', 'branch.feature/login.remote', 'origin')
+    git(root, 'config', 'branch.feature/login.merge', 'refs/heads/main')
+    code, split = operation(project, c, state, 'push-info')
+    assert code == 200 and split['remote'] == 'fork/feature/login' and split['pullRemote'] == 'origin/main'
+    assert split['repository'] == 'team/editor'
+    assert split['pullAddress'] == 'https://code.example.org/upstream/editor.git'
+    git(root, 'remote', 'set-url', 'fork', 'https://reader@code.example.org:8443/team/editor.git?view=all#readme')
+    plan = operation(project, c, state, 'push-info')[1]
+    assert plan['pushAddress'] == 'https://code.example.org:8443/team/editor.git'
+    assert 'reader' not in str(plan) and 'view=all' not in str(plan) and 'readme' not in str(plan)
+
+
+def test_hg_remote_row_requires_default_for_multiple_paths(client, repo, tmp_path):
+    c = client.hub.controller(create(client))
+    state = hg_targets.info(client, c)
+    for name in ('first', 'second'):
+        target = tmp_path / name
+        hg(repo, 'init', str(target))
+        session.set_trust(target, True)
+        hgremote.edit(repo, name, str(target), True)
+    assert operation(client, c, state, 'push-info') == (200, {'chooseRemote': True})
+    hgremote.edit(repo, 'default', str(tmp_path / 'first'), True)
+    hgremote.edit(repo, 'default-push', str(tmp_path / 'second'), True)
+    code, plan = operation(client, c, state, 'push-info')
+    assert code == 200 and plan['remoteName'] == 'default-push' and plan['repository'] == 'second'
+    assert plan['pullAddress'] == str(tmp_path / 'first')

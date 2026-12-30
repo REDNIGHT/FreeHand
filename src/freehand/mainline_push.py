@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target
 from freehand.vcs import hg
-from freehand.workbench import GIT, WorkbenchError, git, read_git, require, run
+from freehand.workbench import GIT, WorkbenchError, git, push_target, read_git, require, run
 
 
 CHANGED = 'Remote target changed. Review it again. 远端目标已改变，请重新确认。'
@@ -54,6 +56,34 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
     return merge_target.deliver(c, text)
 
 
+def _display_address(url: str) -> str:
+    # Git URLs may contain credentials. Never send userinfo, query strings or fragments to the browser.
+    if Path(url).is_absolute():
+        return url
+    scp = re.fullmatch(r'(?:[\w.-]+@)?([\w.-]+):(?!//)([\w./-]+)', url)
+    if scp:
+        return f'ssh://{scp[1]}/{scp[2]}'
+    try:
+        parts = urlsplit(url)
+        if parts.scheme in ('https', 'http', 'ssh', 'git') and parts.hostname:
+            return parts._replace(netloc=parts.netloc.rsplit('@', 1)[-1], query='', fragment='').geturl()
+    except ValueError:
+        return ''
+    return ''
+
+
+def _display(name: str, push: str, pull: str) -> dict:
+    address = _display_address(push)
+    path = Path(address).name if Path(address).is_absolute() else urlsplit(address).path.strip('/')
+    return {'remoteName': name, 'repository': path.removesuffix('.git'),
+            'pushAddress': address, 'pullAddress': _display_address(pull)}
+
+
+def _check_plan(data: dict, plan: dict) -> None:
+    expected = data.get('plan')
+    require(isinstance(expected, dict) and all(expected.get(k) == v for k, v in plan.items()), CHANGED, 409)
+
+
 def _hg_checkout(state: dict) -> dict:
     here = hgflow.clean(Path(state['root']))
     require(here['node'] == state['sourceId'] and here['branch'] == state['branch']
@@ -68,14 +98,15 @@ def _hg(bench, state: dict, data: dict) -> dict:
     if not paths:
         require(action == 'push-info', CHANGED, 409)
         return {}
-    require('default' in paths or 'default-push' in paths or len(paths) == 1,
-            'Choose a path in the Mercurial panel. 请先选择推送目标。')
+    if len(paths) > 1 and not {'default', 'default-push'}.intersection(paths):
+        require(action == 'push-info', CHANGED, 409)
+        return {'chooseRemote': True}
     push = paths.get('default-push') or paths.get('default') or next(iter(paths.values()))
     pull = paths.get('default') or push
     plan = {'remote': push['name'], 'url': push['url'], 'pullRemote': pull['name'], 'pullUrl': pull['url']}
     if action == 'push-info':
-        return plan
-    require(data.get('plan') == plan, CHANGED, 409)
+        return {**plan, **_display(push['name'], push['url'], pull['url'])}
+    _check_plan(data, plan)
     if action.startswith('pull'):
         preview = action == 'pull-preview'
         if not preview:
@@ -146,11 +177,25 @@ def _remote_tip(root: Path, url: str, ref: str, update: str | None) -> str:
 
 def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
     action = data['action']
-    if not read_git(root, 'remote', names=[]).strip():
+    remotes = read_git(root, 'remote', names=[]).splitlines()
+    if not remotes:
         require(action == 'push-info', CHANGED, 409)
         return {}
-    source, remote, into, _ = gitflow.push_plan(root)
-    require(source == branch and gitflow._valid_branch(root, into), CHANGED, 409)
+    require(gitflow._try(root, 'branch', '--show-current') == branch and gitflow._valid_branch(root, branch),
+            CHANGED, 409)
+    target = push_target(root, branch, names=[])
+    if target:
+        remote, ref = target
+        into = ref.removeprefix('refs/heads/')
+    else:
+        remote = (gitflow._try(root, 'config', '--get', f'branch.{branch}.pushRemote')
+                  or gitflow._try(root, 'config', '--get', 'remote.pushDefault'))
+        if not remote and len(remotes) > 1:
+            require(action == 'push-info', CHANGED, 409)
+            return {'chooseRemote': True}
+        remote, into = remote or remotes[0], branch
+    gitflow.remote_name(remote, remotes)
+    require(gitflow._valid_branch(root, into), CHANGED, 409)
     urls = read_git(root, 'remote', 'get-url', '--push', '--all', remote, names=[]).splitlines()
     require(len(urls) == 1, 'Choose a single push destination. 请配置唯一推送地址。')
     upstream = gitflow._try(root, 'config', '--get', f'branch.{branch}.remote') or remote
@@ -170,9 +215,8 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
                     plan['ahead'] = ahead
                 if name == plan['pullRemote']:
                     plan['behind'] = behind
-        return plan
-    expected = data.get('plan')
-    require(isinstance(expected, dict) and all(expected.get(k) == v for k, v in plan.items()), CHANGED, 409)
+        return {**plan, **_display(remote, urls[0], fetch_url)}
+    _check_plan(data, plan)
     pull = action.startswith('pull')
     url, ref = (fetch_url, tracking) if pull else (urls[0], f'refs/heads/{into}')
     if action == 'pull':

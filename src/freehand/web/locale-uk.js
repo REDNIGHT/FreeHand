@@ -150,6 +150,8 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Додайте зображення або файли (можна вставити або перетягнути сюди)",
   "Add model override": "Додати перевизначення для моделі",
+  "Add remote": "Додати віддалений репозиторій",
+  "Choose a remote": "Виберіть віддалений репозиторій",
   "Add remote…": "Додати віддалений репозиторій…",
   "Add script…": "Додати скрипт…",
   "Add server": "Додати сервер",

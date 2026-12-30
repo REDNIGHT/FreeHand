@@ -153,6 +153,8 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Görsel veya dosya ekleyin (ya da buraya yapıştırın veya sürükleyip bırakın)",
   "Add model override": "Modele özel ayar ekle",
+  "Add remote": "Uzak depo ekle",
+  "Choose a remote": "Uzak depo seç",
   "Add remote…": "Uzak depo ekle…",
   "Add script…": "Betik ekle…",
   "Add server": "Sunucu ekle",

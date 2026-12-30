@@ -133,6 +133,8 @@
     "Add connection": "添加连接",
     "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
     "Add model override": "添加模型覆盖",
+    "Add remote": "添加远端",
+    "Choose a remote": "请选择远端",
     "Add remote…": "添加远程仓库…",
     "Add script…": "添加脚本…",
     "Add server": "添加服务器",
