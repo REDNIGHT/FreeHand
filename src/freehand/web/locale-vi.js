@@ -157,6 +157,8 @@ export default {
   "Add connection": "Thêm kết nối",
   "Add images or files (or paste, or drop them here)": "Thêm ảnh hoặc tệp (hoặc dán hay thả vào đây)",
   "Add model override": "Thêm cấu hình ghi đè cho mô hình",
+  "Add remote": "Thêm kho từ xa",
+  "Choose a remote": "Chọn kho từ xa",
   "Add remote…": "Thêm remote…",
   "Add script…": "Thêm tập lệnh…",
   "Add server": "Thêm máy chủ",

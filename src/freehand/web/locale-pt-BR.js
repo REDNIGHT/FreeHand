@@ -154,6 +154,8 @@ export default {
   "Add connection": "Adicionar conexão",
   "Add images or files (or paste, or drop them here)": "Adicione imagens ou arquivos (ou cole ou solte aqui)",
   "Add model override": "Adicionar configuração específica de modelo",
+  "Add remote": "Adicionar remoto",
+  "Choose a remote": "Escolher um remoto",
   "Add remote…": "Adicionar remoto…",
   "Add script…": "Adicionar script…",
   "Add server": "Adicionar servidor",

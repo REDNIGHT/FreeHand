@@ -327,36 +327,42 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return true;
   }
   function remoteRow(s, here) {
-    const row = el('div', 'merge-actions');
+    const row = el('div', 'mainline-remotes');
     const request = (action, extra) => post('merge-target', { action, expected_cwd: s.cwd, branch: s.branch,
       bookmark: s.bookmark, noMainline: s.noMainline, destination: s.destination, sourceId: s.sourceId, ...extra });
     const local = s.bookmark || s.branch;
-    const send = button('mainline-push', '', tr('Loading…'));
-    const receive = button('mainline-pull');
-    send.disabled = receive.disabled = true;
-    row.append(send);
+    const caption = el('span', 'raw', tr('Loading…'));
+    const link = button('mainline-remote', '', icon('cloud'), caption);
+    link.onclick = guard(() => {
+      closeMenus();
+      return freehandPanels.openPanel('git', { tab: 'Remotes' });
+    });
+    row.append(link);
     request('push-info').then(plan => {
+      link.title = plan.pushAddress || tr('Remotes');
       if (!plan.remote) {
-        send.textContent = `${tr('Remotes')} · ${tr('Not set')}`;
+        caption.textContent = plan.chooseRemote ? tr('Choose a remote') : tr('Add remote');
         return;
       }
-      row.prepend(el('div', 'sub', tr('On conflict, ask AI in this chat to take over.')));
-      row.append(receive);
-      bind(send, plan, false);
-      bind(receive, plan, true);
+      caption.textContent = [plan.remoteName, plan.repository].filter(Boolean).join(' · ');
+      const actions = el('div', 'merge-actions');
+      actions.append(transfer(plan, false), transfer(plan, true));
+      row.append(actions);
     }).catch(err => {
-      send.textContent = tr('Unavailable');
-      send.title = err.message;
+      caption.textContent = tr('Unavailable');
+      link.title = err.message;
     });
-    function bind(control, plan, pull) {
+    function transfer(plan, pull) {
+      const control = button(pull ? 'mainline-pull' : 'mainline-push');
       const action = pull ? 'pull' : 'push', label = pull ? tr('Pull') : tr('Push');
       const remote = pull ? plan.pullRemote : plan.remote;
       const url = pull ? plan.pullUrl : plan.url;
       direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
       control.lastElementChild.before(icon('cloud'));
-      control.title = `${label}: ${control.title}`;
-      control.setAttribute('aria-label', control.title);
-      control.disabled = false;
+      const address = pull ? plan.pullAddress : plan.pushAddress;
+      const title = `${label}: ${control.title}`;
+      control.setAttribute('aria-label', title);
+      control.title = [title, address, tr('On conflict, ask AI in this chat to take over.')].filter(Boolean).join('\n');
       control.onclick = guard(async () => {
         if (here !== placeKey() || anchor.disabled) return;
         const nodes = [...control.childNodes];
@@ -373,7 +379,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
             const status = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
             control.replaceChildren(icon('cloud'), el('span', '', status));
             control.setAttribute('aria-label', control.textContent);
-            control.title = control.textContent;
+            control.title = [status, address].filter(Boolean).join('\n');
             return;
           }
           closeMenus();
@@ -396,6 +402,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           setActionsBusy(false);
         }
       });
+      return control;
     }
     return row;
   }

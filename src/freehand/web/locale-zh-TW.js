@@ -135,6 +135,8 @@ export default {
   "Add connection": "新增連線",
   "Add images or files (or paste, or drop them here)": "新增圖片或檔案（也可以貼上或拖入）",
   "Add model override": "新增模型覆蓋",
+  "Add remote": "新增遠端",
+  "Choose a remote": "請選擇遠端",
   "Add remote…": "新增遠端倉庫…",
   "Add script…": "新增指令碼…",
   "Add server": "新增伺服器",

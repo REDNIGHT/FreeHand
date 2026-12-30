@@ -138,6 +138,8 @@ export default {
   "Add connection": "연결 추가",
   "Add images or files (or paste, or drop them here)": "이미지 또는 파일 추가(여기에 붙여넣거나 끌어다 놓아도 됩니다)",
   "Add model override": "모델별 재정의 추가",
+  "Add remote": "원격 저장소 추가",
+  "Choose a remote": "원격 저장소 선택",
   "Add remote…": "원격 저장소 추가…",
   "Add script…": "스크립트 추가…",
   "Add server": "서버 추가",
