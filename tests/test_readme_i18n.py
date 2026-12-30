@@ -1,5 +1,6 @@
 """Exercise the offline checker against the published pages and deliberately broken copies."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -33,13 +34,64 @@ def pages(tmp_path):
     return tmp_path
 
 
+def test_insert_feature_before_existing_modules(pages):
+    for page in pages.glob("README*.md"):
+        text = page.read_text(encoding="utf-8")
+        text = re.sub(r"(?m)(^## |^\| \[|\]\(#)(\d+)(?=[ -])",
+                      lambda m: f"{m[1]}{int(m[2]) + 1:02}", text)
+        language = "zh" if page.name == "README.zh-CN.md" else "en"
+        image = f"example-{language}.gif"
+        (pages / ASSETS / image).touch()
+        text = text.replace("| [02 ", "| [01 Example](#01-example) | Example |\n| [02 ", 1)
+        text = text.replace("## 02 ", f"## 01 Example\n\n![Example]({ASSETS.as_posix()}/{image})\n\n## 02 ", 1)
+        page.write_text(text, encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 0, result.stderr
+
+    page = pages / "README.md"
+    text = page.read_text(encoding="utf-8").replace("no separate daily cap", "a daily cap")
+    page.write_text(text, encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 1
+    section = re.search(r"^## (\d+) Scheduled tasks$", text, re.M)[1]
+    assert f"{section}: restore 'no separate daily cap'" in result.stderr
+
+
+def test_fewer_features_and_more_expandable_items(pages):
+    for page in pages.glob("README*.md"):
+        text = page.read_text(encoding="utf-8")
+        # Drop the last section and its links, then add a small feature after the existing extras.
+        last = re.findall(r"^## (\d+) ", text, re.M)[-1]
+        text = re.sub(rf"^## {last} .*?(?=^## )", "", text, flags=re.M | re.S)
+        text = re.sub(rf"^(?:\| )?\[.*?\]\(#{last}-.*\n", "", text, flags=re.M)
+        language = "zh" if page.name == "README.zh-CN.md" else "en"
+        image = f"extra-{language}.png"
+        (pages / ASSETS / image).touch()
+        extra = f"<details>\n<summary>Extra</summary>\n\n![Extra]({ASSETS.as_posix()}/{image})\n\n</details>"
+        run = text.rindex("\n## ", 0, text.index("```bash"))
+        page.write_text(text[:run] + "\n" + extra + "\n" + text[run:], encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 0, result.stderr
+
+
+def test_extra_module_in_one_language_is_rejected(pages):
+    page = pages / "README.es.md"
+    text = page.read_text(encoding="utf-8")
+    last = int(re.findall(r"^## (\d+) ", text, re.M)[-1])
+    text = text.replace("## Otras funciones", f"## {last + 1:02} Extra\n\n## Otras funciones")
+    page.write_text(text, encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 1
+    assert "README.es.md: restore modules" in result.stderr
+
+
 def test_local_number_formats_and_reworded_heading(pages):
     page = pages / "README.fr.md"
     text = page.read_text(encoding="utf-8")
     text = text.replace("3 520", "3.520").replace("1 600", "1 600").replace("50 000", "50\u00a0000")
     text = text.replace("39,47 s", "39.47 secondes").replace("13,16 Ko", "13.16 KB")
-    text = text.replace("03 Aperçu et annotation des images", "03 Voir les SVG !")
-    text = text.replace("#03-aperçu-et-annotation-des-images", "#03-voir-les-svg-")
+    text = text.replace("Aperçu et annotation des images", "Voir les SVG !")
+    text = text.replace("-aperçu-et-annotation-des-images", "-voir-les-svg-")
     page.write_text(text, encoding="utf-8")
     result = check(pages)
     assert result.returncode == 0, result.stderr
@@ -48,11 +100,11 @@ def test_local_number_formats_and_reworded_heading(pages):
 @pytest.mark.parametrize("name,old,new,hint", [
     ("README.md", "(README.ko.md)", "(README.ja.md)", "language navigation"),
     ("README.ja.md", "**日本語**", "[日本語](README.ja.md)", "language navigation"),
-    ("README.fr.md", "#08-tâches-planifiées", "#08-taches-planifiees", "#08-tâches-planifiées"),
+    ("README.fr.md", "-tâches-planifiées", "-taches-planifiees", "-tâches-planifiées"),
     ("README.es.md", "#cómo-ejecutar-esta-versión", "#run", "launch link"),
     ("README.zh-CN.md", "| [02 ", "| [03 ", "overview table"),
     ("README.ko.md", "## 03 ", "### 03 ", "modules 01"),
-    ("README.md", "#10-waterfall", "#wrong", "shortcut 10"),
+    ("README.md", "-waterfall)", "-wrong)", "shortcut "),
     ("README.ja.md", "board-en.png", "board-zh.png", "board-en.png"),
     ("README.zh-CN.md", "memory-zh.png", "memory-en.png", "memory-zh.png"),
     ("README.fr.md", "region-en.png", "region-zh.png", "region-en.png"),
@@ -102,13 +154,13 @@ def test_reports_file_and_suggests_repair(pages, name, old, new, hint):
 
 def test_reordered_modules_with_renumbered_headings(pages):
     page = pages / "README.md"
-    before, history = page.read_text(encoding="utf-8").split("## 01 ")
-    history, worktrees = history.split("## 02 ")
-    worktrees, after = worktrees.split("## 03 ")
-    page.write_text(f"{before}## 01 {worktrees}## 02 {history}## 03 {after}", encoding="utf-8")
+    before, first = page.read_text(encoding="utf-8").split("## 01 ")
+    first, second = first.split("## 02 ")
+    second, after = second.split("## 03 ")
+    page.write_text(f"{before}## 01 {second}## 02 {first}## 03 {after}", encoding="utf-8")
     result = check(pages)
     assert result.returncode == 1
-    assert "README.md: 01:" in result.stderr and "timeline-en.gif" in result.stderr
+    assert "README.md: 01: use these images in order" in result.stderr
 
 
 def test_missing_readme_screenshot_and_animation(pages):
@@ -118,8 +170,8 @@ def test_missing_readme_screenshot_and_animation(pages):
     result = check(pages)
     assert result.returncode == 1
     assert "README.ko.md: restore" in result.stderr
-    assert "README.zh-CN.md: 06: restore missing image" in result.stderr
-    assert "README.es.md: 01: restore missing image" in result.stderr
+    assert re.search(r"README\.zh-CN\.md: \d+: restore missing image: .*reference-zh.png", result.stderr)
+    assert re.search(r"README\.es\.md: \d+: restore missing image: .*timeline-en.gif", result.stderr)
 
 
 @pytest.mark.parametrize("path", ["/Users/example/code", "/home/example/code", r"C:\Users\example\code", "~/example"])

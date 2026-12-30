@@ -15,10 +15,10 @@ image or frame of an animation that needs attention.
 This is a community fork of Microsoft Freehand, not a Microsoft release.
 
 [Image previews and annotations](#03-image-previews-and-annotations) ·
-[Network skills](#05-network-skills) ·
-[Task panel](#07-task-panel) ·
-[Bot](#09-bot) ·
-[Waterfall](#10-waterfall) ·
+[Network skills](#06-network-skills) ·
+[Task panel](#08-task-panel) ·
+[Bot](#10-bot) ·
+[Waterfall](#11-waterfall) ·
 [Full feature list (Chinese)](docs/local-features.md)
 
 > **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
@@ -32,13 +32,14 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 | [01 Timeline and bookmarks](#01-timeline-and-bookmarks) | Jump back to a question or a line in a long reply |
 | [02 Worktrees and version control](#02-worktrees-and-version-control) | Check the direction before merging |
 | [03 Image previews and annotations](#03-image-previews-and-annotations) | Quote an image region or animation frame |
-| [04 Project memory and rules](#04-project-memory-and-rules) | Share conventions across a project |
-| [05 Network skills](#05-network-skills) | Choose a skill from a trusted GitHub library |
-| [06 Conversation tree](#06-conversation-tree) | Organize related chats and reference another discussion |
-| [07 Task panel](#07-task-panel) | Turn source documents into tasks you can review |
-| [08 Scheduled tasks](#08-scheduled-tasks) | Resume the original conversation at a chosen time |
-| [09 Bot](#09-bot) | Give one conversation a standing role and its own memory |
-| [10 Waterfall](#10-waterfall) | Run a worktree’s queue in order |
+| [04 Projects on demand](#04-projects-on-demand) | Unload chats without losing drafts |
+| [05 Project memory and rules](#05-project-memory-and-rules) | Share conventions across a project |
+| [06 Network skills](#06-network-skills) | Choose a skill from a trusted GitHub library |
+| [07 Conversation tree](#07-conversation-tree) | Organize related chats and reference another discussion |
+| [08 Task panel](#08-task-panel) | Turn source documents into tasks you can review |
+| [09 Scheduled tasks](#09-scheduled-tasks) | Resume the original conversation at a chosen time |
+| [10 Bot](#10-bot) | Give one conversation a standing role and its own memory |
+| [11 Waterfall](#11-waterfall) | Run a worktree’s queue in order |
 
 [Other features](#other-features) ·
 Conversation modes · Proactive questions · Branch prefixes ·
@@ -141,7 +142,23 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 </details>
 
-## 04 Project memory and rules
+## 04 Projects on demand
+
+**Keep projects in reach without loading every conversation.**
+
+- **Improved**: Choose **Unload project** in the sidebar menu. The project row stays visible. Select its name
+  to view the project page. No chats are deleted or archived, and scheduled tasks keep running.
+- **New**: Select **Unloaded** to load the conversations again. Opening a global search result from the project
+  also loads it.
+
+> **Example**: Unload `edge-atlas` while writing in `release-notes`. Reopen *Cache policy* later to pick up
+> your unsent draft.
+
+| Before unloading | After unloading |
+| --- | --- |
+| ![Open tree](docs/assets/rednight/loaded-en.png) | ![Project row](docs/assets/rednight/unloaded-en.png) |
+
+## 05 Project memory and rules
 
 **Share conventions across a project.**
 
@@ -162,7 +179,7 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 </details>
 
-## 05 Network skills
+## 06 Network skills
 
 **Choose a skill from a trusted GitHub library.**
 
@@ -178,7 +195,7 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 ![Choose a skill from the suggestions](docs/assets/rednight/skills-en.png)
 
-## 06 Conversation tree
+## 07 Conversation tree
 
 **Organize related chats and reference another discussion.**
 
@@ -198,7 +215,7 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 </details>
 
-## 07 Task panel
+## 08 Task panel
 
 **Turn source documents into tasks you can review.**
 
@@ -212,7 +229,7 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 ![Overall completion and individual task states](docs/assets/rednight/tasks-en.png)
 
-## 08 Scheduled tasks
+## 09 Scheduled tasks
 
 **Resume the original conversation at a chosen time.**
 
@@ -231,7 +248,7 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 > There is no separate daily cap for scheduled calls. Switching worktrees pauses the plan.
 > [Scheduling guide in Chinese](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-## 09 Bot
+## 10 Bot
 
 **Give one conversation a standing role and its own memory.**
 
@@ -245,7 +262,7 @@ Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial
 
 ![Duties, memory and next wake-up](docs/assets/rednight/bot-en.png)
 
-## 10 Waterfall
+## 11 Waterfall
 
 **Run a worktree’s queue in order.**
 

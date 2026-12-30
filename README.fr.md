@@ -12,10 +12,10 @@ citez une zone précise d’une image ou une étape d’une animation.
 Cette édition communautaire de Microsoft Freehand n’est pas une version officielle de Microsoft.
 
 [Aperçu et annotation des images](#03-aperçu-et-annotation-des-images) ·
-[Compétences en ligne](#05-compétences-en-ligne) ·
-[Panneau des tâches](#07-panneau-des-tâches) ·
-[Bot](#09-bot) ·
-[Flux en cascade](#10-flux-en-cascade) ·
+[Compétences en ligne](#06-compétences-en-ligne) ·
+[Panneau des tâches](#08-panneau-des-tâches) ·
+[Bot](#10-bot) ·
+[Flux en cascade](#11-flux-en-cascade) ·
 [Liste des fonctions (en chinois)](docs/local-features.md)
 
 > **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
@@ -29,13 +29,14 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 | [01 Chronologie et signets](#01-chronologie-et-signets) | Retrouver une question ou une ligne de réponse |
 | [02 Répertoires de travail et versions](#02-répertoires-de-travail-et-versions) | Choisir le sens de la fusion |
 | [03 Aperçu et annotation des images](#03-aperçu-et-annotation-des-images) | Citer une zone ou une image précise |
-| [04 Mémoire et règles du projet](#04-mémoire-et-règles-du-projet) | Partager les conventions du projet |
-| [05 Compétences en ligne](#05-compétences-en-ligne) | Choisir une compétence dans une bibliothèque GitHub |
-| [06 Arborescence des conversations](#06-arborescence-des-conversations) | Regrouper et citer des discussions |
-| [07 Panneau des tâches](#07-panneau-des-tâches) | Transformer les documents en tâches à valider |
-| [08 Tâches planifiées](#08-tâches-planifiées) | Reprendre la conversation à l’heure voulue |
-| [09 Bot](#09-bot) | Attribuer une mission et une mémoire à une conversation |
-| [10 Flux en cascade](#10-flux-en-cascade) | Exécuter les tâches dans l’ordre par répertoire |
+| [04 Projets à la demande](#04-projets-à-la-demande) | Décharger les conversations sans perdre les brouillons |
+| [05 Mémoire et règles du projet](#05-mémoire-et-règles-du-projet) | Partager les conventions du projet |
+| [06 Compétences en ligne](#06-compétences-en-ligne) | Choisir une compétence dans une bibliothèque GitHub |
+| [07 Arborescence des conversations](#07-arborescence-des-conversations) | Regrouper et citer des discussions |
+| [08 Panneau des tâches](#08-panneau-des-tâches) | Transformer les documents en tâches à valider |
+| [09 Tâches planifiées](#09-tâches-planifiées) | Reprendre la conversation à l’heure voulue |
+| [10 Bot](#10-bot) | Attribuer une mission et une mémoire à une conversation |
+| [11 Flux en cascade](#11-flux-en-cascade) | Exécuter les tâches dans l’ordre par répertoire |
 
 [Autres fonctionnalités](#autres-fonctionnalités) ·
 Modes de conversation · Questions de l’IA · Préfixes de branche ·
@@ -140,7 +141,23 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 </details>
 
-## 04 Mémoire et règles du projet
+## 04 Projets à la demande
+
+**Gardez le projet à portée de main sans charger toutes ses conversations.**
+
+- **Amélioration** : Dans le menu latéral, choisissez **Unload project**. Le nom du projet reste visible et
+  permet d’ouvrir sa page. Aucune conversation n’est supprimée ni archivée. Les tâches planifiées continuent.
+- **Nouveauté** : Cliquez sur **Unloaded** pour recharger les conversations. Ouvrir un résultat de la recherche
+  globale dans ce projet le recharge aussi.
+
+> **Exemple** : Déchargez `edge-atlas` pendant la rédaction dans `release-notes`. Rouvrez ensuite *Cache policy*
+> pour retrouver votre brouillon.
+
+| Avant le déchargement | Après le déchargement |
+| --- | --- |
+| ![Arbre ouvert](docs/assets/rednight/loaded-en.png) | ![Projet seul](docs/assets/rednight/unloaded-en.png) |
+
+## 05 Mémoire et règles du projet
 
 **Partager les conventions du projet entre conversations.**
 
@@ -161,7 +178,7 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 </details>
 
-## 05 Compétences en ligne
+## 06 Compétences en ligne
 
 **Choisir une compétence dans une bibliothèque GitHub.**
 
@@ -177,7 +194,7 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 ![Choix parmi les compétences proposées](docs/assets/rednight/skills-en.png)
 
-## 06 Arborescence des conversations
+## 07 Arborescence des conversations
 
 **Regrouper les discussions et en citer une autre.**
 
@@ -198,7 +215,7 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 </details>
 
-## 07 Panneau des tâches
+## 08 Panneau des tâches
 
 **Transformer les documents en tâches à valider.**
 
@@ -212,7 +229,7 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 ![Progression globale et état de chaque tâche](docs/assets/rednight/tasks-en.png)
 
-## 08 Tâches planifiées
+## 09 Tâches planifiées
 
 **Reprendre la conversation à l’heure voulue.**
 
@@ -232,7 +249,7 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 > suspend le plan.
 > [Guide de planification en chinois](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-## 09 Bot
+## 10 Bot
 
 **Attribuer une mission et une mémoire à une conversation.**
 
@@ -246,7 +263,7 @@ Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer
 
 ![Rôle, mémoire et prochaine exécution](docs/assets/rednight/bot-en.png)
 
-## 10 Flux en cascade
+## 11 Flux en cascade
 
 **Exécuter les tâches dans l’ordre par répertoire.**
 

@@ -29,20 +29,18 @@ SCHEDULE_NOTES = {
     "README.es.md": ("permisos de la conversación", "servicio local", "Save and enable", "pueden tener coste",
                      "no tienen un límite diario", "cambias de árbol de trabajo, el plan se pausa"),
 }
-# Each module has distinctive artwork, so renumbering a misplaced section cannot hide the move.
-ARTWORK = {
-    "01": ("bookmarks", "timeline"),
-    "02": ("worktrees", "merge", "git", "hg"),
-    "03": ("annotate", "quote", "region", "viewer", "before", "after"),
-    "04": ("memory", "rules"),
-    "05": ("library", "skills"),
-    "06": ("tree", "reference"),
-    "07": ("tasks",),
-    "08": ("schedule",),
-    "09": ("bot",),
-    "10": ("board", "flow-notes"),
+IMAGE = re.compile(r'(?:!\[[^\]\n]+\]\(|<img\b[^>]*?\bsrc=")(docs/assets/rednight/[^\s")]+)')
+ASSET = re.compile(r"docs/assets/rednight/([a-z0-9-]+)-(?:zh|en)\.(png|gif)")
+# Use the screenshots as language-independent identifiers, not the current chapter numbers.
+SHORTCUTS = {"annotate", "library", "tasks", "bot", "board"}
+FEATURE_TERMS = {
+    "annotate": ("GIF", "WebP", "APNG"),
+    "rules": ("AGENTS.md",),
+    "library": ("`//`", "GitHub"),
+    "tasks": (".tasks/",),
+    "bot": ("Bot",),
+    "worktrees": ("`git worktree list`", "`hg root`"),
 }
-EXTRAS = ("modes", "ask", "prefix", "picker", "budget", "slider")
 FORK = "https://github.com/REDNIGHT/FreeHand"
 UPSTREAM = "https://github.com/microsoft/FreeHand"
 COMMANDS = f'''git clone {FORK}.git
@@ -58,7 +56,7 @@ def slug(title: str) -> str:
     return re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
 
 
-def check_benchmark(section: str):
+def check_benchmark(number: str, section: str):
     # Normalize thousands before decimal commas, including French narrow spaces and East Asian ten-thousands.
     text = re.sub(r"(?<=\d)[., \u00a0\u202f](?=\d{3}(?!\d))", "", section)
     text = re.sub(r"(\d+)\s*[万만]", r"\g<1>0000", text)
@@ -66,10 +64,10 @@ def check_benchmark(section: str):
     numbers = re.findall(r"\d+(?:\.\d+)?", text)
     for count in ("3520", "1600", "50000", "500"):
         if count not in numbers:
-            yield f"01: restore benchmark count {count} (events, tool calls or switches)"
+            yield f"{number}: restore benchmark count {count} (events, tool calls or switches)"
 
     if not all(token in section for token in ("Chrome", "Intel", "Mac")):
-        yield "01: specify Chrome on an Intel Mac for the local benchmark"
+        yield f"{number}: specify Chrome on an Intel Mac for the local benchmark"
 
     units = {
         "seconds": "s", "secondes": "s", "segundos": "s", "秒": "s", "초": "s",
@@ -80,19 +78,37 @@ def check_benchmark(section: str):
     table, notes = [], []
     for line in text.splitlines():
         values = table if line.startswith("|") else notes
-        for number, unit in re.findall(pattern, line):
-            values.append(f"{number} {units.get(unit, unit)}")
+        for value, unit in re.findall(pattern, line):
+            values.append(f"{value} {units.get(unit, unit)}")
     expected = ["39.47 s", "174 ms", "40.18 s", "62.5 ms", "11.83 MB", "13.16 KB"]
     if table != expected:
-        yield "01: check benchmark table values and units in order: " + ", ".join(expected)
+        yield f"{number}: check benchmark table values and units in order: " + ", ".join(expected)
     for value in ("39.47 s", "174 ms", "46.7 ms"):
         if value not in notes:
-            yield f"01: restore {value} in the benchmark summary or index result"
+            yield f"{number}: restore {value} in the benchmark summary or index result"
 
 
-def check_images(section: str, stems: tuple[str, ...], language: str):
-    paths = re.findall(r'(?:!\[[^\]\n]+\]\(|<img\b[^>]*?\bsrc=")(docs/assets/rednight/[^\s")]+)', section)
-    expected = [f"docs/assets/rednight/{stem}-{language}.{'gif' if stem == 'timeline' else 'png'}" for stem in stems]
+def artwork(section: str) -> tuple[tuple[str, str], ...]:
+    return tuple(m.groups() for path in IMAGE.findall(section) if (m := ASSET.fullmatch(path)))
+
+
+def layout(text: str):
+    # The first unnumbered section after the numbered guide contains the expandable extras.
+    sections = re.split(r"(?m)^## ", text)[2:]
+    modules = {}
+    for section in sections:
+        if not re.match(r"\d+\b", section):
+            return modules, artwork(section)
+        modules[f"{len(modules) + 1:02}"] = artwork(section)
+    return modules, ()
+
+
+def check_images(section: str, images: tuple[tuple[str, str], ...], language: str):
+    paths = IMAGE.findall(section)
+    expected = [f"docs/assets/rednight/{stem}-{language}.{ext}" for stem, ext in images]
+    if not expected:
+        yield "include a localized screenshot with a description"
+        return
     if paths != expected or re.search(r'<img\b(?![^>]*\balt="[^"]+")', section):
         yield f"use these images in order with descriptions: {', '.join(expected)}"
     for path in expected:
@@ -117,7 +133,7 @@ def check_run(intro: str, run: str):
             yield f"explain {token} in the branch table"
 
 
-def check_page(name: str, text: str):
+def check_page(name: str, text: str, modules: dict, extras_art: tuple):
     for line, value in enumerate(text.splitlines(), 1):
         if PRIVATE_PATH.search(unquote(value)):
             yield f"line {line}: replace private path with a relative path or $HOME"
@@ -131,51 +147,47 @@ def check_page(name: str, text: str):
     intro, *sections = re.split(r"(?m)^## ", text)
     numbered = [section for section in sections if re.match(r"\d+\b", section)]
     numbers = [section.split()[0] for section in numbered]
-    end = 1 + len(ARTWORK)
-    if numbers != list(ARTWORK) or sections[1:end] != numbered:
-        yield "restore modules 01–10 in order: timeline through Waterfall"
+    end = 1 + len(modules)
+    if not modules or numbers != list(modules) or sections[1:end] != numbered:
+        yield "restore modules 01 onward in the same order as README.zh-CN.md"
         return
 
     image_language = "zh" if name == "README.zh-CN.md" else "en"
-    yield from check_images(intro, ("conversations",), image_language)
+    yield from check_images(intro, (("conversations", "png"),), image_language)
     contents = sections[0]
     links = re.findall(r"^\| *\[(\d+) [^\]\n]+\]\(#([^)]+)\)", contents, re.M)
-    if [n for n, _ in links] != list(ARTWORK):
-        yield "list all ten modules in order in the overview table"
-    modules = dict(zip(numbers, numbered))
-    for number, section in modules.items():
+    if [n for n, _ in links] != numbers:
+        yield "list all modules in order in the overview table"
+    for number, section in zip(numbers, numbered):
         title = section.partition("\n")[0]
         if (number, slug(title)) not in links:
             yield f"fix overview link {number}: use #{slug(title)}"
-        for issue in check_images(section, ARTWORK[number], image_language):
+        for issue in check_images(section, modules[number], image_language):
             yield f"{number}: {issue}"
+
+        stems = {stem for stem, _ in modules[number]}
+        if stems & SHORTCUTS and f"](#{slug(title)})" not in intro:
+            yield f"fix shortcut {number}: use #{slug(title)}"
+        for stem, _ in modules[number]:
+            for term in FEATURE_TERMS.get(stem, ()):
+                if term not in section:
+                    yield f"{number}: restore {term} in the feature description"
+        if "timeline" in stems:
+            yield from check_benchmark(number, section)
+        if "schedule" in stems:
+            warning = " ".join(re.findall(r"^> (.+)", section, re.M))
+            for phrase in SCHEDULE_NOTES[name]:
+                if phrase not in warning:
+                    yield f"{number}: restore {phrase!r} in the scheduling permissions note"
 
     extras = sections[end] if len(sections) > end else ""
     title = extras.partition("\n")[0]
     if not title or f"](#{slug(title)})" not in contents:
-        yield "link to the additional features after module 10"
-    if extras.count("<details>") != len(EXTRAS) or extras.count("</details>") != len(EXTRAS):
+        yield "link to the additional features after the last module"
+    if extras.count("<details>") != len(extras_art) or extras.count("</details>") != len(extras_art):
         yield "give each additional feature its own expandable section"
-    for issue in check_images(extras, EXTRAS, image_language):
+    for issue in check_images(extras, extras_art, image_language):
         yield f"additional features: {issue}"
-
-    for number in ("03", "05", "07", "09", "10"):
-        title = modules[number].partition("\n")[0]
-        if f"](#{slug(title)})" not in intro:
-            yield f"fix shortcut {number}: use #{slug(title)}"
-    for number, terms in {"03": ("GIF", "WebP", "APNG"), "04": ("AGENTS.md",), "05": ("`//`", "GitHub"),
-                          "07": (".tasks/",), "09": ("Bot",)}.items():
-        for term in terms:
-            if term not in modules[number]:
-                yield f"{number}: restore {term} in the feature description"
-    yield from check_benchmark(modules["01"])
-    for command in ("git worktree list", "hg root"):
-        if f"`{command}`" not in modules["02"]:
-            yield f"02: restore `{command}`"
-    warning = " ".join(re.findall(r"^> (.+)", modules["08"], re.M))
-    for phrase in SCHEDULE_NOTES[name]:
-        if phrase not in warning:
-            yield f"08: restore {phrase!r} in the scheduling permissions note"
 
     run = next((section for section in sections if "```bash" in section), "")
     yield from check_run(intro, run)
@@ -194,13 +206,16 @@ def check_page(name: str, text: str):
 
 def main() -> int:
     errors = []
+    pages = {}
     for name in LANGUAGES:
         try:
-            text = (ROOT / name).read_text(encoding="utf-8")
+            pages[name] = (ROOT / name).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             errors.append(f"{name}: restore the UTF-8 README file")
-            continue
-        errors.extend(f"{name}: {problem}" for problem in check_page(name, text))
+    if "README.zh-CN.md" in pages:
+        modules, extras = layout(pages["README.zh-CN.md"])
+        for name, text in pages.items():
+            errors.extend(f"{name}: {problem}" for problem in check_page(name, text, modules, extras))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
