@@ -110,22 +110,40 @@ def test_hg_choices_apply_to_mainline_without_changing_native_paths(client, repo
     assert panel(client, c)['items'][0]['url'] == 'ssh://host.example.org/other'
 
 
-def test_project_remotes_scope_and_selection(project, tmp_path):
+def test_project_remotes_manage_addresses_only(project, tmp_path):
     root = project.hub.cwd
     git_targets.repo(root)
     git_remotes(root)
     folder = str(root)
     assert get(project, 'project-remotes', folder=str(tmp_path))[0] == 404
     status, data = get(project, 'project-remotes', folder=folder)
-    assert status == 200 and data['remotePanel']['branch'] == 'main'
+    assert status == 200 and set(data['remotePanel']) == {'items'}
     args = dict(folder=folder, expected_cwd=folder, confirm=True, expected=data['remotePanel'],
                 name='fork', direction='both')
+    assert post(project, 'git', action='remote-select', **args)[0] == 409
     assert post(project, 'git', action='push', **args)[0] == 409
     assert post(project, 'git', action='pull', mainPaths=True, **args)[0] == 409
-    assert post(project, 'git', action='remote-select', **dict(args, expected_cwd=str(tmp_path)))[0] == 403
+    args.update(action='remote-edit', url='https://code.example.org/team/New')
+    assert post(project, 'git', **dict(args, expected_cwd=str(tmp_path)))[0] == 403
     session.set_trust(root, False)
-    assert post(project, 'git', action='remote-select', **args)[0] == 403
+    assert post(project, 'git', **args)[0] == 403
     session.set_trust(root, True)
     git(root, 'switch', '-c', 'changed')
-    assert post(project, 'git', action='remote-select', **args)[0] == 409
-    assert not get(project, 'project-remotes', folder=folder)[1]['remotePanel']['push']
+    assert get(project, 'project-remotes', folder=folder)[1] == data
+    assert post(project, 'git', **args)[0] == 200
+    assert post(project, 'git', **args)[0] == 409
+
+
+def test_hg_project_remotes_skip_branch_and_reject_transfers(client, repo, tmp_path, monkeypatch):
+    hg_remotes(repo, tmp_path)
+    def unexpected_branch_read(_):
+        raise AssertionError('The project list does not depend on a branch')
+
+    monkeypatch.setattr(remote_choices.hgflow, 'current', unexpected_branch_read)
+    code, data = get(client, 'project-remotes', folder=str(repo))
+    assert code == 200 and set(data['remotePanel']) == {'items'} and 'bookmark' not in data
+    args = dict(folder=str(repo), expected_cwd=str(repo), mainPaths=True, confirm=True,
+                name='fork', expected=data['remotePanel'])
+    for action in ('remote-select', 'incoming', 'outgoing', 'push', 'pull'):
+        assert post(client, 'git', action=action, **args)[0] == 409
+    assert post(client, 'git', action='remote-edit', url='ssh://host.example.org/new', **args)[0] == 200

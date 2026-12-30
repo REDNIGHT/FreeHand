@@ -1,6 +1,7 @@
 .remote-list { min-width: 0; container-type: inline-size; }
 .remote-entry { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center;
   gap: 1px 4px; padding: 7px 4px 9px; border-bottom: 1px solid var(--hair); }
+.project-panel .remote-entry { grid-template-columns: 0 minmax(0, 1fr) auto; }
 .remote-entry:is(:hover, :focus-within) { background: var(--hover); border-radius: 8px; }
 .remote-title, .remote-tools { display: flex; align-items: center; }
 .remote-title { gap: 6px; min-width: 0; grid-column: 2 / -1; grid-row: 1; font-size: 14px; font-weight: 550; }

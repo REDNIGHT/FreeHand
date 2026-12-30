@@ -899,17 +899,12 @@
   }
 
   function projectRemotes(body, data, current, refresh) {
-    const title = el("span", "git-branch");
-    const branch = data.remotePanel.branch || tr("Detached HEAD");
-    title.append(icon("gitbranch"), el("b", "raw", [branch, data.bookmark].filter(Boolean).join(" · ")));
     const pane = el("div", "git-content");
-    body.append(title, pane);
+    body.append(pane);
     remotePanel(pane, null, data, async (action, extra) => {
       if (!current()) return;
-      const result = await worktreeAction(null, data, action, extra);
-      if (!current()) return;
-      if (result.total) toast(tr("Synchronized $1 changesets", result.total));
-      await refresh();
+      await worktreeAction(null, data, action, extra);
+      if (current()) await refresh();
     });
   }
 
@@ -925,7 +920,10 @@
       }));
       return;
     }
-    pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
+    if (sid) {
+      pane.append(text(tr(
+        "Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
+    }
     const preview = (entry, path) => {
       const detail = el("div", "remote-preview");
       const target = { name: path.name, url: path.url, mainPaths: true };
@@ -950,7 +948,7 @@
       tools.classList.add("remote-preview");
       entry.append(tools, detail);
     };
-    window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview });
+    window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview: sid ? preview : null });
     pane.append(button(tr("Add path…"), async () => {
       const initial = data.remotePanel.items.length ? "" : "default";
       const name = await askText(tr("Path name"), "default / default-push", initial);

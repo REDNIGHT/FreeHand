@@ -1096,11 +1096,11 @@ class Workbench:
             _, cwd, _ = self.place(data)
             require(data.get("expected_cwd") == str(cwd) and session.trust(cwd) is True,
                     "Select a trusted project first. 请先选择受信任的项目。", 403)
-            allowed = {"worktree-add", "worktree-remove", "remote-add", "remote-remove", "remote-edit", "remote-select"}
+            allowed = {"worktree-add", "worktree-remove", "remote-add", "remote-remove", "remote-edit"}
             if vcs.hg_root(cwd):
                 allowed.update({"worktree-register", "worktree-forget", "worktree-hide", "worktree-dismiss"})
-                if data.get('mainPaths') is True:
-                    allowed.update({'incoming', 'outgoing', 'pull', 'push'})
+                if data.get('action') in ('remote-add', 'remote-remove'):
+                    require(data.get('mainPaths') is True, 'Choose the project repository.', 409)
             require(data.get("action") in allowed, "Select a conversation first.", 409)
         else:
             c, cwd = self.context(data)
