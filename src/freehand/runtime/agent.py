@@ -777,6 +777,7 @@ class Agent:
         self._pending_summaries: list[str] = []
         self._cancel = threading.Event()     # set by cancel() from another thread; checked at every step
         self._cancel_lock = threading.Lock() # synchronizes cancel() with _proc / _abort registration
+        self._lock_held = False              # this process holds the session lock right now (see _session_lock)
         self._proc: subprocess.Popen | None = None    # the running bash command, so cancel() can kill it
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
@@ -1034,6 +1035,14 @@ class Agent:
     def valid_pairs(self, items: list[dict[str, Any]]) -> bool:
         return self.provider.name != _providers.RESPONSES or not any(self.provider.unmatched(items))
 
+    def valid_edit_pairs(self, items: list[dict[str, Any]], mid_batch: bool) -> bool:
+        if not mid_batch or self.provider.name != _providers.RESPONSES:
+            return self.valid_pairs(items)
+        # Only the still-running calls may lack results. An edit must not supply an answer on their behalf.
+        missing, invalid = self.provider.unmatched(items)
+        live, _ = self.provider.unmatched(self.items)
+        return not invalid and [items[i] for i in sorted(missing)] == [self.items[i] for i in sorted(live)]
+
     def archive_unpaired(self, items: list[dict[str, Any]], action: str) -> None:
         path = self.state_dir / f"transcript.unpaired.{uuid.uuid4().hex}.json"
         write_json(path, {"items": items})
@@ -1054,6 +1063,8 @@ class Agent:
                 self.items = [item for i, item in enumerate(self.items) if i not in invalid]
         added = self.provider.pair_calls(self.items, NO_RESULT)
         if added:
+            if self.edited_pending and self._edit_tail:
+                self.provider.pair_calls(self._edit_tail, NO_RESULT)
             self.notes.append(f"[harness] {added} tool call(s) had no result because the agent process stopped "
                               "before they returned; each got an error result. Re-run them if still needed.")
             self.journal("tool_result_repair", added=added)
@@ -1061,6 +1072,17 @@ class Agent:
             self.save_transcript()
             self.save_meta()
         return added + len(invalid)
+
+    def save_mid_turn(self, response_start: int) -> None:
+        """Write the calls and each tool result to transcript.json before the next step runs.
+
+        A process killed mid-turn then resumes knowing which calls ran; calls still without a result get one
+        from repair_tool_pairs(). good=False keeps this unaccepted state out of transcript.last_good.json.
+        """
+        self.load_transcript_if_edited(when="mid-turn", response_start=response_start)
+        self.save_transcript(good=False)
+        # A stale transcript hash makes our own checkpoint look like an offline edit on resume.
+        self.save_meta()
 
     # ---- classifier refusals ------------------------------------------------------------------------------------- #
     def handle_refusal(self, resp: dict[str, Any]) -> str | None:
@@ -1101,7 +1123,8 @@ class Agent:
         if good and not self.edited_pending:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
-    def load_transcript_if_edited(self, when: str = "before the call") -> None:
+    def load_transcript_if_edited(self, when: str = "before the call", *,
+                                  response_start: int | None = None) -> None:
         """Adopt an edited transcript.json and keep the current turn's unsaved output. An append-only image edit
         follows that output so it preserves the conversation prefix of reasoning already generated."""
         p = self.h / "transcript.json"
@@ -1111,17 +1134,23 @@ class Agent:
             return
         if sha(raw) == self.transcript_sha:
             return
-        tail = self.items[self.saved_len:]
+        # Checkpoints advance saved_len. Recovery still starts at the model's accepted input, even if a
+        # second tool rewrites a prefix shortened by the first. Never persist this boundary across turns.
+        start = self.saved_len if response_start is None else response_start
+        tail = self._edit_tail if response_start is not None and self.edited_pending else self.items[start:]
         try:
             items = self._transcript_items(raw)
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
             return
-        if not self.valid_pairs(items + tail):
+        # A checkpoint can already contain the batch's calls. Deduplicate only the live copy, not recovery.
+        keep = [item for item in tail if item not in items] if response_start is not None else tail
+        candidate = items + keep
+        if not self.valid_edit_pairs(candidate, response_start is not None):
             # Keep the in-flight calls AND their actual results; last_good predates their execution.
             self.archive_unpaired(items, "Rejected context edit")
-            self.save_transcript()
+            self.save_transcript(good=response_start is None)
             self.save_meta()
             return
         before, bytes_before = self.saved_len, self.saved_bytes
@@ -1135,9 +1164,10 @@ class Agent:
             # A tool can edit again before the previous edit's accepted input is saved as last_good.
             # Preserve that prefix, not the new edit on disk or the unsaved results in tail.
             if when == "mid-turn":
-                write_json(self.state_dir / "transcript.last_good.json", {"items": old})
+                write_json(self.state_dir / "transcript.last_good.json", {"items": self.items[:start]})
             self._edit_tail = tail
-        self.items = self.items + extra if append_view else items + tail
+        tail = keep
+        self.items = self.items + extra if append_view else candidate
         self.transcript_sha = sha(raw)
         if not append_view:
             # What the file now holds, so that a second edit before the next save takes only the items added after it.
@@ -1164,7 +1194,7 @@ class Agent:
         meta.json; a person's edit of transcript.json leaves meta.json as it was, and is taken up as an edit."""
         disk = read_json(self.state_dir / "meta.json", None)
         theirs = disk.get("transcript_sha") if isinstance(disk, dict) else None
-        if not theirs or theirs == self.transcript_sha:
+        if not theirs or theirs == self.transcript_sha or self.locked_elsewhere():
             return False
         try:
             if sha(_osutil.read_bytes(self.h / "transcript.json")) != theirs:
@@ -1890,9 +1920,26 @@ class Agent:
             except BlockingIOError:
                 raise SessionBusy(f"session {self.h.name} is already running in another Freehand process") from None
             try:
+                self._lock_held = True
                 yield
             finally:
+                self._lock_held = False
                 _osutil.unlock(f)
+
+    def locked_elsewhere(self) -> bool:
+        """Whether another Freehand process holds the session's lock: a turn runs there now (not in this process)."""
+        if not _osutil.can_lock() or self._lock_held:
+            return False
+        try:
+            with open(_osutil.session_lock_path(self.h, _auth.home()), "rb") as f:
+                try:
+                    _osutil.lock(f, exclusive=False, blocking=False)
+                except BlockingIOError:
+                    return True
+                _osutil.unlock(f)
+        except OSError:
+            return False
+        return False
 
     # ---- loop ----------------------------------------------------------------------------------------------------------- #
     def status_line(self) -> str:
@@ -1929,7 +1976,7 @@ class Agent:
             self.provider.apply_window(self)
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
-        if resumed:
+        if resumed and not self.locked_elsewhere():
             # Only the exact accepted prefix may stand in for an offline edit. Otherwise a stale or
             # unpaired backup could be repaired and written over the valid file before the first turn.
             saved_sha = self.meta.get("transcript_sha")
@@ -2052,6 +2099,8 @@ class Agent:
         submit() calls this itself, under the session lock; call it only for a turn that did not go through it."""
         for call_id in self.provider.open_calls(self.items):
             self.items.append(self.provider.tool_result(call_id, "[interrupted by the user before this finished]"))
+            if self.edited_pending:
+                self._edit_tail.append(self.items[-1])
         self.notes.append("[harness] the user interrupted your previous turn.")
         self.journal("interrupt")
         self.meta["status"] = "idle"
@@ -2286,6 +2335,8 @@ class Agent:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
+            if calls:
+                self.save_mid_turn(response_start)  # persist the batch before executing its first call
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2315,11 +2366,14 @@ class Agent:
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
+                if self.edited_pending:              # an earlier tool in this batch edited the transcript
+                    self._edit_tail.append(self.items[-1])
+                self.save_mid_turn(response_start)  # persist the result before the next step or a crash
                 self.observe("tool_end", name=name, args=args, result=result)
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
-            self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
+            self.load_transcript_if_edited(when="mid-turn", response_start=response_start)
             if prune is not None:
                 new_ids = {
                     it["id"] for it in new_items
