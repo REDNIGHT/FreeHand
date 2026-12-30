@@ -207,6 +207,13 @@ def test_library_settings_and_double_slash_without_project_controls(client, chro
     assert p.eval("view.popupItems.every(item => item.key.startsWith('//') && item.detail.includes('[ECC]'))")
     assert p.eval("view.popupItems.length === 5 && view.popupItems.some(item => item.key === '//api-design')")
     review_screenshots(p, 'net-skills-completion')
+    lib = next(item for item in net_skills.manage({'action': 'list'})['libraries'] if item['enabled'])
+    net_skills.manage(dict(action='activate', id=lib['id'], enabled=False))
+    click(p, '#dock .command-refresh')
+    p.wait_for("!$('popup').hidden && !view.popupItems.length && freehandNetSkills.commands?.length === 0")
+    net_skills.manage(dict(action='activate', id=lib['id'], enabled=True))
+    click(p, '#dock .command-refresh')
+    p.wait_for("view.popupItems.length === 5 && input.value === '//' && document.activeElement === input")
     p.eval("input.value = '使用 //net-re'; suggest()")
     assert p.eval("view.popupItems.map(item => item.key)") == ['//net-review']
     p.eval("view.popupPick(view.popupItems[0]); grow()")

@@ -112,6 +112,11 @@ def test_project_editor_and_completion(client, chrome_page, github, isolated_hom
 
     enter('本项目使用原生 JavaScript，界面文案使用中文。\n界面验收使用 /ego')
     p.wait_for(f"{options}.includes('/ego-browser')")
+    local.write_text('---\nname: ego-browser\ndescription: 新版浏览器检查\n---\nTest', encoding='utf-8')
+    click(p, '.project-memory .command-refresh')
+    p.wait_for("$('bot-option-ego-browser').textContent.includes('新版浏览器检查')")
+    assert p.eval(f"document.activeElement === $('bot-project-memory') && drafts['{sid}'] === 'unfinished'")
+    review_screenshots(p, 'refresh-project-memory')
     assert not p.eval(placeholder)
     assert p.eval("$('project-memory-options').getBoundingClientRect().bottom <= "
                   "$('bot-project-memory').getBoundingClientRect().top")

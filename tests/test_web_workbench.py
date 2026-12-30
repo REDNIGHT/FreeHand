@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from browser_ui import review_screenshots
+from browser_ui import click, key as press_key, review_screenshots
 from freehand import server, session
 from test_server import Client
 import test_web_e2e as e2e
@@ -534,6 +534,89 @@ def test_a_turn_says_what_it_is_doing():
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
     assert now == {"kind": "thinking", "label": "Build the site"}
     assert doing({"type": "turn_end"}, now) is None
+
+
+def test_refresh_slash_candidates_in_open_session(client, chrome_page, isolated_home):
+    p = chrome_page
+    sid = create(client)
+    start(p, client, sid)
+    p.set_viewport(1090, 730)
+    p.eval("freehandLanguage('zh')")
+    p.wait_for("view.commands.some(c => c.name === 'review')")
+    selector = '#dock .command-refresh'
+    menu = "$('popup')"
+    draft = '先 /project-audit 保留后文'
+    caret = draft.index(' 保留')
+    p.eval(f"input.focus(); setInput({json.dumps(draft)}, {caret}); suggest()")
+    p.wait_for(f"!{menu}.hidden && !view.popupItems.length && document.querySelector('{selector}').checkVisibility()")
+    review_screenshots(p, 'refresh-empty')
+
+    def refresh(description):
+        click(p, selector)
+        p.wait_for(f"{menu}.querySelector('.d')?.textContent === '{description}'")
+        assert p.eval('[input.value, input.selectionStart, input.selectionEnd, document.activeElement === input]') == [
+            draft, caret, caret, True]
+
+    user = isolated_home / 'skills/project-audit/SKILL.md'
+    project = client.hub.cwd / '.agents/skills/project-audit/SKILL.md'
+    for skill, desc in ((user, '个人审核'), (project, '项目审核')):
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f'---\nname: project-audit\ndescription: {desc}\n---\n', encoding='utf-8')
+        refresh(desc)
+    project.write_text('---\nname: project-audit\ndescription: 按项目规范审核代码和测试\n---\n', encoding='utf-8')
+    refresh('按项目规范审核代码和测试')
+    assert p.eval("!!$('command-marks').querySelector('.skill')")
+    review_screenshots(p, 'refresh-matched')
+    project.unlink()
+    refresh('个人审核')
+    user.unlink()
+    click(p, selector)
+    p.wait_for(f"!{menu}.hidden && !view.popupItems.length && $('command-marks').hidden")
+    press_key(p, 'Escape')
+    assert p.eval(f'{menu}.hidden && input.value === {json.dumps(draft)}')
+    p.eval("setInput('/'); suggest()")
+    p.wait_for("view.popupItems.length > 10")
+    review_screenshots(p, 'refresh-commands')
+    press_key(p, 'ArrowUp')
+    assert p.eval(f"{menu}.scrollTop > 0 && view.popupAt === view.popupItems.length - 1")
+    click(p, selector)
+    p.wait_for(f"!document.querySelector('{selector}').disabled")
+    press_key(p, 'ArrowDown')
+    press_key(p, 'Tab')
+    assert p.eval(f'{menu}.hidden')
+    assert client.hub.controller(sid).agent.meta['model_calls'] == 0 and not p.exceptions
+
+
+def test_slash_refresh_failure_keeps_choices_and_late_reply_does_not_reopen(client, chrome_page):
+    p = chrome_page
+    start(p, client, create(client))
+    p.wait_for("view.commands.some(c => c.name === 'review')")
+    p.eval("""input.focus(); setInput('/rev'); suggest();
+      const realApi = api;
+      api = (path, ...args) => path.startsWith('/api/commands?')
+        ? new Promise((resolve, reject) => {
+            window.respond = () => resolve(realApi(path, ...args));
+            window.failRefresh = () => reject(Error('Could not reload commands'));
+          }) : realApi(path, ...args);""")
+    button = '#dock .command-refresh'
+    click(p, button)
+    assert p.eval(f"document.querySelector('{button}').disabled && document.activeElement === input")
+    p.eval('failRefresh()')
+    p.wait_for("$('toasts').textContent.includes('Could not reload commands')")
+    assert p.eval("!$('popup').hidden && view.popupItems[0].key === '/review' && input.value === '/rev'")
+    click(p, button)
+    (client.hub.cwd / '.agents/skills/revise').mkdir(parents=True)
+    (client.hub.cwd / '.agents/skills/revise/SKILL.md').write_text('---\nname: revise\ndescription: Revise\n---\n')
+    p.call('Input.insertText', {'text': 'is'})
+    p.eval('respond()')
+    p.wait_for("view.popupItems.length === 1 && view.popupItems[0].key === '/revise'")
+    assert p.eval("input.value === '/revis' && input.selectionStart === 6")
+    click(p, button)
+    press_key(p, 'Escape')
+    p.eval('respond()')
+    p.wait_for(f"!document.querySelector('{button}').disabled")
+    assert p.eval("$('popup').hidden && input.value === '/revis' && document.activeElement === input")
+    assert not p.exceptions
 
 
 def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_page, isolated_home):

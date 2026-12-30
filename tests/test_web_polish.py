@@ -981,6 +981,7 @@ def test_file_completion_keeps_keyboard_selection_clear_of_fades(page, tmp_path)
     page.eval("input.focus()")
     page.call("Input.insertText", {"text": "@notes"})
     page.wait_for("$('popup').matches('.more-down:not(.more-up)')")
+    assert not page.eval("Boolean(document.querySelector('#dock .command-refresh'))")
     for _ in range(12):
         ui.key(page, "ArrowDown")
     page.wait_for("$('popup').matches('.more-up.more-down')")
