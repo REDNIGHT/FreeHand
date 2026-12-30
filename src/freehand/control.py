@@ -530,6 +530,9 @@ class Controller:
                 asks = [e for e in shown if e["type"] == "user" and not e.get("queued")]
                 self.elsewhere_since = ((asks[-1].get("at") if asks else None) or time.time()) if now else None
                 self.emit({"type": "external", "state": self.state(), **page, "done": was and not now})
+                task = self._idle_task() if not now else None
+            if task:
+                self.workbench.hub.waterfall.on_idle(self, task)
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
@@ -784,7 +787,7 @@ class Controller:
         branch_problem = None
         completed = False
         finished = False
-        queued_after = False
+        task = None
         try:
             message: str | Resume | None = text
             while message:
@@ -840,7 +843,7 @@ class Controller:
                         if not self.pending_checkout:
                             # The last queue drain and idle transition must be atomic with an asynchronous answer.
                             finished = True
-                            queued_after = self._finish_work(branch_problem, completed=True)
+                            task = self._finish_work(branch_problem, completed=True)
                             return
                         completed = True
                         break
@@ -850,11 +853,12 @@ class Controller:
                         self.pending_checkout = None
         finally:
             if not finished:
-                queued_after = self._finish_checkout(completed, branch_problem)
-            if queued_after:
-                self.workbench.hub.waterfall.queue_changed(self)
+                task = self._finish_checkout(completed, branch_problem)
+            # Advancing a flow can take other controller locks. Release this one first.
+            if task:
+                self.workbench.hub.waterfall.on_idle(self, task)
 
-    def _finish_checkout(self, completed: bool, branch_problem: str | None) -> bool:
+    def _finish_checkout(self, completed: bool, branch_problem: str | None) -> dict | None:
         with self.lock:
             self.checkout_turn = None
             self.dispatches.clear()
@@ -867,14 +871,13 @@ class Controller:
             locks.enter_context(self.lock)
             return self._finish_work(branch_problem, move, completed)
 
-    def _finish_work(self, branch_problem: str | None, move=None, completed: bool = False) -> bool:
+    def _finish_work(self, branch_problem: str | None, move=None, completed: bool = False) -> dict | None:
         if self.tail:
             self.tail.set()
         if self.stopping:
             self.questions.clear()
         self.mine()
-        queued = self.waterfall_stage == "queued"
-        if queued and completed:
+        if self.waterfall_stage == "queued" and completed:
             try:
                 waterfall.queue_reply(self, pending=False)
             except (OSError, ValueError) as exc:
@@ -895,7 +898,11 @@ class Controller:
         if stopped is not None:
             self.emit({**stopped, "state": state})
         self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
-        return queued
+        return self._idle_task()
+
+    def _idle_task(self) -> dict | None:
+        # Capture membership before a concurrent delete can move this conversation to trash.
+        return session._header(self.dir) if self.workbench and self.waterfall_stage else None
 
     def return_waiting(self) -> None:
         # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.

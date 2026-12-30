@@ -281,7 +281,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`waterfall.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
-`Waterfall.tick()` 每 5 秒检查已启动的流。对话空闲后读取 `Controller.last_turn` 判定结果，不依赖结束回调推进。
+`Controller` 在对话锁内保留所属流信息，释放锁后调用 `Waterfall.on_idle()`；外部进程结束沿用 `Controller.watch()`。
+`turn_end` 只记录结果，真正空闲后才读取 `last_turn`、核对当前执行项并接续最新队首。无独立调度轮询和永久监听器。
+流内对话不插话或追加下一回合，`/wait` 仍由独立的等待机制处理。升级时核对锁外通知、延迟通知和外部占用释放。
 即使当前回合未结束，排队和消息编辑也立即原子写入任务文件；只读模式切换等到空闲。
 处理中排队或暂停时给排队项发送消息，写入 `awaiting_reply`，正常回复后清除。重启仍未完成则保留原位并阻止派发。
 解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。

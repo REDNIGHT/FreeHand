@@ -1,5 +1,6 @@
 """Waterfall uses real checkout and session storage, and a local scripted model."""
 from pathlib import Path
+from queue import Queue
 import threading
 from urllib.parse import urlencode
 
@@ -53,8 +54,7 @@ class Board:
 
 
 @pytest.fixture
-def board(tmp_path, request, monkeypatch):
-    monkeypatch.setattr(waterfall, 'POLL_EVERY_S', 0.05)
+def board(tmp_path, request):
     use_hg = getattr(request, 'param', 'git') == 'hg'
     client = Client(request.getfixturevalue('hg_repo') if use_hg else tmp_path / 'project')
     fake = FakeResponses([[say('done')], [say('next')]])
@@ -69,6 +69,15 @@ def board(tmp_path, request, monkeypatch):
     finally:
         client.close()
         fake.close()
+
+
+@pytest.fixture
+def delayed_idle(board, monkeypatch):
+    # The user can act after the controller has released its lock but before the flow handles idle.
+    flow = board.client.hub.waterfall
+    idle, pending = flow.on_idle, Queue()
+    monkeypatch.setattr(flow, 'on_idle', lambda *args: pending.put(args))
+    return lambda: idle(*pending.get(timeout=5))
 
 
 def test_create_board_and_flow(board):
@@ -130,31 +139,24 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
     board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
                             lambda body: finish_b.wait(15) and [say('B')]]
     flow = board.client.hub.waterfall
-    flow.close()  # Drive the poll explicitly to isolate it from turn completion.
     try:
         board.post('start')
         wait_until(lambda: len(board.fake.requests) == 1)
-        with patch.object(flow, 'rows', wraps=flow.rows) as rows:
-            flow.tick()
-            rows.assert_not_called()
-        finish_a.set()
-        wait_until(lambda: not board.client.hub.controller(a).busy)
-        assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
         # Measure only the handoff. Asking the board for a snapshot would itself read the tree.
         with (patch.object(conversation_tree, 'layout', wraps=conversation_tree.layout) as tree,
               patch.object(flow, 'rows', wraps=flow.rows) as rows,
               patch.object(session, 'all_sessions', wraps=session.all_sessions) as full_scan):
-            flow.tick()
+            finish_a.set()
+            board.client.hub.controller(a).worker.join(timeout=5)
+            assert board.task(a)['stage'] == 'done' and board.task(b)['stage'] == 'running'
             wait_until(lambda: len(board.fake.requests) == 2)
             full_scan.assert_not_called()
             assert (tree.call_count, rows.call_count) == (1, 1)
-        assert board.task(a)['stage'] == 'done' and board.task(b)['stage'] == 'running'
         assert board.state()['order'] == [b, a]
     finally:
         finish_a.set()
         finish_b.set()
-    wait_until(lambda: not board.client.hub.controller(b).busy)
-    flow.tick()
+    board.client.hub.controller(b).worker.join(timeout=5)
     assert not board.state()['active']
     assert board.state()['order'] == [a, b]
 
@@ -236,9 +238,8 @@ def restore_from_trash(board, sid, status=200):
 
 
 @pytest.mark.parametrize('next_task', [False, True])
-def test_delete_completed_task_before_poll(board, next_task):
+def test_delete_completed_task_before_idle_notification(board, next_task, delayed_idle):
     hub = board.client.hub
-    hub.waterfall.close()
     sid = board.create()
     board.queue(sid)
     if next_task:
@@ -252,11 +253,11 @@ def test_delete_completed_task_before_poll(board, next_task):
     state = board.state()
     assert state['active'] is next_task and not state['held'] and not state['problem']
     assert len(board.fake.requests) == 1 and not c.dir.exists()
-    hub.waterfall.tick()
+    delayed_idle()
     if next_task:
         wait_until(lambda: not hub.controller(second).busy)
         assert board.task(second)['stage'] == 'running' and len(board.fake.requests) == 2
-        hub.waterfall.tick()
+        delayed_idle()
     state = board.state()
     assert not state['active'] and not state['problem'] and not state['held']
 
@@ -347,9 +348,8 @@ def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, mo
 
 
 @pytest.mark.parametrize('action', ['pause', 'refresh', 'restart'])
-def test_completed_turn_before_next_poll_never_resumes(board, action):
+def test_completed_turn_before_idle_notification_never_resumes(board, action, delayed_idle):
     hub = board.client.hub
-    hub.waterfall.close()  # Keep the interval between reply and poll open for the whole operation.
     a, b = board.create(), board.create()
     board.queue(a)
     board.queue(b)
@@ -370,22 +370,23 @@ def test_completed_turn_before_next_poll_never_resumes(board, action):
         assert state['active'] and not state['held']
         board.post('refresh')
         assert len(board.fake.requests) == 1
-        hub.waterfall.tick()
+        delayed_idle()
     else:
         assert state['held'] and not state['active']
         board.post('start')
+        delayed_idle()  # A late notice from A must not consume B's result or redispatch it.
     wait_until(lambda: len(board.fake.requests) == 2 and not board.client.hub.controller(b).busy)
     assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('execute B')
 
 
-def test_pause_after_final_reply_does_not_leave_a_stopped_task(board):
+def test_pause_after_final_reply_does_not_leave_a_stopped_task(board, delayed_idle):
     hub = board.client.hub
-    hub.waterfall.close()
     a = board.create()
     board.queue(a)
     board.post('start')
     wait_until(lambda: not hub.controller(a).busy)
     board.post('pause')
+    delayed_idle()
     state = board.state()
     assert board.task(a)['stage'] == 'done' and not state['held'] and not state['active']
     assert not hub.controller(a).state()['waterfall_locked']
@@ -394,9 +395,8 @@ def test_pause_after_final_reply_does_not_leave_a_stopped_task(board):
 
 
 @pytest.mark.parametrize('status,reason', [('error', 'failed'), ('interrupted', 'interrupted')])
-def test_pause_after_unsuccessful_turn_preserves_cause(board, monkeypatch, status, reason):
+def test_pause_after_unsuccessful_turn_preserves_cause(board, monkeypatch, status, reason, delayed_idle):
     hub = board.client.hub
-    hub.waterfall.close()
     sid = board.create()
     c = hub.controller(sid)
 
@@ -409,12 +409,12 @@ def test_pause_after_unsuccessful_turn_preserves_cause(board, monkeypatch, statu
     board.post('start')
     wait_until(lambda: not c.busy)
     board.post('pause')
+    delayed_idle()
     assert board.state()['held'] and board.task(sid)['stop'] == dict(reason=reason, detail='original reason')
 
 
 def test_restart_does_not_reuse_a_previous_reply(board):
     hub = board.client.hub
-    hub.waterfall.close()
     sid = board.create()
     c = hub.controller(sid)
     c.send('previous chat')
@@ -485,7 +485,8 @@ def test_busy_flow_task_cannot_accept_a_followup_before_moving(board, mode):
         board.queue(sid)
     finally:
         release.set()
-    wait_until(lambda: not c.busy)
+    c.worker.join(timeout=5)
+    assert not c.busy and board.config(sid)['read_only']
     assert len(board.fake.requests) == 1 and board.task(sid)['stage'] == 'queued'
 
 
@@ -638,7 +639,7 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
             assert board.client.request(f'/api/sessions/{d}/flag', dict(name='archived', on=True))[0] == 409
             assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
             board.post('move', id=d, stage='prep')
-        wait_until(lambda: board.task(c)['stage'] == 'running', timeout=3, what='new head C')
+        assert board.task(c)['stage'] == 'running'
         assert controller.busy
         assert not any(r.get('waiting') for r in board.state()['rows'])
         finish_d.set()
@@ -652,6 +653,27 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
     assert board.task(c)['stage'] == 'done'
     assert board.task(d)['stage'] == ('done' if change == 'reorder' else 'prep')
     assert len(board.fake.requests) == (4 if change == 'reorder' else 3)
+
+
+def test_busy_external_head_resumes_on_release_even_without_new_journal_entries(board):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    controller = board.client.hub.controller(b)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('A')]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        with controller.session_lock():
+            release.set()
+            wait_until(lambda: board.task(a)['stage'] == 'done')
+            assert board.state()['active'] and board.task(b)['stage'] == 'queued'
+            assert controller.elsewhere
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(b)['stage'] == 'done' and len(board.fake.requests) == 2
 
 
 def test_resume_without_another_queued_task(board):
@@ -818,9 +840,8 @@ def test_start_and_advance_allow_read_only_prep_but_wait_for_writable_done(board
 
 
 @pytest.mark.parametrize('action', ['start', 'refresh', 'send', 'restart'])
-def test_move_from_writable_done_enforces_prep_mode_before_poll(board, action):
+def test_move_from_writable_done_enforces_prep_mode_before_idle_notification(board, action, delayed_idle):
     hub = board.client.hub
-    hub.waterfall.close()
     sid, queued = board.create(), board.create()
     board.post('move', id=sid, stage='done')
     board.queue(queued)
@@ -855,7 +876,6 @@ def test_move_from_writable_done_enforces_prep_mode_before_poll(board, action):
 
 def test_send_after_moving_a_busy_prep_task_to_done_uses_writable_mode(board):
     hub = board.client.hub
-    hub.waterfall.close()
     sid = board.create()
     c = hub.controller(sid)
     finish = threading.Event()
@@ -867,7 +887,8 @@ def test_send_after_moving_a_busy_prep_task_to_done_uses_writable_mode(board):
         assert c.busy and c.agent.cfg['read_only']
     finally:
         finish.set()
-    wait_until(lambda: not c.busy)
+    c.worker.join(timeout=5)
+    assert not c.busy and not board.config(sid)['read_only']
     c.send('write')
     wait_until(lambda: not c.busy)
     assert not c.state()['read_only'] and not board.config(sid)['read_only']
@@ -1096,11 +1117,10 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
 
 
-def test_bot_organize_obeys_flow_input_lock_without_replacing_failures(board, monkeypatch):
+def test_bot_organize_obeys_flow_input_lock_without_replacing_failures(board, monkeypatch, delayed_idle):
     from test_bot_panel import call as bot
 
     hub = board.client.hub
-    hub.waterfall.close()
     sid, b = board.create(), board.create()
     c = hub.controller(sid)
     board.queue(sid)
@@ -1123,7 +1143,7 @@ def test_bot_organize_obeys_flow_input_lock_without_replacing_failures(board, mo
         board.post('start')
         wait_until(lambda: not c.busy)
     assert organize()[0] == 409 and not c.listeners and not board.fake.requests
-    hub.waterfall.tick()
+    delayed_idle()
     assert board.task(sid)['stop'] == dict(reason='failed', detail='original failure')
     assert board.state()['held'] and board.task(b)['stage'] == 'queued'
     assert organize() == (200, {'memory': '建议'})
@@ -1540,7 +1560,6 @@ def test_model_failure_stops_and_keeps_detail_until_stage_changes(board, monkeyp
 
 def test_delete_flow_checks_all_tasks_before_detaching_any(board):
     hub = board.client.hub
-    hub.waterfall.close()
     queued, sid = board.create(), board.create()
     board.queue(queued)
     c = hub.controller(sid)
