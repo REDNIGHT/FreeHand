@@ -319,6 +319,10 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
+A `--persistent` server is kept running between calls, one per Git worktree, Mercurial working copy or
+folder outside a repository. It starts there. If the server configuration sets `cwd`, that directory takes precedence. Relative paths are
+resolved from the calling folder; calls sharing the same resolved directory share the server.
+
 For an HTTP server that supports OAuth and client registration, add its URL without an `Authorization` header.
 The first request that receives a Bearer challenge (HTTP `401`) opens your browser. Checking the server in
 **Settings → MCP** uses the same sign-in as the terminal in that profile:

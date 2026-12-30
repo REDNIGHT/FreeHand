@@ -79,7 +79,7 @@ NON_RETRYABLE_CODES = {
     "subscription_sharing_usage_limit_exceeded", "subscription_sharing_user_not_eligible",
     "subscription_sharing_unsupported_capability", "subscription_sharing_route_not_supported",
     "subscription_sharing_invalid_user", "chatpass_v2_scope_not_authorized",
-    "chatpass_v2_invalid_authorization_context", "insufficient_quota",
+    "chatpass_v2_invalid_authorization_context", "insufficient_quota", "credit_balance_exhausted",
     "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached", "invalid_api_key",
     "authentication_error", "permission_error", "invalid_request_error", "context_length_exceeded",
     "model_not_found", "content_policy_violation", "invalid_prompt", "reasoning_deadline_exceeded",
@@ -1400,7 +1400,7 @@ class Agent:
             fix = (f"Run {self.login_hint} to sign in again." if chatgpt else
                    f"Check the key in ${env}, or save a new one with {self.login_hint}.")
             return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"
-        if status == 402 or exc.code == "insufficient_quota":
+        if status == 402 or exc.code in ("insufficient_quota", "credit_balance_exhausted"):
             return f"{host} says the account has no credit or quota left (HTTP {status}): {detail}"
         if status == 403:
             return f"{host} refused the request (HTTP 403): {detail}"
@@ -1528,9 +1528,15 @@ class Agent:
         if self._req is not None:
             self.trace.response(self._req, ok, **fields)
 
-    def _rates(self, inp: int) -> dict[str, Any]:
+    def _rates(self, inp: int, table: bool = True, byok: bool = False) -> dict[str, Any]:
         model = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token") or PRICING.get(base_model(model)) or cached_pricing(model) or {}
+        pr = self.cfg.get("pricing_per_token")
+        if not pr and table:
+            base = base_model(model)
+            pr = PRICING.get(base) or cached_pricing(model)
+            if not pr and byok and base.startswith("claude-") and "." in base:
+                pr = PRICING.get(base.replace(".", "-"))
+        pr = pr or {}
         return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
 
     def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
@@ -1541,9 +1547,11 @@ class Agent:
         out = int(u.get("output_tokens") or 0)
         reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
         priced = str(self.cfg.get("model"))
-        rate = self._rates(inp)
+        byok = "byok_cost_usd" in u
+        reported_cost = u.get("byok_cost_usd" if byok else "cost_usd")
+        # A reported bring-your-own-key total beats the price table; only a configured price overrides it.
+        rate = self._rates(inp, table=not byok or reported_cost is None, byok=byok)
         m = self.meta
-        reported_cost = u.get("cost_usd")
         if rate:
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
             cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
@@ -2051,6 +2059,12 @@ class Agent:
         self.save_transcript()
         self.save_meta()
 
+    def _context_full(self) -> tuple[str, str]:
+        window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
+        tokens = self.meta["last_context_tokens"]
+        return "context_full", (f"the context no longer fits the model's window{window} tokens "
+                                f"(last request: {tokens:,} tokens before this turn)")
+
     def run_turn(self, interactive: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
@@ -2129,9 +2143,7 @@ class Agent:
                     if rollback is None and self.compact_context(force=True):
                         rollback = before
                         continue
-                    window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-                    return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                            f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                    return self._context_full()
                 if exc.status == 413:
                     return "error", self.failure_text(exc)
                 last_good = self.state_dir / "transcript.last_good.json"
@@ -2197,9 +2209,7 @@ class Agent:
                         r"context (length|window)|maximum context|prompt is too long|input token count.*exceeds|"
                         r"exceeded the model's context size",
                         exc.body, re.I):
-                    window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
-                    return "context_full", (f"the context no longer fits the model's window{window} tokens "
-                                            f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                    return self._context_full()
                 return "error", self.failure_text(exc)
             except _auth.NeedLogin as exc:
                 return "error", f"{exc}"
@@ -2209,7 +2219,6 @@ class Agent:
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
             self.account(resp)
-            rollback = None
             if checkpoint is not None:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
@@ -2231,6 +2240,22 @@ class Agent:
                 deadline = latest_deadline(new_items) or deadline
                 if not deadline:
                     return "error", "No Persistent deadline returned. Check whether this connection supports it."
+            if _providers.context_exhausted(resp):
+                # A paid, accepted input, but no usable assistant output. Never replay or run a partial call.
+                self.items.extend(item for item in new_items if item.get("role") == "user"
+                                  or (persistent and item.get("type") == "reasoning_deadline"))
+                if prune is not None:
+                    prune(self.items, transformations)
+                self.save_transcript()
+                self.save_meta()
+                if rollback is None:
+                    # Roll back a rejected summary to the accepted input, including mid-turn messages.
+                    accepted = self.items, self.edited_pending
+                    if self.compact_context(force=True):
+                        rollback = accepted
+                        continue
+                return self._context_full()
+            rollback = None
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
