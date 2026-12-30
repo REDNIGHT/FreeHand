@@ -11,7 +11,8 @@ const dispatchPanel = (() => {
   function tick() {
     if (panel.hidden) return;
     for (const time of panel.querySelectorAll("time")) {
-      const elapsed = Math.max(0, Math.floor(Date.now() / 1000 - Number(time.dataset.started)));
+      const delta = time.dataset.since ? (performance.now() - Number(time.dataset.since)) / 1000 : 0;
+      const elapsed = Math.floor(Number(time.dataset.elapsed) + delta);
       const text = clock(elapsed) + (time.dataset.budget ? ` / ${clock(Number(time.dataset.budget))}` : "");
       if (time.textContent !== text) time.textContent = text;
     }
@@ -41,13 +42,16 @@ const dispatchPanel = (() => {
         box.dataset.id = run.id;
         box.open = true;
         const summary = el("summary"), time = el("time");
-        time.dataset.started = run.started;
         if (run.budget) time.dataset.budget = run.budget;
-        summary.append(icon("treeFlow"), el("strong", "", "Dispatching"), el("span", "dispatch-count"),
+        summary.append(icon("treeFlow"), el("strong"), el("span", "dispatch-count"),
                        time, icon("down"));
         box.append(summary, el("div", "dispatch-members"));
         panel.append(box);
       }
+      box.querySelector("strong").textContent = run.paused ? "Paused" : "Dispatching";
+      const time = box.querySelector("time");
+      time.dataset.elapsed = run.elapsed;
+      time.dataset.since = run.paused ? "" : performance.now();
       const count = box.querySelector(".dispatch-count");
       count.textContent = plural(run.members.length, "conversation");
       box.lastElementChild.replaceChildren(...run.members.map(memberRow));

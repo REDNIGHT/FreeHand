@@ -397,6 +397,10 @@ class Controller:
                 "queued_messages": waiting, "pending": dict(self.pending)}
 
     def questions_changed(self) -> None:
+        if self.dispatches:
+            blocked = any(q["wait"] for q in self.questions.snapshot())
+            for run in self.dispatches.values():
+                run.sync_wait(blocked)
         self.emit({"type": "questions_changed", "state": self.state()})
 
     def answer(self, key: str, answers: list[str] | None) -> None:
@@ -576,6 +580,12 @@ class Controller:
             output, ok, status = str(data["result"]), True, ""
             event: dict[str, Any] = {"type": "tool_end", "name": data["name"]}
             if data["name"] == "bash":
+                # An interrupted watch may not have made its final poll.
+                if self.dispatches:
+                    with self.lock:
+                        for run in self.dispatches.values():
+                            if run.paused_at is not None and run.sync_wait(False):
+                                self.dispatch_changed()
                 output, ok, status = ui.bash_parts(output)
             elif data["name"] == "request_user_input":
                 event["answers"] = questions.answered(output)
