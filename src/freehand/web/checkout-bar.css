@@ -112,7 +112,6 @@
 .mainline-icon .i + .i { position: absolute; inset: 0; }
 .mainline-icon [data-included=true] { opacity: .2; }
 .mainline-icon [data-included=false] { color: var(--ink); }
-.targets-menu .branch-list [role=menuitem] > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
 #checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
   font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -140,10 +139,8 @@
     padding-inline: 2px; }
   #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
 }
-/* Only duplicate bookmarks need a visible folder. Keep the checkmark gutter aligned. */
+/* Only duplicate bookmarks need a visible folder. */
 .hg-target { display: flex; min-width: 0; flex: 1; gap: 8px; align-items: center; }
 .hg-target .picker-ref .i { flex: none; width: 14px; height: 14px; }
 .hg-target-folder { margin-inline-start: auto; max-width: 45%; color: var(--muted); font-size: 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.targets-menu button:has(.hg-target) > .i { flex: none; width: 15px; }
-.targets-menu button:has(.hg-target):not(:has(> .i))::after { content: ''; grid-column: 3; width: 15px; flex: none; }

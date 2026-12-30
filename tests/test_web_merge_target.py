@@ -152,7 +152,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert not page.eval("document.querySelector('.mainline-gap, .merge-from-main[data-count]')")
     assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     rows = page.eval("[...document.querySelectorAll('.targets-menu [role=menuitem]')].map(b => b.title)")
-    assert rows[:2] == ['无主线', 'main']
+    assert rows[0] == '无主线' and 'main' not in rows
+    assert page.eval("document.querySelector('.targets-menu .checkout-current .ref-name').textContent") == 'main'
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -367,10 +368,10 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     assert targets.status(client, c)['target'] == ''
     assert page.eval("document.querySelector('.quick-merge').disabled")
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.no-mainline:first-child:enabled .i')")
+    page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === '无主线'")
     assert not page.eval("document.querySelector('.merge-actions, .mainline-gap, .merge-sync, "
                          ".merge-target[data-status=merged]')")
-    assert page.eval("document.querySelector('.no-mainline').textContent") == '无主线'
+    assert not page.eval("document.querySelector('.no-mainline, .checkout-current .checkout-tools')")
     check_arrows(page, 'unknown', 'unknown')
     review_screenshots(page, 'no-mainline')
     click(page, '.targets-menu button[title=release]')
@@ -474,7 +475,7 @@ def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_
       return window.targetReads === 1 && !!document.querySelector('.targets-menu[aria-busy=true] input')
         && !document.querySelector('.targets-menu button[title=release]')
         && document.querySelector('.merge-now:disabled')
-        && !!document.querySelector('.targets-menu .branch-list button:first-child[title=main] > .i');
+        && document.querySelector('.targets-menu .ref-heading')?.textContent === 'main';
     })()""")
     assert not page.eval("!!document.querySelector('.merge-actions [data-count]')")
     page.call('Input.insertText', {'text': 'RELE'})
@@ -522,9 +523,9 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     page.eval(f"openSession('{other.name}')")
     page.wait_for("document.querySelector('.chip.branch').textContent === 'main'")
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] [title=main] > .i')")
+    page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === 'main'")
     page.eval('releases[1](); new Promise(done => requestAnimationFrame(() => done(true)))')
-    assert page.eval("!!document.querySelector('.targets-menu [title=main] > .i')")
+    assert page.eval("document.querySelector('.targets-menu .ref-heading')?.textContent === 'main'")
     assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
     assert not page.exceptions
 
@@ -537,7 +538,7 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · main'")
     click(page, '.branch-mainline')
-    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] [title=main] > .i')")
+    page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === 'main'")
     assert page.eval("view.menuFrom === document.querySelector('.branch-mainline')")
     assert not page.eval("!!document.querySelector('.merge-actions')")
     review_screenshots(page, 'branch-mainline-git')
@@ -557,7 +558,7 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     wb.git(c.cwd, 'branch', target, 'release')
     page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
     click(page, '.branch-mainline')
-    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .no-mainline > .i')")
+    page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === '无主线'")
     assert not page.eval(f"document.querySelector('.targets-menu button[title=\"{target}\"]')")
     page.call('Input.insertText', {'text': 'preview'})
     click(page, '.targets-menu .ref-refresh')
@@ -601,7 +602,7 @@ def test_first_paint_shows_saved_labels_before_checkout_and_without_lists(client
     review_screenshots(page, 'checkout-first-paint')
     click(page, '.merge-target')
     assert page.eval("!!document.querySelector('.targets-menu .no-mainline:first-child:disabled')")
-    assert page.eval("!!document.querySelector('.targets-menu [title=release] > .i')")
+    assert page.eval("document.querySelector('.targets-menu .ref-heading')?.textContent === 'release'")
     assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
     assert page.eval("document.querySelector('.ai-merge-option input').disabled")
     click(page, '.merge-target')

@@ -54,8 +54,8 @@ def test_hg_mainline_labels_before_live_summary(client, repo, task, chrome_page,
     if not explicit:
         page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-from-main:enabled')", 35)
         rows = page.eval("[...document.querySelectorAll('.targets-menu [role=menuitem]')].map(b => b.title)")
-        assert rows[:2] == ['无主线', expected]
-        assert page.eval("document.querySelector('.targets-menu [role=menuitem]:has(> .i)').title") == expected
+        assert rows[0] == '无主线' and expected not in rows
+        assert page.eval("document.querySelector('.ref-heading .ref-bookmark').textContent") == expected
         review_screenshots(page, 'hg-mainline-refreshed')
     assert not sent and not page.exceptions
 
@@ -99,8 +99,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.wait_for('!!window.resumeChoices')
     assert page.eval("!!document.querySelector('.targets-menu[aria-busy=true] .merge-now:enabled')")
     assert page.eval("[...document.querySelectorAll('.targets-menu [role=menuitem]')].map(b => b.title)") == [
-        '无主线', 'stable']
-    assert page.eval("document.querySelector('.targets-menu [role=menuitem]:has(> .i)').title") == 'stable'
+        '无主线']
+    assert page.eval("document.querySelector('.ref-heading .ref-bookmark').textContent") == 'stable'
     assert page.eval("document.querySelector('.ai-merge-option input:enabled').checked") is False
     assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     review_screenshots(page, 'hg-mainline-first')
@@ -111,7 +111,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
     assert page.eval("[...document.querySelectorAll('.hg-target')].map(b => b.firstChild.textContent)") == [
         'stable', 'default', 'release', 'topic', 'private-release']
-    assert page.eval("document.querySelectorAll('.targets-menu [role=menuitem] > .i').length") == 1
+    assert not page.eval("document.querySelector('.branch-list [title=stable]')")
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
     assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
     assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
@@ -124,7 +124,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     review_screenshots(page, 'hg-target')
     page.call('Input.insertText', {'text': 'release'})
-    assert page.eval("document.querySelectorAll('.hg-target').length") == 2
+    assert page.eval("document.querySelectorAll('.branch-list .hg-target').length") == 2
+    assert page.eval("document.querySelector('.ref-heading .ref-bookmark').textContent") == 'stable'
     click(page, '.targets-menu .branch-list button')
     page.wait_for("document.querySelector('.merge-target .ref-bookmark')?.textContent === 'release'", 35)
     click(page, '.merge-target')
@@ -239,7 +240,8 @@ def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
     click(page, '.targets-menu .no-mainline')
     page.wait_for("document.querySelector('.merge-target').textContent === '无主线'", 35)
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.no-mainline:first-child:enabled .i')", 35)
+    page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === '无主线'", 35)
+    assert not page.eval("document.querySelector('.no-mainline, .checkout-current .checkout-tools')")
     assert not page.eval("document.querySelector('.merge-target .ref-bookmark, .merge-actions, .merge-sync')")
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
     review_screenshots(page, 'hg-no-mainline')
@@ -342,12 +344,12 @@ def test_private_mainline_menu(client, repo, task, chrome_page):
     page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .hg-target-folder')", 35)
     assert page.eval("[...document.querySelectorAll('.branch-list .sub')].map(e=>e.innerText)") == ['分支', '书签']
     assert not page.eval("document.querySelector('.hg-load-marks, .hg-target:has(.ref-bookmark) .ref-branch')")
-    assert page.eval("document.querySelectorAll('.branch-list .hg-target-folder').length") == 2
-    assert page.eval("[...document.querySelectorAll('.branch-list .hg-target-folder')]"
+    assert page.eval("document.querySelectorAll('.targets-menu .hg-target-folder').length") == 2
+    assert page.eval("[...document.querySelectorAll('.targets-menu .hg-target-folder')]"
                      ".every(e => e.closest('.hg-target').querySelector('.ref-name').innerText === 'stable')")
-    assert page.eval("[...document.querySelectorAll('.branch-list .ref-bookmark')].map(e=>e.innerText)").count(
+    assert page.eval("[...document.querySelectorAll('.targets-menu .ref-bookmark')].map(e=>e.innerText)").count(
         'stable') == 2
-    assert page.eval("document.querySelectorAll('.branch-list [role=menuitem] > .i').length") == 1
+    assert page.eval("document.querySelectorAll('.branch-list .hg-target-folder').length") == 1
     review_screenshots(page, 'hg-grouped-mainlines')
     page.call('Input.insertText', {'text': 'stable'})
     private = '.branch-list button[title$="/worktree-01"]:has(.ref-bookmark)'
@@ -357,8 +359,9 @@ def test_private_mainline_menu(client, repo, task, chrome_page):
     page.wait_for("document.querySelector('.merge-target:enabled')?.title.includes('/worktree-01')", 40)
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false]')", 35)
-    assert page.eval("document.querySelector('.branch-list [role=menuitem]:has(> .i)').title") == str(dest)
-    assert page.eval("document.querySelectorAll('.branch-list [role=menuitem] > .i').length") == 1
+    assert page.eval("document.querySelector('.ref-heading .hg-target').title").endswith(str(dest))
+    assert page.eval("document.querySelector('.ref-heading .hg-target-folder').textContent") == dest.name
+    assert page.eval("document.querySelectorAll('.branch-list .hg-target-folder').length") == 1
     review_screenshots(page, 'hg-private-selected')
     click(page, '.branch-list button[title=default]')
     page.wait_for("document.querySelector('.merge-target:enabled')?.textContent === 'default'", 40)
