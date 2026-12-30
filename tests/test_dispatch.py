@@ -1,4 +1,5 @@
 """Drive the parent CLI through the local service. No worker talks to a model."""
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import sys
@@ -100,8 +101,9 @@ def test_worktree_handoff_then_follow_up_in_same_conversation(tmp_path, monkeypa
         model.close()
 
 
-def test_panel_observes_only_public_member_status_without_consuming_changes(team):
+def test_panel_observes_only_public_member_status_without_consuming_changes(team, monkeypatch):
     run, parent, a, b = team
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: 0))
     events = []
     parent.listeners.append(events.append)
     key = run('start', '--budget', '3600')['id']
@@ -203,6 +205,103 @@ def test_all_waiting_keep_polling_and_user_answer_wins(team, monkeypatch):
     run('answer', key, a.dir.name, 'q', message='["CSV", "other.csv"]', success=False)
     assert a.questions.waiting['answers'][1]['answer'] == 'chosen.json'
     assert b.questions.snapshot() and not a.waiting
+
+
+def test_watch_excludes_only_global_decision_wait_and_resumes_on_timeout(team, monkeypatch):
+    run, parent, a, b = team
+    now = [0]
+    sleeps = []
+
+    def tick(seconds):
+        sleeps.append(seconds)
+        assert len(sleeps) <= 4
+        now[0] += seconds
+
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now[0], sleep=tick))
+    key = run('start', '--budget', '20')['id']
+    a.busy = b.busy = True
+    a.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    run('add', key, a.dir.name, b.dir.name)
+    assert run('watch', key, '--timeout', '10')['remaining'] == 10
+    b.busy = False
+    assert run('watch', key)['reason'] == 'changed'
+    now[0] += 4  # The parent can still work even when none of the children can.
+    assert run('status', key)['remaining'] == 6
+    result = run('watch', key, '--timeout', '23')
+    assert result['reason'] == 'timeout' and result['remaining'] == 6
+    assert sleeps == [10, 10, 10, 3]
+    assert not parent.state()['dispatches'][0]['paused']
+    now[0] += 2
+    assert run('status', key)['remaining'] == 4
+    run('answer', key, a.dir.name, 'q', message='["CSV", "report.csv"]')
+    now[0] += 4
+    a.questions.pending['new'] = {'id': 'new', 'wait': True, 'questions': QUESTIONS}
+    run('status', key)
+    exhausted = run('watch', key)
+    assert exhausted['reason'] == 'budget' and not exhausted['paused']
+    run('send', key, b.dir.name, message='late', success=False)
+
+
+def test_parent_input_ends_decision_wait_without_charging_the_wait(team, monkeypatch):
+    run, parent, a, _ = team
+    now = [0]
+
+    def send_input(seconds):
+        now[0] += seconds
+        parent.waiting.append({'mode': 'steer', 'text': 'use CSV'})
+
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now[0], sleep=send_input))
+    key = run('start', '--budget', '5')['id']
+    a.busy = True
+    a.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    run('add', key, a.dir.name)
+    result = run('watch', key)
+    assert now[0] == 10 and result['reason'] == 'input'
+    assert result['remaining'] == 5 and not result['paused']
+
+
+def test_blocking_parent_question_freezes_only_dispatches_without_active_work(team, monkeypatch):
+    run, parent, a, _ = team
+    now = [0]
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    one = run('start', '--budget', '30')['id']
+    two = run('start', '--budget', '30')['id']
+    a.busy = True
+    run('add', two, a.dir.name)
+    parent.questions({'questions': QUESTIONS}, lambda: None)
+    now[0] += 5
+    assert run('status', one)['remaining'] == 25
+    request, = parent.questions.snapshot()
+    with ThreadPoolExecutor(1) as executor:
+        waiting = executor.submit(parent.questions, {'request_id': request['id'], 'wait': True}, lambda: None)
+        try:
+            wait_until(lambda: parent.questions.snapshot()[0]['wait'], what='parent waiting for a decision')
+            now[0] += 60
+            paused, active = parent.opening_state()['dispatches']
+            assert paused['paused'] and paused['elapsed'] == 5 and not active['paused']
+        finally:
+            parent.answer(request['id'], ['CSV', 'report.csv'])
+        assert json.loads(waiting.result())['status'] == 'answered'
+    now[0] += 2
+    assert run('status', one)['remaining'] == 23
+    assert run('status', two)['remaining'] == 0
+    assert not parent.state()['dispatches'][0]['paused']
+
+
+def test_killed_watch_does_not_leave_the_clock_paused(team, monkeypatch):
+    run, parent, a, _ = team
+    now = [0]
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    key = run('start', '--budget', '10')['id']
+    a.busy = True
+    a.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    run('add', key, a.dir.name)
+    data = dict(op='status', session=parent.dir.name, id=key, watching=True)
+    assert parent.workbench.post('dispatch', data)['paused']
+    now[0] += 30
+    parent.observe('tool_end', {'name': 'bash', 'result': '[killed after 30s timeout]'})
+    now[0] += 4
+    assert run('status', key)['remaining'] == 6
 
 
 def test_running_member_questions_change_without_leaking_withdrawn_drafts(team):
@@ -376,6 +475,7 @@ def test_dispatch_template_keeps_local_command_and_user_override(tmp_path, isola
     assert body.endswith(scope) and session.own_command() + ' dispatch' in body
     assert all(t in body for t in ('单向', '局部阻塞', '每 10 秒', '空闲不等于完成', '不重复发送', 'watch D'))
     assert all(t in body for t in ('授权范围内', '汇总询问', 'answer D S 问题组ID', 'JSON 数组'))
+    assert '不重复规划或派发' in body and '整体等待我裁决' in body and '预算照常计时' in body
     assert '默认最多 300 秒' in body and '`timeout_s` 设为 330' in body
     assert '$FREEHAND_CLI' not in body and '$ARGUMENTS' not in body
     folder = isolated_home / 'commands'

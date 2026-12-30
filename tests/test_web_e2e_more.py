@@ -1055,7 +1055,8 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         key = dispatch('start', budget=10800)['id']
         dispatch('add', id=key, targets=[worker.dir.name for worker in workers])
         box = "$('dispatch-panel')"
-        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.innerText.includes('4 个对话')")
+        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.querySelector('.dispatch-count').textContent"
+                      " === freehandI18n.tr('4 conversations')")
         assert page.eval(f"{box}.querySelector('details').open && {box}.innerText.includes('/ 03:00:00')")
         assert 'private text' not in page.eval(f'{box}.textContent')
         assert page.eval("$('dispatch-panel').offsetWidth === $('composer').offsetWidth")
@@ -1063,6 +1064,7 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         assert page.eval(member_rows) == 1
         before = page.eval(f"{box}.querySelector('time').textContent")
         page.wait_for(f"{box}.querySelector('time').textContent !== '{before}'")
+        assert page.eval(f"setState({{...view.state}}); {box}.querySelector('time').textContent !== '{before}'")
         review_screenshots(page, 'dispatch-panel')
         click(page, '#dispatch-panel summary')
         page.wait_for(f"!{box}.querySelector('details').open")
@@ -1090,9 +1092,20 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         page.wait_for(f"view.session === '{a.dir.name}' && {box}.hidden")
         page.eval(f"openSession('{parent}')")
         page.wait_for(f"!{box}.hidden && $('input').value === '保留这条补充要求'")
+        a.busy = False
+        dispatch('status', id=key)
+        assert dispatch('status', id=key, watching=True)['paused']
+        page.wait_for(f"{box}.querySelector('strong').textContent === '已暂停'")
+        frozen = page.eval(f"{box}.querySelector('time').textContent")
+        review_screenshots(page, 'dispatch-paused')
         page.eval('window.__beforeReload = 1; location.reload()')
         page.wait_for("!window.__beforeReload && typeof view !== 'undefined' && view.state && "
                       "document.querySelectorAll('#dispatch-panel .dispatch-member').length === 4")
+        assert page.eval(f"{box}.querySelector('time').textContent") == frozen
+        assert page.eval(f"{box}.querySelector('time').dataset.since") == ''
+        c.questions.pending.clear()
+        assert not dispatch('status', id=key, watching=True)['paused']
+        page.wait_for(f"{box}.querySelector('time').textContent !== '{frozen}'")
         dispatch('finish', id=key)
         page.wait_for(f'{box}.hidden')
         dispatch('start')

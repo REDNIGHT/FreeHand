@@ -18,24 +18,48 @@ from freehand.workbench import require
 
 POLL_SECONDS = 10
 MAX_WATCH_SECONDS = 300
+ACTIVE = {'running', 'queued', 'stopping'}
+WATCHED = ACTIVE | {'waiting_input'}
 
 
 @dataclass
 class Dispatch:
     project: str
     budget: int | None
-    started: float = field(default_factory=time.time)
+    started: float = field(default_factory=lambda: time.monotonic(), init=False)
+    paused_at: float | None = field(default=None, init=False)
     members: dict[str, dict] = field(default_factory=dict)
     titles: dict[str, str] = field(default_factory=dict)
 
-    def __post_init__(self):
-        self.deadline = time.monotonic() + self.budget if self.budget else None
+    def elapsed(self) -> float:
+        now = time.monotonic() if self.paused_at is None else self.paused_at
+        return now - self.started
+
+    def remaining(self) -> float | None:
+        return None if self.budget is None else max(0, self.budget - self.elapsed())
+
+    def sync_wait(self, parent_blocked: bool, *, watching: bool = False) -> bool:
+        # An idle or questioning member alone says nothing about work still done by the parent.
+        states = {item['state'] for item in self.members.values()}
+        waiting = parent_blocked or (watching and 'waiting_input' in states)
+        pause = waiting and states.isdisjoint(ACTIVE)
+        if pause == (self.paused_at is not None):
+            return False
+        if pause:
+            if self.remaining() == 0:
+                return False
+            self.paused_at = time.monotonic()
+        else:
+            self.started += time.monotonic() - self.paused_at
+            self.paused_at = None
+        return True
 
     def panel(self, key: str) -> dict:
         # Never expose questions or advance the parent's change cursor when a page opens.
         rows = [{'id': sid, 'title': self.titles.get(sid, ''), 'state': item['state']}
                 for sid, item in self.members.items()]
-        return {'id': key, 'started': self.started, 'budget': self.budget, 'members': rows}
+        return {'id': key, 'elapsed': self.elapsed(), 'paused': self.paused_at is not None,
+                'budget': self.budget, 'members': rows}
 
 
 def member(sid: str, project: str) -> dict:
@@ -132,7 +156,7 @@ def operate(hub, parent, data: dict) -> dict:
                     'Check the conversation’s working directory.', 409)
             require(not parent.stopping and key in parent.dispatches and not parent.waiting,
                     'Review pending input before dispatching.', 409)
-            require(run.deadline is None or time.monotonic() < run.deadline, 'Dispatch budget exhausted.', 409)
+            require(run.remaining() != 0, 'Dispatch budget exhausted.', 409)
             if op == 'answer':
                 request_id, answers = data.get('request_id'), data.get('answers')
                 require(isinstance(answers, list), 'Supply a JSON array of answers on stdin.')
@@ -143,6 +167,7 @@ def operate(hub, parent, data: dict) -> dict:
             else:
                 result = send_message(child, data.get('text'))
             run.members[sid] = {'state': 'running'}
+            run.sync_wait(False)
             parent.dispatch_changed()
             return {'id': key, 'sid': sid, 'result': result}
     else:
@@ -155,18 +180,22 @@ def operate(hub, parent, data: dict) -> dict:
         current[sid] = snapshot(hub, sid) if info else {'state': 'unavailable'}
     changed = [s for s, value in current.items() if value != run.members.get(s)]
     with parent.lock:
-        if changed or titles != run.titles:
-            run.members, run.titles = current, titles
+        renamed = titles != run.titles
+        run.members, run.titles = current, titles
+        watching = data.get('watching') is True and not changed and not parent.waiting
+        timer_changed = run.sync_wait(any(q['wait'] for q in parent.questions.snapshot()), watching=watching)
+        if changed or renamed or timer_changed:
             parent.dispatch_changed()
-    remaining = None if run.deadline is None else max(0, run.deadline - time.monotonic())
-    return {'id': key, 'members': current, 'changed': changed, 'remaining': remaining, 'input': bool(parent.waiting)}
+        return {'id': key, 'members': current, 'changed': changed, 'remaining': run.remaining(),
+                'paused': run.paused_at is not None, 'input': bool(parent.waiting)}
 
 
 def watch(poll, timeout: int) -> dict:
     deadline = time.monotonic() + timeout
     while True:
-        result = poll()
-        window = deadline - time.monotonic()
+        # The last poll releases the work clock even when no member changed.
+        watching = time.monotonic() < deadline
+        result = poll(watching)
         remaining = result['remaining']
         if remaining == 0:
             reason = 'budget'
@@ -174,13 +203,15 @@ def watch(poll, timeout: int) -> dict:
             reason = 'input'
         elif result['changed']:
             reason = 'changed'
-        elif not any(m['state'] in ('running', 'stopping', 'queued', 'waiting_input')
-                     for m in result['members'].values()):
+        elif not any(m['state'] in WATCHED for m in result['members'].values()):
             reason = 'inactive'
-        elif window <= 0:
+        elif not watching:
             reason = 'timeout'
         else:
-            time.sleep(min(POLL_SECONDS, window, remaining if remaining is not None else POLL_SECONDS))
+            delay = min(POLL_SECONDS, deadline - time.monotonic())
+            if remaining is not None and not result['paused']:
+                delay = min(delay, remaining)
+            time.sleep(max(0, delay))
             continue
         return dict(result, reason=reason)
 
@@ -225,7 +256,9 @@ def command(args: argparse.Namespace) -> int:
             except ValueError:
                 raise workbench.WorkbenchError('Supply a JSON array of answers on stdin.') from None
 
-        def request():
+        def request(watching=False):
+            if op == 'watch':
+                body['watching'] = watching
             return daemon._call(server, '/api/workbench/dispatch', body, timeout=10)
 
         if op == 'watch':
