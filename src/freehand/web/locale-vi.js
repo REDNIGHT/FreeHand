@@ -161,6 +161,8 @@ export default {
   "Use for push and pull": "Dùng cho cả đẩy và kéo",
   "Set push destination": "Đặt đích đẩy",
   "Set pull source": "Đặt nguồn kéo",
+  "This affects all branches and worktrees using this remote.":
+    "Ảnh hưởng đến mọi nhánh và cây làm việc dùng kho từ xa này.",
   "Choose a remote": "Chọn kho từ xa",
   "Add remote…": "Thêm remote…",
   "Add script…": "Thêm tập lệnh…",

@@ -137,6 +137,8 @@
     "Use for push and pull": "同时设为当前分支的推送和拉取远端",
     "Set push destination": "设为推送目标",
     "Set pull source": "设为拉取来源",
+    "This affects all branches and worktrees using this remote.":
+    "此操作会影响使用该远端的所有分支和工作树。",
     "Choose a remote": "请选择远端",
     "Add remote…": "添加远程仓库…",
     "Add script…": "添加脚本…",

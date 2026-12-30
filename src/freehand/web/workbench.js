@@ -909,9 +909,15 @@
   }
 
   function remotePanel(pane, sid, data, op) {
+    if (sid && !data.remotePanel.items.length) {
+      pane.replaceChildren(text(`${tr("Remotes")} · ${tr("Not set")}`));
+      return;
+    }
     if (data.vcs !== "hg") {
-      pane.replaceChildren(text("Git uses its own credentials. Do not put passwords in remote URLs."));
+      pane.replaceChildren();
+      if (!sid) pane.append(text("Git uses its own credentials. Do not put passwords in remote URLs."));
       window.freehandRemoteRows({ pane, data, op, iconButton, danger });
+      if (sid) return;
       pane.append(button("Add remote…", async () => {
         const name = await askText("Remote name", "For example: origin");
         if (!name) return;
@@ -949,6 +955,7 @@
       entry.append(tools, detail);
     };
     window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview: sid ? preview : null });
+    if (sid) return;
     pane.append(button(tr("Add path…"), async () => {
       const initial = data.remotePanel.items.length ? "" : "default";
       const name = await askText(tr("Path name"), "default / default-push", initial);

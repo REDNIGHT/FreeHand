@@ -185,5 +185,11 @@ window.freehandProject = (() => {
     body.append(freehandWorkbench.branchHeader(search, reload), list);
     draw();
   }
-  return { select, open, tabs };
+  async function manageRemotes() {
+    const project = view.overview.projects.find(p => p.path === view.state?.project);
+    if (!project) return toast(tr('Choose a project'));
+    await select(project);
+    if (view.projectView?.path === project.path && view.drawer === 'project') return open('projectRemotes');
+  }
+  return { select, open, tabs, manageRemotes };
 })();

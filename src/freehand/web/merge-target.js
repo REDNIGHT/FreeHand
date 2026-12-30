@@ -342,6 +342,10 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       link.title = plan.pushAddress || tr('Remotes');
       if (!plan.remote && !plan.pullRemote) {
         caption.textContent = plan.chooseRemote ? tr('Choose a remote') : tr('Add remote');
+        if (!plan.chooseRemote) {
+          link.title = `${tr('Project')} → ${tr('Remotes')}`;
+          link.onclick = guard(() => { closeMenus(); return freehandProject.manageRemotes(); });
+        }
         return;
       }
       caption.textContent = [plan.remoteName, plan.repository].filter(Boolean).join(' · ');

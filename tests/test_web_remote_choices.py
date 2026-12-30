@@ -36,7 +36,7 @@ def check_idle_rows(page, checked=None):
     """) == ([[checked, True]] if checked else [])
 
 
-def test_git_hover_choose_split_edit_and_restore(project, chrome_page):
+def test_git_hover_choose_split_copy_and_restore(project, chrome_page):
     root, page = project.hub.cwd, chrome_page
     fixtures.git_targets.repo(root)
     fixtures.git_remotes(root)
@@ -58,7 +58,9 @@ def test_git_hover_choose_split_edit_and_restore(project, chrome_page):
     check_idle_rows(page, 'fork')
     review_screenshots(page, 'remote-selected')
     hover(page, 'origin')
-    page.wait_for("getComputedStyle(document.querySelector('[data-name=origin] .remote-edit')).opacity === '1'")
+    page.wait_for("getComputedStyle(document.querySelector('[data-name=origin] .remote-copy')).opacity === '1'")
+    assert not page.eval("!!document.querySelector('.remote-edit, .remote-remove')")
+    assert not page.eval("document.querySelector('.git-content').textContent.includes('添加远程仓库')")
     assert page.eval("document.querySelector('[data-name=origin]').offsetHeight") == height
     review_screenshots(page, 'remote-hover')
     page.eval("window.copied = ''; navigator.clipboard.writeText = async value => { window.copied = value; }")
@@ -82,19 +84,9 @@ def test_git_hover_choose_split_edit_and_restore(project, chrome_page):
     assert page.eval("document.querySelector('.mainline-pull').textContent") == 'main ← origin/main'
     assert page.eval("document.querySelector('.mainline-push').textContent") == 'main → fork/main'
     key(page, 'Escape')
-    hover(page, 'fork')
-    click(page, fork + ' .remote-edit')
-    page.wait_for("!!document.querySelector('dialog[open] input')")
-    page.eval("dialog.querySelector('input').value='https://code.example.org/team/New.git'")
-    click(page, 'dialog[open] .ink')
-    page.wait_for("document.querySelector('[data-name=fork] .remote-address').textContent.includes('New.git')")
     page.eval("document.querySelector('[data-name=fork] .remote-both').focus()")
     key(page, 'Enter')
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=both]')")
-    hover(page, 'origin')
-    click(page, origin + ' .remote-remove')
-    page.wait_for('dialog.open')
-    key(page, 'Escape')
     assert git(root, 'remote').splitlines() == ['fork', 'origin'] and not page.exceptions
 
 
@@ -109,6 +101,8 @@ def test_hg_select_and_keep_existing_previews(client, repo, tmp_path, chrome_pag
     click(page, '[data-name=origin] .remote-push')
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=pull]')", 30)
     assert page.eval("document.querySelectorAll('.remote-preview button').length") == 4
+    assert not page.eval("!!document.querySelector('.remote-edit, .remote-remove')")
+    assert not page.eval("document.querySelector('.git-content').textContent.includes('添加远程路径')")
     check_idle_rows(page)
     review_screenshots(page, 'hg-remote-panel')
     hover(page, 'origin')

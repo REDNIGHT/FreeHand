@@ -158,6 +158,8 @@ export default {
   "Use for push and pull": "Gunakan untuk push dan pull",
   "Set push destination": "Atur tujuan push",
   "Set pull source": "Atur sumber pull",
+  "This affects all branches and worktrees using this remote.":
+    "Ini memengaruhi semua cabang dan pohon kerja yang menggunakan remote ini.",
   "Choose a remote": "Pilih remote",
   "Add remote…": "Tambah remote…",
   "Add script…": "Tambah skrip…",

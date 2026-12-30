@@ -382,12 +382,13 @@ def test_git_commit_branch_remote_configuration_and_history(client):
     assert post(client, "git", sid, action="branch", branch="review")[0] == 200
     assert post(client, "git", sid, action="switch", branch="main")[0] == 200
     assert post(client, "git", sid, action="branch-delete", branch="review", confirm=True)[0] == 200
-    assert post(client, "git", sid, action="remote-add", name="origin", url="https://example.invalid/repo.git",
-                confirm=True)[0] == 200
+    project = dict(folder=str(cwd), expected_cwd=str(cwd), confirm=True)
+    assert post(client, "git", action="remote-add", name="origin", url="https://example.invalid/repo.git",
+                **project)[0] == 200
     assert get(client, "git", sid)[1]["remotes"] == ["origin"]
-    assert post(client, "git", sid, action="remote-remove", name="origin", confirm=True)[0] == 200
+    assert post(client, "git", action="remote-remove", name="origin", **project)[0] == 200
     assert not get(client, "git", sid)[1]["remotes"]
-    assert post(client, "git", sid, action="remote-add", name="bad", url="ext::echo bad", confirm=True)[0] == 400
+    assert post(client, "git", action="remote-add", name="bad", url="ext::echo bad", **project)[0] == 400
     assert post(client, "git", sid, action="push")[0] == 400  # no network operation without an explicit user action
 
 

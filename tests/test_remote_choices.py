@@ -19,9 +19,8 @@ def panel(client, c):
 
 
 def change(client, c, expected, name, direction='both', **extra):
-    action = 'remote-edit' if 'url' in extra else 'remote-select'
     args = dict(expected_cwd=str(c.cwd), confirm=True, expected=expected, name=name, direction=direction)
-    return post(client, 'git', c.dir.name, action=action, **{**args, **extra})[0]
+    return post(client, 'git', c.dir.name, action='remote-select', **{**args, **extra})[0]
 
 
 def git_remotes(root):
@@ -62,19 +61,37 @@ def test_select_and_split_git_remotes(project, checkout):
     assert not remote_choices.panel(root, 'main')['push']
 
 
-def test_git_remote_edit_only_reviewed_safe_address(project, checkout):
-    c, _ = checkout
-    git_remotes(c.cwd)
-    initial = panel(project, c)
-    assert change(project, c, initial, 'fork', url='https://reader@code.example.org/team/Project') == 400
+def check_conversation_rejects_management(client, c):
+    expected = panel(client, c)
+    for action in ('remote-add', 'remote-edit', 'remote-remove'):
+        name = 'other' if action == 'remote-add' else 'fork'
+        code, _ = post(client, 'git', c.dir.name, action=action, confirm=True, name=name, mainPaths=True,
+                       expected=expected, expected_cwd=str(c.cwd), url='https://example.invalid/new')
+        assert code == 409
+    assert panel(client, c) == expected
+
+
+def test_git_remote_edit_only_reviewed_safe_address(project):
+    root = project.hub.cwd
+    git_targets.repo(root)
+    c = git_targets.worktree_controller(project, 'topic')
+    git_remotes(root)
+    check_conversation_rejects_management(project, c)
+
+    def edit(expected, name, url):
+        return post(project, 'git', action='remote-edit', confirm=True, name=name, url=url, expected=expected,
+                    folder=str(root), expected_cwd=str(root))[0]
+
+    initial = get(project, 'project-remotes', folder=root)[1]['remotePanel']
+    assert edit(initial, 'fork', 'https://reader@code.example.org/team/Project') == 400
     new = 'https://code.example.org/team/Project'
-    assert change(project, c, initial, 'fork', url=new) == 200
+    assert edit(initial, 'fork', new) == 200
     assert git(c.cwd, 'remote', 'get-url', 'fork').strip() == new
-    assert change(project, c, initial, 'fork', url=new) == 409
+    assert edit(initial, 'fork', new) == 409
     git(c.cwd, 'remote', 'set-url', 'origin', 'https://reader@code.example.org/project?view=all')
-    current = panel(project, c)
+    current = get(project, 'project-remotes', folder=root)[1]['remotePanel']
     assert 'reader' not in str(current) and 'view=all' not in str(current)
-    assert change(project, c, current, 'origin', url=new) == 409
+    assert edit(current, 'origin', new) == 409
 
 
 def hg_remotes(repo, tmp_path):
@@ -105,8 +122,12 @@ def test_hg_choices_apply_to_mainline_without_changing_native_paths(client, repo
     plan = operation(client, c, state, 'push-info')[1]
     assert plan['remote'] == 'fork' and plan['pullRemote'] == 'origin'
     assert not sent and (repo / '.hg/hgrc').read_text() == original
-    assert change(client, c, split, 'fork', url='ssh://host.example.org/other') == 200
-    assert change(client, c, split, 'fork', url='ssh://host.example.org/again') == 409
+    check_conversation_rejects_management(client, c)
+    info = get(client, 'project-remotes', folder=repo)[1]['remotePanel']
+    edit = dict(folder=str(repo), expected_cwd=str(repo), expected=info,
+                name='fork', action='remote-edit', confirm=True)
+    assert post(client, 'git', url='ssh://host.example.org/other', **edit)[0] == 200
+    assert post(client, 'git', url='ssh://host.example.org/again', **edit)[0] == 409
     assert panel(client, c)['items'][0]['url'] == 'ssh://host.example.org/other'
 
 

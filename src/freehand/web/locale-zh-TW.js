@@ -139,6 +139,8 @@ export default {
   "Use for push and pull": "同時設為目前分支的推送與拉取遠端",
   "Set push destination": "設為推送目標",
   "Set pull source": "設為拉取來源",
+  "This affects all branches and worktrees using this remote.":
+    "此操作會影響使用此遠端的所有分支和工作樹。",
   "Choose a remote": "請選擇遠端",
   "Add remote…": "新增遠端倉庫…",
   "Add script…": "新增指令碼…",

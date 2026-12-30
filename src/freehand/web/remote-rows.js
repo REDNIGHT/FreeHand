@@ -14,6 +14,8 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
     const title = el('div', 'remote-title');
     title.append(icon('cloud'), alias);
     const tools = el('div', 'remote-tools');
+    const duplicate = iconButton('copy', tr('Copy link address'), () => copy(address), 'remote-copy');
+    duplicate.disabled = !address;
     if (expected.branch !== undefined) {
       const push = expected.push === name, pull = expected.pull === name, both = push && pull;
       entry.dataset.selected = both ? 'both' : push ? 'push' : pull ? 'pull' : '';
@@ -30,22 +32,23 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
         tools.append(button);
       }
       entry.append(left);
-      tools.append(el('span', 'remote-divider'));
+      tools.append(el('span', 'remote-divider'), duplicate);
+    } else {
+      const warning = tr('This affects all branches and worktrees using this remote.');
+      const edit = iconButton('pencil', tr('Edit'), async () => {
+        const url = await askText(tr('Remote URL'), `${name}\n${warning}`, address, { action: tr('Save') });
+        if (url && url !== address) await submit('remote-edit', { url });
+      }, 'remote-edit');
+      edit.disabled = !item.editable;
+      const remove = iconButton('trash', tr('Remove'), async () => {
+        const note = hg ? address : tr('Local branches and commits are kept.');
+        const title = hg ? tr('Remove path?') : tr('Remove remote?');
+        if (await danger(title, `${name}\n${note}\n${warning}`, tr('Remove'))) {
+          await submit('remote-remove', hg ? { url: item.url, mainPaths: true } : {});
+        }
+      }, 'remote-remove');
+      tools.append(edit, duplicate, remove);
     }
-    const edit = iconButton('pencil', tr('Edit'), async () => {
-      const url = await askText(tr('Remote URL'), name, address, { action: tr('Save') });
-      if (url && url !== address) await submit('remote-edit', { url });
-    }, 'remote-edit');
-    edit.disabled = !item.editable;
-    const duplicate = iconButton('copy', tr('Copy link address'), () => copy(address), 'remote-copy');
-    duplicate.disabled = !address;
-    const remove = iconButton('trash', tr('Remove'), async () => {
-      const note = hg ? address : tr('Local branches and commits are kept.');
-      if (await danger(hg ? tr('Remove path?') : tr('Remove remote?'), `${name}\n${note}`, tr('Remove'))) {
-        await submit('remote-remove', hg ? { url: item.url, mainPaths: true } : {});
-      }
-    }, 'remote-remove');
-    tools.append(edit, duplicate, remove);
     const url = el('div', 'remote-address raw', address || tr('Unavailable'));
     url.title = address;
     if (item.pushAddress && item.pushAddress !== address) {

@@ -154,6 +154,8 @@ export default {
   "Use for push and pull": "Використовувати для надсилання та отримання",
   "Set push destination": "Вибрати для надсилання",
   "Set pull source": "Вибрати для отримання",
+  "This affects all branches and worktrees using this remote.":
+    "Це впливає на всі гілки й робочі дерева, що використовують цей репозиторій.",
   "Choose a remote": "Виберіть віддалений репозиторій",
   "Add remote…": "Додати віддалений репозиторій…",
   "Add script…": "Додати скрипт…",

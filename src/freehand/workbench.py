@@ -1092,11 +1092,14 @@ class Workbench:
                     raise WorkbenchError(str(exc)) from None
             with task_panel.locked():
                 return task_panel.location(cwd, task_panel.project_settings(project), data)
+        address_actions = {'remote-add', 'remote-edit', 'remote-remove'}
+        if action == 'git' and data.get('session') and data.get('action') in address_actions:
+            raise WorkbenchError('Manage remote addresses in Project → Remotes. 请在项目的远程仓库分页管理地址。', 409)
         if action == "git" and not data.get("session"):
             _, cwd, _ = self.place(data)
             require(data.get("expected_cwd") == str(cwd) and session.trust(cwd) is True,
                     "Select a trusted project first. 请先选择受信任的项目。", 403)
-            allowed = {"worktree-add", "worktree-remove", "remote-add", "remote-remove", "remote-edit"}
+            allowed = {"worktree-add", "worktree-remove"} | address_actions
             if vcs.hg_root(cwd):
                 allowed.update({"worktree-register", "worktree-forget", "worktree-hide", "worktree-dismiss"})
                 if data.get('action') in ('remote-add', 'remote-remove'):

@@ -142,6 +142,8 @@ export default {
   "Use for push and pull": "푸시 및 풀에 사용",
   "Set push destination": "푸시 대상으로 설정",
   "Set pull source": "풀 소스로 설정",
+  "This affects all branches and worktrees using this remote.":
+    "이 원격 저장소를 사용하는 모든 브랜치와 작업 트리에 영향을 줍니다.",
   "Choose a remote": "원격 저장소 선택",
   "Add remote…": "원격 저장소 추가…",
   "Add script…": "스크립트 추가…",

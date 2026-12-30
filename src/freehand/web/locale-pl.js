@@ -157,6 +157,8 @@ export default {
   "Use for push and pull": "Użyj do wysyłania i pobierania",
   "Set push destination": "Ustaw cel wysyłania",
   "Set pull source": "Ustaw źródło pobierania",
+  "This affects all branches and worktrees using this remote.":
+    "Dotyczy wszystkich gałęzi i drzew roboczych korzystających z tego repozytorium.",
   "Choose a remote": "Wybierz zdalne repozytorium",
   "Add remote…": "Dodaj zdalne repozytorium…",
   "Add script…": "Dodaj skrypt…",
