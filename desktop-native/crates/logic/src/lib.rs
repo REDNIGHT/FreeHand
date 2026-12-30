@@ -27,6 +27,8 @@ pub mod markdown_ext;
 pub mod util;
 pub mod suggestions;
 pub mod net_skills;
+pub mod commit_stats;
+pub mod dispatch;
 pub mod transcript;
 pub mod tree;
 pub mod usage;
