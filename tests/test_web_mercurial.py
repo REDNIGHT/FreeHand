@@ -164,12 +164,13 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
         const heading = pane.querySelector('.hg-named-heading');
         return !pane.querySelector('.card') && lines.length === 3 &&
             lines.every(r => r.querySelector('code').title.includes('0:') && !r.innerText.includes('0:') &&
-                getComputedStyle(r).flexWrap === 'nowrap' && r.scrollWidth <= r.clientWidth) &&
+                r.querySelector('.vcs-tools').getBoundingClientRect().bottom <= r.querySelector('time')
+                    .getBoundingClientRect().top && r.scrollWidth <= r.clientWidth) &&
             heading.getBoundingClientRect().bottom <= lines[2].getBoundingClientRect().top &&
             heading.querySelector('button').textContent === 'Set branch name…';
     })()""")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
-        [...r.querySelectorAll('button')].map(b => b.innerText))""") == [
+        [...r.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))""") == [
             ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close']]
     page.eval("document.querySelector('.branch-tools button').click()")
     page.wait_for('dialog.open')
@@ -208,6 +209,8 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
       return nodes.length === 4 && nodes.every(node => Math.abs(center(node) - center(nodes[0])) < 1)
         && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
     })()''')
+    page.eval("document.querySelector('[data-ref-name=old-feature] .hg-close').focus()")
+    page.wait_for("getComputedStyle(document.querySelector('[data-ref-name=old-feature] .hg-close')).opacity === '1'")
     review_screenshots(page, 'hg-branches-toolbar')
     click(page, '.branch-tools input')
     page.call('Input.insertText', {'text': 'OLD-'})
@@ -592,7 +595,7 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
     page.eval("document.querySelector('.hg-set-branch').click()")
     page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelector('.hg-ref code')?.title.includes('Pending first commit')", timeout=30)
-    assert page.eval("document.querySelector('.hg-ref').innerText") == '● feature/login'
+    assert page.eval("document.querySelector('.hg-ref[aria-current] code').innerText") == 'feature/login'
     assert not page.eval("!!document.querySelector('.hg-ref:first-of-type button')")
     assert 'feature/login' not in hg(repo, 'branches')
     (repo / 'code').write_text('local work')
@@ -608,7 +611,7 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
             assert hg(repo, 'branch').strip() == 'feature/login'
         else:
             page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-ref')?.innerText === '● feature/ui'", timeout=30)
+    page.wait_for("document.querySelector('.hg-ref[aria-current] code')?.innerText === 'feature/ui'", timeout=30)
     page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'feature/ui'")
     assert (repo / 'code').read_text() == 'local work'
     page.eval("document.querySelector('[data-name=Changes]').click()")
@@ -668,7 +671,7 @@ def test_close_another_hg_branch(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=Branches]').click()")
     page.wait_for("document.querySelectorAll('.hg-close').length === 2", timeout=30)
     row = "[...document.querySelectorAll('.hg-ref')].find(r => r.querySelector('code').innerText.startsWith('side'))"
-    assert page.eval(row + ".querySelector('.hg-close').innerText") == 'Close'
+    assert page.eval(row + ".querySelector('.hg-close').title") == 'Close'
     page.eval(row + ".querySelector('.hg-close').click()")
     page.wait_for("dialog.open && dialog.innerText.includes('side (1:')")
     assert 'without switching' in page.eval('dialog.innerText')

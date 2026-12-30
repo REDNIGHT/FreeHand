@@ -86,6 +86,12 @@ def check_checkout_times(page):
         return dates.length > 0 && dates.every(date => {
             const name = date.previousElementSibling?.getBoundingClientRect();
             const rect = date.getBoundingClientRect();
+            if (date.closest('.checkout-ref')) {
+                const label = date.parentElement.querySelector('code').getBoundingClientRect();
+                const inset = parseFloat(getComputedStyle(date).paddingInlineStart);
+                return label.width > 0 && rect.width > 0 && rect.top >= label.bottom &&
+                    Math.abs(rect.left + inset - label.left) < 1;
+            }
             return name && name.width > 0 && rect.width > 0 && Math.abs(rect.left - name.right - 8) < 1
                 && Math.abs(rect.top + rect.height / 2 - name.top - name.height / 2) < 1;
         });

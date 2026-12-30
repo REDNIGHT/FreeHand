@@ -967,6 +967,16 @@
     }));
   }
 
+  function branchRow(name, stamp, current, bookmark = false) {
+    const label = el("code", "file-name raw", name);
+    label.title = name;
+    const line = activity.ref(label, stamp, bookmark, current);
+    line.classList.add("wb-row");
+    const tools = el("div", "vcs-tools");
+    line.append(tools);
+    return { line, tools, label };
+  }
+
   function hgPanel(body, sid, data, panel) {
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => w.node ? `${w.rev}:${w.node.slice(0, 12)}` : "";
@@ -1081,19 +1091,19 @@
     tab("Branches", tr("Branches"), (pane) => {
       const refs = data.refs;
       pane.replaceChildren();
-      const refRow = (name, item) => {
-        const label = el("code", "file-name", name);
-        label.title = `${name} · ${revision(item)}`;
-        const line = row(activity.ref(label, item.date?.[0], Boolean(item.bookmark)));
-        line.classList.add("hg-ref");
-        line.dataset.refName = item.bookmark || item.branch;
-        return line;
+      const refRow = (name, item, current) => {
+        const ref = branchRow(name, item.date?.[0], current, Boolean(item.bookmark));
+        ref.label.title = `${name} · ${revision(item)}`;
+        ref.line.classList.add("hg-ref");
+        ref.line.dataset.refName = item.bookmark || item.branch;
+        pane.append(ref.line);
+        return ref;
       };
       const addMerge = (actions, kind, item) => {
         if (item.closed || item.node === data.node || data.merging || data.new_branch) return;
         const name = item[kind];
         const title = tr("Merge into current branch?");
-        const merge = button(tr("Merge"), async () => {
+        const merge = iconButton("gitmerge", tr("Merge"), async () => {
           const source = kind === "branch" ? tr("Branch") : tr("Bookmark");
           const detail = `${source} ${name} (${revision(item)})\n→ ${ref.textContent} (${revision(data)})\n\n` +
             tr("Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.");
@@ -1108,20 +1118,19 @@
       if (refs.bookmarks.length) pane.append(el("span", "git-sync", tr("Bookmarks")));
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
-        const actions = refRow((item.active ? "● " : "") + item.bookmark, item);
-        if (!item.active) actions.append(button(tr("Switch"), () => ok("bookmark-activate", args)));
-        actions.append(button(tr("Rename…"), async () => {
+        const { tools } = refRow(item.bookmark, item, item.active);
+        if (!item.active) tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args)));
+        tools.append(iconButton("pencil", tr("Rename…"), async () => {
           const name = await askText(tr("Rename bookmark"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
-        if (item.active) actions.append(button(tr("Deactivate"), () => ok("bookmark-deactivate", args)));
-        if (!item.active) actions.append(button(tr("Delete…"), async () => {
+        if (item.active) tools.append(iconButton("close", tr("Deactivate"), () => ok("bookmark-deactivate", args)));
+        if (!item.active) tools.append(iconButton("trash", tr("Delete…"), async () => {
           if (await danger(tr("Delete bookmark?"), item.bookmark, tr("Delete"))) {
             await ok("bookmark-delete", args);
           }
-        }));
-        if (!item.active) addMerge(actions, "bookmark", item);
-        pane.append(actions);
+        }, "ref-remove"));
+        if (!item.active) addMerge(tools, "bookmark", item);
       }
       const setBranchName = button("Set branch name…", async () => {
         const { cwd, branch, node, new_branch: pending, merging } = data;
@@ -1144,17 +1153,16 @@
       named.classList.add("hg-named-heading");
       pane.append(named);
       if (data.new_branch) {
-        const pending = refRow("● " + data.branch, { ...data, bookmark: "" });
-        pending.querySelector("code").title += " · " + tr("Pending first commit");
-        pane.append(pending);
+        const pending = refRow(data.branch, { ...data, bookmark: "" }, true);
+        pending.label.title += " · " + tr("Pending first commit");
       }
       for (const b of refs.branches) {
         const current = b.node === data.node && b.branch === data.branch;
-        const label = (current ? "● " : "") + b.branch + (b.closed ? tr(" · closed") : "");
-        const actions = refRow(label, b);
-        if (!current) actions.append(button(tr("Switch"), () => op("switch", { branch: b.node })));
+        const label = b.branch + (b.closed ? tr(" · closed") : "");
+        const { tools } = refRow(label, b, current);
+        if (!current) tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
         if (!b.closed) {
-          actions.append(button(tr("Close"), async () => {
+          tools.append(iconButton("close", tr("Close"), async () => {
             if (data.merging) return toast(tr("Finish the merge first."));
             const note = b.branch === data.branch
               ? tr("This creates a closing commit on the current branch.")
@@ -1165,8 +1173,7 @@
             }
           }, "hg-close"));
         }
-        addMerge(actions, "branch", b);
-        pane.append(actions);
+        addMerge(tools, "branch", b);
       }
       pane.append(noRefs);
       filterRefs();
@@ -1599,14 +1606,18 @@
           if (!same) content.replaceChildren(branchTools, branchRows);
           branchRows.replaceChildren();
           for (const branch of data.branches) {
-            const item = row(activity.ref(el("code", "file-name",
-              (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
-              button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
+            const { line, tools } = branchRow(branch, data.branch_dates?.[branch], branch === data.branch);
+            line.dataset.branch = branch;
+            branchRows.append(line);
+            if (branch === data.branch) continue;
+            tools.append(
+              iconButton("switchRef", tr("Switch"), () => op("switch", { branch })),
+              iconButton("trash", tr("Delete…"), async () => {
                 const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
                 if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
                   await op("branch-delete", { branch, confirm: true });
                 }
-              }), button("Merge…", async () => {
+              }, "ref-remove"), iconButton("gitmerge", tr("Merge…"), async () => {
                 const { cwd, branch: target, node, branch_commits } = data;
                 const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
                 if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
@@ -1614,9 +1625,6 @@
                     expected_branch: target, expected_node: node });
                 }
               }));
-            if (branch === data.branch) for (const b of item.querySelectorAll("button")) b.disabled = true;
-            item.dataset.branch = branch;
-            branchRows.append(item);
           }
           branchRows.append(noBranches);
           filterBranches();

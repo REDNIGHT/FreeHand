@@ -107,7 +107,7 @@ def test_hg_same_directory_bookmark_after_failed_command(client, repo, chrome_pa
     watch(page, client, sid, 'Branches')
     model.script[0] = [call('bash', 1, command='hg bookmark -m old renamed && false')]
     client.hub.controller(sid).send('Rename')
-    page.wait_for("document.querySelector('.hg-ref')?.textContent.includes('● renamed')", timeout=40)
+    page.wait_for("document.querySelector('.hg-ref[aria-current] code')?.textContent === 'renamed'", timeout=40)
     assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'renamed'
     assert page.eval("document.querySelector('.branch-tools .refresh:last-child').checkVisibility()")
@@ -133,7 +133,7 @@ def test_out_of_order_tabs_and_failed_read_keep_active_view(project, chrome_page
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
     assert page.eval("!!document.querySelector('.chip.branch .branch-warning')")
     page.eval('''api = async () => {throw new Error('offline')}; freehandPanels.refresh()''')
-    assert page.eval("document.querySelector('.git-content').textContent.includes('● renamed')")
+    assert page.eval("document.querySelector('.checkout-ref[aria-current] code').textContent === 'renamed'")
     assert not page.exceptions
 
 
@@ -215,6 +215,15 @@ def test_late_bottom_menu_read_cannot_reopen_after_next_menu_closed(project, chr
     assert not page.exceptions
 
 
+def hover_branch(page, name):
+    x, y = page.eval(f"""(() => {{
+      const r = document.querySelector('[data-branch={name}] .vcs-title').getBoundingClientRect();
+      return [r.x + 5, r.y + 5];
+    }})()""")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    page.wait_for(f"getComputedStyle(document.querySelector('[data-branch={name}] button')).opacity === '1'")
+
+
 def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(project, chrome_page):
     page, root = chrome_page, project.hub.cwd
     git_repo(root)
@@ -239,7 +248,13 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     click(page, '.branch-tools .refresh:last-child')
     page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
-    assert page.eval("document.querySelectorAll('[data-branch=main] button:disabled').length") == 3
+    assert page.eval("!!document.querySelector('[data-branch=main] .ref-current')")
+    assert not page.eval("!!document.querySelector('[data-branch=main] button')")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 0, 'y': 0})
+    page.wait_for("getComputedStyle(document.querySelector('[data-branch=second] button')).opacity === '0'")
+    hover_branch(page, 'second')
+    assert page.eval("[...document.querySelectorAll('[data-branch=second] button')].every(b => b.title && b.ariaLabel)")
+    review_screenshots(page, 'git-branch-hover')
     click(page, '[data-branch=second] button:nth-of-type(2)')
     assert 'second' in page.eval('dialog.innerText')
     page.eval('dialog.close()')
@@ -352,6 +367,7 @@ def test_git_merge_checks_the_target_shown_before_confirmation(project, chrome_p
     git(root, 'switch', 'main')
     before = git(root, 'show-ref', '--heads')
     watch(page, project, create(project), 'Branches')
+    hover_branch(page, 'topic')
     click(page, '[data-branch=topic] button:last-child')
     assert 'Merge topic into main?' in page.eval('dialog.innerText')
     git(root, 'switch', 'release')  # Same commit, different branch.
