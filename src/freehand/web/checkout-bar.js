@@ -122,9 +122,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     text.dir = "ltr";
     return text;
   }
-  function shortcuts(value, folder = false) {
+  function shortcuts(value, folder = false, title = tr('Copy')) {
     const tools = el('span', 'checkout-tools');
-    const copyButton = button('icon', folder ? tr('Copy path') : tr('Copy'), icon('copy'));
+    const copyButton = button('icon', folder ? tr('Copy path') : title, icon('copy'));
     copyButton.onclick = () => copy(value, folder ? 'path copied' : 'copied', copyButton);
     tools.append(copyButton);
     if (folder) {
@@ -135,11 +135,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     // Keep the search caret in place when clicking an action with the mouse.
     tools.onmousedown = event => event.preventDefault();
     return tools;
-  }
-  function currentRef(name, label, bookmark = false) {
-    const ref = refLabel(label, bookmark);
-    if (name) ref.append(shortcuts(name));
-    return ref;
   }
   function listKeys(pop, search, list) {
     const selectable = 'button:enabled:not(.checkout-tools button)';
@@ -173,7 +168,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     });
   }
   function picker(anchor, current, choices,
-                  { before = [], after = [], hg = false, footer, reload, trees = anchor === treeChip } = {}) {
+                  { before = [], after = [], hg = false, footer, reload, title, trees = anchor === treeChip } = {}) {
     const kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
@@ -181,7 +176,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     pop.setAttribute("role", "dialog");
     if (footer) pop.classList.add("targets-menu");
     const refs = hg ? tr("Branches and bookmarks") : tr("Branches");
-    pop.setAttribute("aria-label", footer ? current : trees ? tr("Choose a worktree") : refs);
+    pop.setAttribute("aria-label", title || (trees ? tr("Choose a worktree") : refs));
     const actions = (rows, cls) => {
       const box = el("div", cls);
       for (const row of rows) {
@@ -299,8 +294,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     box.append(heading);
     const row = (label, name, action, text, hint, run) => {
       const line = el("div", "branch-pair");
-      line.append(el("span", "", label), currentRef(name, name || tr("Detached HEAD")));
+      const ref = refLabel(name || tr("Detached HEAD"));
+      line.append(el("span", "", label), ref);
       if (name) {
+        ref.append(shortcuts(name));
         const b = button(action, hint, text);
         b.setAttribute("aria-label", `${text}: ${name}`);
         b.addEventListener("click", () => {
@@ -364,8 +361,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       } else {
         const { label: branch, bookmark: active } = selectedRef(s);
         const changes = !hg && s.changes ? ` · ${s.changes} ${tr('changed')}` : '';
-        heading.append(currentRef(!s.error && s.branch, branch + changes));
-        if (active) heading.append(currentRef(active, active, true));
+        heading.append(refLabel(branch + changes));
+        if (active) heading.append(refLabel(active, true));
+        if (!s.error && s.branch) heading.append(shortcuts(s.branch, false, `${tr('Copy')} · ${s.branch}`));
+        if (active) heading.append(shortcuts(active, false, `${tr('Copy')} · ${active}`));
       }
       const choice = (name, bookmark) => {
         const label = refLabel(name, bookmark);
@@ -421,6 +420,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   new MutationObserver(() => drawBranch(summary(), shown))
     .observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
-    placeKey, reconcileMenu, get, post, refresh, refRefresh });
+    placeKey, reconcileMenu, get, post, refresh, refRefresh, shortcuts });
   return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel, checkBranch };
 };

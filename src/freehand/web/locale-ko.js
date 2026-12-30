@@ -1692,6 +1692,8 @@ export default {
   "restored": "복원됨",
   "Load project": "프로젝트 불러오기",
   "Unload project": "프로젝트 언로드",
+  "Project loaded: $1": "프로젝트를 불러왔습니다: $1",
+  "Project unloaded: $1": "프로젝트를 언로드했습니다: $1",
   "Unloaded": "언로드됨",
   "A conversation is running in this project.": "이 프로젝트에서 대화가 진행되고 있습니다.",
   " ($1 behind)": " ($1개 뒤처짐)",

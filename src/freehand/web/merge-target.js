@@ -92,7 +92,7 @@ function hgTargetLabel(refLabel, ref, main, base, duplicates) {
 
 // Selecting a target never checks it out in the conversation's working folder.
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
-  get, post, refresh, refRefresh }) => {
+  get, post, refresh, refRefresh, shortcuts }) => {
   const anchor = button('chip merge-target', '');
   const mark = el('span', 'checkout-icon');
   const quick = button('chip quick-merge', '', mark);
@@ -234,7 +234,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     let bookmarks = [];
     const reload = refRefresh(state?.vcs === 'hg' ? tr('Refresh') : tr('Refresh mainline branches'), () => load(true));
     reload.stamp(state);
-    const redraw = picker(trigger, name(), [], { footer, reload, hg: state?.vcs === 'hg' });
+    const heading = el('div', 'ref-heading');
+    const redraw = picker(trigger, heading, [], { title: name(), footer, reload, hg: state?.vcs === 'hg' });
     const current = () => here === placeKey() && footer.isConnected && !anchor.hidden;
     const paint = (loading = false, retry = null) => {
       if (!current()) return;
@@ -247,7 +248,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, actions ? footer : null, bookmarks, trigger === anchor);
+      const rows = entriesFor(s, here, heading, actions ? footer : null, bookmarks, trigger === anchor);
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
@@ -360,7 +361,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         } else if (!sameFolder || selected.bookmark || ref.branch !== selected.branch) branches.push(ref);
       }
     } else if (live) {
-      for (const branch of s.branches || []) if (branch !== s.target) branches.push({ branch });
+      for (const branch of s.branches || []) if (branch !== selected.branch) branches.push({ branch });
     }
     return { live, selected, branches, marks };
   }
@@ -372,26 +373,28 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return { intoMain: s.merged === false, fromMain: !!s.incoming, allowAuto: live && !same };
   }
 
-  function entriesFor(s, here, footer, bookmarks, composer) {
+  function entriesFor(s, here, heading, footer, bookmarks, composer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
     const { live, selected, branches, marks } = mainlineChoices(s, bookmarks);
     const entries = [];
     const hg = s.vcs === 'hg';
     const duplicates = hg && duplicateHgBookmarks([selected, ...marks]);
-    function add(ref, checked) {
-      const name = ref.bookmark || ref.branch;
-      const label = hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase, duplicates) : refLabel(name);
-      const group = hg && !checked ? (ref.bookmark ? tr('Bookmarks') : tr('Branches')) : '';
-      entries.push({ title: ref.path && ref.path !== s.mainRoot ? ref.path : name, match: name, label, group,
-        selected: checked, copyValue: composer && name,
-        run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
+    const label = ref => hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase, duplicates)
+      : refLabel(ref.branch);
+    const currentName = selected.bookmark || selected.branch;
+    heading.replaceChildren(currentName ? label(selected) : live ? none() : fallback(s));
+    if (currentName) {
+      heading.append(shortcuts(currentName));
+      entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(), disabled: !live,
+        run: act('select', '') });
     }
-    const hasTarget = selected.branch || selected.bookmark;
-    entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(), disabled: !live,
-      selected: !hasTarget && (live || s.target === ''), run: act('select', '') });
-    if (hasTarget) add(selected, true);
-    for (const ref of branches) add(ref, false);
-    for (const ref of marks) add(ref, false);
+    for (const ref of [...branches, ...marks]) {
+      const name = ref.bookmark || ref.branch;
+      const group = hg ? (ref.bookmark ? tr('Bookmarks') : tr('Branches')) : '';
+      const title = ref.path && ref.path !== s.mainRoot ? ref.path : name;
+      entries.push({ title, match: name, label: label(ref), group, copyValue: composer && name,
+        run: act('select', ref.branch, hg ? ref : undefined) });
+    }
     if (!footer) return entries;
     const { intoMain, fromMain, allowAuto } = mergeActions(s, live);
     const dest = s.destination;

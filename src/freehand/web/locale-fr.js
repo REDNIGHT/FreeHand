@@ -1926,6 +1926,8 @@ export default {
   "restored": "Restauration effectuée",
   "Load project": "Charger le projet",
   "Unload project": "Décharger le projet",
+  "Project loaded: $1": "Projet chargé : $1",
+  "Project unloaded: $1": "Projet déchargé : $1",
   "Unloaded": "Déchargé",
   "A conversation is running in this project.": "Une conversation est en cours dans ce projet.",
   " ($1 behind)": " ($1 de retard)",

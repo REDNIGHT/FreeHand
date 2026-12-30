@@ -62,18 +62,24 @@ def test_checkout_shortcuts_preserve_selection_and_search(client, chrome_page, t
     monkeypatch.setattr(workbench, 'run', launch)
     start(page, client, sid)
     page.eval('freehandLanguage("zh"); navigator.clipboard.writeText = async value => { window.copied = value; }')
-    for chip, expected in [('worktree', str(other)), ('branch', 'feature/login'), ('merge-target', 'main')]:
+    for chip, expected in [('worktree', str(other)), ('branch', 'feature/login'), ('merge-target', 'feature/login')]:
         page.wait_for(f"document.querySelector('.chip.{chip}')?.checkVisibility()")
         click(page, f'.chip.{chip}')
         page.wait_for("!!document.querySelector('.checkout-current :is(.tree-refresh,.ref-refresh):enabled')")
         row = '.checkout-list [role=menuitem]'
         if chip == 'merge-target':
             assert page.eval("!document.querySelector('.no-mainline').closest('.checkout-option')")
-        else:
-            hover(page, '.checkout-current .picker-ref' if chip == 'branch' else '.checkout-current')
-            click(page, '.checkout-current .checkout-tools button')
-            assert page.eval('window.copied') == ('main' if chip == 'branch' else str(main))
-        query = 'main' if chip == 'merge-target' else 'login'
+        hover(page, '.checkout-current' if chip == 'worktree' else '.checkout-current .picker-ref')
+        assert page.eval("""(() => {
+            const head = document.querySelector('.checkout-current');
+            const tools = head.querySelector('.checkout-tools').getBoundingClientRect();
+            const next = head.querySelector('.tree-count, .ref-refresh').getBoundingClientRect();
+            return next.left >= tools.right && next.left - tools.right <= 6;
+        })()""")
+        review_screenshots(page, 'shortcuts-header-' + chip)
+        click(page, '.checkout-current .checkout-tools button')
+        assert page.eval('window.copied') == (str(main) if chip == 'worktree' else 'main')
+        query = 'login'
         page.call('Input.insertText', {'text': query})
         page.wait_for(f"!!document.querySelector('{row}')")
         assert page.eval(f"document.querySelector('{row}').title") == expected
@@ -82,6 +88,14 @@ def test_checkout_shortcuts_preserve_selection_and_search(client, chrome_page, t
         controls = row + ' + .checkout-tools'
         page.wait_for(f"getComputedStyle(document.querySelector('{controls}')).opacity === '1'")
         assert page.eval("document.querySelector('.checkout-menu').offsetWidth") == width
+        assert page.eval("""(() => {
+            const row = document.querySelector('.checkout-option');
+            const tools = row.querySelector('.checkout-tools').getBoundingClientRect();
+            const tail = row.querySelector('.tree-count, [role=menuitem] > .i')?.getBoundingClientRect();
+            const end = row.getBoundingClientRect().right;
+            return tail ? tail.left >= tools.right && tail.left - tools.right <= 6 && end - tail.right <= 11
+                        : end - tools.right <= 16;
+        })()"""), chip
         review_screenshots(page, 'shortcuts-' + chip)
         click(page, controls + ' button')
         page.wait_for(f"!!document.querySelector('{controls} .copied')")

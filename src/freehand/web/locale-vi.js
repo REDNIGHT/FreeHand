@@ -1855,6 +1855,8 @@ export default {
   "restored": "Đã khôi phục",
   "Load project": "Tải dự án",
   "Unload project": "Dỡ dự án",
+  "Project loaded: $1": "Đã tải dự án: $1",
+  "Project unloaded: $1": "Đã dỡ dự án: $1",
   "Unloaded": "Đã dỡ",
   "A conversation is running in this project.": "Một cuộc trò chuyện đang diễn ra trong dự án này.",
   " ($1 behind)": " (chậm $1)",
