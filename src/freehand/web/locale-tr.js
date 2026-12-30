@@ -1858,6 +1858,7 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "Load": "Yükle",
   "Load project": "Projeyi yükle",
   "Unload project": "Projeyi bellekten kaldır",
   "Project loaded: $1": "Proje yüklendi: $1",

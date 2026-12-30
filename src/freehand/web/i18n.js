@@ -919,6 +919,7 @@
     "Remove $1?": "移除 $1？",
     "Remove folder": "移除文件夹",
     "Remove from favorites ($1)": "取消收藏（$1）",
+    "Load": "加载",
     "Load project": "加载项目",
     "Unload project": "卸载项目",
     "Project loaded: $1": "项目已加载：$1",

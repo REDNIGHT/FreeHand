@@ -1629,6 +1629,7 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "Load": "載入",
   "Load project": "載入專案",
   "Unload project": "解除安裝專案",
   "Project loaded: $1": "專案已載入：$1",

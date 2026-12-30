@@ -1874,6 +1874,7 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "Load": "Muat",
   "Load project": "Muat proyek",
   "Unload project": "Lepas proyek",
   "Project loaded: $1": "Proyek dimuat: $1",

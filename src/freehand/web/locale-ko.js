@@ -1690,6 +1690,7 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "Load": "불러오기",
   "Load project": "프로젝트 불러오기",
   "Unload project": "프로젝트 언로드",
   "Project loaded: $1": "프로젝트를 불러왔습니다: $1",

@@ -1866,6 +1866,7 @@ export default {
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
+  "Load": "Загрузить",
   "Load project": "Загрузить проект",
   "Unload project": "Выгрузить проект",
   "Project loaded: $1": "Проект загружен: $1",

@@ -1924,6 +1924,7 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "Load": "Charger",
   "Load project": "Charger le projet",
   "Unload project": "Décharger le projet",
   "Project loaded: $1": "Projet chargé : $1",

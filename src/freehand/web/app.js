@@ -4551,7 +4551,9 @@ function projectHead(p, open, toggle = null, browse = false) {
   if (p.unloaded) {
     head.classList.add("unloaded");
     const pending = pendingProjectLoads.has(p.path);
-    const load = el("button", "load-project", pending ? "Loading…" : "Unloaded");
+    const load = el("button", "load-project");
+    if (pending) load.textContent = "Loading…";
+    else load.append(el("span", "", "Unloaded"), el("span", "", "Load"));
     load.type = "button";
     load.disabled = pending;
     load.title = pending ? "Loading…" : "Load project";
