@@ -1016,6 +1016,11 @@ def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     check_command_message(tmp_path, page, steps, complete, 'quality-commands')
 
 
+def test_tdd_completion_and_verification_scope(tmp_path, page):
+    steps = {'tdd': '修复导出取消后重试出现重复记录的问题', 'verify': '核实导出相关回归测试的结果'}
+    check_command_message(tmp_path, page, steps, ('tdd',), 'tdd-commands')
+
+
 def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'impact': '分析修改导出逻辑的影响', 'debug': '定位并修复空文件导出失败的问题',
              'test': '补充空文件回归测试', 'commit': '只提交本次修复及测试', 'handoff': '整理交接说明'}
