@@ -30,7 +30,7 @@ Esta edición comunitaria de Microsoft Freehand no es una versión oficial de Mi
 | [01 Cronología y marcadores](#01-cronología-y-marcadores) | Volver a una pregunta o un punto de la respuesta |
 | [02 Árboles de trabajo y versiones](#02-árboles-de-trabajo-y-versiones) | Elegir el sentido de la fusión |
 | [03 Vista previa y anotación de imágenes](#03-vista-previa-y-anotación-de-imágenes) | Citar una zona o un fotograma |
-| [04 Memoria y reglas del proyecto](#04-memoria-y-reglas-del-proyecto) | Compartir las reglas del proyecto |
+| [04 Proyectos](#04-proyectos) | Cargar conversaciones, consultar commits y gestionar las reglas del proyecto |
 | [05 Habilidades en línea](#05-habilidades-en-línea) | Elegir una habilidad de una biblioteca de GitHub |
 | [06 Árbol de conversaciones](#06-árbol-de-conversaciones) | Agrupar y citar conversaciones |
 | [07 Panel de tareas](#07-panel-de-tareas) | Convertir documentos en tareas que puedas validar |
@@ -139,9 +139,53 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 </details>
 
-## 04 Memoria y reglas del proyecto
+## 04 Proyectos
 
-**Compartir convenciones entre las conversaciones del proyecto.**
+**Haz clic en el nombre del proyecto en el árbol para abrir el panel derecho sin entrar en una conversación.**
+
+[Carga bajo demanda](#carga-bajo-demanda) ·
+[Estadísticas de commits](#estadísticas-de-commits) ·
+[Memoria y reglas del proyecto](#memoria-y-reglas-del-proyecto)
+
+### Carga bajo demanda
+
+- **Mejora**: Elige **Unload project** en el menú lateral. El nombre del proyecto sigue visible y abre su página.
+  No se borran ni archivan las conversaciones y las tareas programadas siguen activas.
+- **Novedad**: Pulsa **Unloaded** para volver a cargar las conversaciones. Si abres un resultado del proyecto en
+  la búsqueda global, también se carga automáticamente.
+
+> **Ejemplo**: Mientras escribes en `release-notes`, deja `edge-atlas` sin cargar. Al volver a abrir *Cache policy*,
+> encontrarás el borrador que dejaste pendiente.
+
+| Antes | Después |
+| --- | --- |
+| ![Árbol abierto](docs/assets/rednight/loaded-en.png) | ![Solo proyecto](docs/assets/rednight/unloaded-en.png) |
+
+### Estadísticas de commits
+
+> Las estadísticas están en la [rama de desarrollo](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability),
+> pero aún no en la rama predeterminada `local-dev`.
+
+Elige **Commit stats** en el panel derecho para consultar los commits de hoy, de esta semana y de este mes en el
+repositorio local de Git o Mercurial. No hace falta cargar las conversaciones del proyecto.
+
+- **Por día o por semana**: cada página muestra la tendencia, el total, la media y el máximo de 30 días o 12 semanas.
+  Pasa el cursor sobre un punto para ver la fecha y la cantidad. Usa las flechas para consultar períodos anteriores.
+- **Excluir commits de fusión**: el resumen y el gráfico se actualizan a la vez. En este ejemplo, el total de 30 días
+  pasa de 187 a 130.
+
+![Commits de hoy, de la semana y del mes y tendencia de 30 días](docs/assets/rednight/commits-day-en.png)
+
+<details>
+<summary>Ver tendencias por día y por semana sin fusiones</summary>
+
+![130 commits en 30 días sin fusiones](docs/assets/rednight/commits-filtered-en.png)
+
+![Tendencia de 12 semanas sin fusiones](docs/assets/rednight/commits-week-en.png)
+
+</details>
+
+### Memoria y reglas del proyecto
 
 - **Mejora**: Abre las reglas del proyecto para la IA y consulta o edita `AGENTS.md`. Ver otro archivo no cambia
   las reglas que carga la conversación.
