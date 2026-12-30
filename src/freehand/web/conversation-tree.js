@@ -123,6 +123,9 @@ function initConversationTree() {
     const node = view.tree && nodes.get(view.session);
     if (node && view.state?.id === node.id) update(node, states(node.s));
   });
+  function expandProject(project) {
+    if (folded.delete(projectKey(project))) save();
+  }
   function toggle(id) {
     if (folded.has(id)) folded.delete(id); else folded.add(id);
     save();
@@ -584,6 +587,6 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, showDraft, switchTo, placeViewSwitch, inFlow, menu, attach, chip, draftChanged,
+  return {render, showDraft, switchTo, expandProject, placeViewSwitch, inFlow, menu, attach, chip, draftChanged,
     mergeChanged, botChanged, confirmDelete, underlineLimits, underlines};
 }

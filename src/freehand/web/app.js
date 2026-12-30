@@ -4476,10 +4476,35 @@ function renameProject(p) {
   field.select();
 }
 
-async function setProjectLoaded(path, loaded) {
+async function setProjectLoaded(path, loaded, project = null) {
   await api("/api/projects/load", { path, loaded });
+  // Only an explicit load should unfold the project, not opening a search result.
+  if (loaded && project) {
+    if (view.folded.delete(path)) keep("folded", [...view.folded]);
+    view.treeUI.expandProject(project);
+  }
   if (!loaded && (view.state?.project ?? place()) === path) return openFolder(null);
   await loadOverview();
+}
+
+const pendingProjectLoads = new Set();
+async function toggleProjectLoad(project) {
+  const { path, name, unloaded } = project;
+  if (!unloaded) {
+    await setProjectLoaded(path, false);
+    toast(freehandI18n.tr("Project unloaded: $1", name));
+    return;
+  }
+  if (pendingProjectLoads.has(path)) return;
+  pendingProjectLoads.add(path);
+  try {
+    drawSessions();
+    await setProjectLoaded(path, true, project);
+    toast(freehandI18n.tr("Project loaded: $1", name));
+  } finally {
+    pendingProjectLoads.delete(path);
+    if (view.overview.unloaded.includes(path)) drawSessions();
+  }
 }
 
 function projectHead(p, open, toggle = null, browse = false) {
@@ -4498,10 +4523,10 @@ function projectHead(p, open, toggle = null, browse = false) {
     tools.append(button);
     return button;
   };
-  const toggleLoad = guard(() => setProjectLoaded(p.path, Boolean(p.unloaded)));
+  const toggleLoad = guard(() => toggleProjectLoad(p));
   if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
   const more = tool("more", "Project menu", (button) => popMenu(button, [
-    ...(p.unloaded ? [["Load project", toggleLoad]] : []),
+    ...(p.unloaded ? [["Load project", pendingProjectLoads.has(p.path) ? null : toggleLoad]] : []),
     ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ...(p.path && !p.missing ? [["Rename…", () => renameProject(p)]] : []),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
@@ -4521,9 +4546,11 @@ function projectHead(p, open, toggle = null, browse = false) {
   } else if (!open && !toggle) addFoldedDot(head.querySelector(".name"), p.sessions);
   if (p.unloaded) {
     head.classList.add("unloaded");
-    const load = el("button", "load-project", "Unloaded");
+    const pending = pendingProjectLoads.has(p.path);
+    const load = el("button", "load-project", pending ? "Loading…" : "Unloaded");
     load.type = "button";
-    load.title = "Load project";
+    load.disabled = pending;
+    load.title = pending ? "Loading…" : "Load project";
     load.onclick = event => { event.stopPropagation(); toggleLoad(); };
     tools.before(load);
   }

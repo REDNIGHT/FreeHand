@@ -1631,6 +1631,8 @@ export default {
   "restored": "已還原",
   "Load project": "載入專案",
   "Unload project": "解除安裝專案",
+  "Project loaded: $1": "專案已載入：$1",
+  "Project unloaded: $1": "專案已卸載：$1",
   "Unloaded": "未載入",
   "A conversation is running in this project.": "該專案有正在執行的對話，暫時無法解除安裝。",
   " ($1 behind)": "（落後主線 $1 個提交）",

@@ -1873,6 +1873,8 @@ export default {
   "restored": "Відновлено",
   "Load project": "Завантажити проєкт",
   "Unload project": "Вивантажити проєкт",
+  "Project loaded: $1": "Проєкт завантажено: $1",
+  "Project unloaded: $1": "Проєкт вивантажено: $1",
   "Unloaded": "Вивантажено",
   "A conversation is running in this project.": "У цьому проекті відбувається розмова.",
   " ($1 behind)": " (відставання: $1)",
