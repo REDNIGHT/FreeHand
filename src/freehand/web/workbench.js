@@ -234,9 +234,10 @@
   }
   // A gateway routes different brands of models. Its own mark stays the same when the model changes.
   const connectionService = (p, presets) => p.config?.gateway ? null
-    : presets.find((x) => x.id === p.preset || x.name === p.name)
+    : presets.find((x) => x.id === p.preset)
+      // Names are editable, including on unfinished connections that Add connection may reuse.
       || presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config?.api_base || "")
-        && x.config.provider === p.config?.provider
+        && x.config.provider === (p.config?.provider || "openai-responses")
         && (x.config.auth === "chatgpt") === (p.config?.auth === "chatgpt"));
   const connectionMark = (p, presets) => {
     const name = p.name || "";
@@ -2158,6 +2159,7 @@
       let data = await request("connections");
       if (!active(body)) return;
       body.classList.add("models-simple");
+      let signInVersion = 0;
       const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
         ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
         ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
@@ -2226,14 +2228,19 @@
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready")]
         : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in")]
           : ["warn", tr("Needs an API key")];
-      const save = async (p, change, key = null) => {
-        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+      const refreshConnections = async () => {
         await loadOverview();
         if (!view.session) { view.models = null; drawModel(); }
         data = await request("connections");
         if (active(body)) draw();
       };
+      const save = async (p, change, key = null) => {
+        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+        await refreshConnections();
+      };
       const draw = () => {
+        // Cancel and Other services replace the form without closing the Settings panel.
+        signInVersion++;
         const current = data.items.find((p) => p.id === data.active);
         if (modelsView.open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
@@ -2325,14 +2332,12 @@
             return sub("GitHub Copilot", p.credential?.ready
               ? tr("Signed in with your Copilot subscription.")
               : tr("Requires the optional official SDK; uses your Copilot subscription."),
-            button(tr("Sign in with GitHub"), () => signIn(() => request("connections")
-              .then((d) => { data = d; if (active(body)) draw(); }), "copilot"), "ink"));
+            button(tr("Sign in with GitHub"), () => signIn(refreshConnections, "copilot"), "ink"));
           }
           if (signs(p)) {
             if (p.credential?.ready) return sub(tr("ChatGPT"), tr("Signed in with your ChatGPT plan."));
             return sub(tr("ChatGPT"), tr("Sign in with your ChatGPT plan to use it."),
-              button(tr("Sign in with ChatGPT"),
-              () => signIn(() => request("connections").then((d) => { data = d; if (active(body)) draw(); })), "ink"));
+              button(tr("Sign in with ChatGPT"), () => signIn(refreshConnections), "ink"));
           }
           // Vertex AI: Google's own tools keep the sign-in; there is no key to paste here
           if (p.config.auth === "google") return sub(tr("Google Cloud sign-in"),
@@ -2738,7 +2743,7 @@
           // made the default once a model is chosen from what it lists
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
           const result = await post("connection", unfinished
-            ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
+            ? { id: unfinished.id, name: unfinished.name, config: unfinished.config, preset: config,
               key: key.value.trim() || null, default: asDefault && !later }
             : { name: unique(named.value.trim() || name || "Custom"), config, key: key.value.trim() || null,
               default: asDefault && !later });
@@ -2766,17 +2771,24 @@
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
+        // The action may be at the bottom of a scrolled page. Reveal each new message without moving focus.
+        const reveal = (node) => { if (active(node)) node.scrollIntoView({ block: "nearest" }); };
         let signin;
+        const version = ++signInVersion;
+        const current = () => version === signInVersion && active(body);
         body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
         try {
           ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
         } catch (error) {
+          if (!current()) return;
           const notice = el("div", "card signin-notice", "");
           notice.append(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
-          if (active(body)) body.prepend(notice);
+          body.prepend(notice);
+          reveal(notice);
           return;
         }
+        if (!current()) return;
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -2784,18 +2796,25 @@
             tr("Freehand runs the official Copilot runtime with its system keychain turned off, so your "
                 + "GitHub sign-in is kept in a file under $1 instead of the keychain.", signin.consent));
           ask.setAttribute("role", "group");
-          ask.append(actions("", button(tr("Cancel"), () => ask.remove()),
-            button(tr("Continue"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
-          body.querySelector(".signin-consent")?.remove();
-          body.prepend(ask);
+          // Keep the original button busy through consent and the device flow. A second poller for the
+          // same SDK login would otherwise run the connection callback twice.
+          const accepted = await new Promise((resolve) => {
+            ask.append(actions("", button(tr("Cancel"), () => resolve(false)),
+              button(tr("Continue"), () => resolve(true), "ink")));
+            body.querySelector(".signin-consent")?.remove();
+            body.prepend(ask);
+          });
+          ask.remove();
+          if (accepted && active(body)) return signIn(then, service, true);
           return;
         }
         let opened = false;
         const notice = el("div", "card signin-notice", tr("Starting sign-in…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
+        reveal(notice);
         try {
-          for (let i = 0; i < 400 && active(body); i++) {
+          for (let i = 0; i < 400 && current(); i++) {
             if (signin?.error) throw new Error(signin.error);
             if (signin?.url && !opened) {
               opened = true;
@@ -2805,16 +2824,24 @@
               notice.replaceChildren(text(signin.code
                 ? tr("Enter code $1 on GitHub.", signin.code)
                 : tr("Finish signing in in your browser.")), link);
+              reveal(notice);
             }
             if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
+            if (!current()) return;
             const next = await api(withCwd("/api/settings")).catch(() => null);
+            // Settings reports the latest sign-in across services. An untagged result belongs to ChatGPT.
+            if (next?.signin && (next.signin.service ?? "chatgpt") !== service) {
+              notice.remove();
+              return;
+            }
             if (next?.signin) signin = next.signin;
           }
-          if (active(body)) throw new Error(tr("Sign-in timed out. Try again."));
+          if (current()) throw new Error(tr("Sign-in timed out. Try again."));
         } catch (error) {
-          if (active(body)) notice.replaceChildren(text(error.message, "wb-error"));
+          if (current()) notice.replaceChildren(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
+          reveal(notice);
         }
       };
       draw();

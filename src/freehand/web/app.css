@@ -1854,6 +1854,7 @@ dialog.palette input.palette-search:focus { border-color: var(--muted); box-shad
    place, and adding one as a grid of services, then a short form */
 dialog.settings .models-hero { display: flex; align-items: center; gap: 16px; margin-bottom: 36px; padding: 20px 22px;
   border: 1px solid var(--set-line); border-radius: 16px; background: var(--set-card); }
+dialog.settings .signin-notice + .models-hero { margin-top: 12px; }
 dialog.settings .models-hero > .what { flex: 1; min-width: 0; font-size: 14px; color: var(--soft); }
 dialog.settings .models-hero .eyebrow { display: block; font-size: 12px; color: var(--muted); }
 dialog.settings .models-hero b { display: block; margin-top: 3px; font-size: 18px; font-weight: 600;

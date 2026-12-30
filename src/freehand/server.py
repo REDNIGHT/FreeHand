@@ -340,7 +340,8 @@ class Hub:
         self.search_index = session_search.Index(self.search_sessions)
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
-        self.signin: dict[str, Any] = {}             # the ChatGPT sign-in under way, if any: its address, how it ended
+        self.signin: dict[str, Any] = {}  # latest sign-in shown in Settings
+        self._chatgpt_signin: dict[str, Any] = {}
         self.build = ""                              # set by a background server (daemon.py), for its client
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
@@ -893,7 +894,14 @@ class Hub:
     def sign_in(self) -> dict[str, Any]:
         """Start the ChatGPT sign-in: the browser part happens at the address returned, and settings() says when
         it is done."""
-        state: dict[str, Any] = {"url": None, "error": None, "done": False}
+        with self._signin_lock:
+            # Closing Settings or switching to Copilot does not stop the ChatGPT callback listener.
+            pending = self._chatgpt_signin
+            if pending and not (pending["done"] or pending["error"]):
+                self.signin = pending
+                return dict(pending)
+            state: dict[str, Any] = {"url": None, "error": None, "done": False, "code": None, "service": "chatgpt"}
+            self._chatgpt_signin = self.signin = state
         ready = threading.Event()
 
         def opened(url: str) -> None:
@@ -908,10 +916,9 @@ class Hub:
                 state["error"] = str(exc) or exc.__class__.__name__
             ready.set()
 
-        self.signin = state
         threading.Thread(target=run, name="freehand-signin", daemon=True).start()
         ready.wait(20)
-        return {k: state.get(k) for k in ("url", "error", "done", "code", "service")}
+        return dict(state)
 
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""

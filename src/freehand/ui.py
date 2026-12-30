@@ -2514,7 +2514,11 @@ class Interactive:
             self.say("Nothing to undo in this session.", "dim")
             return
         last = entries[-1]
-        changes = self.snaps.changes_since(last["commit"])
+        try:
+            changes = self.snaps.changes_since(last["commit"])
+        except SnapshotError as exc:
+            self.say(f"The files could not be checked: {exc}", "err")
+            return
         if not changes:
             self.snaps.drop(last["commit"])
             self.say(f"No file changes since before “{label_text(last)}”. /undo again to go further back.", "dim")

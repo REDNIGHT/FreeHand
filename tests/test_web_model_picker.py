@@ -5,8 +5,10 @@ import json
 
 import pytest
 
+from browser_ui import click, key
 from fakes import FakeResponses, say
 from freehand import session, ui
+from freehand.runtime import auth
 from repl_driver import wait_until
 import test_connections as connections
 import test_model_discovery as discovery
@@ -46,6 +48,38 @@ def choose(page, model):
     page.eval(f"[...document.querySelectorAll('.model-list button')]"
               f".find(b => b.title === {json.dumps(model)}).click()")
     page.wait_for(f"modelNow() === {json.dumps(model)} && Boolean(document.querySelector('.pop.models'))")
+
+
+@pytest.mark.parametrize("draft", ["", "Проба 東京 🌿" * 100])
+def test_existing_chatgpt_signin_refreshes_composer_before_showing_ready(client, chrome_page, monkeypatch, draft):
+    def sign_in():
+        monkeypatch.setattr(auth.Store, "has_login", lambda self: True)
+        return {"done": True}
+
+    monkeypatch.setattr(ui, "_fetch_models", lambda cfg: [])
+    connections.add(client, "Local", {"provider": "openai-chat", "auth": "none", "model": "local",
+                                      "api_base": "http://localhost:9000/v1"})
+    connections.add(client, "Work", {"provider": "openai-responses", "auth": "chatgpt", "model": "test"}, default=True)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("void newConversation()")
+    page.wait_for("!view.session && !view.opening && view.overview?.ready === false")
+    monkeypatch.setattr(client.hub, "sign_in", sign_in)
+    if draft:
+        page.eval("input.focus()")
+        page.call("Input.insertText", {"text": draft})
+    page.eval("void openSettings('account')")
+    button = ".models-simple .conn-sub button.ink"
+    page.wait_for(f"Boolean(document.querySelector('{button}'))")
+    if draft:
+        page.eval(f"document.querySelector('{button}').focus()")
+        key(page, "Enter")
+    else:
+        click(page, button)
+    page.wait_for("Boolean(document.querySelector('.models-hero .status.ok'))")
+    assert page.eval("view.overview.ready && !view.session")
+    assert page.eval("input.value") == draft
+    assert not page.exceptions
 
 
 def test_settings_shows_the_conversations_connection_not_its_endpoint(client, chrome_page, monkeypatch):
