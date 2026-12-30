@@ -1,6 +1,6 @@
 ---
 name: github-publish
-description: 管理 REDNIGHT/FreeHand 的 GitHub 推送和六语首页更新。可只检查、预览、推开发分支、只发首页或同时发布。默认只检查。
+description: 默认更新 REDNIGHT/FreeHand 六语首页并同时推送两条分支：开发分支推完整历史，local-dev 只收首页。可指定只检查、预览或单独发布。
 disable-model-invocation: true
 ---
 
@@ -13,16 +13,22 @@ disable-model-invocation: true
 
 ## 选择范围
 
+用户手动输入 `/github-publish` 且不带参数，等同于 `/github-publish 更新首页并同时推送两条分支`。
+直接按下述完整流程执行，无需再询问发布范围。显式参数优先；仅讨论或修改技能不算调用。
+
 | 调用示例 | 执行范围 |
 | --- | --- |
-| `/github-publish` | 只读检查本地和远端状态、待推提交与首页差异，不修改文件或引用 |
+| `/github-publish` | 更新六语首页及配图、验证、独立提交、原子推送两个目标并验收线上页面 |
+| `/github-publish 只检查` | 只读检查本地和远端状态、待推提交与首页差异，不修改文件或引用 |
 | `/github-publish 预览首页，补充任务面板` | 仅在临时目录做预览，给截图和遗漏清单，不改仓库 |
 | `/github-publish 更新首页，不推送` | 按首页指南更新、验证并在开发分支单独提交，不写远端 |
 | `/github-publish 推送开发分支` | 仅推已审查的提交到同名分支，不改默认分支 |
 | `/github-publish 只发布首页` | 只让 GitHub `local-dev` 接收指定的首页改动，无产品代码 |
-| `/github-publish 更新首页并同时推送两条分支` | 开发分支推完整历史，默认分支只收首页，原子发布 |
 
-区分“更新内容”和“发布已有提交”。只有要求更新时才编辑；已有首页提交可直接指定 SHA。
+默认流程先按首页指南核对并更新内容，在开发分支单独提交首页改动，再固定 `dev` 和 `page`。
+无新改动时核对是否有待发布的独立首页提交；若首页已同步则跳过该目标，不将普通开发提交当作 `page`。
+`sync/upstream-stability` 推完整历史（含已有提交），GitHub `local-dev` 只收首页差异。
+只要求发布已有提交时不编辑，可直接指定首页提交 SHA。
 范围或要发布的提交不清楚时先列差异询问。不要把“推送”推断为合并到默认分支、发布版本或打标签。
 不移动本地 `local-dev`，由用户自行合回。不得推送微软上游、`main`、PR 分支、其他仓库或标签。
 
@@ -49,7 +55,7 @@ git ls-remote --symref fork HEAD 'refs/heads/*'
 
 ## 准备两个独立目标
 
-**开发分支**：`dev=$(git rev-parse HEAD)`。只在要求推开发分支时纳入它。若同名远端分支已存在，
+**开发分支**：默认流程或明确推开发分支时，用 `dev=$(git rev-parse HEAD)` 固定目标。若同名远端分支已存在，
 必须确认原 SHA 是 `dev` 的祖先，检查 `git log --oneline <原SHA>..HEAD` 和 `git diff --stat <原SHA> HEAD`。
 首次建远端同名分支需明确授权。不得使用本地 `local-dev` 代替开发分支。
 
@@ -75,7 +81,8 @@ home=$(git commit-tree "$tree" -p "$base" -m "Update the six REDNIGHT landing pa
 ## 发布与回读
 
 每个目标验证通过且确实有变化后，重新核对分支、工作区、已测 SHA 和远端原始指针。变化则停下重审。
-只对确实要更新的目标设置 `scope`（`dev`、`home` 或 `both`）。使用已核实的完整提交 SHA，
+默认两个目标都有变化时设置 `scope=both`。跳过已同步的目标，不造空提交；只剩一个时用 `scope=dev` 或
+`scope=home`，均无变化则报告已同步。验证失败不等于已同步，不得退化为单支推送。使用已核实的完整提交 SHA，
 不能用分支名、短 SHA 或空值。先预演并核对目标：
 
 ```bash
