@@ -1,32 +1,29 @@
-# Freehand Native — GPUI prototype
+# Freehand Native — workspace
 
-An experimental read-only Rust desktop client. It renders native GPUI views, not a WebView. The Python CLI still owns
-sessions and agent execution. Electron (`../desktop`) remains the supported desktop client.
+Three layers:
 
-From the repository root, with rustup and uv installed:
+- **Backend**: the existing Python service (`freehand web --background` in the repository root). It owns sessions,
+  the agent loop, files/Git/terminals/tasks and exposes loopback HTTP + SSE. It is not rewritten here.
+- **Logic layer**: `crates/logic` (`freehand-logic`), pure Rust, no GPUI dependency. It is the port target:
+  - P0 read path: `api` (HTTP + SSE client), `transcript` (event folding), `history` (64-turn window + paging),
+    `state` (open/close session rules)
+  - P1 write path: `drafts` (drafts, attachments, preference sync), `state::send_text` (steer/queue), unqueue,
+    input mode, model selection
+  - P2 navigation: `sidebar` (groups, ordering, unread, search), `tree` (fold/reveal/pending merge)
+  - P3 models and settings: `models`
+  - P4 workbench models: `workbench` (changes/diff, checkout, rewind, tasks, waterfall, terminals, scheduler, bot)
+  - P5 text: `markdown` (block/inline structure)
+- **Display layer**: `crates/app` (`freehand-native`), GPUI 0.3 views. Built after the logic layer; only reads
+  `freehand-logic` state and calls its actions.
+
+## Build and checks
 
 ```sh
-uv sync --extra dev
-rustup toolchain install stable --profile minimal
 cd desktop-native
-cargo +stable run --locked
+cargo test -p freehand-logic                     # unit + scripted HTTP/SSE tests (no CLI needed)
+uv sync --extra dev                              # repository root, once
+cargo test -p freehand-logic -- --ignored        # real-daemon integration test
+cargo run -p freehand-native --locked            # GPUI prototype (macOS first)
 ```
 
-This targets macOS first. Metal shaders compile at runtime. The launcher prefers `FREEHAND_BIN`, then this checkout's
-`.venv/bin/freehand`, then `freehand` on PATH. It calls `freehand web --background` and only reads the local service's
-session overview and recent history. Closing the window does not stop work. Use **Refresh** to reconnect after idle
-shutdown and fetch changes. To try it without your regular sessions, set `FREEHAND_HOME` to an empty temporary folder.
-
-The sidebar shows the service's limited project and No project lists. Select a row to read the recent page of user
-and assistant text. This is not a full transcript: no older pages, tool output, Markdown formatting, attachments or
-live updates yet. Sending messages, the workbench, installers and application updates are not implemented.
-
-## Checks
-
-```sh
-cargo +stable test --locked
-cargo +stable test --locked real_daemon -- --ignored
-```
-
-The second command requires the checkout's `.venv` and exercises the real background CLI with a temporary
-`FREEHAND_HOME` and synthetic conversation. It makes no model calls. The isolated daemon exits after two idle seconds.
+The default workspace member is `crates/logic`, so plain `cargo test` in `desktop-native` runs only the logic layer.

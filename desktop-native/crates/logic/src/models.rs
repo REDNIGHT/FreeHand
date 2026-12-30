@@ -1,0 +1,279 @@
+//! Model picker and settings view-models: effort fitting, model origin labels, favourites and
+//! per-connection selection (`app.js` chooseModel / effortNow / openSettings data rules).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct NextSelection {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub connection: Option<String>,
+}
+
+pub fn effort_name(effort: &str, offered: &[String]) -> String {
+    if effort == "none" {
+        return "Off".into();
+    }
+    let _ = offered;
+    effort.to_string()
+}
+
+/// Pick the effort to offer for a model: keep the requested one when the model supports it,
+/// otherwise fall back to the first offered value (or `"none"`).
+pub fn fit_effort(effort: Option<&str>, offered: &[String]) -> String {
+    if let Some(effort) = effort {
+        if offered.iter().any(|item| item == effort) {
+            return effort.to_string();
+        }
+    }
+    offered.first().cloned().unwrap_or_else(|| "none".into())
+}
+
+/// `openai:gpt-5` on the "work" connection reads `work: gpt-5` when prefixes are shown.
+pub fn model_origin(
+    id: &str,
+    connection: Option<&str>,
+    connection_names: &BTreeMap<String, String>,
+    show_prefix: bool,
+) -> Option<String> {
+    let connection = connection?;
+    if connection == "current" {
+        return None;
+    }
+    let name = connection_names.get(connection)?;
+    let model = id.rsplit_once('/').map(|(_, model)| model).unwrap_or(id);
+    Some(if show_prefix {
+        format!("{name}: {model}")
+    } else {
+        name.clone()
+    })
+}
+
+pub fn several_connections(connection_names: &BTreeMap<String, String>) -> bool {
+    connection_names.len() > 1
+}
+
+/// Favourites are kept per connection (default `"current"`), matching the picker layout.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ModelPickerState {
+    #[serde(default)]
+    pub connection: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub favorites: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub recent: BTreeMap<String, Vec<String>>,
+}
+
+impl ModelPickerState {
+    pub fn favorites_for(&self, connection: Option<&str>) -> Vec<String> {
+        let key = connection.unwrap_or(&self.connection);
+        let key = if key.is_empty() { "current" } else { key };
+        self.favorites.get(key).cloned().unwrap_or_default()
+    }
+
+    pub fn toggle_favorite(&mut self, connection: Option<&str>, model: &str) {
+        let key = connection.unwrap_or(&self.connection).to_string();
+        let key = if key.is_empty() {
+            "current".to_string()
+        } else {
+            key
+        };
+        let list = self.favorites.entry(key).or_default();
+        if let Some(index) = list.iter().position(|item| item == model) {
+            list.remove(index);
+        } else {
+            list.push(model.to_string());
+        }
+    }
+
+    pub fn remember_recent(&mut self, connection: Option<&str>, model: &str) {
+        let key = connection.unwrap_or(&self.connection).to_string();
+        let key = if key.is_empty() {
+            "current".to_string()
+        } else {
+            key
+        };
+        let list = self.recent.entry(key).or_default();
+        list.retain(|item| item != model);
+        list.insert(0, model.to_string());
+        list.truncate(12);
+    }
+
+    /// Choose a model and fit the effort against `efforts` (model -> offered list).
+    pub fn choose(&mut self, model: &str, efforts: &BTreeMap<String, Vec<String>>) -> String {
+        self.model = Some(model.to_string());
+        let offered = efforts.get(model).cloned().unwrap_or_default();
+        let fitted = fit_effort(self.effort.as_deref(), &offered);
+        self.effort = Some(fitted.clone());
+        self.remember_recent(None, model);
+        fitted
+    }
+
+    pub fn switch_connection(&mut self, connection: &str) {
+        self.connection = connection.to_string();
+        self.model = None;
+        self.effort = None;
+    }
+}
+
+/// Model attempts offered by the overview/state: keys are model ids, values are lists of effort names.
+pub fn parse_efforts(value: &Value) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    if let Some(map) = value.as_object() {
+        for (model, offered) in map {
+            let list = offered
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.insert(model.clone(), list);
+        }
+    }
+    out
+}
+
+/// Settings loaded from `/api/settings`: normalized map plus the documented keys that can be set.
+pub fn normalize_settings(value: &Value) -> BTreeMap<String, Value> {
+    value
+        .as_object()
+        .map(|map| map.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
+}
+
+/// Keys accepted by `POST /api/settings` in `server.py` (`SETTINGS`).
+pub const SETTING_KEYS: [&str; 7] = [
+    "theme",
+    "language",
+    "show_thinking",
+    "progress_updates",
+    "request_user_input",
+    "next_question",
+    "read_only",
+];
+
+pub fn theme_setting(overview_theme: Option<&str>, settings: &BTreeMap<String, Value>) -> String {
+    settings
+        .get("theme")
+        .and_then(Value::as_str)
+        .or(overview_theme)
+        .unwrap_or("dark")
+        .to_string()
+}
+
+pub fn show_thinking(settings: &BTreeMap<String, Value>, overview_value: &Value) -> String {
+    settings
+        .get("show_thinking")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| overview_value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "full".into())
+}
+
+pub fn connection_names(overview: &crate::model::Overview) -> BTreeMap<String, String> {
+    overview.connection_names.clone()
+}
+
+/// Fields the web interface toggles through `POST /api/sessions/{id}/config`.
+pub fn config_payload(key: &str, value: Value) -> Result<Map<String, Value>, String> {
+    let allowed = [
+        "model",
+        "reasoning_effort",
+        "connection_id",
+        "read_only",
+        "input_locked",
+        "request_user_input",
+        "next_question",
+        "progress_updates",
+    ];
+    if !allowed.contains(&key) {
+        return Err(format!("{key} cannot be changed for a session."));
+    }
+    let mut map = Map::new();
+    map.insert("key".into(), Value::String(key.to_string()));
+    map.insert("value".into(), value);
+    Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn effort_fits_offered_list() {
+        let offered = vec!["low".to_string(), "high".to_string()];
+        assert_eq!(fit_effort(Some("high"), &offered), "high");
+        assert_eq!(fit_effort(Some("max"), &offered), "low");
+        assert_eq!(fit_effort(None, &offered), "low");
+        assert_eq!(fit_effort(Some("x"), &[]), "none");
+        assert_eq!(effort_name("none", &offered), "Off");
+        assert_eq!(effort_name("high", &offered), "high");
+    }
+
+    #[test]
+    fn model_origin_prefixes_named_connections() {
+        let mut names = BTreeMap::new();
+        names.insert("work".to_string(), "Work".to_string());
+        assert_eq!(
+            model_origin("openai/gpt-5", Some("work"), &names, true).as_deref(),
+            Some("Work: gpt-5")
+        );
+        assert_eq!(
+            model_origin("gpt-5", Some("work"), &names, false).as_deref(),
+            Some("Work")
+        );
+        assert!(model_origin("gpt-5", Some("current"), &names, true).is_none());
+        assert!(model_origin("gpt-5", None, &names, true).is_none());
+        assert_eq!(model_origin("gpt-5", Some("missing"), &names, true), None);
+        assert!(!several_connections(&names));
+        names.insert("personal".to_string(), "Personal".to_string());
+        assert!(several_connections(&names));
+    }
+
+    #[test]
+    fn picker_favorites_recent_and_choose() {
+        let mut picker = ModelPickerState {
+            connection: "current".into(),
+            ..Default::default()
+        };
+        picker.toggle_favorite(None, "gpt-5");
+        assert_eq!(picker.favorites_for(None), vec!["gpt-5"]);
+        picker.toggle_favorite(Some("work"), "claude");
+        assert_eq!(picker.favorites_for(Some("work")), vec!["claude"]);
+        picker.toggle_favorite(None, "gpt-5");
+        assert!(picker.favorites_for(None).is_empty());
+
+        let efforts = parse_efforts(&json!({"gpt-5": ["low", "high"], "claude": ["none"]}));
+        picker.effort = Some("high".into());
+        assert_eq!(picker.choose("gpt-5", &efforts), "high");
+        assert_eq!(picker.choose("claude", &efforts), "none");
+        assert_eq!(picker.recent["current"][0], "claude");
+        assert_eq!(picker.recent["current"][1], "gpt-5");
+
+        picker.switch_connection("work");
+        assert!(picker.model.is_none());
+    }
+
+    #[test]
+    fn settings_normalize_and_theme_fallback() {
+        let settings = normalize_settings(&json!({"theme": "light", "mcp_servers": {}}));
+        assert_eq!(theme_setting(Some("dark"), &settings), "light");
+        assert_eq!(theme_setting(Some("dark"), &BTreeMap::new()), "dark");
+        assert_eq!(show_thinking(&BTreeMap::new(), &json!("titles")), "titles");
+        assert!(config_payload("model", json!("gpt-5")).is_ok());
+        assert!(config_payload("bogus", json!(1)).is_err());
+    }
+}

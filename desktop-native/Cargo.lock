@@ -1464,6 +1464,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "freehand-logic"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "freehand-native"
 version = "0.0.0"
 dependencies = [

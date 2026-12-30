@@ -71,7 +71,7 @@ fn identifier(s: &str) -> bool {
 
 impl Service {
     pub fn connect() -> Result<Self> {
-        let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.venv/bin/freehand");
+        let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/freehand");
         let bin = env::var_os("FREEHAND_BIN").unwrap_or_else(|| {
             if local.is_file() {
                 local.into_os_string()
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     #[ignore = "requires the repository's .venv CLI (uv sync --extra dev)"]
     fn real_daemon() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("sessions/native-test");
         let log = folder.join("log");
