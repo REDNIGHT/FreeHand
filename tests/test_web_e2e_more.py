@@ -1006,6 +1006,12 @@ def test_simple_design_completion_and_impact_scope(tmp_path, page):
     check_command_message(tmp_path, page, steps, ('simple-design',), 'design-commands')
 
 
+def test_architecture_commands_complete_and_keep_distinct_scopes(tmp_path, page):
+    steps = {'architecture': '评估工作树管理的模块边界和状态归属',
+             'improve-codebase-architecture': '找出切换工作树时需要多处同步修改的逻辑'}
+    check_command_message(tmp_path, page, steps, steps, 'architecture-commands')
+
+
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'logic-review': '检查导出取消后重试的状态变化', 'review': '检查导出功能的边界条件',
              'simplify': '只简化重复的校验逻辑',
@@ -1145,7 +1151,8 @@ def check_command_message(tmp_path, page, steps, complete, group):
         remaining = text
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            prefix = 'logic' if name == 'logic-review' else name[:4]  # /logi also matches /login.
+            # Avoid selecting the page's /login or /archive instead of a message.
+            prefix = {'logic-review': 'logic', 'architecture': 'archit'}.get(name, name[:4])
             _type(page, before + '/' + prefix)
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
             review_screenshots(page, f'{group if name == "acceptance" else name}-menu')

@@ -23,6 +23,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
+                          "architecture", "improve-codebase-architecture",
                           "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish", "verify",
                           "acceptance", "qa", "debug", "test", "tdd", "impact", "commit", "handoff",
                           "cleanup", "docs", "explore", "compare"}  # /review stays out
@@ -61,6 +62,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                           "用户目标", "未经确认的假设", "可验证的验收标准", "可复用能力", "假想需求",
                           "去掉这项设计", "简单方案为什么不可行", "数据完整性", "部分失败", "低成本的验证方式",
                           "维护成本", "自行补全", "推荐答案和理由", "简单问题直接给出简单方案", "不展开开发任务拆分"),
+        "architecture": ("只读调查", "不修改文件", "职责边界", "依赖方向", "循环依赖", "状态所有权", "事实来源",
+                         "公开接口", "部分失败", "去掉它", "多个调用方", "最简单架构", "保持现状", "不强制生成文档"),
+        "improve-codebase-architecture": ("只读", "不修改文件", "提交历史", "共同修改", "调用路径", "转发",
+                                          "公开接口", "改进前后", "测试", "优先级", "保持现状"),
         "review": ("未提交的改动", "暂存", "新增文件", "比较基准", "不擅自扩大范围", "需求符合度", "不修改文件",
                    "边界条件", "功能回归", "职责划分", "编码规范", "资源使用", "权限边界", "断言有效性",
                    "本次引入的问题和已有问题", "严重程度", "触发条件", "未验证", "合并重复发现"),
