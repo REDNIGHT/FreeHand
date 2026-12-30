@@ -23,7 +23,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "dispatch", "trim", "worktree",
-                          "simplify", "refactor", "optimize", "verify", "acceptance", "qa",
+                          "simplify", "refactor", "optimize", "ui-polish", "verify", "acceptance", "qa",
                           "debug", "test", "impact", "commit", "handoff",
                           "cleanup", "docs", "explore", "compare"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
@@ -63,6 +63,8 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "refactor": ("指定范围", "避免过度设计", "不混入未经要求的功能变更", "逐步验证", "验证原有功能和外部行为不变", "实测对比"),
         "optimize": ("实际测量定位瓶颈", "行为不变", "可比的条件", "实测数据", "无法实测", "不引入额外复杂度",
                      "测量波动", "确认无效", "性能下降", "功能回归", "只撤销自己本次对应的改动"),
+        "ui-polish": ("本次任务", "保持原有功能、交互和整体设计风格", "实际渲染", "复用已有样式和组件",
+                      "没有明确改善就不改", "布局跳动", "修改前后的实际截图对比", "无法实测时明确说明"),
         "verify": ("实际执行", "本次改动", "不修改代码", "未验证", "本地通过不代表目标环境通过",
                    "最终改动对应的实测证据", "子对话的完成声明"),
         "acceptance": ("原始需求", "不修改代码", "不从现有实现反推需求", "实际证据", "未验证", "截图",

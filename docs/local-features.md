@@ -281,7 +281,8 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
 F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
-`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、`/explore`、`/compare`
+`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、
+`/explore`、`/compare`
 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
@@ -295,6 +296,7 @@ F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merg
 `/refactor` 重构指定范围的代码，避免过度设计和夹带功能变更。较大重构分步验证行为不变，性能优化尽可能提供前后实测对比。
 `/optimize` 优先实测定位瓶颈，保持行为不变，在可比条件下报告优化前后数据。无法实测时明确说明。
 区分测量波动与实际收益，确认无效或引发回归时只撤销自身对应的优化改动。
+`/ui-polish` 默认精修本次任务涉及的界面，保留原有功能、交互和设计风格，按实际渲染调整布局与排版，提供前后截图或说明未实测原因。
 `/verify` 默认只验证本次改动，以最终改动对应的实测证据区分通过、失败和未验证，不把本地结果当成目标环境结果。
 `/acceptance` 依据已确认需求逐项核对交付证据，检查遗漏、偏差和额外改动，测试通过不等于验收通过。
 `/qa` 用隔离数据模拟用户操作，默认测试本次改动，重点探索组合操作和状态变化，核对反馈与实际结果并报告复现证据，不改代码。
