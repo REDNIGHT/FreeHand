@@ -23,9 +23,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
-                          "architecture", "improve-codebase-architecture",
-                          "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish", "verify",
-                          "acceptance", "qa", "debug", "test", "tdd", "impact", "commit", "handoff",
+                          "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
+                          "verify", "acceptance", "qa", "debug", "test", "tdd", "impact", "commit", "handoff",
                           "cleanup", "docs", "explore", "compare"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
@@ -36,6 +35,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
     assert usercommands.expand(project, "/review", project=False) == usercommands.builtin("review")
+    assert usercommands.expand(project, "/improve-codebase-architecture", project=False) is None
     assert usercommands.expand(project, "/nothing here", project=False) is None
 
 
@@ -62,10 +62,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                           "用户目标", "未经确认的假设", "可验证的验收标准", "可复用能力", "假想需求",
                           "去掉这项设计", "简单方案为什么不可行", "数据完整性", "部分失败", "低成本的验证方式",
                           "维护成本", "自行补全", "推荐答案和理由", "简单问题直接给出简单方案", "不展开开发任务拆分"),
-        "architecture": ("只读调查", "不修改文件", "职责边界", "依赖方向", "循环依赖", "状态所有权", "事实来源",
-                         "公开接口", "部分失败", "去掉它", "多个调用方", "最简单架构", "保持现状", "不强制生成文档"),
-        "improve-codebase-architecture": ("只读", "不修改文件", "提交历史", "共同修改", "调用路径", "转发",
-                                          "公开接口", "改进前后", "测试", "优先级", "保持现状"),
+        "architecture": ("只读调查", "不修改文件", "不直接重构", "职责边界", "依赖方向", "循环依赖", "状态所有权",
+                         "事实来源", "公开接口", "部分失败", "去掉它", "多个调用方", "最简单架构", "保持现状",
+                         "提交历史", "共同修改", "调用路径", "转发", "收窄接口", "改进前后", "测试", "优先级",
+                         "不强制生成文档"),
         "review": ("未提交的改动", "暂存", "新增文件", "比较基准", "不擅自扩大范围", "需求符合度", "不修改文件",
                    "边界条件", "功能回归", "职责划分", "编码规范", "资源使用", "权限边界", "断言有效性",
                    "本次引入的问题和已有问题", "严重程度", "触发条件", "未验证", "合并重复发现"),
@@ -76,7 +76,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                      "重复逻辑", "假想需求", "深层嵌套", "中间状态", "公开接口", "错误处理", "必要的保护措施",
                      "不主动调整整体架构", "不为消除表面重复而强行抽象", "只要求分析", "验证功能和外部行为不变"),
         "refactor": ("指定范围", "职责", "循环依赖", "数据流", "重复实现", "行数", "避免过度设计",
-                     "不混入未经要求的功能变更", "逐步验证", "验证原有功能和外部行为不变", "实测对比", "性能回归", "不主动开展性能优化"),
+                     "已确认的架构或重构方案", "不重复设计", "只要求分析或建议时不修改代码", "保护测试",
+                     "不混入未经要求的功能变更", "逐步验证", "验证原有功能和外部行为不变", "实测对比", "性能回归",
+                     "不主动开展性能优化"),
         "optimize": ("实际测量定位瓶颈", "行为不变", "可比的条件", "实测数据", "无法实测", "不引入额外复杂度",
                      "真实使用场景", "整体体验", "转移", "测量波动", "确认无效", "性能下降", "功能回归",
                      "只撤销自己本次对应的改动"),
