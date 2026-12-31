@@ -2307,3 +2307,66 @@ def test_unload_empty_launch_project_keeps_it_listed(client):
         assert client.request('/api/projects/load', {'path': root, 'loaded': loaded})[0] == 200
         project, = client.hub.overview(None)['projects']
         assert project['path'] == root and bool(project.get('unloaded')) != loaded
+
+
+def test_browsing_idle_sessions_releases_old_histories_and_stops_their_watchers(client, monkeypatch):
+    hub = client.hub
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 2)
+    first = hub.create(None)
+    before = set(threading.enumerate())
+    second = hub.create(None)
+    watcher, = [t for t in threading.enumerate() if t not in before and t.name == "freehand-watch"]
+    second.emit({"type": "changed"})
+    assert hub.controller(first.dir.name) is first  # keep the recently reopened chat
+    third = hub.create(None)
+    assert set(hub.controllers) == {first.dir.name, third.dir.name}
+    watcher.join(timeout=2)
+    assert second.closed and not watcher.is_alive()
+    reopened = hub.controller(second.dir.name)
+    assert reopened is not second and not reopened.closed
+    assert reopened.replay_after(second.seq) is None  # force a fresh snapshot on reconnect
+
+
+def test_cache_pressure_preserves_live_sessions_and_unacknowledged_returns(client, monkeypatch):
+    hub = client.hub
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 1)
+    live = hub.create(None)
+    live.listeners.append(lambda event: None)
+    working = hub.create(None)
+    working.busy = True
+    pending = hub.create(None)
+    pending.pending_returns["unsaved"] = {"text": "follow-up"}
+    idle = hub.create(None)
+    hub.create(None)
+    assert idle.closed
+    for c in (live, working, pending):
+        assert hub.controller(c.dir.name) is c and not c.closed
+    working.busy = False
+
+
+def test_cache_pressure_during_a_request_does_not_replace_its_controller(client, monkeypatch):
+    monkeypatch.setattr(server, "MAX_IDLE_CONTROLLERS", 1)
+    hub = client.hub
+    reading = hub.create(None)
+    original = reading.opening_history
+    entered, resume = threading.Event(), threading.Event()
+
+    def delayed(recent):
+        entered.set()
+        assert resume.wait(10)
+        return original(recent)
+
+    monkeypatch.setattr(reading, "opening_history", delayed)
+    results = []
+    request = threading.Thread(target=lambda: results.append(client.request(f"/api/sessions/{reading.dir.name}")))
+    request.start()
+    try:
+        assert entered.wait(5)
+        hub.create(None)
+        assert hub.controller(reading.dir.name) is reading and not reading.closed
+    finally:
+        resume.set()
+        request.join(10)
+    assert results[0][0] == 200
+    hub.create(None)
+    wait_until(lambda: reading.closed, what="release after the handler returns")

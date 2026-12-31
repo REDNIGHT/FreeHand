@@ -162,7 +162,7 @@ def read_settings() -> dict[str, Any]:
     that nothing goes on as if the settings were the defaults (and nothing writes over what is in the file)."""
     path = settings_path()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = osutil.read_text(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:

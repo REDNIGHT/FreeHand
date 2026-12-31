@@ -282,7 +282,12 @@ function placeToasts() {
   }
   // Keeping the host inside the active dialog also keeps Undo buttons out of the modal's inert subtree.
   if (popover && host.childElementCount && !host.matches(":popover-open")) host.showPopover();
+  // Show the newest three notices together. Measure layout, not the entrance animation's translated bounds.
+  const last = host.lastElementChild, start = host.children[host.childElementCount - 3];
+  const height = last ? last.offsetTop + last.offsetHeight : 0;
+  host.style.height = start ? `${height - start.offsetTop}px` : "";
   clearOfComposer(parent === document.body);
+  host.classList.toggle("scrolling", height > host.clientHeight);
 }
 
 // Centre notices above the composer. Dialogs keep their own bottom placement.
@@ -310,6 +315,7 @@ function toast(text, action = null, mark = null) {
   const pause = () => clearTimeout(timer);
   const leave = () => {
     if (!node.isConnected) return;
+    if (host.matches(".scrolling:is(:hover, :focus-within)")) { arm(); return; }
     node.classList.add("out");
     setTimeout(() => node.remove(), 200);
   };
@@ -336,8 +342,10 @@ function toast(text, action = null, mark = null) {
     new MutationObserver(() => placeToasts()).observe($("latest"), { attributes: true, attributeFilter: ["hidden"] });
     addEventListener("resize", () => placeToasts());
   }
+  const follow = !host.classList.contains("scrolling") || host.scrollHeight - host.scrollTop <= host.clientHeight + 1;
   host.append(node);
   placeToasts();
+  if (follow && host.classList.contains("scrolling")) host.scrollTop = host.scrollHeight;
   arm();
   return node;
 }
@@ -3248,6 +3256,17 @@ function previewFile(sid, path) {
     if (view.session === sid && view.drawer === "files" && activeFile === tab) drawFilePreview();
   });
 }
+
+function resolveMarkdownLinks(body, path) {
+  // The server URL-decodes the link, but the document's folder is already a filesystem path.
+  const folder = path.slice(0, pathKey(path).lastIndexOf("/") + 1).replaceAll("%", "%25");
+  for (const button of body.querySelectorAll(".file-link [data-file]")) {
+    const href = button.dataset.file;
+    if (/^(?:[a-z][a-z0-9+.-]*:|[/\\~])/i.test(href)) continue;
+    button.dataset.file = joinPath(folder, href);
+  }
+}
+
 function drawFilePreview() {
   const tab = activeFile;
   if (!tab || tab.sid !== view.session) return;
@@ -3402,6 +3421,7 @@ function drawFilePreview() {
       const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
       if (md && !tab.source) {
         body.innerHTML = markdown(tab.data.text);
+        resolveMarkdownLinks(body, fullPath);
         bindMarkdown(body);
       } else body.innerHTML = codeBlock(tab.data.text, tab.data.name.split(".").pop());
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
@@ -4969,11 +4989,10 @@ function setupSection(id) {
   const box = $(id), head = box.querySelector(".side-head"), root = $("sessions");
   head.before(el("div", "side-mark"));
   head.querySelector("h2").after(icon("chev"));    // after the name, as a hint: the name keeps its place
-  head.setAttribute("role", "button");
-  head.tabIndex = 0;
+  const toggle = head.querySelector("h2 button");
   const fold = (on) => {
     box.classList.toggle("folded", on);
-    head.setAttribute("aria-expanded", String(!on));
+    toggle.setAttribute("aria-expanded", String(!on));
     if (on) view.sectionsFolded.add(id); else view.sectionsFolded.delete(id);
     keep("sectionsFolded", [...view.sectionsFolded]);
     if (id === "conversations") drawConversationDot();
@@ -4989,11 +5008,8 @@ function setupSection(id) {
     markStuck();
   };
   head.addEventListener("click", (event) => { if (!event.target.closest(".side-tools")) act(); });
-  head.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); act(); }
-  });
   box.classList.toggle("folded", view.sectionsFolded.has(id));
-  head.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
+  toggle.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
 }
 
 // Pinned sessions can appear both in their group and at the top of the sidebar.
@@ -5279,12 +5295,16 @@ function pickProject(anchor) {
 let sessionLoad = 0;
 let sessionReady = null;
 
+// Sent previews still open in the picture viewer until we leave the conversation. Drafts own their URLs separately.
+let sentImageURLs = new Set();
 function stopListening() {
   window.readingBookmark?.save();
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
   log.timelinePage = null;
   sessionLoad += 1;
+  for (const url of sentImageURLs) URL.revokeObjectURL(url);
+  sentImageURLs = new Set();
   clearTimeout(view.assetTimer);
   clearTimeout(changedTimer);
   view.assetTimer = null;
@@ -6282,7 +6302,12 @@ function waitingNode(entry) {
     try {
       // Read attachments before withdrawing: a failed read must leave the message safely in the queue.
       const images = await Promise.all((entry.images || []).map(async (image) => {
-        if (image.data) return image;
+        if (image.data) {
+          // A legacy queue uses the sent preview. A withdrawn draft must survive leaving this conversation.
+          const copy = { ...image };
+          restoreImageURLs([copy]);
+          return copy;
+        }
         const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
                                      { headers: window.freehandAuthHeaders() });
         if (!response.ok) throw new Error("This image could not be read back");
@@ -6508,7 +6533,14 @@ async function send(mode = "steer") {
     view.sentPics = pics;
     const body = { mode, ...payload, images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
+    const previews = sentImageURLs;
     const { result } = await api(at("message"), body);
+    // Wait for acceptance: giveBack() needs the original URLs on failure. Navigation can beat the reply.
+    for (const url of pics || []) {
+      if (!url.startsWith("blob:")) continue;
+      if (previews === sentImageURLs) previews.add(url);
+      else URL.revokeObjectURL(url);
+    }
     if (view.session !== sentSession) return;
     if (result === "queued") {
       first?.remove();
@@ -8470,9 +8502,34 @@ input.addEventListener("keydown", (event) => {
     revealLastLine();
   }
 });
+function copiedLink(data) {
+  if (!data?.types.includes("text/html") || data.files.length) return "";
+  const text = data.getData("text/plain").trim();
+  if (!text || text.includes("\n") || text.includes("\r")) return "";
+  const html = data.getData("text/html");
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const links = [...page.querySelectorAll("a[href]")];
+  if (links.length !== 1 || links[0].textContent.trim() !== text || page.body.textContent.trim() !== text) {
+    return "";
+  }
+  const url = links[0].getAttribute("href");
+  return /^(https?|mailto):/i.test(url) && url !== text ? url : "";
+}
+
 input.addEventListener("paste", (event) => {
-  const files = [...(event.clipboardData?.files || [])];
-  if (files.length) { event.preventDefault(); attach(files); }
+  const data = event.clipboardData;
+  const files = [...(data?.files || [])];
+  if (files.length) { event.preventDefault(); attach(files); return; }
+  const url = copiedLink(data);
+  if (!url) return;
+  // A copied link often carries its label as text/plain: keep the address visible in the editable draft.
+  event.preventDefault();
+  // Use the editing command so the ordinary input handler saves the draft and native undo still works.
+  if (!document.execCommand("insertText", false, url)) {
+    const start = input.selectionStart;
+    setInput(input.value.slice(0, start) + url + input.value.slice(input.selectionEnd), start + url.length);
+    grow();
+  }
 });
 input.addEventListener("blur", () => setTimeout(hidePopup, 150));
 $("create-session").addEventListener("click", guard(createWithoutSending, true));
