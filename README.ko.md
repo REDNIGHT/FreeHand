@@ -15,7 +15,7 @@ Microsoft Freehand를 기반으로 한 커뮤니티 포크이며 Microsoft 공�
 [네트워크 스킬](#05-네트워크-스킬) ·
 [작업 패널](#07-작업-패널) ·
 [Bot](#09-bot) ·
-[워크플로](#10-워크플로) ·
+[폭포식 작업 흐름](#10-폭포식-작업-흐름) ·
 [전체 기능 목록(중국어)](docs/local-features.md)
 
 > **기본 브랜치는 `local-dev`입니다.** 이 저장소를 복제하면 REDNIGHT 버전을 바로 받을 수 있습니다.
@@ -35,7 +35,7 @@ Microsoft Freehand를 기반으로 한 커뮤니티 포크이며 Microsoft 공�
 | [07 작업 패널](#07-작업-패널) | 자료에서 할 일을 뽑아 항목별로 검수하기 |
 | [08 예약 작업](#08-예약-작업) | 지정한 시간에 원래 대화 재개하기 |
 | [09 Bot](#09-bot) | 한 대화에 지속적인 역할과 전용 메모리 지정하기 |
-| [10 워크플로](#10-워크플로) | 작업 트리별로 대기열 순서에 따라 실행하기 |
+| [10 폭포식 작업 흐름](#10-폭포식-작업-흐름) | 작업 트리별로 대기열 순서에 따라 실행하기 |
 
 [기타 기능](#기타-기능) ·
 대화 모드 · AI의 질문 · 브랜치 접두사 ·
@@ -256,7 +256,7 @@ Intel Mac의 Chrome에서 짧은 대화와 도구 호출 1,600회가 포함된 �
 
 ![역할, 메모리와 다음 실행 시각](docs/assets/rednight/bot-en.png)
 
-## 10 워크플로
+## 10 폭포식 작업 흐름
 
 **작업 트리별로 대기열 순서에 따라 실행하기**
 
@@ -351,8 +351,7 @@ uv run --frozen freehand web
 [데스크톱 앱](desktop/README.md)은 macOS, Linux x64, Windows x64(미리 보기)를 지원합니다.
 소스에서 실행하려면 Node 22.12 이상이 필요하며 터미널에서 `freehand`를 실행할 수 있어야 합니다.
 
-**[Windows 네이티브](docs/windows.md)(0.2.1 미리 보기):** Freehand 0.2.0 이상이 필요합니다.
-Git for Windows와 uv를 설치하세요. REDNIGHT 버전은
+**[Windows 네이티브](docs/windows.md)(0.2.1 미리 보기):** Git for Windows와 uv를 설치하세요. REDNIGHT 버전은
 이 저장소 루트에서 PowerShell로 `.\install.ps1`을 실행한 다음 `freehand doctor`로 Git Bash를 확인하세요.
 `uv tool install --python 3.12 freehand-ai`는 REDNIGHT 버전이 **아닌** Microsoft 공식 버전을 설치합니다.
 

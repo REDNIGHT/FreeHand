@@ -16,7 +16,7 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 [Compétences en ligne](#05-compétences-en-ligne) ·
 [Panneau des tâches](#07-panneau-des-tâches) ·
 [Bot](#09-bot) ·
-[Flux de travail](#10-flux-de-travail) ·
+[Flux en cascade](#10-flux-en-cascade) ·
 [Liste des fonctions (en chinois)](docs/local-features.md)
 
 > **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
@@ -36,7 +36,7 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 | [07 Panneau des tâches](#07-panneau-des-tâches) | Transformer les documents en tâches à valider |
 | [08 Tâches planifiées](#08-tâches-planifiées) | Reprendre la conversation à l’heure voulue |
 | [09 Bot](#09-bot) | Attribuer une mission et une mémoire à une conversation |
-| [10 Flux de travail](#10-flux-de-travail) | Exécuter les tâches dans l’ordre par répertoire |
+| [10 Flux en cascade](#10-flux-en-cascade) | Exécuter les tâches dans l’ordre par répertoire |
 
 [Autres fonctionnalités](#autres-fonctionnalités) ·
 Modes de conversation · Questions de l’IA · Préfixes de branche ·
@@ -293,7 +293,7 @@ pour le dépôt Git ou Mercurial local. Il n’est pas nécessaire de charger le
 
 ![Rôle, mémoire et prochaine exécution](docs/assets/rednight/bot-en.png)
 
-## 10 Flux de travail
+## 10 Flux en cascade
 
 **Exécuter les tâches dans l’ordre par répertoire.**
 
@@ -396,8 +396,7 @@ conversations ordinaires ne s’exécutent pas dans un bac à sable. N’ouvrez 
 L’[application de bureau](desktop/README.md) fonctionne sous macOS, Linux x64 et Windows x64 (préversion).
 Pour la lancer depuis les sources, il faut aussi Node 22.12 ou plus récent et `freehand` dans le `PATH`.
 
-**[Windows natif](docs/windows.md) (préversion 0.2.1) :** nécessite Freehand 0.2.0 ou une version ultérieure.
-Installez Git for Windows et uv. Pour REDNIGHT,
+**[Windows natif](docs/windows.md) (préversion 0.2.1) :** installez Git for Windows et uv. Pour REDNIGHT,
 lancez `.\install.ps1` dans PowerShell à la racine de ce dépôt, puis `freehand doctor` pour vérifier Git Bash.
 `uv tool install --python 3.12 freehand-ai` installe la version Microsoft, **pas** celle de REDNIGHT.
 

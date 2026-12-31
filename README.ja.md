@@ -15,7 +15,7 @@ Microsoft Freehand をベースにしたコミュニティ版で、Microsoft の
 [ネットワークスキル](#05-ネットワークスキル) ·
 [タスクパネル](#07-タスクパネル) ·
 [Bot](#09-bot) ·
-[ワークフロー](#10-ワークフロー) ·
+[ウォーターフォール](#10-ウォーターフォール) ·
 [機能一覧（中国語）](docs/local-features.md)
 
 > **デフォルトブランチは `local-dev` です。** このリポジトリをクローンすると REDNIGHT 版を利用できます。
@@ -35,7 +35,7 @@ Microsoft Freehand をベースにしたコミュニティ版で、Microsoft の
 | [07 タスクパネル](#07-タスクパネル) | 資料から作業を整理し、項目ごとに検収する |
 | [08 タスクの予約](#08-タスクの予約) | 指定した時刻に元の会話を再開する |
 | [09 Bot](#09-bot) | 一つの会話に継続的な役割と専用メモリを持たせる |
-| [10 ワークフロー](#10-ワークフロー) | 作業ツリーごとにタスクを順番に実行する |
+| [10 ウォーターフォール](#10-ウォーターフォール) | 作業ツリーごとにタスクを順番に実行する |
 
 [その他の機能](#その他の機能) ·
 会話モード · AI からの質問 · ブランチの接頭辞 ·
@@ -255,7 +255,7 @@ Intel Mac の Chrome で、短い会話とツール呼び出しを 1,600 回含�
 
 ![役割、メモリ、次回の実行時刻](docs/assets/rednight/bot-en.png)
 
-## 10 ワークフロー
+## 10 ウォーターフォール
 
 **作業ツリーごとにタスクを順番に実行する。**
 
@@ -350,8 +350,7 @@ uv run --frozen freehand web
 [デスクトップ版](desktop/README.md)は macOS、Linux x64、Windows x64（プレビュー）に対応しています。
 ソースから起動するには Node 22.12 以降と、端末から実行できる `freehand` も必要です。
 
-**[ネイティブ Windows](docs/windows.md)（0.2.1 プレビュー）：** Freehand 0.2.0 以降が必要です。
-Git for Windows と uv をインストールします。
+**[ネイティブ Windows](docs/windows.md)（0.2.1 プレビュー）：** Git for Windows と uv をインストールします。
 REDNIGHT 版を使うには、このリポジトリのルートで PowerShell から `.\install.ps1` を実行し、
 `freehand doctor` で Git Bash を確認してください。`uv tool install --python 3.12 freehand-ai` でインストールされるのは
 Microsoft 公式版で、**REDNIGHT 版ではありません**。

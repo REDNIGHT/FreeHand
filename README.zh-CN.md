@@ -15,7 +15,7 @@
 [网络 Skill](#05-网络-skill) ·
 [任务面板](#07-任务面板) ·
 [Bot](#09-bot) ·
-[工作流](#10-工作流) ·
+[瀑布流](#10-瀑布流) ·
 [完整功能清单](docs/local-features.md)
 
 > **`local-dev` 是默认分支。** 直接克隆本仓库即可获取 REDNIGHT 定制版。
@@ -35,7 +35,7 @@
 | [07 任务面板](#07-任务面板) | 把需求整理成可以逐项验收的任务 |
 | [08 定时任务](#08-定时任务) | 让原对话在指定时间继续工作 |
 | [09 Bot](#09-bot) | 为当前对话设定长期职责和专属记忆 |
-| [10 工作流](#10-工作流) | 让同一工作树里的任务按顺序执行 |
+| [10 瀑布流](#10-瀑布流) | 让同一工作树里的任务按顺序执行 |
 
 [杂项](#杂项) ·
 对话模式 · 主动提问 · 分支前缀 ·
@@ -249,7 +249,7 @@
 
 ![Bot 的职责、记忆和下次唤醒时间](docs/assets/rednight/bot-zh.png)
 
-## 10 工作流
+## 10 瀑布流
 
 **让同一工作树里的任务按顺序执行。**
 
@@ -343,8 +343,7 @@ uv run --frozen freehand web
 [桌面版](desktop/README.md)支持 macOS、Linux x64 和 Windows x64（预览）。从源码运行还需 Node 22.12 或更高版本，
 并确保终端能找到 `freehand`。
 
-**[原生 Windows](docs/windows.md)（0.2.1 预览）：** 需要 Freehand 0.2.0 或更高版本。
-先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
+**[原生 Windows](docs/windows.md)（0.2.1 预览）：** 先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
 请在本仓库根目录用 PowerShell 运行 `.\install.ps1`，再用 `freehand doctor` 检查 Git Bash。
 `uv tool install --python 3.12 freehand-ai` 安装的是微软原版，**不含本仓库的定制功能**。
 

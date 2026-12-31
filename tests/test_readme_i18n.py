@@ -104,7 +104,7 @@ def test_local_number_formats_and_reworded_heading(pages):
     ("README.es.md", "#cómo-ejecutar-esta-versión", "#run", "launch link"),
     ("README.zh-CN.md", "| [02 ", "| [03 ", "overview table"),
     ("README.ko.md", "## 03 ", "### 03 ", "modules 01"),
-    ("README.md", "-workflow)", "-wrong)", "shortcut "),
+    ("README.md", "-waterfall)", "-wrong)", "shortcut "),
     ("README.ja.md", "board-en.png", "board-zh.png", "board-en.png"),
     ("README.zh-CN.md", "memory-zh.png", "memory-en.png", "memory-zh.png"),
     ("README.fr.md", "region-en.png", "region-zh.png", "region-en.png"),
