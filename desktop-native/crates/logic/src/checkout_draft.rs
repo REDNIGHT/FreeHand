@@ -4,8 +4,8 @@
 use serde_json::{Map, Value, json};
 
 use crate::checkout::{
-    BookmarkStatus, DraftTree, full_name, hg_bookmark_plan, matching_trees, pasted_branch_parts, split_name,
-    suggested_branch, tree_name,
+    BookmarkStatus, DraftTree, branch_status, directory_status, full_name, hg_bookmark_plan, hg_bookmark_status,
+    matching_trees, pasted_branch_parts, split_name, suggested_branch, tree_name,
 };
 use crate::merge::{MergeRef, duplicate_hg_bookmarks, hg_target_label, hg_target_title};
 use crate::util::short;
@@ -704,6 +704,250 @@ pub fn panel_state(active: Option<DraftFieldKey>, fields: &DraftFields) -> Panel
         Some(label.to_string())
     };
     PanelState { query, show_trees, heading }
+}
+
+/// Field status badge (`status(field, result)` in `checkout-draft.js`): badge text is derived from
+/// `state`, and `reason` doubles as the field title and aria-invalid trigger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldStatus {
+    pub state: &'static str,
+    pub reason: String,
+}
+
+impl FieldStatus {
+    fn clear() -> Self {
+        Self { state: "", reason: String::new() }
+    }
+
+    fn from_pair(pair: (&'static str, &'static str)) -> Self {
+        Self { state: pair.0, reason: pair.1.to_string() }
+    }
+}
+
+/// Statuses computed by `showStatus` before the panel draws. `bookmark` is present only for Hg.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftStatuses {
+    pub directory: FieldStatus,
+    pub branch: FieldStatus,
+    pub bookmark: Option<BookmarkStatus>,
+    pub target: FieldStatus,
+}
+
+/// `showStatus` in `checkout-draft.js`: check the worktree directory and branch fields, run Hg
+/// bookmark status against the effective branch, and reject an explicit `null` target.
+pub fn draft_statuses(
+    tree: &DraftTree,
+    rows: &[DraftTree],
+    worktree_base: &str,
+    fields: &DraftFields,
+    edits: &DraftEdits,
+    from_parent: bool,
+    child_directory: Option<&str>,
+    hg: bool,
+    branch_names: Option<&[String]>,
+    target: Option<&str>,
+) -> DraftStatuses {
+    let name = full_name(&fields.prefix, &fields.directory);
+    let reference = full_name(&fields.prefix, &fields.branch);
+    let matches = matching_trees(rows, worktree_base, &name).len();
+    let using_branch = matches > 0 && (reference == tree.branch || edits.branch.is_none());
+    let directory = FieldStatus::from_pair(directory_status(
+        edits.directory.is_some(),
+        &name,
+        matches,
+        from_parent,
+        child_directory,
+    ));
+    let branch = if using_branch {
+        FieldStatus::clear()
+    } else {
+        let worktree_branches: Vec<String> = rows.iter().map(|row| row.branch.clone()).collect();
+        let hg_bookmarks: Vec<String> = if hg {
+            tree.refs
+                .as_ref()
+                .and_then(|refs| refs.get("bookmarks"))
+                .and_then(Value::as_array)
+                .map(|marks| {
+                    marks
+                        .iter()
+                        .filter_map(|mark| mark.get("bookmark").and_then(Value::as_str))
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        FieldStatus::from_pair(branch_status(
+            &reference,
+            branch_names.unwrap_or(&[]),
+            &worktree_branches,
+            hg,
+            matches == 0,
+            &hg_bookmarks,
+        ))
+    };
+    let bookmark = if hg {
+        let branch = if using_branch { tree.branch.as_str() } else { reference.as_str() };
+        Some(hg_bookmark_status(
+            matches == 0,
+            branch,
+            &tree.branch,
+            &tree.bookmark,
+            tree.refs.as_ref(),
+            edits.bookmark.as_deref(),
+            branch_names,
+        ))
+    } else {
+        None
+    };
+    let target = if target.is_none() {
+        FieldStatus { state: "invalid", reason: "Choose an existing mainline.".into() }
+    } else {
+        FieldStatus::clear()
+    };
+    DraftStatuses { directory, branch, bookmark, target }
+}
+
+/// Icon shown before the target field in `draw`: Hg bookmarks get the bookmark icon, other Hg
+/// refs a branch icon, and Git or unresolved targets keep the merge icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetIcon {
+    Bookmark,
+    Branch,
+    Merge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftFieldView {
+    pub value: String,
+    pub title: String,
+}
+
+/// Field values, titles, target icon and hint computed by `draw` in `checkout-draft.js`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftDisplay {
+    pub prefix: DraftFieldView,
+    pub directory: DraftFieldView,
+    pub branch: DraftFieldView,
+    pub bookmark: Option<DraftFieldView>,
+    pub target: DraftFieldView,
+    pub target_icon: TargetIcon,
+    pub hint: String,
+}
+
+/// `draw` field loop and hint text. `target` is the effective `p.target` (`None` is explicit
+/// `null`), `hg_target` is the resolved `p.hgTargets.get(target)`, and `bookmark_status` is the
+/// `showBookmark` result for Hg (whose resolved value wins over the raw bookmark edit).
+pub fn draft_display(
+    tree: &DraftTree,
+    worktree_base: &str,
+    edits: &DraftEdits,
+    hg: bool,
+    target: Option<&str>,
+    hg_target: Option<&MergeRef>,
+    bookmark_status: Option<&BookmarkStatus>,
+) -> DraftDisplay {
+    let defaults = draft_defaults(
+        &tree.path,
+        &tree.branch,
+        worktree_base,
+        hg_target.map(|reference| reference.bookmark.as_str()),
+        hg_target.map(|reference| reference.branch.as_str()),
+        target,
+    );
+    let value_of = |edit: Option<&String>, default: &str| draft_field_value(edit.map(String::as_str), default);
+    let prefix_value = value_of(edits.prefix.as_ref(), &defaults.prefix);
+    let directory_value = value_of(edits.directory.as_ref(), &defaults.directory);
+    let branch_value = value_of(edits.branch.as_ref(), &defaults.branch);
+    let target_value = value_of(edits.target.as_ref(), &defaults.target);
+    let directory_title = if directory_value == defaults.directory {
+        tree.path.clone()
+    } else {
+        directory_value.clone()
+    };
+    let mut target_title = target_value.clone();
+    if hg {
+        if let Some(reference) = hg_target {
+            if !reference.bookmark.is_empty() {
+                target_title = hg_target_title(reference);
+            }
+        }
+    }
+    let target_icon = if hg {
+        match hg_target {
+            Some(reference) if !reference.bookmark.is_empty() => TargetIcon::Bookmark,
+            Some(_) => TargetIcon::Branch,
+            None => TargetIcon::Merge,
+        }
+    } else {
+        TargetIcon::Merge
+    };
+    let bookmark = bookmark_status.map(|status| {
+        let trimmed = status.value.trim();
+        DraftFieldView {
+            value: status.value.clone(),
+            title: if trimmed.is_empty() { "No bookmark".into() } else { trimmed.to_string() },
+        }
+    });
+    let mark = bookmark_status.map(|status| status.value.trim()).unwrap_or("");
+    let mut parts = vec![
+        full_name(&prefix_value, &directory_value),
+        full_name(&prefix_value, &branch_value),
+        mark.to_string(),
+    ];
+    parts.retain(|part| !part.is_empty());
+    let target_hint = if target_value.is_empty() { "No mainline" } else { target_value.as_str() };
+    let hint = format!("{} → {}", parts.join(" · "), target_hint);
+    DraftDisplay {
+        prefix: DraftFieldView { value: prefix_value.clone(), title: prefix_value },
+        directory: DraftFieldView { value: directory_value, title: directory_title },
+        branch: DraftFieldView { value: branch_value.clone(), title: branch_value },
+        bookmark,
+        target: DraftFieldView { value: target_value, title: target_title },
+        target_icon,
+        hint,
+    }
+}
+
+/// Retry control shown under the Hg draft message when references are missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HgRetry {
+    Trust,
+    Retry,
+}
+
+/// Result of `controls(p)` in `hg-draft.js`: bookmark field disabled state, status message and
+/// optional retry action (which takes precedence by `needsTrust`, then non-empty `failed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HgControls {
+    pub bookmark_disabled: bool,
+    pub message: Option<String>,
+    pub retry: Option<HgRetry>,
+}
+
+pub fn hg_controls(tree: &DraftTree) -> HgControls {
+    let rev_negative = tree.extra.get("rev").and_then(Value::as_f64).is_some_and(|rev| rev < 0.0);
+    let bookmark_disabled = tree.refs.is_none() || rev_negative;
+    if tree.refs.is_some() {
+        return HgControls { bookmark_disabled, message: None, retry: None };
+    }
+    let failed = tree.failed.as_deref().filter(|message| !message.is_empty());
+    let message = if tree.needs_trust {
+        "Trust this Share to read its references"
+    } else if let Some(failed) = failed {
+        failed
+    } else {
+        "Loading branches and bookmarks…"
+    };
+    let retry = if tree.needs_trust {
+        Some(HgRetry::Trust)
+    } else if failed.is_some() {
+        Some(HgRetry::Retry)
+    } else {
+        None
+    };
+    HgControls { bookmark_disabled, message: Some(message.to_string()), retry }
 }
 
 /// One rendered row of the checkout draft worktree chooser (`drawTrees` in `checkout-draft.js`).
@@ -1422,5 +1666,268 @@ mod tests {
         let target = panel_state(Some(DraftFieldKey::Target), &fields);
         assert_eq!(target.query, "main");
         assert_eq!(target.heading.as_deref(), Some("Mainline"));
+    }
+
+    #[test]
+    fn draft_display_resolves_field_titles_hg_icon_and_hint() {
+        let wt = tree("/w/.worktrees/feat/login", "feat/topic", Some("id"));
+        let edits = DraftEdits::default();
+        let git = draft_display(&wt, "/w/.worktrees", &edits, false, Some("main"), None, None);
+        assert_eq!(git.prefix, DraftFieldView { value: "feat".into(), title: "feat".into() });
+        assert_eq!(
+            git.directory,
+            DraftFieldView {
+                value: "login".into(),
+                title: "/w/.worktrees/feat/login".into(),
+            }
+        );
+        assert_eq!(git.branch, DraftFieldView { value: "topic".into(), title: "topic".into() });
+        assert_eq!(git.target, DraftFieldView { value: "main".into(), title: "main".into() });
+        assert_eq!(git.target_icon, TargetIcon::Merge);
+        assert_eq!(git.hint, "feat/login · feat/topic → main");
+
+        let edited = DraftEdits {
+            directory: Some("custom".into()),
+            branch: Some("other".into()),
+            target: Some(String::new()),
+            ..Default::default()
+        };
+        let custom = draft_display(&wt, "/w/.worktrees", &edited, false, None, None, None);
+        assert_eq!(custom.directory.title, "custom");
+        assert_eq!(custom.target.value, "");
+        assert_eq!(custom.target.title, "");
+        assert_eq!(custom.hint, "feat/custom · feat/other → No mainline");
+
+        let mut hg_tree = tree("/w/.worktrees/feat/a", "feat/a", Some("id-a"));
+        hg_tree.bookmark = "bm".into();
+        let reference = MergeRef {
+            path: "/w".into(),
+            branch: "default".into(),
+            bookmark: "mark".into(),
+            node: "n".into(),
+        };
+        let status = BookmarkStatus {
+            value: " bm ".into(),
+            available: vec![],
+            state: "",
+            reason: String::new(),
+        };
+        let hg = draft_display(
+            &hg_tree,
+            "/w/.worktrees",
+            &edits,
+            true,
+            Some("id"),
+            Some(&reference),
+            Some(&status),
+        );
+        assert_eq!(hg.target.value, "mark");
+        assert_eq!(hg.target.title, "Bookmark: mark\nBranch: default\nWorktree: /w");
+        assert_eq!(hg.target_icon, TargetIcon::Bookmark);
+        assert_eq!(hg.bookmark.as_ref().map(|field| field.value.as_str()), Some(" bm "));
+        assert_eq!(hg.bookmark.as_ref().map(|field| field.title.as_str()), Some("bm"));
+        assert_eq!(hg.hint, "feat/a · feat/a · bm → mark");
+
+        let branch_only = MergeRef {
+            branch: "default".into(),
+            ..Default::default()
+        };
+        let branch = draft_display(
+            &hg_tree,
+            "/w/.worktrees",
+            &edits,
+            true,
+            Some("id"),
+            Some(&branch_only),
+            Some(&status),
+        );
+        assert_eq!(branch.target.value, "default");
+        assert_eq!(branch.target.title, "default");
+        assert_eq!(branch.target_icon, TargetIcon::Branch);
+
+        let blank = BookmarkStatus {
+            value: " ".into(),
+            available: vec![],
+            state: "",
+            reason: String::new(),
+        };
+        let none = draft_display(&hg_tree, "/w/.worktrees", &edits, true, Some("missing"), None, Some(&blank));
+        assert_eq!(none.target_icon, TargetIcon::Merge);
+        assert_eq!(none.target.value, "missing");
+        assert_eq!(none.bookmark.as_ref().map(|field| field.title.as_str()), Some("No bookmark"));
+        assert_eq!(none.hint, "feat/a · feat/a → missing");
+    }
+
+    #[test]
+    fn draft_statuses_cover_directory_branch_bookmark_and_target() {
+        let rows = vec![
+            tree("/w", "main", Some("root")),
+            tree("/w/.worktrees/feat/a", "feat/a", Some("a")),
+        ];
+        let current = rows[0].clone();
+        let mut fields = DraftFields {
+            prefix: "feat".into(),
+            directory: "a".into(),
+            branch: "a".into(),
+            ..Default::default()
+        };
+        let mut edits = DraftEdits::default();
+        let statuses = draft_statuses(
+            &current,
+            &rows,
+            "/w/.worktrees",
+            &fields,
+            &edits,
+            false,
+            None,
+            false,
+            Some(&["main".to_string(), "feat/a".to_string()]),
+            Some("main"),
+        );
+        assert_eq!(statuses.directory, FieldStatus { state: "", reason: String::new() });
+        assert_eq!(statuses.branch, FieldStatus { state: "", reason: String::new() });
+        assert_eq!(statuses.bookmark, None);
+        assert_eq!(statuses.target, FieldStatus { state: "", reason: String::new() });
+
+        fields.branch = "b".into();
+        edits.branch = Some("b".into());
+        let manual = draft_statuses(
+            &current,
+            &rows,
+            "/w/.worktrees",
+            &fields,
+            &edits,
+            false,
+            None,
+            false,
+            Some(&["main".to_string(), "feat/a".to_string()]),
+            Some("main"),
+        );
+        assert_eq!(manual.branch.state, "new");
+
+        fields.branch = "a".into();
+        edits.branch = Some("a".into());
+        let taken = draft_statuses(
+            &current,
+            &rows,
+            "/w/.worktrees",
+            &fields,
+            &edits,
+            false,
+            None,
+            false,
+            Some(&["main".to_string(), "feat/a".to_string()]),
+            Some("main"),
+        );
+        assert_eq!(taken.branch.state, "conflict");
+
+        let dup_rows = vec![
+            tree("/w", "main", Some("root")),
+            tree("/w/.worktrees/a", "feat/a", Some("a")),
+            tree("/other/a", "other", Some("dup")),
+        ];
+        let mut dup_fields = fields.clone();
+        dup_fields.prefix.clear();
+        dup_fields.directory = "a".into();
+        let mut dup_edits = DraftEdits::default();
+        dup_edits.directory = Some("a".into());
+        let conflict = draft_statuses(
+            &current,
+            &dup_rows,
+            "/w/.worktrees",
+            &dup_fields,
+            &dup_edits,
+            false,
+            None,
+            false,
+            None,
+            Some("main"),
+        );
+        assert_eq!(conflict.directory.state, "conflict");
+        assert_eq!(conflict.directory.reason, "Worktree name in use.");
+
+        let mut hg_tree = current.clone();
+        hg_tree.bookmark = "bm".into();
+        hg_tree.refs = Some(json!({"bookmarks": [{"bookmark": "bm", "branch": "main"}]}));
+        let hg_fields = DraftFields {
+            prefix: String::new(),
+            directory: "w".into(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        let hg_edits = DraftEdits::default();
+        let hg = draft_statuses(
+            &hg_tree,
+            &rows[..1],
+            "/w/.worktrees",
+            &hg_fields,
+            &hg_edits,
+            false,
+            None,
+            true,
+            Some(&["main".to_string()]),
+            None,
+        );
+        assert_eq!(hg.directory.state, "");
+        assert_eq!(hg.branch.state, "");
+        let bookmark = hg.bookmark.as_ref().unwrap();
+        assert_eq!(bookmark.value, "bm");
+        assert_eq!(bookmark.state, "");
+        assert_eq!(hg.target.state, "invalid");
+        assert_eq!(hg.target.reason, "Choose an existing mainline.");
+
+        let mut other_fields = hg_fields.clone();
+        other_fields.directory = "elsewhere".into();
+        let other = draft_statuses(
+            &hg_tree,
+            &rows[..1],
+            "/w/.worktrees",
+            &other_fields,
+            &hg_edits,
+            false,
+            None,
+            true,
+            Some(&["main".to_string()]),
+            Some("main"),
+        );
+        assert_eq!(other.branch.state, "conflict");
+        assert_eq!(other.bookmark.as_ref().map(|status| status.value.as_str()), Some(""));
+    }
+
+    #[test]
+    fn hg_controls_choose_message_and_retry_priority() {
+        let mut draft = tree("/w/.worktrees/a", "feat/a", Some("id"));
+        draft.extra.insert("rev".into(), json!(-1));
+        let loading = hg_controls(&draft);
+        assert!(loading.bookmark_disabled);
+        assert_eq!(loading.message.as_deref(), Some("Loading branches and bookmarks…"));
+        assert_eq!(loading.retry, None);
+
+        draft.refs = Some(json!({"bookmarks": []}));
+        let negative = hg_controls(&draft);
+        assert!(negative.bookmark_disabled);
+        assert_eq!(negative.message, None);
+        draft.extra.insert("rev".into(), json!(0));
+        assert!(!hg_controls(&draft).bookmark_disabled);
+        draft.extra.remove("rev");
+        assert!(!hg_controls(&draft).bookmark_disabled);
+
+        draft.refs = None;
+        draft.needs_trust = true;
+        draft.failed = Some("boom".into());
+        let trust = hg_controls(&draft);
+        assert!(trust.bookmark_disabled);
+        assert_eq!(trust.message.as_deref(), Some("Trust this Share to read its references"));
+        assert_eq!(trust.retry, Some(HgRetry::Trust));
+
+        draft.needs_trust = false;
+        let failed = hg_controls(&draft);
+        assert_eq!(failed.message.as_deref(), Some("boom"));
+        assert_eq!(failed.retry, Some(HgRetry::Retry));
+
+        draft.failed = Some(String::new());
+        let pending = hg_controls(&draft);
+        assert_eq!(pending.message.as_deref(), Some("Loading branches and bookmarks…"));
+        assert_eq!(pending.retry, None);
     }
 }
