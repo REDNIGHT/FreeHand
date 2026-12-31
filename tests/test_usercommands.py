@@ -25,7 +25,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
                           "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
-                          "handoff", "cleanup", "docs", "explore", "compare"}  # /review stays out
+                          "handoff", "cleanup", "docs", "explore", "compare", "regression"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -33,7 +33,9 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     skill = os.path.join("deploy", "SKILL.md")
     assert f"{skill} first" in usercommands.expand(project, "/deploy staging", project=True)
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
-    assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
+    init = usercommands.expand(project, "/init", project=False)
+    assert names["init"]["description"] == "为当前仓库编写或改进 AGENTS.md"
+    assert all(word in init for word in ("根目录", "静态检查", "具体命令", "代码布局", "已有 AGENTS.md", "不要从头重写"))
     assert usercommands.expand(project, "/review", project=False) == usercommands.builtin("review")
     assert usercommands.expand(project, "/improve-codebase-architecture", project=False) is None
     assert usercommands.expand(project, "/nothing here", project=False) is None
@@ -89,6 +91,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "verify": ("实际执行", "本次改动", "不修改代码、测试或配置", "不自动修复", "编译", "集成测试",
                    "原始缺陷", "真正覆盖", "最终改动对应的实测证据", "子对话的完成声明", "未验证",
                    "复用结果", "补查缺口", "不以静态检查代替运行验证", "不把部分通过说成全部通过", "本地通过不代表目标环境通过"),
+        "regression": ("本次任务", "不修改实现、测试或配置", "不自动修复", "用户指定的基准", "未提交", "下游功能",
+                       "可比的输入", "隔离工作副本", "不切换或回退", "跳过不能算通过", "削弱断言", "预期变化", "新增回归",
+                       "已有问题", "偶发失败", "证据不足", "未验证", "复现方式"),
         "acceptance": ("原始需求", "不修改代码或测试", "不从现有实现反推需求", "实际证据", "截图",
                        "需求遗漏", "实现偏差", "未经要求的额外改动", "测试通过不等于验收通过", "失败场景",
                        "实际交付版本", "独立验收", "复用可靠证据", "预期", "实际结果", "必需项未通过或未验证时，不宣布整体验收通过"),

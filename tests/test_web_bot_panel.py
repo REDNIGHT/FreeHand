@@ -224,6 +224,7 @@ def test_memory_completes_commands_and_local_and_network_skills(client, chrome_p
     c = client.hub.controller(sid)
     client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
     web.start(p, client, sid)
+    p.eval("freehandLanguage('zh')")
     bot_tab(p)
     p.eval("$('bot-memory').focus()")
 
@@ -239,6 +240,8 @@ def test_memory_completes_commands_and_local_and_network_skills(client, chrome_p
     type_into(p, MEMORY, "检查时 /docs 和 /")
     p.wait_for(f"{options}.includes('/plan')")
     assert {"/docs", "/review", "/test", "/custom"} <= set(p.eval(options))
+    p.wait_for("$('bot-option-plan').querySelector('.command-name')?.textContent === '实施方案'")
+    assert p.eval("$('bot-option-test').querySelector('.d').textContent") == 'A skill'
     assert "//web-design" not in p.eval(options) and "/trim" not in p.eval(options)
     (isolated_home / 'commands' / 'custom.md').write_text('Latest custom command')
     click(p, '.bot-editor .command-refresh')

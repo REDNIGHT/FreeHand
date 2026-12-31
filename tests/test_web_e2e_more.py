@@ -1027,6 +1027,11 @@ def test_test_review_completion_and_separate_scopes(tmp_path, page):
     check_command_message(tmp_path, page, steps, steps, 'test-review-commands')
 
 
+def test_regression_completion_and_separate_scopes(tmp_path, page):
+    steps = {'regression': '对照主线检查导出重构是否影响历史记录', 'impact': '分析下游调用方', 'verify': '运行导出测试'}
+    check_command_message(tmp_path, page, steps, ('regression',), 'regression-commands')
+
+
 def test_tdd_completion_and_verification_scope(tmp_path, page):
     steps = {'tdd': '修复导出取消后重试出现重复记录的问题', 'verify': '核实导出相关回归测试的结果'}
     check_command_message(tmp_path, page, steps, ('tdd',), 'tdd-commands')
