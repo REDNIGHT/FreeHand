@@ -1558,7 +1558,6 @@ export default {
   "This image could not be read back": "이 이미지를 다시 읽을 수 없음",
   "Up next": "다음",
   "Show less": "간략히 보기",
-  "Collapse": "접기",
   "Take back": "회수",
   "$1 more": "외 $1개",
   "Back to the question, before the model reads it": "모델이 읽기 전에 질문으로 돌아가기",

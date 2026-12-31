@@ -1504,7 +1504,6 @@ export default {
   "This image could not be read back": "無法重新讀取這張圖片",
   "Up next": "下一則",
   "Show less": "收合",
-  "Collapse": "收合",
   "Take back": "收回",
   "$1 more": "還有 $1 則",
   "Back to the question, before the model reads it": "在模型讀取前，回到問題",

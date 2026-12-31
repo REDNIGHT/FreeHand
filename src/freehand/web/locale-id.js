@@ -1724,7 +1724,6 @@ export default {
   "This image could not be read back": "Gambar ini tidak dapat dibaca kembali",
   "Up next": "Berikutnya",
   "Show less": "Tampilkan lebih sedikit",
-  "Collapse": "Ciutkan",
   "Take back": "Tarik kembali",
   "$1 more": "$1 lagi",
   "Back to the question, before the model reads it": "Kembali ke pertanyaan sebelum model membacanya",

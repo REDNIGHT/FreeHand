@@ -1494,7 +1494,6 @@
     "This image could not be read back": "无法重新读取此图片",
     "Up next": "下一条",
     "Show less": "收起",
-    "Collapse": "收起",
     "Take back": "撤回",
     "$1 more": "还有 $1 条",
     "Back to the question, before the model reads it": "在模型读取前返回问题",

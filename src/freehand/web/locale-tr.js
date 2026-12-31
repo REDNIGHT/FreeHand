@@ -1710,7 +1710,6 @@ export default {
   "This image could not be read back": "Bu görsel geri okunamadı",
   "Up next": "Sıradaki",
   "Show less": "Daha az göster",
-  "Collapse": "Daralt",
   "Take back": "Geri al",
   "$1 more": "$1 tane daha",
   "Back to the question, before the model reads it": "Model okumadan önce soruya dön",

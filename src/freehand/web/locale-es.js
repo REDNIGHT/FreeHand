@@ -1736,7 +1736,6 @@ export default {
   "This image could not be read back": "No se pudo volver a leer esta imagen",
   "Up next": "Siguiente",
   "Show less": "Mostrar menos",
-  "Collapse": "Contraer",
   "Take back": "Retirar",
   "$1 more": "$1 más",
   "Back to the question, before the model reads it": "Volver a la pregunta antes de que el modelo la lea",

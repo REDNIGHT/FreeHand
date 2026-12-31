@@ -1720,7 +1720,6 @@ export default {
   "This image could not be read back": "Не вдалося повторно прочитати це зображення",
   "Up next": "Далі",
   "Show less": "Згорнути",
-  "Collapse": "Згорнути",
   "Take back": "Відкликати",
   "$1 more": "Ще $1",
   "Back to the question, before the model reads it": "Повернутися до запитання, поки модель його не прочитала",

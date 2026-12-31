@@ -1706,7 +1706,6 @@ export default {
   "This image could not be read back": "Không thể đọc lại ảnh này",
   "Up next": "Tiếp theo",
   "Show less": "Hiện ít hơn",
-  "Collapse": "Thu gọn",
   "Take back": "Thu hồi",
   "$1 more": "Còn $1 nữa",
   "Back to the question, before the model reads it": "Quay lại câu hỏi trước khi mô hình đọc",

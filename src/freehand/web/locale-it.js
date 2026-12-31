@@ -1757,7 +1757,6 @@ export default {
   "This image could not be read back": "Impossibile rileggere questa immagine",
   "Up next": "In arrivo",
   "Show less": "Mostra meno",
-  "Collapse": "Comprimi",
   "Take back": "Ritira",
   "$1 more": "Altri $1",
   "Back to the question, before the model reads it": "Torna alla domanda prima che il modello la legga",

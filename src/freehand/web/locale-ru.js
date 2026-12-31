@@ -1715,7 +1715,6 @@ export default {
   "This image could not be read back": "Не удалось повторно прочитать изображение",
   "Up next": "Далее",
   "Show less": "Свернуть",
-  "Collapse": "Свернуть",
   "Take back": "Отозвать",
   "$1 more": "Ещё $1",
   "Back to the question, before the model reads it": "Вернуться к вопросу, пока модель его не прочитала",
