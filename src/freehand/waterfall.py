@@ -358,9 +358,14 @@ class Waterfall:
             with self.lock:
                 self.listeners.discard(inbox)
 
-    def notify(self, path):
+    def notify(self, path, tree=None, client=None):
         for inbox in self.listeners:
             inbox.put(path)
+        # Idle boards have no flow stream. Relay explicit changes over open project conversations instead.
+        if tree is not None:
+            for sid, c in list(self.hub.controllers.items()):
+                if c.listeners and session.project_path(tree.nodes.get(sid, {})) == path:
+                    c.emit({'type': 'waterfall_changed', 'project': path, 'client': client})
 
     def save(self, c, state):
         with c.lock:
@@ -772,11 +777,12 @@ class Waterfall:
             flow = node_for(tree, fid, path)['flow']
             if action == 'memory':
                 return flow_memory.operate(fid, root, flow, data)
-            if action == 'create':
-                return self.create(path, fid, flow, data)
             if action == 'preview':
                 return tree_delete.preview(self.hub, fid, flow=Path(flow['worktree']))
-            if action in ('switch-options', 'switch'):
+            result = {'ok': True}
+            if action == 'create':
+                result = self.create(path, fid, flow, data)
+            elif action in ('switch-options', 'switch'):
                 require(fid not in self.active, waterfall_checkout.BUSY, 409)
                 with self.hub.workbench.lock:
                     choices = options(root)
@@ -795,6 +801,7 @@ class Waterfall:
                     if fid in self.active:
                         del self.active[fid]
                         self.notify_inputs(fid, tree.children.get(fid, []), flow['held'])
+                    self.notify(path, tree, data.get('client'))
                     raise
                 self.problems.pop(fid, None)
             elif action == 'pause':
@@ -806,5 +813,5 @@ class Waterfall:
                     self.update_flow(path, fid, held=True)
             else:
                 self.task_action(tree, fid, action, data)
-            self.notify(path)
-            return {'ok': True}
+            self.notify(path, tree if action != 'edit' else None, data.get('client'))
+            return result

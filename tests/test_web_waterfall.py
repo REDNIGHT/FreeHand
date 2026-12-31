@@ -998,6 +998,41 @@ def test_pinned_management_area(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
+def test_idle_board_follows_another_window_and_background_manager(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager, sid = board.create(), board.create()
+    board.post('pin', id=manager)
+    session.set_title(hub.controller(sid).dir, '确认排序方案')
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    page.eval("setInput('保留此草稿')")
+    board.queue(sid)
+    queued = f'document.querySelector(`.wf-dot.queued[data-id="{sid}"]`)'
+    page.wait_for(f'view.state.waterfall_locked && !!{queued}')
+    assert not hub.waterfall.active
+    review_screenshots(page, 'flow-task-other-window')
+    board.post('move', id=sid, stage='prep')
+    page.wait_for(f'!view.state.waterfall_locked && !{queued}')
+
+    parent = hub.controller(manager)
+    parent.busy = True
+    parent.checkout_turn = object()
+    try:
+        task = hub.workbench.post('flow', dict(session=manager, op='create', title='检查结果高亮'))['id']
+        page.wait_for(f'!!document.querySelector(`.wf-dot.prep[data-id="{task}"]`)')
+        hub.workbench.post('flow', dict(session=manager, op='queue', target=task))
+        page.wait_for(f'!!document.querySelector(`.wf-dot.queued[data-id="{task}"]`)')
+    finally:
+        parent.busy = False
+        parent.checkout_turn = None
+    session.set_title(hub.controller(task).dir, '调整高亮颜色')
+    page.eval("dispatchEvent(new Event('focus'))")
+    page.wait_for(f'document.querySelector(`.wf-dot.queued[data-id="{task}"]`)?.title === "调整高亮颜色"')
+    assert page.eval(f"view.session === '{sid}' && input.value === '保留此草稿'")
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, chrome_page):
     page, hub = chrome_page, board.client.hub
     manager = board.create()
