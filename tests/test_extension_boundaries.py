@@ -20,7 +20,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import agent, providers, toolpairs
 assert not any(m == 'freehand' or m.startswith('freehand.') for m in sys.modules)
-assert providers.Responses.unmatched([]) == (set(), set())
+assert toolpairs.unmatched([]) == (set(), set())
 ''', str(runtime)], check=True)
 
 
@@ -103,3 +103,15 @@ def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp
     assert rewind.cut_point(client, None, 'next', 0) == 2
     assert client.provider.pair_calls(client.items, 'interrupted') == 0
     assert client.items == [call, result, message]
+
+
+def test_repair_only_fills_the_unanswered_occurrence_of_a_reused_call_id(tmp_path):
+    client = agent.Agent(tmp_path)
+    client.provider = providers.get(providers.RESPONSES)
+    call = {'type': 'function_call', 'call_id': 'same', 'name': 'bash', 'arguments': '{}'}
+    result = client.provider.tool_result('same', 'completed')
+    client.items = [call, result, dict(call)]
+    assert not client.valid_pairs(client.items)
+    assert client.repair_tool_pairs() == 1
+    assert client.items == [call, result, call, client.provider.tool_result('same', agent.NO_RESULT)]
+    assert client.valid_pairs(client.items) and client.repair_tool_pairs() == 0

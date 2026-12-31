@@ -313,12 +313,12 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
-此处的配对与恢复逻辑涉及 `runtime/agent.py`、`runtime/providers.py`、`runtime/toolpairs.py` 和
-`runtime/imagefiles.py`。`prompt.md` 无差异。这里记录现有例外，不是对未来内核改动的预先授权。
+本地配对与恢复逻辑仅涉及 `runtime/agent.py` 和 `runtime/toolpairs.py`。`providers.py`、`imagefiles.py` 和
+`prompt.md` 与官方一致。这里记录现有例外，不是对未来内核改动的预先授权。
 
 | 例外 | 必须保留的行为 | 为什么不能只靠界面 |
 |---|---|---|
-| 双向配对 | `providers.py` 调用 `toolpairs.unmatched`；结果只能匹配此前未消费的同 ID 调用 | 同一轮可以多次请求模型 |
+| 双向配对 | `agent.py` 直接使用 `toolpairs`；旧结果不能匹配后续同 ID 调用 | 同一轮可以多次请求模型 |
 | 轮中保存 | `agent.py` 在工具执行前和每个结果返回后保存，检查点不能覆盖已接受的恢复前缀 | 崩溃后还需辨认已完成的工具和未返回的调用 |
 | 编辑 | 轮中、轮间及离线编辑由接口校验，明确拒绝后回退并通知模型 | 不再为待验证编辑生成本地配对警告和备份 |
 | 回退 | `extensions/rewind.py` 校验边界，官方 `cut_items` 同步截断恢复增量 | 不拆散工具记录，不恢复已撤回的消息 |

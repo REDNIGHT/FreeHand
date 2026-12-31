@@ -90,7 +90,7 @@
 
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
-| F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py`、`runtime/imagefiles.py` | 历史配对、恢复增量及附件快照 |
+| F001 | `runtime/toolpairs.py`、`runtime/agent.py` | 历史配对、恢复增量；复用官方模型接口和附件快照 |
 | F001 轮中保存 | `runtime/agent.py` | 执行前保存整批调用，每个结果返回后再保存；活动调用与已接受的恢复前缀分开 |
 | F002 图片 | `extensions/history.py`、`control.py`、`web/app.js` | 按模型轮号和路径留存实际请求的回复图；与用户附件编号、文件预览和本地 SVG 分开 |
 | F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |

@@ -53,6 +53,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import osutil as _osutil
     from . import calltrace as _trace
     from . import imagefiles as _images
+    from . import toolpairs as _toolpairs
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -63,6 +64,7 @@ except ImportError:                    # run as a script (container mode): its o
     import osutil as _osutil  # noqa: E402
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
+    import toolpairs as _toolpairs  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -1049,7 +1051,7 @@ class Agent:
             self.notes = []
 
     def valid_pairs(self, items: list[dict[str, Any]]) -> bool:
-        return self.provider.name != _providers.RESPONSES or not any(self.provider.unmatched(items))
+        return self.provider.name != _providers.RESPONSES or not any(_toolpairs.unmatched(items))
 
     def archive_unpaired(self, items: list[dict[str, Any]], action: str) -> None:
         path = self.state_dir / f"transcript.unpaired.{uuid.uuid4().hex}.json"
@@ -1059,21 +1061,27 @@ class Agent:
         self.journal("tool_pair_warning", notice=notice)
         self.observe("tool_pair_warning", notice=notice)
 
+    def _pair_calls(self, items: list[dict[str, Any]]) -> int:
+        # Responses may reuse an ID after a completed call. Its earlier result cannot answer the new call.
+        if self.provider.name == _providers.RESPONSES:
+            return _toolpairs.pair_calls(items, NO_RESULT, self.provider.tool_result)
+        return self.provider.pair_calls(items, NO_RESULT)
+
     def repair_tool_pairs(self) -> int:
         """A legacy transcript may already be damaged, with no clean version to revert to."""
         invalid: set[int] = set()
         # An edit awaiting API validation is not a damaged history, even after a restart or sync.
         if self.provider.name == _providers.RESPONSES and not self.edited_pending:
-            missing, invalid = self.provider.unmatched(self.items)
+            missing, invalid = _toolpairs.unmatched(self.items)
             if not missing and not invalid:
                 return 0
             if invalid:
                 self.archive_unpaired(self.items, f"Set aside {len(invalid)} unpaired item(s)")
                 self.items = [item for i, item in enumerate(self.items) if i not in invalid]
-        added = self.provider.pair_calls(self.items, NO_RESULT)
+        added = self._pair_calls(self.items)
         if added:
             if self.edited_pending and self._edit_tail:
-                self.provider.pair_calls(self._edit_tail, NO_RESULT)
+                self._pair_calls(self._edit_tail)
             self.notes.append(f"[harness] {added} tool call(s) had no result because the agent process stopped "
                               "before they returned; each got an error result. Re-run them if still needed.")
             self.journal("tool_result_repair", added=added)
