@@ -1998,7 +1998,6 @@ export default {
   "Branch mismatch": "Branch tidak cocok",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch tidak cocok. Percakapan: $1\nSaat ini: $2",
   "Branch created: $1": "Cabang dibuat: $1",
-  "Branch name set: ": "Set nama cabang: ",
   "Branch tip commit": "Sambungkan ujung cabang",
   "Branch unavailable": "Cabang tidak tersedia",
   "Branches and bookmarks": "Branch dan markah",
@@ -2448,8 +2447,9 @@ export default {
     "Titik pemeriksaan file masih disimpan. Coba lagi sebentar lagi.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Layanan lokal harus berjalan. Tugas menggunakan izin dan folder percakapan ini.",
-  "The name is used for the next commit. Your files stay in place.":
-    "Nama yang digunakan untuk melakukan berikutnya. file Anda tetap di tempat.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Buat dan pindah ke cabang dengan commit awal tanpa perubahan berkas. Bookmark aktif mengikuti commit.",
   "The saved reply image is unavailable.": "Gambar jawaban yang disimpan tidak tersedia.",
   "The source file will not change.": "File sumber tidak akan berubah.",
   "The tree changed. Refresh and try again.": "Pokok berubah. bersihkan dan coba lagi.",

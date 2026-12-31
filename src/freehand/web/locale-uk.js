@@ -1994,7 +1994,6 @@ export default {
   "Branch mismatch": "Гілки не збігаються",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Гілки не збігаються. Розмова: $1\nПоточний: $2",
   "Branch created: $1": "Створено гілку: $1",
-  "Branch name set: ": "Набір назв філіалів: ",
   "Branch tip commit": "Визначення витоку філії",
   "Branch unavailable": "Відділ недоступний",
   "Branches and bookmarks": "Гілки і закладки",
@@ -2445,7 +2444,9 @@ export default {
     "Проверка файлу все ще зберігається. Пробайте знову незабаром.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Мережана служба повинна бути запущена. Задачі використовують дозвіли і папку цієї розмови.",
-  "The name is used for the next commit. Your files stay in place.": "Назва використовується для наступного запису.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Створює гілку й перемикає на неї з першим комітом без змін файлів. Активна закладка рухається за комітом.",
   "The saved reply image is unavailable.": "Заховане зображення відповіді недоступне.",
   "The source file will not change.": "Витоковий файл не зміниться.",
   "The tree changed. Refresh and try again.": "Змінився дерев'яний колір, відновлюйте і спробуйте знову.",

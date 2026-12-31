@@ -571,6 +571,6 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             from freehand import hgremote
             return hgremote.operate(main, data)
         record = records.get(str(root), {})
-        if record.get('managed') and action in ('switch', 'commit', 'branch-close', 'merge-ref'):
+        if record.get('managed') and action in ('switch', 'commit', 'branch-create', 'branch-close', 'merge-ref'):
             verified(main, root, records)
         return hgflow.operate(root, data)

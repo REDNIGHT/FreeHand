@@ -1981,7 +1981,6 @@ export default {
   "Branch mismatch": "Dal uyuşmazlığı",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Dal uyuşmazlığı. Sohbet: $1\nGeçerli: $2",
   "Branch created: $1": "Dal oluşturuldu: $1",
-  "Branch name set: ": "Şube adı seti: ",
   "Branch tip commit": "Şube ucu yetkilendirilmiş",
   "Branch unavailable": "Çevre mevcut değil",
   "Branches and bookmarks": "Dallar ve yer imleri",
@@ -2429,8 +2428,9 @@ export default {
     "Dosya kontrol noktası hala kaydediliyor. Lütfen kısa süre sonra tekrar deneyin.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Yapacaklar bu sohbetin izinlerini ve klasörünü kullanır.",
-  "The name is used for the next commit. Your files stay in place.":
-    "Adı bir sonraki gönderme için kullanılır. Dosyalarınız yerinde kalır.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Dosya değişikliği içermeyen ilk commit ile dalı oluşturur ve ona geçer. Etkin yer imi commit ile ilerler.",
   "The saved reply image is unavailable.": "Kaydedilen cevap resmi kullanılamaz.",
   "The source file will not change.": "Kaynak dosya değişmeyecek.",
   "The tree changed. Refresh and try again.": "Ağaç değişti. Yeniden çalış.",

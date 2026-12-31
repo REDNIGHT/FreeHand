@@ -2001,7 +2001,6 @@ export default {
   "Branch mismatch": "Niezgodność gałęzi",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Niezgodność gałęzi. Rozmowa: $1\nBieżący: $2",
   "Branch created: $1": "Utworzono gałąź: $1",
-  "Branch name set: ": "Zestaw nazw oddziałów: ",
   "Branch tip commit": "Wskaźnik oddziału",
   "Branch unavailable": "Oddział nie dostępny",
   "Branches and bookmarks": "Gałęzie i zakładki",
@@ -2448,7 +2447,9 @@ export default {
     "/Prześledzenie pliku jest nadal zapisywane. /Proszę spróbować ponownie.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Lokalna usługa musi być w toku. zadania wykorzystują uprawnienia i foldery tej rozmowy.",
-  "The name is used for the next commit. Your files stay in place.": "Nazwa jest używana do następnego wysyłania.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Tworzy gałąź i przełącza na nią z pierwszym commitem bez zmian w plikach. Aktywna zakładka podąża za commitem.",
   "The saved reply image is unavailable.": "Zapisane zdjęcie odpowiedzi nie jest dostępne.",
   "The source file will not change.": "Plik źródłowy nie ulegnie zmianie.",
   "The tree changed. Refresh and try again.": "Drzewo zmieniło się, odśwież i spróbuj ponownie.",

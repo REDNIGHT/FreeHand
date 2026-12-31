@@ -1976,7 +1976,6 @@ export default {
   "Branch mismatch": "Nhánh không khớp",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Nhánh không khớp. Cuộc trò chuyện: $1\nHiện tại: $2",
   "Branch created: $1": "Đã tạo nhánh: $1",
-  "Branch name set: ": "Đặt tên chi nhánh: ",
   "Branch tip commit": "Lưu ý đầu nhánh",
   "Branch unavailable": "Nhánh không khả dụng",
   "Branches and bookmarks": "Các nhánh và dấu trang",
@@ -2433,8 +2432,9 @@ export default {
     "Điểm kiểm tra tập tin vẫn đang được lưu. Xin hãy thử lại trong một thời gian ngắn.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Dịch vụ địa phương phải được chạy. nhiệm vụ sử dụng quyền và thư mục của cuộc trò chuyện này.",
-  "The name is used for the next commit. Your files stay in place.":
-    "Tên được sử dụng cho các giao dịch tiếp theo. tệp của bạn vẫn giữ vị trí.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Tạo và chuyển sang nhánh bằng commit đầu tiên không đổi tệp. Dấu trang đang hoạt động sẽ đi theo commit.",
   "The saved reply image is unavailable.": "Hình ảnh trả lời được lưu không có sẵn.",
   "The source file will not change.": "Tệp nguồn sẽ không thay đổi.",
   "The tree changed. Refresh and try again.": "Cây thay đổi. làm sạch và thử lại.",

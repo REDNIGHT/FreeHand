@@ -1997,7 +1997,6 @@ export default {
   "Branch mismatch": "Branch divergente",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch divergente. Conversa: $1\nAtual: $2",
   "Branch created: $1": "Branch criada: $1",
-  "Branch name set: ": "Conjunto de nomes de agências: ",
   "Branch tip commit": "Comprometo de ponta de ramo",
   "Branch unavailable": "Filiale indisponível",
   "Branches and bookmarks": "Branches e marcadores",
@@ -2448,8 +2447,10 @@ export default {
     "O ponto de verificação do ficheiro ainda está a ser salvo. Tente novamente em breve.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "O serviço local deve estar em execução. As tarefas usam as permissões e pasta desta conversa.",
-  "The name is used for the next commit. Your files stay in place.":
-    "O nome é usado para o próximo compromisso. Os seus ficheiros ficam no lugar.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Cria e troca para a ramificação com um primeiro commit sem mudanças nos arquivos. O "
+      + "marcador ativo acompanha o commit.",
   "The saved reply image is unavailable.": "A imagem de resposta guardada não está disponível.",
   "The source file will not change.": "O ficheiro de origem não vai mudar.",
   "The tree changed. Refresh and try again.": "A árvore mudou, refresque e tente novamente.",

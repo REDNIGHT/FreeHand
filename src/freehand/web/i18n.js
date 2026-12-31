@@ -1731,7 +1731,6 @@
     "Branch mismatch": "分支不一致",
     "Branch mismatch. Conversation: $1\nCurrent: $2": "分支不一致。对话指定：$1\n实际分支：$2",
     "Branch created: $1": "分支已创建：$1",
-    "Branch name set: ": "已设置分支名： ",
     "Branch tip commit": "分支最新提交",
     "Branch unavailable": "分支不可用",
     "Branches and bookmarks": "分支和书签",
@@ -2151,7 +2150,9 @@
     "The file checkpoint is still being saved. Please try again shortly.": "正在保存文件检查点，请稍后重试。",
     "The local service must be running. Tasks use this conversation’s permissions and folder.":
       "本地服务运行时，按当前对话权限自动发送消息，直接在原工作目录中执行。",
-    "The name is used for the next commit. Your files stay in place.": "新分支名用于下一次提交，工作目录的文件不变。",
+    ["Create and switch with a first commit that includes no file changes. "
+      + "An active bookmark follows the commit."]:
+      "立即创建并切换分支。首次提交不包含文件改动；当前活动书签会随提交前移。",
     "The saved reply image is unavailable.": "无法引用此图片：回复中的图片副本不可用。",
     "The source file will not change.": "原始文件不会被修改。",
     "The tree changed. Refresh and try again.": "对话树已更新，请重试。",

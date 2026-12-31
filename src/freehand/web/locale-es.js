@@ -2010,7 +2010,6 @@ export default {
   "Branch mismatch": "La rama no coincide",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "La rama no coincide. Conversación: $1\nActual: $2",
   "Branch created: $1": "Rama creada: $1",
-  "Branch name set: ": "Nombre de la rama: ",
   "Branch tip commit": "Compromiso de la punta de la rama",
   "Branch unavailable": "No hay una rama disponible",
   "Branches and bookmarks": "Ramas y marcadores",
@@ -2471,7 +2470,9 @@ export default {
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "El servicio local debe estar en ejecución. Las tareas utilizan los permisos y carpeta de esta "
       + "conversación.",
-  "The name is used for the next commit. Your files stay in place.": "El nombre se usa para el próximo compromiso.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Crea y cambia a la rama con un primer commit sin cambios de archivos. El marcador activo avanza con el commit.",
   "The saved reply image is unavailable.": "La imagen de respuesta guardada no está disponible.",
   "The source file will not change.": "El archivo fuente no cambiará.",
   "The tree changed. Refresh and try again.": "El árbol cambió, refresca y intenta de nuevo.",

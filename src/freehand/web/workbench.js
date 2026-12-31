@@ -1009,7 +1009,7 @@
     const op = async (action, extra = {}) => {
       const result = await worktreeAction(sid, data, action, extra);
       if (sid !== view.session) return;
-      if (action === "branch-create") toast(tr("Branch name set: ") + extra.name);
+      if (action === "branch-create") toast(tr("Branch created: $1", extra.name));
       else if (action === "bookmark-create") toast(tr("Bookmark created: ") + extra.name);
       else if (result.output) toast(result.output.slice(-300));
       if (result.result) {
@@ -1163,11 +1163,12 @@
         }
       }
       const newBranch = tr("New branch");
-      const setBranchName = iconButton("plus", newBranch, async () => {
+      const createBranch = iconButton("plus", newBranch, async () => {
         const { cwd, branch, node, new_branch: pending, merging } = data;
         if (merging) return toast(tr("Finish the merge first."));
-        const prompt = tr("The name is used for the next commit. Your files stay in place.");
-        const name = await askText(newBranch, prompt, "", { action: tr("Set") });
+        const prompt = tr("Create and switch with a first commit that includes no file changes. " +
+          "An active bookmark follows the commit.");
+        const name = await askText(newBranch, prompt, "", { action: tr("Create") });
         if (!name || !stillHere(cwd)) return;
         const args = { name, node };
         if (pending) {
@@ -1179,8 +1180,8 @@
         }
         await ok("branch-create", args);
       }, "hg-set-branch");
-      setBranchName.append(el("span", "", newBranch));
-      const named = row(el("span", "git-sync", tr("Named branches")), setBranchName);
+      createBranch.append(el("span", "", newBranch));
+      const named = row(el("span", "git-sync", tr("Named branches")), createBranch);
       named.classList.add("hg-named-heading");
       pane.append(named);
       if (data.new_branch) {

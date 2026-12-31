@@ -2033,7 +2033,6 @@ export default {
   "Branch mismatch": "Branch diverso",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch diverso. Conversazione: $1\nCorrente: $2",
   "Branch created: $1": "Branch creato: $1",
-  "Branch name set: ": "Set di nomi di branch: ",
   "Branch tip commit": "Commit di ramificazione",
   "Branch unavailable": "Non disponibile",
   "Branches and bookmarks": "Branch e segnalibri",
@@ -2491,7 +2490,9 @@ export default {
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Il servizio locale deve essere in esecuzione. Le attività utilizzano le autorizzazioni e la "
       + "cartella di questa conversazione.",
-  "The name is used for the next commit. Your files stay in place.": "Il nome viene usato per il prossimo commit.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Crea e passa al branch con un primo commit senza modifiche ai file. Il segnalibro attivo avanza con il commit.",
   "The saved reply image is unavailable.": "L'immagine di risposta salvata non è disponibile.",
   "The source file will not change.": "Il file sorgente non cambierà.",
   "The tree changed. Refresh and try again.": "Il cane è cambiato, ripristinare e provare di nuovo.",

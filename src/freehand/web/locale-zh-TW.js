@@ -1747,7 +1747,6 @@ export default {
   "Branch mismatch": "分支不一致",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "分支不一致。對話指定：$1\n實際分支：$2",
   "Branch created: $1": "已建立分支：$1",
-  "Branch name set: ": "已設定分支名： ",
   "Branch tip commit": "分支最新提交",
   "Branch unavailable": "分支不可用",
   "Branches and bookmarks": "分支和書籤",
@@ -2166,7 +2165,9 @@ export default {
   "The file checkpoint is still being saved. Please try again shortly.": "正在儲存檔案檢查點，請稍後重試。",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "本地服務執行時，按當前對話許可權自動傳送訊息，直接在原工作目錄中執行。",
-  "The name is used for the next commit. Your files stay in place.": "新分支名用於下一次提交，工作目錄的檔案不變。",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "立即建立並切換分支。首次提交不包含檔案變更；目前作用中的書籤會隨提交前移。",
   "The saved reply image is unavailable.": "無法引用此圖片：回覆中的圖片副本不可用。",
   "The source file will not change.": "原始檔案不會被修改。",
   "The tree changed. Refresh and try again.": "對話樹已更新，請重試。",

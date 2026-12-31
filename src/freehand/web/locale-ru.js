@@ -1990,7 +1990,6 @@ export default {
   "Branch mismatch": "Ветки не совпадают",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Ветки не совпадают. Беседа: $1\nТекущий: $2",
   "Branch created: $1": "Ветка создана: $1",
-  "Branch name set: ": "Набор наименований филиалов: ",
   "Branch tip commit": "Бранч Тип Коммисс",
   "Branch unavailable": "Недоступный филиал",
   "Branches and bookmarks": "Ветки и закладки",
@@ -2441,8 +2440,10 @@ export default {
     "Проверка файла все еще сохраняется. Пожалуйста, попробуйте снова в ближайшее время.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Местная служба должна работать. Задачи используют разрешения и папку этого разговора.",
-  "The name is used for the next commit. Your files stay in place.":
-    "Название используется для следующего залога. Ваши файлы остаются на месте.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Создаёт ветку и переключается на неё первым коммитом без изменений файлов. Активная "
+      + "закладка следует за коммитом.",
   "The saved reply image is unavailable.": "Сохраненное изображение ответа недоступно.",
   "The source file will not change.": "Источник файла не изменится.",
   "The tree changed. Refresh and try again.": "Древо изменилось, освежите и попробуйте снова.",

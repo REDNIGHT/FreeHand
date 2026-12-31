@@ -1810,7 +1810,6 @@ export default {
   "Branch mismatch": "브랜치 불일치",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "브랜치 불일치. 대화: $1\n현재: $2",
   "Branch created: $1": "브랜치 생성됨: $1",
-  "Branch name set: ": "브랜치 이름 세트: ",
   "Branch tip commit": "브랜치 끝을 설정합니다",
   "Branch unavailable": "브랜치이 사용되지 않습니다",
   "Branches and bookmarks": "브랜치 및 북마크",
@@ -2237,7 +2236,9 @@ export default {
   "The file checkpoint is still being saved. Please try again shortly.": "파일 체크포인트는 아직 저장 중입니다. 다시 한번 시도해 보세요.",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "로컬 서비스가 실행되어야 합니다. 작업은 이 대화의 권한과 폴더를 사용합니다.",
-  "The name is used for the next commit. Your files stay in place.": "그 이름은 다음 커밋에 사용되는데 파일은 그대로 유지되죠",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "파일 변경 없이 최초 커밋으로 브랜치를 만들고 전환합니다. 활성 북마크는 커밋을 따라 이동합니다.",
   "The saved reply image is unavailable.": "저장된 응답 이미지는 사용이 불가능합니다.",
   "The source file will not change.": "소스 파일은 변경되지 않습니다.",
   "The tree changed. Refresh and try again.": "나무가 바뀌었네 다시 한번 해봐",

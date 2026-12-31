@@ -1804,7 +1804,6 @@ export default {
   "Branch mismatch": "ブランチの不一致",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "ブランチの不一致。会話： $1\n現在： $2",
   "Branch created: $1": "ブランチを作成しました: $1",
-  "Branch name set: ": "ブランチ名セット: ",
   "Branch tip commit": "ブランチの先端コミット",
   "Branch unavailable": "ブランチは利用できません",
   "Branches and bookmarks": "ブランチとブックマーク",
@@ -2231,7 +2230,9 @@ export default {
   "The file checkpoint is still being saved. Please try again shortly.": "ファイルチェックポイントはまだ保存されています。すぐに戻ってみてください。",
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "ローカルサービスの起動が必要です。この会話の権限とフォルダーでタスクを実行します。",
-  "The name is used for the next commit. Your files stay in place.": "次のコミットに使う名前で ファイルはそのままです",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "ファイル変更を含まない初回コミットでブランチを作成して切り替えます。有効なブックマークはコミットに追従します。",
   "The saved reply image is unavailable.": "保存された返信画像は利用できません。",
   "The source file will not change.": "元のファイルは変更されません。",
   "The tree changed. Refresh and try again.": "樹が変わった 更新してもう一度試してください",

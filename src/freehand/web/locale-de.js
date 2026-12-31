@@ -2027,7 +2027,6 @@ export default {
   "Branch mismatch": "Branch stimmt nicht überein",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch stimmt nicht überein. Unterhaltung: $1\nAktuell: $2",
   "Branch created: $1": "Branch erstellt: $1",
-  "Branch name set: ": "Name der Branchstelle: ",
   "Branch tip commit": "Verknüpfung der Branchstelle",
   "Branch unavailable": "Branchstelle nicht verfügbar",
   "Branches and bookmarks": "Branches und Lesezeichen",
@@ -2493,7 +2492,10 @@ export default {
   "The local service must be running. Tasks use this conversation’s permissions and folder.":
     "Der lokale Dienst muss ausgeführt werden. Aufgaben verwenden die Berechtigungen und den Ordner "
       + "dieses Gesprächs.",
-  "The name is used for the next commit. Your files stay in place.": "Der Name wird für den nächsten Commit verwendet.",
+  ["Create and switch with a first commit that includes no file changes. "
+    + "An active bookmark follows the commit."]:
+    "Erstellt und wechselt zum Branch mit einem ersten Commit ohne Dateiänderungen. Ein "
+      + "aktives Lesezeichen folgt dem Commit.",
   "The saved reply image is unavailable.": "Das gespeicherte Antwortbild ist nicht verfügbar.",
   "The source file will not change.": "Die Quelldatei wird sich nicht ändern.",
   "The tree changed. Refresh and try again.": "Der Baum hat sich geändert.",

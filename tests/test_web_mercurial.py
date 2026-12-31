@@ -617,41 +617,42 @@ def test_create_hg_share_in_panel_and_retry_name(client, repo, chrome_page):
 
 
 def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
+    from browser_ui import click
+    from freehand import hgflow
+
     page = chrome_page
-    start(page, client, create(client))
-    page.eval("freehandWorkbench.open('git')")
-    page.eval("document.querySelector('[data-name=Branches]').click()")
-    page.wait_for("!!document.querySelector('.hg-set-branch')")
-    page.eval("document.querySelector('.hg-set-branch').click()")
-    page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-ref code')?.title.includes('Pending first commit')", timeout=30)
-    assert page.eval("document.querySelector('.hg-ref[aria-current] code').innerText") == 'feature/login'
-    assert not page.eval("!!document.querySelector('.hg-ref[aria-current] button:not(.ref-copy)')")
-    assert 'feature/login' not in hg(repo, 'branches')
+    hg(repo, 'bookmark', 'active')
+    hg(repo, 'branch', 'feature/pending')
     (repo / 'code').write_text('local work')
+    start(page, client, create(client))
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
+    page.wait_for("document.querySelector('.hg-set-branch')?.textContent === '新建分支'")
+    before = hgflow.current(repo)
     for confirm in (False, True):
-        page.eval("document.querySelector('.hg-set-branch').click()")
+        click(page, '.hg-set-branch')
         page.wait_for("dialog.open && !!dialog.querySelector('input')")
+        assert '首次提交不包含文件改动' in page.eval('dialog.innerText')
+        if not confirm:
+            review_screenshots(page, 'hg-create-branch-confirm')
         page.eval("dialog.querySelector('input').value = 'feature/ui'; dialog.querySelector('.ink').click()")
-        page.wait_for("dialog.open && dialog.innerText.includes('Replace pending branch name?')")
-        assert all(name in page.eval('dialog.innerText') for name in ['feature/login', 'feature/ui'])
+        page.wait_for("dialog.open && dialog.innerText.includes('feature/pending')")
+        assert 'feature/ui' in page.eval('dialog.innerText')
         if not confirm:
             page.eval("dialog.querySelector('.row button').click()")
             page.wait_for("!dialog.open && !document.querySelector('.hg-set-branch').disabled")
-            assert hg(repo, 'branch').strip() == 'feature/login'
+            assert hgflow.current(repo) == before
         else:
             page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-ref[aria-current] code')?.innerText === 'feature/ui'", timeout=30)
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'feature/ui'")
+    new_branch = "document.querySelector('[data-ref-name=\"feature/ui\"][aria-current] code')"
+    page.wait_for(f"{new_branch}?.innerText === 'feature/ui'", timeout=30)
+    page.wait_for("document.querySelector('.chip.branch .checkout-label')?.textContent === 'feature/ui'")
+    assert '待首次提交' not in page.eval(f'{new_branch}.title')
+    head = hgflow.current(repo)
+    assert head['node'] != before['node'] and head['bookmark'] == 'active' and not head['new_branch']
+    assert hg(repo, 'log', '-r', '.', '-T', '{files}') == '' and hg(repo, 'status') == 'M code\n'
     assert (repo / 'code').read_text() == 'local work'
-    page.eval("document.querySelector('[data-name=Changes]').click()")
-    page.wait_for("document.querySelector('.git-files')?.innerText.includes('First commit on feature/ui')")
-    page.eval("document.querySelector('.wb-field input').value='begin'")
-    page.eval("document.querySelector('.git-content > button').click()")
-    page.wait_for('dialog.open')
-    page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-revision .git-sync')?.innerText.startsWith('1:')", timeout=30)
-    assert 'feature/ui' in hg(repo, 'branches') and 'feature/login' not in hg(repo, 'branches')
+    assert 'feature/ui' in hg(repo, 'branches') and 'feature/pending' not in hg(repo, 'branches')
+    review_screenshots(page, 'hg-create-branch-result')
     assert not page.exceptions
 
 
