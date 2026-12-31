@@ -5,7 +5,7 @@
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Keep the labels inset while the project bands extend to both edges of the sidebar. */
 #side:has(:is(#projects, #conversation-tree, #waterfall):not([hidden])) {
-  #sessions { --side-band: light-dark(#fff, #1d1d22); margin-inline: -12px; padding-inline: 0; }
+  #sessions { --side-band: light-dark(#fff, #19191d); margin-inline: -12px; padding-inline: 0; }
   /* Keep the resize hit area off the scrollbar without moving the divider. */
   .resize-side { right: -7px; }
   .resize-side::after { left: 0; }

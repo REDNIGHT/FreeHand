@@ -740,7 +740,7 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
             page.wait_for(f"document.querySelectorAll('{groups}').length === 4")
             clear = 'rgba(0, 0, 0, 0)'
             light = 'rgb(255, 255, 255)' if mode == 'tree' else clear
-            for theme, expected in [('light', light), ('dark', 'rgb(29, 29, 34)')]:
+            for theme, expected in [('light', light), ('dark', 'rgb(25, 25, 29)')]:
                 page.eval(f"applyTheme('{theme}')")
                 colors = page.eval(f"[...document.querySelectorAll('{groups}')]"
                                    ".map(group => getComputedStyle(group).backgroundColor)")
