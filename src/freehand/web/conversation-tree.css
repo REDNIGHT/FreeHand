@@ -14,7 +14,11 @@
 #pinned-list, #conversation-list, #project-list { padding-inline: 12px; }
 #project-list > .proj { margin-inline: -12px; }
 :is(#tree-groups, #project-list) > .proj { padding-inline: 12px; }
-#tree-groups > .proj:nth-child(even) { background: var(--side-band); }
+/* The project bounds the sticky bar. Its opaque backing stays behind the button's hover and drag highlights. */
+.tree-project-bar { position: sticky; top: var(--side-heading-height); z-index: 1; background: var(--side); }
+#tree-groups > .proj:nth-child(even), #tree-groups > .proj:nth-child(even) > .tree-project-bar {
+  background: var(--side-band); }
+#tree-groups .tree-row { scroll-margin-top: calc(var(--side-heading-height) + var(--project-heading-height)); }
 #project-list > .proj:nth-child(even) { background: light-dark(transparent, var(--side-band)); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;

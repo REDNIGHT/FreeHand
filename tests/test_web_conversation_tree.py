@@ -673,6 +673,53 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         e2e.stop(httpd, model)
 
 
+def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, page):
+    page.set_viewport(1280, 520)
+    folders = [tmp_path / name for name in ('alpha', 'beta')]
+    for index, folder in enumerate(folders):
+        folder.mkdir()
+        parent = saved(folder, 'Parent', 100 - index)
+        for n in range(20):
+            saved(folder, f'Child {n}', n + 1, parent.name)
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(folders[0], model.url, page, before=NO_POLL)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('#tree-groups .tree-row').length === 42")
+        page.eval("""window.side = $('sessions');
+            window.heads = () => [...$('tree-groups').querySelectorAll('.proj-head')];
+            window.edge = () => document.querySelector('#conversation-tree .side-head').getBoundingClientRect().bottom;
+            window.offset = el => el.getBoundingClientRect().top - edge();
+            window.first = heads()[0]; window.second = heads()[1];
+            window.nextTop = offset(second); side.scrollTop = 180""")
+        assert abs(page.eval('offset(first)')) < 1
+        assert page.eval("first.contains(document.elementFromPoint(65, edge() + 16))")
+        hover(page, '#tree-groups .proj:first-child .proj-head')
+        ui.click(page, '#tree-groups .proj:first-child .proj-head [data-menu]')
+        page.wait_for("!!document.querySelector('.pop button')")
+        ui.key(page, 'Escape')
+        page.eval('side.scrollTop = nextTop - first.offsetHeight / 2')
+        assert page.eval('offset(first) < 0 && offset(second) > 0 && '
+                         'offset(first) + first.offsetHeight <= offset(second)')
+        page.eval('side.scrollTop = nextTop + 100')
+        assert page.eval('first.getBoundingClientRect().bottom <= edge() && Math.abs(offset(second)) < 1')
+        page.eval("first.closest('.proj').querySelector('.tree-row').scrollIntoView({block:'nearest'})")
+        assert page.eval("offset(first.closest('.proj').querySelector('.tree-row')) >= first.offsetHeight - 1")
+        page.eval('side.scrollTop = 0')
+        assert page.eval('Math.abs(offset(first)) < 1 && Math.abs(offset(second) - nextTop) < 1')
+        page.eval('side.scrollTop = 180')
+        ui.click(page, '#tree-groups .proj:first-child .fold-mark')
+        assert page.eval("heads()[0].getAttribute('aria-expanded') === 'false' && Math.abs(offset(heads()[0])) < 1")
+        ui.key(page, 'ArrowRight')
+        assert page.eval("heads()[0].getAttribute('aria-expanded') === 'true'")
+        page.eval('side.scrollTop = 180')
+        ui.key(page, 'ArrowLeft')
+        assert page.eval("heads()[0].getAttribute('aria-expanded') === 'false' && Math.abs(offset(heads()[0])) < 1")
+        assert not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
 def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
     folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma', 'delta')]
     for folder in folders:

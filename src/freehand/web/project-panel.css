@@ -1,5 +1,5 @@
 .project-view :is(#dock, #more, .workspace-menu) { display: none; }
-.project-view:not(.empty-node-view) #tree-groups .proj.here > .proj-head { background: var(--press); }
+.project-view:not(.empty-node-view) #tree-groups .proj.here .proj-head { background: var(--press); }
 .empty-node-view .head-context { visibility: hidden; }
 #tree-groups .proj-head :is(.name, .fold-mark) { cursor: pointer; }
 #tree-groups .proj-head > .fold-mark { pointer-events: auto; }
