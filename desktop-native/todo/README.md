@@ -206,8 +206,13 @@
   Push/Pull/非 preview 调度）、`remote_plan_current` 双守卫、`remote_actions_key`/`RemoteActionsCache`
   缓存与强制清空、`merge_footer`（主/反向按钮文案/count/`already included`/disabled/目标 destination、
   `destination_path`、return/changes/conflict notes、`MergeAutoOption`）、`merge_actions_busy` 三态，
-  以及 `aiCheckoutOption` 通用 toggle/rollback/`merge_ai_save_ready`/`merge_ai_saved`；剩下述后端错误字段/
-  `private`/`expected` 与 `remote_rows.rs` 对接）
+  以及 `aiCheckoutOption` 通用 toggle/rollback/`merge_ai_save_ready`/`merge_ai_saved`；随后补齐
+  `remote_rows.rs`：`RemotePanel.private` 解析、`remote_panel_view`（会话空态 `Remotes · Not set`、Git
+  project 凭据提示、Hg session 提示、Add remote…/Add path… 对话框与默认值）、`remote_add_request`
+  （Git/Hg `mainPaths`/confirm payload）、Hg Incoming/Outgoing 检查控件、结果 heading/changeset
+  首行/`First 100 shown`/Pull…/Push… 确认与 `{name,url,confirm,preview}` payload；`gitops.rs` 的
+  `valid_remote_url` 对齐 `remote_choices.git_url`+`workbench.endpoint`（长度/空白/HTTPS 凭据、query、
+  fragment/SCP 字符）。剩下述后端错误字段/`private` 消费者/`expected` 与 `remote_rows.rs` 对接）
   - `merge-target.js::remoteRow`：初始状态渲染 `Loading…` 与 disabled Push/Pull（preview 模式不发起
     push-info，按钮保持 disabled）；`loadPlan` 仅在仍连接且 placeKey 未变时更新；`remoteActions` 以
     `JSON.stringify([branch, bookmark, sourceId, noMainline])` 缓存并在强制 load 时清空；
