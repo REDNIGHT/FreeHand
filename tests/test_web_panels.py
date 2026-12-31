@@ -37,6 +37,37 @@ def test_the_terminal_moves_its_cursor_erases_and_overwrites_as_a_shell_expects(
     assert screen("abc\x1b[1G\x1b[2@") == "  abc"                                # insert blanks
 
 
+def test_style_changes_keep_the_last_character_and_wrap_only_when_more_text_arrives():
+    for style in ("", "\x1b[m", "\x1b[0m", "\x1b[1m", "\x1b[31m\x1b[0m"):
+        assert screen("abcd" + style + "Z", cols=4) == "abcd\nZ"
+    then = "(s.write('1mZ'), [s.text(), s.lines[1][0].attr.fg, s.lines[0][3].attr.fg])"
+    assert screen("abcd\x1b[3", cols=4, then=then) == ["abcd\nZ", "#cd3131", None]
+    assert screen("ab漢\x1b[31mZ", cols=4) == "ab漢\nZ"
+    assert screen("1234\r\nabcd\x1b[0mZ", cols=4, rows=2, then="s.text(true)") == "1234\nabcd\nZ"
+
+
+def test_queries_and_input_modes_at_the_margin_do_not_move_the_cursor_or_cancel_the_wrap():
+    result = run(r"""(() => {
+      const replies = [], s = new FreehandTerminal.Screen(2, 4, r => replies.push(r));
+      s.write('abcd\x1b[31m\x1b[6n\x1b[5n\x1b[c\x1b[?1;25;2004h\x1b[?25l');
+      const before = s.text();
+      s.write('Z');
+      return [replies, before, s.text(), s.cursorVisible, s.appCursor, s.bracketedPaste];
+    })()""", "terminal.js")
+    assert result == [["\x1b[1;4R", "\x1b[0n", "\x1b[?1;2c"], "abcd", "abcd\nZ", False, True, True]
+
+
+def test_cursor_movement_and_erasure_still_cancel_a_pending_wrap_after_a_style_change():
+    edge = "abcd\x1b[31m"
+    assert screen(edge + "\x1bEZ", cols=4) == "abcd\nZ"
+    assert screen(edge + "\x1bDZ", cols=4) == "abcd\n   Z"
+    assert screen(edge + "\x1bMZ", cols=4) == "   Z\nabcd"
+    assert screen(edge + "\tZ", cols=4) == "abcd\nZ"                               # a tab stays at the margin
+    assert screen(edge + "\rZ", cols=4) == "Zbcd"
+    assert screen(edge + "\x1b[2GZ", cols=4) == "aZcd"
+    assert screen(edge + "\x1b[KZ", cols=4) == "abcZ"
+
+
 def test_colours_and_attributes_are_kept_per_cell():
     cells = screen("\x1b[1;31mR\x1b[0m\x1b[38;5;208mO\x1b[38;2;1;2;3mT\x1b[7mI",
                    then="s.lines[0].slice(0, 4).map((c) => [c.ch, c.attr.fg, c.attr.bold, c.attr.inverse])")
@@ -99,6 +130,27 @@ def test_lines_scrolled_off_stay_in_the_scrollback_and_resizing_keeps_the_last_l
         == [4, ["line6", "line7"]]
 
 
+def test_widening_restores_clipped_cells_in_scrollback_and_on_screen():
+    text = "0123456789-HISTORY\r\n0123456789-LIVE\r\nshort"
+    then = "(s.resize(2, 10), [s.text(true), (s.resize(2, 14), s.text(true)), (s.resize(2, 20), s.text(true))])"
+    assert screen(text, rows=2, then=then) == [
+        "0123456789\n0123456789\nshort", "0123456789-HIS\n0123456789-LIV\nshort", text.replace("\r", "")]
+
+
+def test_widening_restores_a_wide_glyph_and_its_colour_in_the_rendered_rows():
+    then = "(s.resize(2, 10), [s.runs()[0].map(r => r.text).join(''), (s.resize(2, 12), s.runs()[0])])"
+    narrow, wide = screen("123456789\x1b[31m漢X\r\n", rows=2, cols=12, then=then)
+    assert narrow == "123456789 "
+    assert wide[-1]["text"] == "漢X"
+    assert "#cd3131" in wide[-1]["style"]
+
+
+def test_widening_does_not_restore_erased_or_rewritten_output():
+    for edit in (r"\r\x1b[K", r"\rnew", r"\r\x1b[P", r"\r\x1b[@"):
+        then = f"(s.resize(2, 10), s.write('{edit}'), s.resize(2, 20), s.text())"
+        assert "OLD" not in screen("0123456789-OLD", rows=2, then=then)
+
+
 def test_the_shell_s_questions_are_answered_and_keys_follow_its_cursor_mode():
     assert run("(() => { const got = []; const s = new FreehandTerminal.Screen(10, 3, (r) => got.push(r)); "
                "s.write('ab\\x1b[6n\\x1b[c'); return got; })()", "terminal.js") == ["\x1b[1;3R", "\x1b[?1;2c"]
@@ -127,6 +179,17 @@ def model_label(name: str) -> str:
 ])
 def test_the_composer_names_a_model_as_people_say_it(name, label):
     assert model_label(name) == label
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_missing_newline_markers_are_notes_not_comment_targets(split):
+    marker = r"\ No newline at end of file"
+    patch = f"diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-old\n{marker}\n+new\n{marker}\n"
+    html = run(f"diffHtml({json.dumps(patch)}, {json.dumps(split)})", "md.js")
+    assert html.count("No newline at end of file") == 2
+    assert html.count('data-line="1"') == 2
+    assert html.count('class="d-num"') == 2
+    assert "Comment on line 0" not in html
 
 
 def test_diff_lines_carry_their_numbers_and_file_for_a_review_comment_and_are_coloured():
