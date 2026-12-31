@@ -1,8 +1,8 @@
 // Project rule management never changes which instructions a session loads.
 window.freehandProjectRules = (body, project, current, tr) => {
-  const { button, get } = freehandPanels;
+  const { get } = freehandPanels;
   const heading = el('div', 'project-heading');
-  const toggle = button('btn rule-toggle', '', tr('Expand'), icon('chev'));
+  const toggle = panelButton('chev', tr('Expand'), 'btn rule-toggle');
   const controls = el('div', 'wb-row');
   const section = el('section', 'project-agents');
   controls.append(toggle);
@@ -23,7 +23,7 @@ window.freehandProjectRules = (body, project, current, tr) => {
     project.rulesExpanded = expand;
     section.hidden = !expand;
     toggle.setAttribute('aria-expanded', String(expand));
-    toggle.replaceChildren(expand ? tr('Collapse') : tr('Expand'), icon('chev'));
+    setPanelIcon(toggle, 'chev', expand ? tr('Collapse') : tr('Expand'));
   });
   if (project.rulesExpanded) toggle.click();
 };
@@ -33,9 +33,8 @@ function renderRules(section, controls, project, rules, current, tr) {
   const folder = project.path, target = 'AGENTS.md';
   const add = button('icon rule-new', tr('New rule file'), icon('plus'));
   const tools = el('div', 'rule-tools');
-  const actions = el('div', 'wb-row');
   const content = el('div');
-  section.append(tools, actions, content);
+  section.append(tools, content);
   const { files, templates } = rules;
   if (!files) {
     content.append(el('p', 'wb-error', rules.error));
@@ -95,13 +94,12 @@ function renderRules(section, controls, project, rules, current, tr) {
     field.setAttribute('aria-label', file);
     field.value = old ?? '';
     const initial = field.value;
-    const cancel = button('btn', '', tr('Cancel'));
-    const submit = button('btn ink', '', tr('Save'));
+    const cancel = panelButton('close', tr('Cancel'));
+    const submit = panelButton('save', tr('Save'), 'btn ink');
     cancel.onclick = draw;
     submit.onclick = guard(() => save({ name: file, text: field.value, previous: old }));
     add.hidden = true;
     tools.replaceChildren(picker(file, () => field.value !== initial), cancel, submit);
-    actions.replaceChildren();
     content.className = 'wb-field';
     content.replaceChildren(field);
     field.focus();
@@ -154,11 +152,10 @@ function renderRules(section, controls, project, rules, current, tr) {
   function draw() {
     add.hidden = false;
     tools.replaceChildren();
-    actions.replaceChildren();
     content.className = '';
     content.replaceChildren();
     if (!name) {
-      const create = button('btn', '', tr('Create AGENTS.md'));
+      const create = panelButton('plus', tr('Create AGENTS.md'));
       create.onclick = () => edit(target, null);
       tools.append(el('span', 'lede', tr('No AI project rules yet')), create);
       return;
@@ -168,7 +165,7 @@ function renderRules(section, controls, project, rules, current, tr) {
       content.append(el('p', 'wb-error', tr('Cannot read file: ') + error));
       return;
     }
-    const modify = button('btn', '', tr('Edit'));
+    const modify = panelButton('pencil', tr('Edit'));
     modify.onclick = () => edit(name, text);
     if (text) {
       const copyText = button('icon rule-copy', tr('Copy Markdown'), icon('copy'));
@@ -182,18 +179,17 @@ function renderRules(section, controls, project, rules, current, tr) {
     }
     if (name !== target) {
       const label = targetText === null ? tr('Import to AGENTS.md') : tr('Overwrite');
-      const direct = button('btn rule-import', '', label);
+      const direct = panelButton('download', label, 'btn rule-import');
       direct.disabled = targetText === undefined;
       direct.onclick = guard(importFile);
-      actions.append(direct);
+      tools.append(direct);
     }
-    const ai = button('btn rule-ai', tr('Add to draft'), icon('skill'),
-      name === target ? tr('Organize with AI') : tr('Import with AI'));
+    const ai = panelButton('skill', name === target ? tr('Organize with AI') : tr('Import with AI'), 'btn rule-ai');
     ai.onclick = guard(organize);
-    actions.append(ai);
+    tools.append(ai);
     content.className = 'say raw';
     const meta = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(text);
-    content.innerHTML = markdown(text.slice(meta?.[0].length || 0));
+    panelMarkdown(content, text.slice(meta?.[0].length || 0));
     if (meta) content.prepend(el('pre', 'rule-meta', meta[0]));
     bindReplyImages(content);
   }

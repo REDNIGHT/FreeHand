@@ -243,7 +243,7 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
           return read(url, ...args);
         };
         freehandWorkbench.open('git', {tab:'Branches'})''')
-    page.wait_for("document.querySelector('.branch-new:enabled')?.textContent === 'New'")
+    page.wait_for("document.querySelector('.branch-new:enabled')?.ariaLabel === 'New branch'")
     git(root, 'branch', 'second')
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     click(page, '.branch-tools .refresh:last-child')
@@ -301,8 +301,8 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('release/test')")
-    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.innerText)") == [
-        '新建', 'AI清理', '刷新']
+    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.ariaLabel)") == [
+        '新建分支', 'AI清理', '刷新本地分支']
     assert page.eval("document.querySelector('.branch-tools .refresh').title") == '刷新本地分支'
     assert page.eval('''(() => {
       const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');

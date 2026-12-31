@@ -289,12 +289,16 @@ def test_work_summary_distinguishes_failed_from_stopped(page):
 def test_preview_tabs_markdown_source_html_and_stale_requests(client, chrome_page):
     page = chrome_page
     sid = client.request("/api/sessions", {})[1]["id"]
-    (client.hub.cwd / "readme.md").write_text("# Hello\n\n[file](source.html)")
+    (client.hub.cwd / "readme.md").write_text("# Hello\n\n[file](source.html)\n\n```md\n**Bold**\n```")
     (client.hub.cwd / "source.html").write_text('<script>window.pwned=true</script>')
     page.navigate(server.address(client.httpd, client.hub))
     page.eval(f"openSession({json.dumps(sid)})")
     page.eval(f"previewFile({json.dumps(sid)}, 'readme.md')")
     page.wait_for("document.querySelector('.preview-markdown h1')?.textContent === 'Hello'")
+    assert page.eval("""[...document.querySelectorAll('#drawer [data-md-view]')].map(b =>
+        b.querySelector('svg')?.checkVisibility() && b.title)""") == ['Preview', 'Source']
+    page.eval("document.querySelector('#drawer [data-md-view=source]').click()")
+    assert page.eval("document.querySelector('#drawer .code pre').checkVisibility()")
     page.eval("document.querySelector('[aria-label=\"Show Markdown source\"]').click()")
     assert "# Hello" in page.eval("document.querySelector('.file-preview:not([hidden]) .preview-source code').textContent")
     page.eval(f"previewFile({json.dumps(sid)}, 'source.html')")

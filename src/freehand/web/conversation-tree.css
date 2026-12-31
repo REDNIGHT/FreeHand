@@ -1,11 +1,13 @@
-.session-views { display: flex; flex: none; margin-right: 4px; background: var(--fill); border-radius: 7px; }
-.session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
+.session-views { display: flex; flex: none; margin-right: 4px; }
+.session-views [aria-pressed=false] { color: var(--faint); }
+.session-views [aria-pressed=false] .i { opacity: .5; }
+.session-views [aria-pressed=true] { color: light-dark(#000, #fff); }
 #conversation-tree .side-head, #waterfall .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Keep the labels inset while the project bands extend to both edges of the sidebar. */
 #side:has(:is(#projects, #conversation-tree, #waterfall):not([hidden])) {
-  #sessions { --side-band: light-dark(#fff, #1d1d22); margin-inline: -12px; padding-inline: 0; }
+  #sessions { --side-band: light-dark(#fff, #19191d); margin-inline: -12px; padding-inline: 0; }
   /* Keep the resize hit area off the scrollbar without moving the divider. */
   .resize-side { right: -7px; }
   .resize-side::after { left: 0; }
@@ -13,9 +15,18 @@
 #sessions .side-head { margin-inline: 12px; }
 #pinned-list, #conversation-list, #project-list { padding-inline: 12px; }
 #project-list > .proj { margin-inline: -12px; }
-:is(#tree-groups, #project-list) > .proj { padding-inline: 12px; }
-#tree-groups > .proj:nth-child(even) { background: var(--side-band); }
+:is(#tree-groups, #project-list) > .proj {
+  --project-top: calc((var(--above, 0) + 1) * var(--side-heading-height));
+  padding-inline: 12px;
+}
+/* The project bounds the sticky bar. Its opaque backing stays behind the button's hover and drag highlights. */
+.project-bar { position: sticky; top: var(--project-top); z-index: 1; background: var(--side);
+  margin-inline: -12px; padding-inline: 12px; box-shadow: inset 0 1px var(--hair); }
+#tree-groups > .proj:nth-child(even), #tree-groups > .proj:nth-child(even) > .project-bar {
+  background: var(--side-band); }
 #project-list > .proj:nth-child(even) { background: light-dark(transparent, var(--side-band)); }
+#project-list > .proj:nth-child(even) > .project-bar { background: light-dark(var(--side), var(--side-band)); }
+.proj :is(.row, .all) { scroll-margin-top: calc(var(--project-top) + var(--project-heading-height)); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }

@@ -15,8 +15,10 @@
 .drawer-tabs { display: inline-flex; flex-wrap: wrap; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
                min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .drawer-tabs[hidden] { display: none; }
-.drawer-tabs button { border: 0; background: none; color: var(--soft); font-size: 12.5px; padding: 4px 8px;
-                      border-radius: 7px; white-space: nowrap; cursor: pointer; line-height: 1.45; }
+.panel-action { display: inline-flex; align-items: center; justify-content: center; height: 28px; }
+#drawer .panel-action { width: 28px; padding: 0; flex: none; }
+#drawer .panel-action > svg.i { width: 16px; height: 16px; }
+.drawer-tabs button { border: 0; background: none; color: var(--soft); border-radius: 7px; cursor: pointer; }
 .drawer-tabs [data-panel="sessionInfo"] { position: relative; margin-left: 9px; }
 .drawer-tabs [data-panel="sessionInfo"]::before { content: ""; position: absolute; left: -5px; top: 22%; bottom: 22%;
   width: 1px; background: var(--edge); pointer-events: none; }

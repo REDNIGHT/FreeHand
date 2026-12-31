@@ -220,7 +220,8 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
    bottom, by --above and --below, while its list is out of sight. */
 #sessions > section { display: contents; }
 #sessions > section[hidden] { display: none; }
-.side-head { --side-heading-height: 40px; position: sticky; z-index: 2; height: var(--side-heading-height);
+#sessions { --side-heading-height: 40px; --project-heading-height: 34px; }
+.side-head { position: sticky; z-index: 2; height: var(--side-heading-height);
              top: calc(var(--above, 0) * var(--side-heading-height));
              bottom: calc(var(--below, 0) * var(--side-heading-height));
              box-sizing: border-box; display: flex; align-items: center; gap: 4px;
@@ -251,7 +252,7 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions::after { content: ""; display: block; height: 8px; }
 .proj { margin-bottom: 6px; }
 .proj-head { position: relative; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 5px;
-             min-height: 34px; border-radius: 8px; cursor: pointer;
+             min-height: var(--project-heading-height); border-radius: 8px; cursor: pointer;
              font-size: 18px; font-weight: 500; color: var(--muted); }
 .proj-head:hover { background: var(--hover); color: var(--ink); }
 .proj.here .proj-head { color: var(--ink); }
