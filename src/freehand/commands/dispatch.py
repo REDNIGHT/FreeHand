@@ -12,7 +12,7 @@ import time
 from urllib.error import HTTPError
 import uuid
 
-from freehand import conversation_tree, daemon, session, workbench
+from freehand import conversation_tree, daemon, session, workbench, workflow
 from freehand.commands import worktree
 from freehand.workbench import require
 
@@ -117,7 +117,9 @@ def operate(hub, parent, data: dict) -> dict:
         require(not parent.agent.cfg.get('read_only'), 'Dispatch is unavailable in read-only mode.', 409)
         parent.check_input()
         if op == 'start':
-            project = session.project_path(session._header(parent.dir))
+            info = session._header(parent.dir)
+            require(not workflow.is_unpinned_task(parent.dir, info), '工作流内仅置顶对话可发起调度。', 409)
+            project = session.project_path(info)
             require(project and session.trust(Path(project)) is True, 'Choose a trusted project.', 409)
             budget = data.get('budget')
             require(budget is None or type(budget) is int and budget > 0, 'Use a positive budget in seconds.')

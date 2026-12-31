@@ -22,6 +22,7 @@ RUN = '''开始执行。请按本对话中已经确认的方案动手实现，�
 - 完成后说明改了什么、怎么验证的；如果有未完成的部分，明确列出。'''
 RESUME = '继续执行未完成的任务'
 FILE = 'waterfall.json'
+MANAGER_COMMANDS = {'wait', 'dispatch', 'worktree'}
 STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
 STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
 ARCHIVE_BUSY = 'Wait for the conversation to finish or stop it before archiving.'
@@ -40,6 +41,11 @@ def task_row(rows, sid):
 def pin_time(tree, row):
     # Keep pins out of the execution state and its ordering.
     return tree.nodes[row['id']].get('flow_pinned_at', 0) if row['stage'] == 'prep' else 0
+
+
+def is_unpinned_task(folder, info=None):
+    # Scheduled wakes check the saved binding before opening a controller.
+    return (folder / FILE).is_file() and not (info or session._header(folder)).get('flow_pinned_at')
 
 
 def load_task(folder):
@@ -702,6 +708,8 @@ class Workflow:
             c = self.hub.controller(sid)
             with c.lock:
                 require(action == 'pin' or not c.wait_message, '请先撤回 /wait 等待消息，再取消置顶。', 409)
+                if action == 'unpin':
+                    self.hub.scheduler.revoke(sid)
                 require(session.set_flow_pin(c.dir, action == 'pin'), STALE, 409)
                 c.emit({'type': 'flags', 'state': c.state()})
         elif action == 'edit':

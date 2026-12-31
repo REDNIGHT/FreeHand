@@ -73,6 +73,14 @@
       return;
     }
     const active = () => body.isConnected && view.session === sid && view.drawer === "workbench";
+    function lockReason() {
+      if (view.state?.workflow_stage && !view.state.workflow_pinned) {
+        return tr("Only pinned conversations can schedule tasks in a workflow.");
+      }
+      if (!view.state?.input_locked) return "";
+      return editing ? tr("Scheduling is unavailable while sending is disabled.")
+        : tr("Sending disabled. Allow sending before re-enabling scheduled tasks.");
+    }
     const error = el("div", "wake-error");
     error.setAttribute("role", "alert");
     let plan, editing = false, previous, seq = 0, pending = 0;
@@ -83,17 +91,17 @@
       try {
         const state = await request(action, { session: sid, revision: plan?.revision, ...data });
         if (!active() || token !== seq) return;
-        const locked = view.state?.input_locked;
-        const snapshot = JSON.stringify([locked, state]);
+        const reason = lockReason();
+        const snapshot = JSON.stringify([reason, state]);
         if (!editing && previous === snapshot && action === "get" && !error.textContent) return;
         previous = snapshot;
         editing = false;
         error.textContent = state.error;
         plan = state.plan;
         body.replaceChildren(error);
-        if (locked) body.append(hint(tr("Sending disabled. Allow sending before re-enabling scheduled tasks.")));
-        if (plan) show(locked);
-        else if (!locked) body.append(heading(tr("No wake scheduled")),
+        if (reason) body.append(hint(reason));
+        if (plan) show(Boolean(reason));
+        else if (!reason) body.append(heading(tr("No wake scheduled")),
           hint(tr("Schedule a message to continue this conversation.")),
           row(button("plus", tr("Create schedule"), edit, "ink")));
         if (action !== "get") notices();
@@ -210,9 +218,9 @@
     }
     body.addEventListener("input-mode", () => {
       if (editing) {
-        const locked = view.state?.input_locked;
-        body.querySelector(".wake-form button[type=submit]").disabled = locked;
-        error.textContent = locked ? tr("Scheduling is unavailable while sending is disabled.") : "";
+        const reason = lockReason();
+        body.querySelector(".wake-form button[type=submit]").disabled = Boolean(reason);
+        error.textContent = reason;
       }
       else if (active()) load();
     });

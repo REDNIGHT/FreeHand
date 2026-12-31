@@ -385,6 +385,7 @@ class Controller:
                 "read_only": cfg.get("read_only") is True,
                 "input_locked": cfg.get("input_locked") is True,
                 "workflow_stage": self.workflow_stage,
+                "workflow_pinned": bool(info.get("flow_pinned_at")),
                 "workflow_locked": workflow.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": effort,
                 "turn_effort": cfg.get("reasoning_effort"),     # a queued message's own level while it runs

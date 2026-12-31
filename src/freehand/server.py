@@ -1076,8 +1076,11 @@ class Hub:
         commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)
         # Conversation references exist only in the web composer, not the terminal's Markdown commands.
         # Recognize a hidden /wait on submit so it is rejected rather than sent as plain text.
-        if (for_send or wait.allowed(c)) and not any(cmd["name"] == "wait" for cmd in commands):
+        if not any(cmd["name"] == "wait" for cmd in commands):
             commands.append(wait.COMMAND)
+        if c and not for_send and workflow.is_unpinned_task(c.dir):
+            commands = [cmd for cmd in commands
+                        if cmd["kind"] != "builtin" or cmd["name"] not in workflow.MANAGER_COMMANDS]
         return [{k: cmd[k] for k in ("name", "description", "kind")} for cmd in commands]
 
     def expand(self, c: Controller, text: str, invocation: dict[str, Any] | None = None) -> str:
@@ -1866,6 +1869,11 @@ class Handler(BaseHTTPRequestHandler):
                     return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
                 with c.lock:
                     c.check_input()
+                    if invocation and workflow.is_unpinned_task(c.dir):
+                        kinds = invocation.get("kinds") or {invocation["name"]: invocation["kind"]}
+                        for name, kind in kinds.items():
+                            if kind == "builtin" and name in workflow.MANAGER_COMMANDS:
+                                raise ControlError(f"工作流内仅置顶对话可使用 /{name}。")
                     return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
