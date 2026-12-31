@@ -2,8 +2,7 @@
 **한국어** · [Français](README.fr.md) · [Español](README.es.md)
 
 [실행 방법](#실행-방법) · [소스 코드](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
-[Microsoft Freehand](https://github.com/microsoft/FreeHand) ·
-[FreeHand Discord](https://discord.gg/FPwy4egNnw)
+[Microsoft Freehand](https://github.com/microsoft/FreeHand)
 
 # Freehand · REDNIGHT 버전
 
