@@ -620,7 +620,11 @@ pub const REMOTE_CONFLICT_HINT: &str = "On conflict, ask AI in this chat to take
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemotePlan {
     pub remote: String,
+    /// Opaque SHA-256 of the push URL returned by Git `push-info`; preserved for `plan` resubmission.
+    pub endpoint: String,
     pub pull_remote: String,
+    /// Opaque SHA-256 of the fetch URL returned by Git `push-info`.
+    pub pull_endpoint: String,
     pub url: String,
     pub pull_url: String,
     pub remote_name: String,
@@ -639,7 +643,9 @@ impl RemotePlan {
         let count = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
         RemotePlan {
             remote: text("remote"),
+            endpoint: text("endpoint"),
             pull_remote: text("pullRemote"),
+            pull_endpoint: text("pullEndpoint"),
             url: text("url"),
             pull_url: text("pullUrl"),
             remote_name: text("remoteName"),
@@ -650,6 +656,63 @@ impl RemotePlan {
             behind: count("behind"),
             choose_remote: crate::checkout::js_truthy(value.get("chooseRemote")),
         }
+    }
+}
+
+pub const MAINLINE_CHANGED: &str = "Remote target changed. Review it again. 远端目标已改变，请重新确认。";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainlinePlanError {
+    pub message: &'static str,
+    pub status: u16,
+}
+
+fn mainline_changed() -> MainlinePlanError {
+    MainlinePlanError {
+        message: MAINLINE_CHANGED,
+        status: 409,
+    }
+}
+
+/// `mainline_push._check_plan`: the remote to use must be non-empty, `data.plan` must be an object,
+/// and every key of the current four-key plan must equal the expected value. Git keeps the opaque
+/// `endpoint`/`pullEndpoint` digests; Hg keeps `url`/`pullUrl`. Extra display fields in the
+/// `push-info` response are ignored, matching Python's `all(expected.get(k) == v ...)`.
+pub fn remote_plan_check(
+    vcs: &str,
+    action: &str,
+    expected: Option<&Value>,
+    current: &RemotePlan,
+) -> Result<(), MainlinePlanError> {
+    let remote = if action.starts_with("pull") { &current.pull_remote } else { &current.remote };
+    if remote.is_empty() {
+        return Err(mainline_changed());
+    }
+    let Some(Value::Object(map)) = expected else {
+        return Err(mainline_changed());
+    };
+    let fields: [(&str, &str); 4] = if vcs == "hg" {
+        [
+            ("remote", current.remote.as_str()),
+            ("url", current.url.as_str()),
+            ("pullRemote", current.pull_remote.as_str()),
+            ("pullUrl", current.pull_url.as_str()),
+        ]
+    } else {
+        [
+            ("remote", current.remote.as_str()),
+            ("endpoint", current.endpoint.as_str()),
+            ("pullRemote", current.pull_remote.as_str()),
+            ("pullEndpoint", current.pull_endpoint.as_str()),
+        ]
+    };
+    if fields
+        .iter()
+        .all(|(key, value)| map.get(*key).and_then(Value::as_str) == Some(*value))
+    {
+        Ok(())
+    } else {
+        Err(mainline_changed())
     }
 }
 
@@ -1393,6 +1456,73 @@ mod tests {
         assert_eq!(failure.caption, "Unavailable");
         assert_eq!(failure.link_title, "offline");
         assert!(failure.push.is_none() && failure.pull.is_none());
+    }
+
+    #[test]
+    fn remote_plan_preserves_endpoints_and_checks_expected_plan_fields() {
+        let plan = RemotePlan::from_value(&serde_json::json!({
+            "remote": "origin/main",
+            "endpoint": "digest-push",
+            "pullRemote": "upstream/main",
+            "pullEndpoint": "digest-pull",
+            "remoteName": "origin",
+            "repository": "repo",
+            "pushAddress": "https://push.example/repo.git",
+            "pullAddress": "https://pull.example/repo.git",
+            "ahead": 2,
+            "behind": 1
+        }));
+        assert_eq!(plan.endpoint, "digest-push");
+        assert_eq!(plan.pull_endpoint, "digest-pull");
+        let expected = serde_json::json!({
+            "remote": "origin/main",
+            "endpoint": "digest-push",
+            "pullRemote": "upstream/main",
+            "pullEndpoint": "digest-pull",
+            "pushAddress": "display fields are ignored"
+        });
+        assert_eq!(remote_plan_check("git", "push-preview", Some(&expected), &plan), Ok(()));
+        assert_eq!(remote_plan_check("git", "pull-preview", Some(&expected), &plan), Ok(()));
+        assert_eq!(remote_plan_check("git", "push", None, &plan).unwrap_err().status, 409);
+        assert_eq!(
+            remote_plan_check("git", "push", Some(&serde_json::json!("not an object")), &plan)
+                .unwrap_err()
+                .message,
+            MAINLINE_CHANGED
+        );
+        let mut missing_endpoint = expected.clone();
+        missing_endpoint.as_object_mut().unwrap().remove("endpoint");
+        assert!(remote_plan_check("git", "push-preview", Some(&missing_endpoint), &plan).is_err());
+        let mut stale_endpoint = expected.clone();
+        stale_endpoint["pullEndpoint"] = serde_json::json!("other-digest");
+        assert!(remote_plan_check("git", "pull", Some(&stale_endpoint), &plan).is_err());
+
+        let hg = RemotePlan::from_value(&serde_json::json!({
+            "remote": "default-push",
+            "url": "/srv/push",
+            "pullRemote": "default",
+            "pullUrl": "/srv/main"
+        }));
+        let hg_expected = serde_json::json!({
+            "remote": "default-push",
+            "url": "/srv/push",
+            "pullRemote": "default",
+            "pullUrl": "/srv/main"
+        });
+        assert_eq!(remote_plan_check("hg", "outgoing", Some(&hg_expected), &hg), Ok(()));
+        assert!(remote_plan_check("hg", "incoming", Some(&hg_expected), &hg).is_ok());
+        let mut wrong_hg = hg_expected.clone();
+        wrong_hg["pullUrl"] = serde_json::json!("/srv/other");
+        assert!(remote_plan_check("hg", "incoming", Some(&wrong_hg), &hg).is_err());
+        let stale_hg_remote = RemotePlan::from_value(&serde_json::json!({
+            "remote": "",
+            "url": "",
+            "pullRemote": "default",
+            "pullUrl": "/srv/main"
+        }));
+        assert!(remote_plan_check("hg", "outgoing", Some(&hg_expected), &stale_hg_remote).is_err());
+        let no_pull = RemotePlan::from_value(&serde_json::json!({"remote": "origin/main", "endpoint": "d"}));
+        assert!(remote_plan_check("git", "pull-preview", Some(&expected), &no_pull).is_err());
     }
 
     #[test]

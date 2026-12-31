@@ -212,7 +212,13 @@
   （Git/Hg `mainPaths`/confirm payload）、Hg Incoming/Outgoing 检查控件、结果 heading/changeset
   首行/`First 100 shown`/Pull…/Push… 确认与 `{name,url,confirm,preview}` payload；`gitops.rs` 的
   `valid_remote_url` 对齐 `remote_choices.git_url`+`workbench.endpoint`（长度/空白/HTTPS 凭据、query、
-  fragment/SCP 字符）。剩下述后端错误字段/`private` 消费者/`expected` 与 `remote_rows.rs` 对接）
+  fragment/SCP 字符）。后续批次补齐 `merge.rs` 的 `RemotePlan.endpoint`/`pull_endpoint` 与
+  `remote_plan_check`（`mainline_push._check_plan` 的 Git/Hg 四字段对比），`remote_rows.rs` 的
+  `STALE`/`CONFIRM_REMOTE_CHANGE`/`INVALID_GIT_REMOTE_NAME`/`INVALID_GIT_REMOTE_URL`/`INVALID_HG_PATH`、
+  `valid_hg_destination`、`remote_configure_check`（confirm/expected/name/editable/URL/direction/branch 校验
+  与 push/pull 选择、Hg private settings 标记），以及 `gitops.rs::GIT_ACTIONS` 补入
+  `remote-select`/`remote-edit` 与对应 confirm/direction/url 校验。剩下述后端响应字段/`remote-choices`
+  `private` 消费者/会话拒绝 409 文案/`_save_git`、Hg 设置落盘与显示层对接）
   - `merge-target.js::remoteRow`：初始状态渲染 `Loading…` 与 disabled Push/Pull（preview 模式不发起
     push-info，按钮保持 disabled）；`loadPlan` 仅在仍连接且 placeKey 未变时更新；`remoteActions` 以
     `JSON.stringify([branch, bookmark, sourceId, noMainline])` 缓存并在强制 load 时清空；
@@ -220,7 +226,8 @@
     `aiCheckoutOption` 通用 busy/rollback 行为（Rust 目前只有 merge 请求体与远端行结果模型）。
   - `workbench.py`/`remote_choices.py` 的错误与响应字段：`remote-choices` 的 `private`、`RemotePanel.expected`
     必须原样回传（含 Hg `url`/`mainPaths` 规则）；有 session 时 Git remote 地址管理被拒绝的 409 文案；
-    `remote-select` 的 direction 校验与 stale 文案；这些在 `api.rs` 调用层与 `remote_rows.rs` 测试中补齐。
+    `remote-select`/`remote-edit` 的纯校验与 stale 文案已由 `remote_configure_check` 覆盖，剩余
+    `_save_git` 配置写入命令计划、Hg `_hg_settings` 落盘计划与 `api.rs` 调用层对接。
 - [x] **P2-1 Markdown 表格可选外框竖线**（本批完成）
   - `md.js::markdownBlocks` 表格数据行循环改为 `lines[i].includes("|")`；当 `cells` 仅 1 列且该行不同时匹配
     `/^\s*\|.*\|\s*$/` 时停止，避免行内代码/数学中的 `|` 被误判为表格行。`markdown.rs::parse_blocks`

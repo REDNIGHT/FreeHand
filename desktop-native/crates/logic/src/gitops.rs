@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 /// Every `action` value the Git branch of `Workbench.post("git", ...)` accepts.
-pub const GIT_ACTIONS: [&str; 24] = [
+pub const GIT_ACTIONS: [&str; 26] = [
     "stage",
     "unstage",
     "discard",
@@ -16,6 +16,8 @@ pub const GIT_ACTIONS: [&str; 24] = [
     "commit",
     "remote-add",
     "remote-remove",
+    "remote-select",
+    "remote-edit",
     "branch-new",
     "branch-delete",
     "fetch",
@@ -40,7 +42,7 @@ fn valid_remote_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-fn valid_remote_url(url: &str) -> bool {
+pub(crate) fn valid_remote_url(url: &str) -> bool {
     // `remote_choices.git_url`: at most 2047 characters, no whitespace, then HTTPS or scp syntax.
     if url.chars().count() >= 2048 || url.chars().any(char::is_whitespace) {
         return false;
@@ -157,6 +159,22 @@ pub fn git_payload(cwd: &str, action: &str, data: Value) -> Result<Value, String
                 let url = body.get("url").and_then(Value::as_str).unwrap_or("");
                 if !valid_remote_url(url) {
                     return Err("Use an HTTPS or user@host:repository Git URL.".into());
+                }
+            }
+        }
+        "remote-select" | "remote-edit" => {
+            if !confirm {
+                return Err("Confirm the remote configuration change.".into());
+            }
+            if action == "remote-edit" {
+                let url = body.get("url").and_then(Value::as_str).unwrap_or("");
+                if !valid_remote_url(url) {
+                    return Err("Use an HTTPS or user@host:repository Git URL.".into());
+                }
+            } else {
+                let direction = body.get("direction").and_then(Value::as_str).unwrap_or("");
+                if !matches!(direction, "push" | "pull" | "both") {
+                    return Err(crate::remote_rows::STALE.into());
                 }
             }
         }
@@ -532,6 +550,20 @@ mod tests {
         assert!(git_payload("/w", "remote-add", json!({"name": "origin", "url": "https://x/y", "confirm": true})).is_ok());
         assert!(git_payload("/w", "remote-add", json!({"name": "-bad", "url": "https://x/y", "confirm": true})).is_err());
         assert!(git_payload("/w", "nope", empty).is_err());
+        let select = json!({"name": "origin", "expected": {}, "confirm": true, "direction": "both"});
+        assert_eq!(git_payload("/w", "remote-select", select.clone()).unwrap()["action"], "remote-select");
+        assert!(git_payload("/w", "remote-select", json!({"name": "origin", "direction": "both"})).is_err());
+        let mut bad_direction = select;
+        bad_direction["direction"] = json!("sideways");
+        assert!(git_payload("/w", "remote-select", bad_direction).is_err());
+        let edit = json!({"name": "origin", "expected": {}, "confirm": true, "url": "https://x/y"});
+        assert_eq!(git_payload("/w", "remote-edit", edit).unwrap()["action"], "remote-edit");
+        assert!(git_payload(
+            "/w",
+            "remote-edit",
+            json!({"name": "origin", "expected": {}, "confirm": true, "url": "http://x/y"})
+        )
+        .is_err());
     }
 
     #[test]

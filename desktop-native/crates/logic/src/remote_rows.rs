@@ -11,6 +11,11 @@ pub const GIT_CREDENTIALS_NOTICE: &str =
 pub const HG_SESSION_NOTICE: &str =
     "Review incoming or outgoing changes first. Pull never updates files. Push is never forced.";
 pub const FIRST_100_SHOWN: &str = "First 100 shown";
+pub const STALE: &str = "Remote or branch changed. Refresh first. 远端或分支已改变，请刷新。";
+pub const CONFIRM_REMOTE_CHANGE: &str = "Confirm the remote configuration change.";
+pub const INVALID_GIT_REMOTE_NAME: &str = "Invalid remote name.";
+pub const INVALID_GIT_REMOTE_URL: &str = "Use an HTTPS or user@host:repository Git URL.";
+pub const INVALID_HG_PATH: &str = "Invalid Mercurial path.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteItem {
@@ -577,6 +582,161 @@ pub fn remote_panel_view(vcs: &str, has_session: bool, panel: &RemotePanel) -> R
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteConfigureError {
+    pub message: &'static str,
+    pub status: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteConfigureOutcome {
+    Edit,
+    Select {
+        branch: String,
+        push: String,
+        pull: String,
+        /// Hg writes branch remote selections into the Share's remotes settings when private paths own it.
+        private_settings: bool,
+    },
+}
+
+fn valid_configured_remote_name(name: &str) -> bool {
+    let count = name.chars().count();
+    if count == 0 || count > 200 || name.contains("..") {
+        return false;
+    }
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else { return false };
+    (first.is_ascii_alphanumeric() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
+}
+
+/// `gitflow._valid_branch`: Git `check-ref-format --branch` rules used before saving remote choices.
+fn valid_git_branch(name: &str) -> bool {
+    if name.is_empty()
+        || name == "@"
+        || name.starts_with('-')
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+    {
+        return false;
+    }
+    if name
+        .chars()
+        .any(|c| c.is_ascii_control() || c == ' ' || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+    {
+        return false;
+    }
+    name.split('/')
+        .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// `hgremote.destination`: trusted local folder or HTTPS/SSH URL without passwords/query/fragment.
+pub fn valid_hg_destination(value: &str) -> bool {
+    if value.is_empty()
+        || value.chars().any(|c| (c as u32) < 32)
+        || value.contains(['$', '?', '#'])
+    {
+        return false;
+    }
+    if std::path::Path::new(value).is_absolute() {
+        return true;
+    }
+    let Some((scheme, rest)) = value.split_once("://") else { return false };
+    if scheme != "https" && scheme != "ssh" {
+        return false;
+    }
+    if value.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_port = if let Some((userinfo, host_port)) = authority.rsplit_once('@') {
+        if scheme == "https" || userinfo.contains(':') {
+            return false;
+        }
+        host_port
+    } else {
+        authority
+    };
+    if let Some(bracketed) = host_port.strip_prefix('[') {
+        let Some((host, after)) = bracketed.split_once(']') else { return false };
+        return host.parse::<std::net::Ipv6Addr>().is_ok()
+            && (after.is_empty() || after.starts_with(':'));
+    }
+    let host = host_port.split(':').next().unwrap_or("");
+    !host.is_empty() && !host.starts_with('-')
+}
+
+/// Validation and selection of `remote_choices.configure` for `remote-select` and `remote-edit`.
+/// `data` is the POST body; `current_panel` is the live `panel(root, branch, main=...)` value.
+pub fn remote_configure_check(
+    vcs: &str,
+    current_branch: Option<&str>,
+    current_panel: &Value,
+    data: &Value,
+) -> Result<RemoteConfigureOutcome, RemoteConfigureError> {
+    let fail = |message: &'static str, status: u16| Err(RemoteConfigureError { message, status });
+    if data.get("confirm") != Some(&Value::Bool(true)) {
+        return fail(CONFIRM_REMOTE_CHANGE, 400);
+    }
+    let branch = crate::checkout::js_truthy(data.get("session"))
+        .then(|| current_branch.unwrap_or("").to_string());
+    let panel = RemotePanel::from_value(current_panel);
+    if data.get("expected") != Some(current_panel) {
+        return fail(STALE, 409);
+    }
+    let Some(name) = data.get("name").and_then(Value::as_str) else {
+        return fail(STALE, 409);
+    };
+    let Some(item) = panel.items.iter().find(|row| row.name == name) else {
+        return fail(STALE, 409);
+    };
+    let hg = vcs == "hg";
+    if !hg && !valid_configured_remote_name(name) {
+        return fail(INVALID_GIT_REMOTE_NAME, 400);
+    }
+    if data.get("action").and_then(Value::as_str) == Some("remote-edit") {
+        if !item.editable {
+            return fail(STALE, 409);
+        }
+        let url = data.get("url").and_then(Value::as_str);
+        if hg {
+            if !url.is_some_and(|u| u.chars().count() < 2048 && valid_hg_destination(u)) {
+                return fail(INVALID_HG_PATH, 400);
+            }
+        } else if !url.is_some_and(crate::gitops::valid_remote_url) {
+            return fail(INVALID_GIT_REMOTE_URL, 400);
+        }
+        return Ok(RemoteConfigureOutcome::Edit);
+    }
+    let direction = data.get("direction").and_then(Value::as_str);
+    let branch = branch.as_deref().unwrap_or("");
+    if branch.is_empty() || !matches!(direction, Some("push" | "pull" | "both")) {
+        return fail(STALE, 409);
+    }
+    if !hg && !valid_git_branch(branch) {
+        return fail(STALE, 409);
+    }
+    let direction = direction.unwrap_or("");
+    let pick = |key: &str, defaults: Option<&String>| {
+        if direction == key || direction == "both" {
+            name.to_string()
+        } else {
+            defaults.cloned().unwrap_or_default()
+        }
+    };
+    Ok(RemoteConfigureOutcome::Select {
+        branch: branch.to_string(),
+        push: pick("push", panel.push.as_ref()),
+        pull: pick("pull", panel.pull.as_ref()),
+        private_settings: hg && panel.private,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,5 +1103,169 @@ mod tests {
         assert!(empty.changes.is_empty());
         assert!(!empty.truncated);
         assert!(empty.execute.is_none());
+    }
+
+    #[test]
+    fn configure_validation_checks_confirm_expected_item_direction_and_urls() {
+        let panel = json!({
+            "branch": "feat",
+            "push": "origin",
+            "pull": "upstream",
+            "items": [
+                {"name": "origin", "address": "https://example/repo", "editable": true},
+                {"name": "upstream", "address": "https://example/up", "editable": false},
+                {"name": "-bad", "address": "https://example/bad", "editable": true}
+            ]
+        });
+        let edit = json!({
+            "session": "sid-1", "action": "remote-edit", "confirm": true, "name": "origin",
+            "expected": panel, "url": "https://example/new"
+        });
+        let mut missing_confirm = edit.clone();
+        missing_confirm.as_object_mut().unwrap().remove("confirm");
+        let error = remote_configure_check("git", Some("feat"), &panel, &missing_confirm).unwrap_err();
+        assert_eq!((error.message, error.status), (CONFIRM_REMOTE_CHANGE, 400));
+        let mut no_confirm = edit.clone();
+        no_confirm["confirm"] = json!("true");
+        assert!(remote_configure_check("git", Some("feat"), &panel, &no_confirm).is_err());
+
+        let mut stale = edit.clone();
+        stale["expected"]["push"] = json!("elsewhere");
+        let error = remote_configure_check("git", Some("feat"), &panel, &stale).unwrap_err();
+        assert_eq!((error.message, error.status), (STALE, 409));
+        let mut unknown = edit.clone();
+        unknown["name"] = json!("missing");
+        assert_eq!(remote_configure_check("git", Some("feat"), &panel, &unknown).unwrap_err().message, STALE);
+        let mut locked = edit.clone();
+        locked["name"] = json!("upstream");
+        assert_eq!(remote_configure_check("git", Some("feat"), &panel, &locked).unwrap_err().message, STALE);
+
+        assert_eq!(
+            remote_configure_check("git", Some("feat"), &panel, &edit),
+            Ok(RemoteConfigureOutcome::Edit)
+        );
+        let mut bad_url = edit.clone();
+        bad_url["url"] = json!("http://example/repo");
+        let error = remote_configure_check("git", Some("feat"), &panel, &bad_url).unwrap_err();
+        assert_eq!((error.message, error.status), (INVALID_GIT_REMOTE_URL, 400));
+        let mut bad_name = edit.clone();
+        bad_name["name"] = json!("-bad");
+        let error = remote_configure_check("git", Some("feat"), &panel, &bad_name).unwrap_err();
+        assert_eq!((error.message, error.status), (INVALID_GIT_REMOTE_NAME, 400));
+
+        let select = |direction: &str| {
+            json!({
+                "session": "sid-1", "action": "remote-select", "confirm": true, "name": "origin",
+                "expected": panel, "direction": direction
+            })
+        };
+        assert_eq!(
+            remote_configure_check("git", Some("feat"), &panel, &select("both")),
+            Ok(RemoteConfigureOutcome::Select {
+                branch: "feat".into(),
+                push: "origin".into(),
+                pull: "origin".into(),
+                private_settings: false,
+            })
+        );
+        assert_eq!(
+            remote_configure_check("git", Some("feat"), &panel, &select("push")),
+            Ok(RemoteConfigureOutcome::Select {
+                branch: "feat".into(),
+                push: "origin".into(),
+                pull: "upstream".into(),
+                private_settings: false,
+            })
+        );
+        assert_eq!(
+            remote_configure_check("git", Some("feat"), &panel, &select("pull")),
+            Ok(RemoteConfigureOutcome::Select {
+                branch: "feat".into(),
+                push: "origin".into(),
+                pull: "origin".into(),
+                private_settings: false,
+            })
+        );
+        assert_eq!(
+            remote_configure_check("git", Some("feat"), &panel, &select("sideways")).unwrap_err().message,
+            STALE
+        );
+        assert_eq!(remote_configure_check("git", None, &panel, &select("both")).unwrap_err().message, STALE);
+        assert_eq!(remote_configure_check("git", Some("-bad"), &panel, &select("both")).unwrap_err().message, STALE);
+
+        let hg_panel = json!({
+            "branch": "default",
+            "push": "default-push",
+            "pull": "default",
+            "private": true,
+            "items": [
+                {"name": "default", "url": "/srv/main", "address": "/srv/main", "editable": true}
+            ]
+        });
+        let mut hg_edit = json!({
+            "session": "sid-1", "action": "remote-edit", "confirm": true, "name": "default",
+            "expected": hg_panel, "url": "ssh://user@host/repo"
+        });
+        assert_eq!(
+            remote_configure_check("hg", Some("default"), &hg_panel, &hg_edit),
+            Ok(RemoteConfigureOutcome::Edit)
+        );
+        hg_edit["url"] = json!("https://user@host/repo");
+        let error = remote_configure_check("hg", Some("default"), &hg_panel, &hg_edit).unwrap_err();
+        assert_eq!((error.message, error.status), (INVALID_HG_PATH, 400));
+        let hg_select = json!({
+            "session": "sid-1", "action": "remote-select", "confirm": true, "name": "default",
+            "expected": hg_panel, "direction": "pull"
+        });
+        assert_eq!(
+            remote_configure_check("hg", Some("default"), &hg_panel, &hg_select),
+            Ok(RemoteConfigureOutcome::Select {
+                branch: "default".into(),
+                push: "default-push".into(),
+                pull: "default".into(),
+                private_settings: true,
+            })
+        );
+    }
+
+    #[test]
+    fn hg_destination_accepts_local_folders_or_https_ssh_without_credentials_or_extras() {
+        for valid in [
+            "/srv/repo",
+            "/srv/a b",
+            "/srv/é",
+            "https://host/repo",
+            "https://host",
+            "https://host:22/repo",
+            "https://[::1]/repo",
+            "ssh://user@host/repo",
+            "ssh://host/repo",
+            "ssh://user@host:22/repo",
+        ] {
+            assert!(valid_hg_destination(valid), "expected valid: {valid:?}");
+        }
+        for invalid in [
+            "",
+            "relative/path",
+            "/srv/$repo",
+            "/srv/a#b",
+            "/srv/a?b",
+            "/srv/a\tb",
+            "https://user@host/repo",
+            "https://user:pass@host/repo",
+            "ssh://user:pass@host/repo",
+            "ssh://-host/repo",
+            "https://-host/repo",
+            "http://host/repo",
+            "file:///srv/repo",
+            "https:///repo",
+            "ssh:///repo",
+            "https://host/a\nb",
+            "https://[bad]/repo",
+            "https://host/repo?x",
+            "https://host/repo#x",
+        ] {
+            assert!(!valid_hg_destination(invalid), "expected invalid: {invalid:?}");
+        }
     }
 }
