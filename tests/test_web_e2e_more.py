@@ -1006,9 +1006,9 @@ def test_simple_design_completion_and_impact_scope(tmp_path, page):
     check_command_message(tmp_path, page, steps, ('simple-design',), 'design-commands')
 
 
-def test_architecture_commands_complete_and_keep_distinct_scopes(tmp_path, page):
-    steps = {'architecture': '评估工作树管理的模块边界和状态归属',
-             'improve-codebase-architecture': '找出切换工作树时需要多处同步修改的逻辑'}
+def test_architecture_completion_and_impact_scope(tmp_path, page):
+    steps = {'architecture': '评估工作树管理的职责边界，结合维护热点给出改进优先级',
+             'impact': '分析调整工作树切换逻辑对现有功能的影响'}
     check_command_message(tmp_path, page, steps, steps, 'architecture-commands')
 
 
