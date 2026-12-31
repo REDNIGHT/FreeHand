@@ -260,6 +260,25 @@ pub fn select_tree(state: &mut DraftFormState, tree_index: usize) {
     state.active = None;
 }
 
+/// Clicking a mainline option (`targets` -> `option.onclick`): clear any typed target edit and
+/// select the option's exact key. The requested `draw(p, 'target')` and focus stay with the
+/// caller.
+pub fn choose_target(form: &mut DraftFormState, targets: &mut HgTargetsState, key: &str) {
+    form.edits.target = None;
+    targets.target = HgTargetChoice::Value(key.to_string());
+}
+
+/// Clicking a bookmark option (`bookmarks` -> `row.onclick`): assign the field value and apply
+/// the resulting `input` event (`edit(p, 'bookmark', undefined)`) — the field becomes active,
+/// the plan returns to `use`, and the raw value is stored as the bookmark edit. Focus and redraw
+/// stay with the caller.
+pub fn choose_bookmark(form: &mut DraftFormState, name: &str) {
+    form.active = Some(DraftFieldKey::Bookmark);
+    form.fields.bookmark = name.to_string();
+    form.plan_action = "use".into();
+    form.edits.bookmark = Some(name.to_string());
+}
+
 /// Draft initialization computed by `load(p)` once the worktree snapshot `data` is installed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DraftLoadState {
@@ -1472,6 +1491,170 @@ pub fn apply_hg_mainlines_result(state: &mut HgTargetsState, result: &Value) {
             add_hg_target(&mut state.entries, row, None);
         }
     }
+}
+
+/// Result of calling `read(p, tree)` in `hg-draft.js`: an already loaded tree resolves at once,
+/// an in-flight read is shared, otherwise a new request starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HgReadStart {
+    Loaded,
+    InFlight,
+    Start,
+}
+
+/// Start or share `read(p, tree)`: skip when `tree.refs` exists, return the in-flight read when
+/// `tree.reading` is set, otherwise clear `tree.failed` (`''`) and latch `tree.reading = true`.
+pub fn begin_hg_read(tree: &mut DraftTree) -> HgReadStart {
+    if tree.refs.is_some() {
+        return HgReadStart::Loaded;
+    }
+    if tree.reading {
+        return HgReadStart::InFlight;
+    }
+    tree.failed = Some(String::new());
+    tree.reading = true;
+    HgReadStart::Start
+}
+
+/// `load(p, tree)` guard in `hg-draft.js`: skip loaded trees, reads already in flight, and Shares
+/// that still need trust before calling `read`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HgLoadAction {
+    AlreadyLoaded,
+    Reading,
+    NeedsTrust,
+    Read,
+}
+
+impl HgLoadAction {
+    pub fn should_read(self) -> bool {
+        self == HgLoadAction::Read
+    }
+}
+
+pub fn hg_load_action(tree: &DraftTree) -> HgLoadAction {
+    if tree.refs.is_some() {
+        HgLoadAction::AlreadyLoaded
+    } else if tree.reading {
+        HgLoadAction::Reading
+    } else if tree.needs_trust {
+        HgLoadAction::NeedsTrust
+    } else {
+        HgLoadAction::Read
+    }
+}
+
+/// Effects decided when a `read` success handler and its `finally` settle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HgReadSettled {
+    /// The page was still current: the caller should now run `targets(p, tree)`.
+    pub apply_targets: bool,
+    /// `finally` requests `draw(p, 'refs')` because the page is current and this tree is still
+    /// selected or is the current root.
+    pub redraw: bool,
+}
+
+/// `read(p, tree).then(...).finally(...)` for a successful response: merge the result only while
+/// `current(p)` holds, then always clear `tree.reading`.
+pub fn finish_hg_read_success(
+    tree: &mut DraftTree,
+    branches: &mut Option<Vec<Value>>,
+    result: &Value,
+    page_current: bool,
+    tree_is_selected: bool,
+    tree_is_root: bool,
+) -> HgReadSettled {
+    if page_current {
+        apply_hg_refs_result(tree, branches, result);
+    }
+    tree.reading = false;
+    HgReadSettled {
+        apply_targets: page_current,
+        redraw: page_current && (tree_is_selected || tree_is_root),
+    }
+}
+
+/// `read(p, tree).catch(...).finally(...)`: record `err.message` regardless of the current page
+/// (like the catch callback), clear `tree.reading`, and return whether `finally` redraws the
+/// current draft references.
+pub fn finish_hg_read_error(
+    tree: &mut DraftTree,
+    message: &str,
+    page_current: bool,
+    tree_is_selected: bool,
+    tree_is_root: bool,
+) -> bool {
+    tree.failed = Some(message.to_string());
+    tree.reading = false;
+    page_current && (tree_is_selected || tree_is_root)
+}
+
+/// Per-page state for `loadMainlines(p)` in `hg-draft.js`: `p.mainlineRead` becomes truthy when
+/// the first request starts and never resets, and `p.loadingMarks` stays true until it settles.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HgMainlinesState {
+    pub started: bool,
+    pub loading_marks: bool,
+}
+
+/// Start `loadMainlines(p)` once per page. Returns false on repeat calls without touching
+/// `loading_marks`; a fresh start sets both `mainlineRead` truthiness and `loadingMarks`.
+pub fn begin_hg_mainlines(state: &mut HgMainlinesState) -> bool {
+    if state.started {
+        return false;
+    }
+    state.started = true;
+    state.loading_marks = true;
+    true
+}
+
+/// Settled outcome of the mainline bookmarks request.
+#[derive(Debug, Clone, Copy)]
+pub enum HgMainlinesOutcome<'a> {
+    Success(&'a Value),
+    Failure(&'a str),
+}
+
+/// Observable effects of `loadMainlines(p)`'s `then`/`catch`/`finally` callbacks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HgMainlinesSettled {
+    /// Success rows were applied to `targets` while the page was current.
+    pub applied: bool,
+    /// Error message to toast when the failing page is still current.
+    pub toast: Option<String>,
+    /// `finally` requests `draw(p, 'target')` when the page is current and either the target
+    /// chooser is active (`p.active === 'target'`) or a target edit exists.
+    pub redraw: bool,
+}
+
+/// Apply `loadMainlines(p)`'s callbacks: success updates `mainPath` and target rows only if the
+/// page is current; failure toasts only if current; `finally` always clears `loadingMarks` and
+/// decides the target redraw from the live form state.
+pub fn settle_hg_mainlines(
+    state: &mut HgMainlinesState,
+    targets: &mut HgTargetsState,
+    outcome: HgMainlinesOutcome<'_>,
+    page_current: bool,
+    form: &DraftFormState,
+) -> HgMainlinesSettled {
+    let mut applied = false;
+    let mut toast = None;
+    match outcome {
+        HgMainlinesOutcome::Success(result) => {
+            if page_current {
+                apply_hg_mainlines_result(targets, result);
+                applied = true;
+            }
+        }
+        HgMainlinesOutcome::Failure(message) => {
+            if page_current {
+                toast = Some(message.to_string());
+            }
+        }
+    }
+    state.loading_marks = false;
+    let wants_target = form.active == Some(DraftFieldKey::Target) || form.edits.target.is_some();
+    HgMainlinesSettled { applied, toast, redraw: page_current && wants_target }
 }
 
 impl HgTargetsState {
@@ -3313,5 +3496,231 @@ mod tests {
         assert_eq!(error.edits, DraftEdits::default());
         assert!(!error.from_parent);
         assert_eq!(error.child_error.as_deref(), Some("Parent folder not found."));
+    }
+
+    #[test]
+    fn hg_read_start_and_load_guard_share_inflight_and_respect_trust_order() {
+        let mut row = tree("/w", "default", Some("id-w"));
+        assert_eq!(begin_hg_read(&mut row), HgReadStart::Start);
+        assert!(row.reading);
+        assert_eq!(row.failed.as_deref(), Some(""));
+        assert_eq!(begin_hg_read(&mut row), HgReadStart::InFlight);
+        assert_eq!(hg_load_action(&row), HgLoadAction::Reading);
+
+        row.reading = false;
+        row.failed = Some("boom".into());
+        row.needs_trust = true;
+        assert_eq!(hg_load_action(&row), HgLoadAction::NeedsTrust);
+        assert!(!HgLoadAction::NeedsTrust.should_read());
+        assert!(HgLoadAction::Read.should_read());
+        assert_eq!(begin_hg_read(&mut row), HgReadStart::Start);
+        assert_eq!(row.failed.as_deref(), Some(""));
+        assert!(row.reading);
+
+        row.refs = Some(json!({"bookmarks": []}));
+        assert_eq!(begin_hg_read(&mut row), HgReadStart::Loaded);
+        assert_eq!(hg_load_action(&row), HgLoadAction::AlreadyLoaded);
+        row.reading = false;
+        row.needs_trust = false;
+        assert_eq!(hg_load_action(&row), HgLoadAction::AlreadyLoaded);
+    }
+
+    #[test]
+    fn finish_hg_read_merges_only_when_current_and_redraws_selected_or_root_tree() {
+        let mut row = tree("/w", "old", Some("id-w"));
+        assert_eq!(begin_hg_read(&mut row), HgReadStart::Start);
+        let mut branches = None;
+        let result = json!({
+            "branch": "feat",
+            "bookmark": "mark",
+            "node": "n1",
+            "refs": {
+                "bookmarks": [],
+                "branches": [{"branch": "default", "closed": false, "current": false}]
+            }
+        });
+        let settled = finish_hg_read_success(&mut row, &mut branches, &result, true, false, true);
+        assert_eq!(
+            settled,
+            HgReadSettled {
+                apply_targets: true,
+                redraw: true,
+            }
+        );
+        assert!(!row.reading);
+        assert_eq!(row.branch, "feat");
+        assert_eq!(row.bookmark, "mark");
+        assert_eq!(branches.as_ref().map(Vec::len), Some(1));
+        assert_eq!(row.refs.as_ref().unwrap()["branches"], json!(branches.clone().unwrap()));
+
+        let mut stale = tree("/other", "side", Some("id-o"));
+        assert_eq!(begin_hg_read(&mut stale), HgReadStart::Start);
+        stale.failed = Some("keep".into());
+        let mut stale_branches = None;
+        let settled = finish_hg_read_success(&mut stale, &mut stale_branches, &result, false, true, true);
+        assert_eq!(
+            settled,
+            HgReadSettled {
+                apply_targets: false,
+                redraw: false,
+            }
+        );
+        assert!(!stale.reading);
+        assert_eq!(stale.branch, "side");
+        assert_eq!(stale.failed.as_deref(), Some("keep"));
+        assert!(stale.refs.is_none());
+        assert!(stale_branches.is_none());
+
+        let mut failed = tree("/w", "old", Some("id-w"));
+        assert_eq!(begin_hg_read(&mut failed), HgReadStart::Start);
+        assert!(!finish_hg_read_error(&mut failed, "network down", true, false, false));
+        assert!(!failed.reading);
+        assert_eq!(failed.failed.as_deref(), Some("network down"));
+        assert_eq!(begin_hg_read(&mut failed), HgReadStart::Start);
+        assert_eq!(failed.failed.as_deref(), Some(""));
+
+        let mut stale_failed = tree("/other", "", Some("id-o"));
+        assert_eq!(begin_hg_read(&mut stale_failed), HgReadStart::Start);
+        assert!(!finish_hg_read_error(&mut stale_failed, "late error", false, true, true));
+        assert!(!stale_failed.reading);
+        assert_eq!(stale_failed.failed.as_deref(), Some("late error"));
+        assert!(finish_hg_read_error(&mut stale_failed, "retry error", true, true, false));
+    }
+
+    #[test]
+    fn settle_hg_mainlines_runs_once_and_clears_loading_marks_after_outcome() {
+        let root = tree("/root", "default", Some("id-root"));
+        let mut targets = reset_hg_targets(&root, std::slice::from_ref(&root));
+        let mut state = HgMainlinesState::default();
+        let mut form = DraftFormState::default();
+        form.active = Some(DraftFieldKey::Target);
+        assert!(begin_hg_mainlines(&mut state));
+        assert!(state.started);
+        assert!(state.loading_marks);
+        assert!(!begin_hg_mainlines(&mut state));
+        assert!(state.loading_marks);
+
+        let result = json!({
+            "mainRoot": "/main",
+            "refs": [
+                {"path": "/main", "identity": "id-main", "branch": "default", "bookmark": "m1", "node": "n1"}
+            ]
+        });
+        let settled = settle_hg_mainlines(
+            &mut state,
+            &mut targets,
+            HgMainlinesOutcome::Success(&result),
+            true,
+            &form,
+        );
+        assert_eq!(
+            settled,
+            HgMainlinesSettled {
+                applied: true,
+                toast: None,
+                redraw: true,
+            }
+        );
+        assert!(!state.loading_marks);
+        assert!(state.started);
+        assert_eq!(targets.main_path, "/main");
+        assert!(targets.entries.contains(&hg_key("bookmark", "m1", "/main")));
+        assert!(!begin_hg_mainlines(&mut state));
+
+        let mut stale = HgMainlinesState {
+            started: true,
+            loading_marks: true,
+        };
+        let before_path = targets.main_path.clone();
+        let stale_result = json!({"mainRoot": "/stale", "refs": []});
+        let settled = settle_hg_mainlines(
+            &mut stale,
+            &mut targets,
+            HgMainlinesOutcome::Success(&stale_result),
+            false,
+            &form,
+        );
+        assert_eq!(
+            settled,
+            HgMainlinesSettled {
+                applied: false,
+                toast: None,
+                redraw: false,
+            }
+        );
+        assert!(!stale.loading_marks);
+        assert_eq!(targets.main_path, before_path);
+
+        let mut failing = HgMainlinesState {
+            started: true,
+            loading_marks: true,
+        };
+        let mut idle_form = DraftFormState::default();
+        idle_form.edits.target = Some("typed".into());
+        let settled = settle_hg_mainlines(
+            &mut failing,
+            &mut targets,
+            HgMainlinesOutcome::Failure("request failed"),
+            true,
+            &idle_form,
+        );
+        assert_eq!(
+            settled,
+            HgMainlinesSettled {
+                applied: false,
+                toast: Some("request failed".into()),
+                redraw: true,
+            }
+        );
+        assert!(!failing.loading_marks);
+
+        let mut stale_failure = HgMainlinesState {
+            started: true,
+            loading_marks: true,
+        };
+        let settled = settle_hg_mainlines(
+            &mut stale_failure,
+            &mut targets,
+            HgMainlinesOutcome::Failure("late failure"),
+            false,
+            &form,
+        );
+        assert_eq!(
+            settled,
+            HgMainlinesSettled {
+                applied: false,
+                toast: None,
+                redraw: false,
+            }
+        );
+        assert!(!stale_failure.loading_marks);
+    }
+
+    #[test]
+    fn chooser_clicks_clear_target_edit_and_dispatch_bookmark_input() {
+        let mut form = DraftFormState::default();
+        form.active = Some(DraftFieldKey::Directory);
+        form.plan_action = "worktree".into();
+        form.edits.target = Some("typed".into());
+        form.edits.directory = Some("dir".into());
+        let root = tree("/root", "default", Some("id-root"));
+        let mut targets = reset_hg_targets(&root, std::slice::from_ref(&root));
+        targets.target = HgTargetChoice::Value("old".into());
+        choose_target(&mut form, &mut targets, "new-key");
+        assert_eq!(form.edits.target, None);
+        assert_eq!(targets.target, HgTargetChoice::Value("new-key".into()));
+        assert_eq!(form.active, Some(DraftFieldKey::Directory));
+        assert_eq!(form.plan_action, "worktree");
+        assert_eq!(form.edits.directory.as_deref(), Some("dir"));
+
+        form.fields.bookmark = "old".into();
+        form.edits.bookmark = Some("old".into());
+        form.active = Some(DraftFieldKey::Target);
+        form.plan_action = "branch".into();
+        choose_bookmark(&mut form, "mark");
+        assert_eq!(form.fields.bookmark, "mark");
+        assert_eq!(form.edits.bookmark.as_deref(), Some("mark"));
+        assert_eq!(form.active, Some(DraftFieldKey::Bookmark));
+        assert_eq!(form.plan_action, "use");
     }
 }

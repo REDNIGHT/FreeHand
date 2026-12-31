@@ -61,6 +61,9 @@ pub struct DraftTree {
     pub failed: Option<String>,
     #[serde(default)]
     pub refs: Option<Value>,
+    /// Runtime `tree.reading` latch from `hg-draft.js::read`; never serialized.
+    #[serde(skip)]
+    pub reading: bool,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
