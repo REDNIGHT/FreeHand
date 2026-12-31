@@ -19,10 +19,12 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 [Network skills](#05-network-skills) ·
 [Task panel](#07-task-panel) ·
 [Bot](#09-bot) ·
-[Waterfall](#10-waterfall) ·
+[Workflow](#10-workflow) ·
 [Full feature list (Chinese)](docs/local-features.md)
 
 > **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
+> Some screenshots show the [development branch](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability).
+> Buttons and layouts may differ on the default branch.
 
 ![Conversation tree, turn markers and an inline SVG diagram of a cache miss](docs/assets/rednight/conversations-en.png)
 
@@ -39,7 +41,7 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 | [07 Task panel](#07-task-panel) | Turn source documents into tasks you can review |
 | [08 Scheduled tasks](#08-scheduled-tasks) | Resume the original conversation at a chosen time |
 | [09 Bot](#09-bot) | Give one conversation a standing role and its own memory |
-| [10 Waterfall](#10-waterfall) | Run a worktree’s queue in order |
+| [10 Workflow](#10-workflow) | Run a worktree’s queue in order |
 
 [Other features](#other-features) ·
 Conversation modes · Proactive questions · Branch prefixes ·
@@ -290,7 +292,9 @@ You can check the repository even when the project’s conversations are unloade
 
 ![Duties, memory and next wake-up](docs/assets/rednight/bot-en.png)
 
-## 10 Waterfall
+## 10 Workflow
+
+In the sidebar, look for **Waterfall** on the default branch or **Workflow** on the development branch.
 
 **Run a worktree’s queue in order.**
 
@@ -302,7 +306,7 @@ You can check the repository even when the project’s conversations are unloade
 > **Example**: In `checks`, the baseline is done, the rollback drill is running and the load and smoke tests are
 > queued.
 
-![Three worktrees with independent queues](docs/assets/rednight/board-en.png)
+![Workflow: independent queues for three worktrees](docs/assets/rednight/board-en.png)
 
 <details>
 <summary>More views: Notes shared within one flow</summary>
@@ -318,8 +322,8 @@ Expand an item to see it in the app.
 <details>
 <summary>Conversation modes</summary>
 
-Choose normal, read-only or locked input for one conversation. Read-only helps prevent accidental edits; it is
-not a sandbox.
+For each chat, choose Normal mode, Read-only mode or Sending disabled. Read-only helps prevent accidental edits;
+it is not a sandbox.
 
 ![Conversation modes](docs/assets/rednight/modes-en.png)
 
@@ -348,7 +352,10 @@ Pick a recent or common prefix. Combine `feature` and `image-cache` to get `feat
 
 Search Git branches, or search Mercurial named branches and bookmarks together.
 
-![Branch and bookmark search](docs/assets/rednight/picker-en.png)
+On the development branch, you can enable **AI auto-commit** here for the current checkout.
+This does not authorize automatic merges.
+
+![Git branch search on the left, Mercurial branch and bookmark search on the right](docs/assets/rednight/picker-en.png)
 
 </details>
 
@@ -391,7 +398,8 @@ not sandbox commands in ordinary conversations. Only open projects you trust.
 The [desktop app](desktop/README.md) runs on macOS, Linux x64 and Windows x64 (Preview).
 Running it from source requires Node 22.12 or later and `freehand` on your PATH.
 
-**[Native Windows](docs/windows.md) (Preview, 0.2.1):** Install Git for Windows and uv. For REDNIGHT, run
+**[Native Windows](docs/windows.md) (Preview, 0.2.1):** Requires Freehand 0.2.0 or later.
+Install Git for Windows and uv. For REDNIGHT, run
 `.\install.ps1` in PowerShell from the root of this checkout, then `freehand doctor` to check Git Bash.
 `uv tool install --python 3.12 freehand-ai` installs the Microsoft release, **not** this fork.
 
@@ -405,9 +413,10 @@ quits the app and service once no tasks or integrated terminals are running. [Wi
 <details>
 <summary>Reliability and resource management</summary>
 
-- **Tool call integrity.** When adopting edits or rewinding an OpenAI Responses conversation, Freehand checks
-  that calls and results match in both directions. It rejects edits that break pairs and backs up damaged input
-  rather than rerunning tools. This addresses repeated HTTP 400 responses caused by orphaned tool results.
+- **Tool calls and recovery.** On `local-dev`, Freehand checks that each OpenAI Responses tool call has a matching
+  result and vice versa when you edit or rewind a chat. It rejects edits that break pairs and backs up damaged input
+  to reduce repeated HTTP 400 errors. The development branch uses Microsoft’s runtime, which lets the model API
+  validate edits instead of rejecting them locally.
 - **History index.** Freehand reuses an incremental index on disk and releases it from memory after each request.
   Tool output loads in chunks on expansion without shortening the model’s context.
 - **Undo and storage.** Rewind just the conversation or preview affected files first. Snapshots exclude files over
