@@ -77,7 +77,7 @@ German, Brazilian Portuguese, Russian, Italian, Turkish, Vietnamese, Indonesian,
 interface does not translate prompts, conversations, filenames, code, diagnostics or Git output.
 
 Local panels use the same language packs, including tasks, schedules, Bot settings, project rules, network
-skills and Git/Mercurial controls. Workflow-specific labels remain in English and Simplified Chinese.
+skills, Workflow and Git/Mercurial controls.
 Checkout names are user data, including tooltips on branch, bookmark and worktree choices.
 
 ### Adding or changing labels
@@ -98,6 +98,8 @@ Checkout names are user data, including tooltips on branch, bookmark and worktre
 
    These steps work offline. The importer merges reviewed translations, removes obsolete keys and rejects
    incomplete or malformed packs before writing. It does not call a model or require any credentials.
+   Before packaging, fill in missing translations and rerun the check. The desktop bundler stops on errors
+   before invoking PyInstaller, for both development and release builds.
 3. Check the control in the running UI, including after switching languages. A static check covers the source
    catalog and common literal UI calls, not arbitrary JavaScript or text outside the translated regions. Add a
    browser test for new rendering paths. Never pass an entire conversation or code block through the translator.

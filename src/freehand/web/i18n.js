@@ -895,7 +895,7 @@
     "Pushing…": "推送中…",
     "Queued for AI in the original conversation.": "已排队交给原对话的 AI 处理",
     "Sent to AI in the original conversation.": "已交给原对话的 AI 处理",
-    "AI handoff failed: ": "未能交给 AI：",
+    "AI handoff failed: ": "未能交给 AI： ",
     "Push": "推送",
     "Push $1 commits to $2": "推送 $1 个提交到 $2",
     "Push & create PR": "推送并创建 PR",
@@ -2273,9 +2273,6 @@
     "Weekly average": "周均提交",
     "Weekly peak": "单周最高",
     "Exclude merge commits": "排除合并提交",
-  };
-  // Workflow controls still ship in English and Simplified Chinese only.
-  const localZh = {
     "Enter sends · Shift+Enter new line": "Enter 发送 · Shift+Enter 换行",
     "You can edit your draft. Send it after this turn finishes or stops.": "可编辑草稿，当前回合完成或停止后再发送",
     "Pause this flow to send messages": "本流运行中，暂停后可发送消息",
@@ -2290,41 +2287,73 @@
     "Flow": "流",
     "Flow info": "流信息",
     "Archived. Unarchive to send messages.": "已归档，取消归档后可发送消息",
+    "Pinned tasks": "置顶",
+    "Prep": "准备",
+    "Queue": "排队",
+    "Executing": "执行中",
+    "Finished": "结束",
+    "Versions": "版本",
+    "Execution failed": "执行失败",
+    "Previous run unfinished": "上次执行未完成",
+    "Processing interrupted. The flow pauses here.": "处理中断，轮到此项时暂停",
+    "Add existing": "添加已有工作树",
+    "Branch from": "从此处新建",
+    "Also delete worktree": "同时删除工作树",
+    "Delete flow?": "删除流？",
+    "Children move up one level.": "子对话将上移一级。",
+    "New merge conversation": "新建合并对话",
+    "Queue for execution": "排队执行",
+    "Requeue": "重新排队",
+    "Cancel queue": "取消排队",
+    "Back to prep": "回到准备",
+    "Mark done": "跳到结束",
+    "Move to back of queue": "移到队尾",
+    "Move to first": "移到本区第一",
+    "Move to front of queue": "移到队首",
+    "Move to bottom": "置底",
+    "Move up": "上移",
+    "Move down": "下移",
+    "Waiting for the current conversation to finish": "等待当前对话处理完成",
+    "Start": "开始",
+    "Delete flow": "删除流",
+    "Collapse archive": "收起归档",
+    "Expand archive": "展开归档",
+    "Collapse versions": "收起版本",
+    "Expand versions": "展开版本",
+    "Add first flow": "添加第一条流",
+    "All descendant conversations, including archived ones, will move. Files stay in place.":
+      "所有下级对话（含归档）将一起切换，原工作树和文件保留。",
+    "Execution message": "执行消息",
+    "Stage": "当前阶段",
+    "Reason": "原因",
+    "Get a reply here before continuing.": "处理中断，请在本对话获得正常回复后再继续",
+    "Queue position": "排队位置",
+    "Queued at": "排队时间",
+    "Purpose": "用途",
+    "Manual chat only; not queued.": "仅手动聊天，不参与排队",
+    "Enter a message": "请填写执行消息",
+    "Unsaved": "未保存",
+    "Flow stopped": "流已停止",
+    "#$1": "第 $1 位",
+    "$1 does not support git worktree list -z. Upgrade Git or check Freehand's PATH, then restart Freehand.":
+      "$1 不支持 git worktree list -z。请升级 Git 或检查 Freehand 的 PATH 设置，然后重启 Freehand。",
+    ["Cannot restore files: $1 contains files that would be lost if overwritten. Nothing was restored. "
+      + "Move them elsewhere and try again."]: "无法还原：原路径「$1」已有文件或目录，覆盖后无法找回。未改动任何文件。请先移走这些内容，再重试。",
+    "Search sessions, projects and actions ($1)": "搜索会话、项目和操作（$1）",
+    "New conversation ($1)": "新建会话（$1）",
   };
-  Object.assign(zh, localZh);
-  const localPatterns = [
+  const patterns = [
     [new RegExp("^(Git .+) does not support git worktree list -z\\. Upgrade Git or check Freehand's PATH, then "
         + "restart Freehand\\.$"),
-      "$1 不支持 git worktree list -z。请升级 Git 或检查 Freehand 的 PATH 设置，然后重启 Freehand。"],
+      "$1 does not support git worktree list -z. Upgrade Git or check Freehand's PATH, then "
+      + "restart Freehand."],
     [new RegExp("^(?:The files could not be restored: )?([\\s\\S]+?) (?:is|are) in the way of (?:a file|files) the "
         + "agent removed, and holds? files that could not be put back afterwards\\. Nothing was restored\\. Move "
         + "(?:it|them) somewhere else, then try again\\.$"),
-      "无法还原：原路径「$1」已有文件或目录，覆盖后无法找回。未改动任何文件。请先移走这些内容，再重试。"],
-    [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at ([\\s\\S]+)\\. "
-        + "The checkpoint does not contain its files or history\\. No files were changed; checkpoints were "
-        + "kept\\. Restore other files individually or use Git for this repository\\.$"),
-      "无法还原文件：此操作会影响内嵌 Git 仓库「$1」。检查点未备份该仓库的文件和历史。未改动任何文件，检查点已保留。请单独还原其他文件，或使用 Git 处理此仓库。"],
-    [/^(\d+) files? · $/,
-      "$1 个文件 · "],
-    [/^ since “(.+)”$/,
-      " 自“$1”以来"],
-    [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. Use a container "
-        + "for code you do not trust\\.$"),
-      "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
-    [new RegExp("^“(.+)”\\nIt is moved to the trash folder in Freehand's home, not erased\\. The files it changed stay "
-        + "as they are\\.$"),
-      "“$1”\n它会被移到 Freehand 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
-    [/^New conversation \((.+)\)$/,
-      "新建会话（$1）"],
-    [/^Search sessions, projects and actions \((.+)\)$/,
-      "搜索会话、项目和操作（$1）"],
-    [new RegExp("^((?:OpenAI|Anthropic|OpenRouter|Google Gemini|DeepSeek|Moonshot Kimi|Alibaba Qwen|Z\\.ai GLM|Zhipu "
-        + "GLM|MiniMax|xAI|Groq|Mistral)(?: \\(CN\\))?) API key$"),
-      "$1 API 密钥"],
-    [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/,
-      (_, label, n) => `${zh[label]}（${n}）`],
-  ];
-  const patterns = [
+      "Cannot restore files: $1 contains files that would be lost if overwritten. Nothing was "
+      + "restored. Move them elsewhere and try again."],
+    [/^New conversation \((.+)\)$/, "New conversation ($1)"],
+    [/^Search sessions, projects and actions \((.+)\)$/, "Search sessions, projects and actions ($1)"],
     [/^(\d+) conversations?$/, "$1 conversations", "$1 conversation"],
     [/^Enter sends · (⌘|Ctrl\+)Enter queues · Shift\+Enter new line$/,
       "Enter sends · $1Enter queues · Shift+Enter new line"],
@@ -2469,12 +2498,13 @@
       const template = messages[name];
       if (template) return format(template, match);
     }
-    if (messages === zh) {
-      for (const [re, to] of localPatterns) if (re.test(key)) return key.replace(re, to);
-    }
     // Keyboard shortcuts are platform-specific and are not part of the translated label.
     const shortcut = key.match(/^(.+) (\([^)]+\))$/);
-    if (shortcut && Object.hasOwn(messages, shortcut[1])) return `${messages[shortcut[1]]} ${shortcut[2]}`;
+    if (shortcut && Object.hasOwn(messages, shortcut[1])) {
+      const caption = messages[shortcut[1]];
+      if (messages === zh && /^\(\d+\)$/.test(shortcut[2])) return `${caption}（${shortcut[2].slice(1, -1)}）`;
+      return `${caption} ${shortcut[2]}`;
+    }
     return source;
   }
   // One pass: a branch or title containing “$2” must not be treated as another placeholder.
@@ -2518,7 +2548,7 @@
   }
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
-  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input),"
+  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input,.wake-form textarea),"
     + ".queue-preview,.queue-body,"
     + ".file-name,.commit-row,.palette-option,.conversation-chip .reference,.dispatch-name,#title,"
     + ".terminal-screen,.d-body,.diagnostic,.model-status,"

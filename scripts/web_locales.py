@@ -16,11 +16,11 @@ def decode(expression):
     return ''.join(json.loads(part) for part in re.findall(STRING, expression))
 
 
-def catalog(path, variable='zh'):
+def catalog(path):
     # Never execute a contributor's JavaScript. Allow only JSON strings and wrapped string literals.
     text = path.read_text(encoding='utf-8')
     source = path.name == 'i18n.js'
-    head, _, rest = text.partition('  const ' + variable + ' = {' if source else 'export default {')
+    head, _, rest = text.partition('  const zh = {' if source else 'export default {')
     body, end, tail = rest.partition('\n  };' if source else '\n};')
     if not body or not end or (not source and (head or tail.strip())):
         raise ValueError(f'{path.name}: expected a catalog object')
@@ -82,21 +82,19 @@ def issues(name, source, translations):
 def check(web=WEB):
     source = catalog(web / 'i18n.js')
     yield from issues('zh', source, source)
-    for path in sorted(web.glob('locale-*.js')):
+    packs = sorted(web.glob('locale-*.js'))
+    registry = (web / 'i18n.js').read_text(encoding='utf-8').partition('const languages = new Map([')[2]
+    languages = set(re.findall(r'\["([a-zA-Z-]+)",', registry.partition(']);')[0])) - {'en', 'zh'}
+    for language in sorted(languages - {path.stem[7:] for path in packs}):
+        yield f'locale-{language}.js: missing language pack'
+    for path in packs:
         yield from issues(path.name, source, catalog(path))
-    # Workflow is the only extension with a bilingual catalog.
-    registered = set(source)
-    if '  const localZh = {' in (web / 'i18n.js').read_text(encoding='utf-8'):
-        local = catalog(web / 'i18n.js', 'localZh')
-        yield from issues('localZh', local, local)
-        registered.update(local)
     for path in sorted(web.glob('*.js')):
-        if path.name.startswith('locale-') or path.name == 'workflow.js':
+        if path.name.startswith('locale-'):
             continue
         code = path.read_text(encoding='utf-8')
         if path.name == 'i18n.js':
             code = code.split('\n  };', 1)[1]
-            code = re.sub(r'  const localZh = .*?(?=  const patterns = )', '', code, flags=re.S)
             code = re.sub(r'const languages = new Map\(\[.*?\]\);', '', code, flags=re.S)
         # Drafts, persisted image quotes and command syntax are not UI labels.
         if path.name == 'workbench.js':
@@ -117,7 +115,7 @@ def check(web=WEB):
         literal = rf"({EXPR})|'((?:[^'\\]|\\.)*)'"
         for match in re.finditer(rf'\b(?:{helpers})\(\s*(?:{literal})\s*[,)]', code):
             key = decode(match[1]) if match[1] else match[2].replace("\\'", "'")
-            if key and key not in registered:
+            if key and key not in source:
                 yield f'{path.name}: unregistered UI key {key!r}'
         for line in code.splitlines():
             if re.search('[一-鿿]', line) and not line.lstrip().startswith('//'):
