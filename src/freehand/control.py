@@ -1565,7 +1565,6 @@ class Controller:
             with self.lock:
                 self.agent.cut_items(cut)
                 self.agent.save_transcript()
-                self.agent.meta.pop("workspace", None)
                 self.questions.clear()
                 self.agent.meta.update(status="idle", finish_summary=None)
                 self.agent.journal("rewind", users=n)
@@ -1650,8 +1649,6 @@ class Controller:
         session._atomic_write_json(d / "messages.json", kept)
         (d / ".state").mkdir(exist_ok=True)
         meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
-        if n + 1 < len(shown):
-            meta.pop("workspace", None)
         session._atomic_write_json(d / ".state" / "meta.json", meta)
         copy = Agent(d)                                    # writes the transcript with its hash and last good copy
         copy.log_to_stderr = False

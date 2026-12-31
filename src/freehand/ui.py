@@ -2491,7 +2491,6 @@ class Interactive:
         if "conversation" in what and cut is not None:
             self.agent.cut_items(cut)
             self.agent.save_transcript()
-            self.agent.meta.pop("workspace", None)
             self.questions.clear()
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
