@@ -8,7 +8,6 @@ from pathlib import Path
 
 from freehand import conversation_branch, vcs
 from freehand.control_events import ControlError
-from freehand.extensions import rewind
 from freehand.workbench import (WorkbenchError, git, git_root, read_git, registered_worktrees,
                                 require, same_repository)
 
@@ -229,7 +228,8 @@ def record_merge(c, data: dict, *, destination: dict | None = None) -> None:
         try:
             c.idle()
             with c.session_lock():
-                rewind.sync_transcript(c.agent)
+                c.agent.sync()
+                c.agent.load_transcript_if_edited(when="between turns")
                 c.agent.append_note(note)
                 c.agent.save_transcript()
                 c.agent.save_meta()

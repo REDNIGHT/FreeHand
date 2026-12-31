@@ -47,7 +47,6 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, questions, session, style, tui, updates, usercommands)
 from freehand.commands import trim
-from freehand.extensions import rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
@@ -296,8 +295,14 @@ def plan_text(agent: Agent) -> str:
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
 
 
-# Shared by the terminal and web rewind previews.
-user_item_text = rewind.user_item_text
+def user_item_text(item: Any) -> str:
+    """The text of a message the person sent (any provider's format); "" for other items."""
+    if not isinstance(item, dict) or item.get("role") != "user":
+        return ""
+    content = item.get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
 
 
 def short_path(p: Path) -> str:
@@ -2427,7 +2432,13 @@ class Interactive:
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
         message is no longer in the transcript (a context edit took it out)."""
-        return rewind.cut_point(self.agent, record, text, nth)
+        items, snippet = self.agent.items, text.strip()[:200]
+        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
+        if record is not None:
+            at = int(record.get("items") or 0)
+            if any(at <= i <= at + 2 for i in found):
+                return at
+        return found[min(nth, len(found) - 1)] if found else None
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2448,7 +2459,6 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        rewind.sync_transcript(self.agent)
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
@@ -2484,7 +2494,8 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            rewind.apply(self.agent, cut)
+            self.agent.cut_items(cut)
+            self.agent.save_transcript()
             self.agent.meta.pop("workspace", None)
             self.questions.clear()
             self.agent.journal("rewind", users=pick)

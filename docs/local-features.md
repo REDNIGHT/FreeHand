@@ -26,7 +26,7 @@
 | F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
 | F012 | 对话树空节点、排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
 | F013 | 定时发送消息，继续已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
-| F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 应用层 | 复用官方 `Agent.cut_items()` |
+| F014 | 对话回退与分叉 | `refactor/extension-boundaries` | 应用层 | 使用官方消息定位和 `Agent.cut_items()` |
 | F015 | 侧栏顶部靠右：设置、搜索、活动、新建会话、收起侧栏；项目标题行：对话列表、对话树、瀑布流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 部分：跨进程快照与删除互斥 |
@@ -109,7 +109,7 @@
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler/<会话ID>.json`；计划、最近 15 条记录及待领通知 |
 | F014 无头 | `ui.py` | 回退记录不可读时明确报错，不覆盖该记录、不请求模型；官方内核可能已保存用户消息 |
-| F014 | `extensions/rewind.py`、`control.py`、`ui.py`、`merge_target.py` | 回退、分叉和合并前同步；回退与分叉按顺序检查 Responses 工具配对 |
+| F014 | `control.py`、`ui.py` | 按活动上下文定位；保留命令回填、工作树快照选择和分叉的对话树关系 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py`、`runtime/osutil.py` | `git-worktrees/`、`hg-shares/` |
@@ -638,7 +638,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F001 轮中保存 | `test_runtime.py`、`test_retry.py`、`test_compaction.py`、`test_context_window.py` |
 | F001、F014 | `test_snapshots.py`、`test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
 | F001 恢复 | `test_state_recovery.py`、`test_provider_conformance.py` |
-| F014 回退 | `test_headless_history.py`、`test_local_action_boundaries.py` |
+| F014 回退 | `test_headless_history.py`、`test_local_action_boundaries.py`、`test_server.py`、`test_workspace_context.py` |
 | F002 图片 | `test_web_streamed_images.py`、`test_web_images.py`、`test_web_svg.py`、`test_server.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_asked_count.py`、`test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |

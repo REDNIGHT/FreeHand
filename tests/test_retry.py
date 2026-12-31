@@ -10,7 +10,6 @@ from email.utils import formatdate
 import pytest
 
 from fakes import call, load_runtime, make_session, meta, say, transcript
-from freehand.extensions import rewind
 
 
 @pytest.fixture()
@@ -106,7 +105,7 @@ def test_two_tools_shortening_the_same_turn_only_roll_back_on_api_rejection(runn
 
 
 @pytest.mark.parametrize('premature', [False, True], ids=['orphan', 'pending-tool'])
-def test_api_rejection_keeps_real_tool_results_and_rewind_boundaries(runner, premature):
+def test_api_rejection_keeps_real_tool_results(runner, premature):
     mod, agent, _, _, sends, script = runner
     calls = [call('bash', 1, command='edit'), call('bash', 2, command='next')]
     script([{'output': calls}, mod._providers.HTTPStatusError(400, 'invalid tool output'), {'output': [say('done')]}])
@@ -123,17 +122,13 @@ def test_api_rejection_keeps_real_tool_results_and_rewind_boundaries(runner, pre
     assert len(sends) == 3 and extra in sends[1] and extra not in sends[2]
     assert [it['output'] for it in sends[2] if it.get('type') == 'function_call_output'] == ['real 1', 'real 2']
     assert agent.meta['tool_calls'] == 2
-    cut = next(i for i, it in enumerate(agent.items) if it.get('type') == 'function_call_output')
-    with pytest.raises(ValueError):
-        rewind.apply(agent, cut)
     assert agent.items == transcript(agent.h)
-    rewind.apply(agent, cut + 2)
-    assert agent.items == transcript(agent.h) and len(agent.items) == cut + 2
 
 
-def test_rewinding_past_a_pending_edit_replaces_the_old_recovery_point(runner):
-    mod, agent, _, _, _, script = runner
-    script([{"output": [say("one")]}, {"output": [say("two")]}, mod._providers.HTTPStatusError(401, "failed")])
+def test_a_cut_leaves_the_pending_edit_for_the_api_to_accept(runner):
+    mod, agent, _, _, sends, script = runner
+    script([{"output": [say("one")]}, {"output": [say("two")]}, mod._providers.HTTPStatusError(401, "failed"),
+            {"output": [say("continued")]}])
     assert agent.submit("keep")[0] == "replied"
     kept = transcript(agent.h)
     assert agent.submit("withdraw")[0] == "replied"
@@ -141,12 +136,14 @@ def test_rewinding_past_a_pending_edit_replaces_the_old_recovery_point(runner):
     path.write_text(json.dumps({"items": [*transcript(agent.h), {"type": "invalid_edit"}]}))
     assert agent.submit("new")[0] == "error" and agent.edited_pending
 
-    rewind.apply(agent, len(kept))
+    agent.cut_items(len(kept))
+    agent.save_transcript()
     agent.save_meta()
-    assert not meta(agent.h)["transcript_edit_pending"]
+    assert transcript(agent.h) == kept and meta(agent.h)["transcript_edit_pending"]
     assert "transcript_edit_tail" not in meta(agent.h)
-    good = agent.state_dir / "transcript.last_good.json"
-    assert json.loads(good.read_text())["items"] == transcript(agent.h) == kept
+    assert agent.submit("again") == ("replied", "continued")
+    messages = [i["content"][0]["text"] for i in sends[-1] if i.get("role") == "user"]
+    assert messages == ["keep", "again"] and not meta(agent.h)["transcript_edit_pending"]
 
 
 def test_api_rejection_of_the_recovery_copy_stops_after_one_restore(runner):

@@ -26,7 +26,7 @@ from freehand import attachments, conversation_branch, conversation_tree, export
 from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import read_only, reopen_checkout, rewind, turn_prompt
+from freehand.extensions import read_only, reopen_checkout, turn_prompt
 from freehand.extensions.context import interactive_context
 from freehand.extensions import compaction_settings
 from freehand.runtime import compaction, imagefiles, osutil
@@ -1499,7 +1499,13 @@ class Controller:
 
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
-        return rewind.cut_point(self.agent, record, text, nth)
+        items, snippet = self.agent.items, text.strip()[:200]
+        found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
+        if record is not None:
+            at = int(record.get("items") or 0)
+            if any(at <= i <= at + 2 for i in found):
+                return at
+        return found[min(nth, len(found) - 1)] if found else None
 
     def _local_record(self, record: dict) -> dict:
         if "worktree_commits" in record:
@@ -1541,7 +1547,6 @@ class Controller:
         record = self._local_record(records[n - offset]) if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
-        rewind.sync_transcript(self.agent)
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
         if talk and cut is None:
@@ -1558,7 +1563,8 @@ class Controller:
             raise ControlError("The files have not changed since this message.")
         if talk and cut is not None:
             with self.lock:
-                rewind.apply(self.agent, cut)
+                self.agent.cut_items(cut)
+                self.agent.save_transcript()
                 self.agent.meta.pop("workspace", None)
                 self.questions.clear()
                 self.agent.meta.update(status="idle", finish_summary=None)
@@ -1618,7 +1624,6 @@ class Controller:
             raise ControlError("There is no such reply to branch from.")
         records = self.messages()
         offset = len(shown) - len(records)                 # records line up with the newest messages
-        rewind.sync_transcript(self.agent)
         items, kept = list(self.agent.items), records[:max(n + 1 - offset, 0)]
         if n + 1 < len(shown):                             # a reply before the last: cut before the next message
             nxt = n + 1
