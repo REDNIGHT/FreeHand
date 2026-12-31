@@ -2,7 +2,8 @@
 [한국어](README.ko.md) · [Français](README.fr.md) · [Español](README.es.md)
 
 [运行定制版](#运行定制版) ·
-[查看源码](https://github.com/REDNIGHT/FreeHand/tree/local-dev) · [微软原项目](https://github.com/microsoft/FreeHand)
+[查看源码](https://github.com/REDNIGHT/FreeHand/tree/local-dev) · [微软原项目](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand · REDNIGHT 定制版
 
@@ -342,7 +343,8 @@ uv run --frozen freehand web
 [桌面版](desktop/README.md)支持 macOS、Linux x64 和 Windows x64（预览）。从源码运行还需 Node 22.12 或更高版本，
 并确保终端能找到 `freehand`。
 
-**[原生 Windows](docs/windows.md)（0.2.1 预览）：** 先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
+**[原生 Windows](docs/windows.md)（0.2.1 预览）：** 需要 Freehand 0.2.0 或更高版本。
+先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
 请在本仓库根目录用 PowerShell 运行 `.\install.ps1`，再用 `freehand doctor` 检查 Git Bash。
 `uv tool install --python 3.12 freehand-ai` 安装的是微软原版，**不含本仓库的定制功能**。
 

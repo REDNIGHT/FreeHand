@@ -673,6 +673,102 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         e2e.stop(httpd, model)
 
 
+def check_project_dividers(page):
+    assert page.eval("""[...$('sessions').querySelectorAll('.proj-head')].every(head => {
+      const side = $('sessions'), bar = head.closest('.project-bar'), rect = bar.getBoundingClientRect();
+      return rect.left === side.getBoundingClientRect().left && rect.width === side.clientWidth &&
+        getComputedStyle(bar).boxShadow.includes('inset');
+    })""")
+
+
+def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, page):
+    page.set_viewport(1280, 520)
+    folders = [tmp_path / name for name in ('alpha', 'beta')]
+    for index, folder in enumerate(folders):
+        folder.mkdir()
+        parent = saved(folder, 'Parent', 100 - index)
+        for n in range(20):
+            saved(folder, f'Child {n}', n + 1, parent.name)
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(folders[0], model.url, page, before=NO_POLL)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('#tree-groups .tree-row').length === 42")
+        page.eval("""window.side = $('sessions');
+            window.heads = () => [...$('tree-groups').querySelectorAll('.proj-head')];
+            window.edge = () => document.querySelector('#conversation-tree .side-head').getBoundingClientRect().bottom;
+            window.offset = el => el.getBoundingClientRect().top - edge();
+            window.first = heads()[0]; window.second = heads()[1];
+            window.nextTop = offset(second); side.scrollTop = 180""")
+        assert abs(page.eval('offset(first)')) < 1
+        check_project_dividers(page)
+        assert page.eval("first.contains(document.elementFromPoint(65, edge() + 16))")
+        hover(page, '#tree-groups .proj:first-child .proj-head')
+        ui.click(page, '#tree-groups .proj:first-child .proj-head [data-menu]')
+        page.wait_for("!!document.querySelector('.pop button')")
+        ui.key(page, 'Escape')
+        page.eval('side.scrollTop = nextTop - first.offsetHeight / 2')
+        assert page.eval('offset(first) < 0 && offset(second) > 0 && '
+                         'offset(first) + first.offsetHeight <= offset(second)')
+        page.eval('side.scrollTop = nextTop + 100')
+        assert page.eval('first.getBoundingClientRect().bottom <= edge() && Math.abs(offset(second)) < 1')
+        page.eval("first.closest('.proj').querySelector('.tree-row').scrollIntoView({block:'nearest'})")
+        assert page.eval("offset(first.closest('.proj').querySelector('.tree-row')) >= first.offsetHeight - 1")
+        page.eval('side.scrollTop = 0')
+        assert page.eval('Math.abs(offset(first)) < 1 && Math.abs(offset(second) - nextTop) < 1')
+        page.eval('side.scrollTop = 180')
+        ui.click(page, '#tree-groups .proj:first-child .fold-mark')
+        assert page.eval("heads()[0].getAttribute('aria-expanded') === 'false' && Math.abs(offset(heads()[0])) < 1")
+        ui.key(page, 'ArrowRight')
+        assert page.eval("heads()[0].getAttribute('aria-expanded') === 'true'")
+        page.eval('side.scrollTop = 180')
+        ui.key(page, 'ArrowLeft')
+        assert page.eval("heads()[0].getAttribute('aria-expanded') === 'false' && Math.abs(offset(heads()[0])) < 1")
+        assert not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_list_project_headers_follow_visible_sections_and_stop_at_the_next_project(tmp_path, page):
+    page.set_viewport(1280, 390)
+    folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma')]
+    for index, folder in enumerate(folders):
+        folder.mkdir()
+        for n in range(8):
+            saved(folder, f'Chat {n}', 100 - index * 10 - n)
+    model = FakeResponses([])
+    httpd, hub = e2e.serve(folders[0], model.url, page, before=NO_POLL)
+    try:
+        page.eval("""window.side = $('sessions');
+            window.projects = () => [...$('project-list').querySelectorAll('.proj')];
+            window.head = i => projects()[i].querySelector('.proj-head');
+            window.topOf = node => node.getBoundingClientRect().top;
+            window.edge = () => document.querySelector('#projects .side-head').getBoundingClientRect().bottom;
+            window.scrollIntoProject = i => side.scrollTop += topOf(projects()[i]) - topOf(side);""")
+
+        def check_stack(count):
+            page.eval("side.scrollTop = 0; loadOverview().then(() => true)")
+            page.eval('scrollIntoProject(0)')
+            assert page.eval('edge() - topOf(side)') == count * 40
+            assert page.eval('Math.abs(topOf(head(0)) - edge()) < 1')
+            check_project_dividers(page)
+
+        check_stack(1)
+        loose = saved(None, 'Loose', 200)
+        check_stack(2)
+        hub.flag(loose.name, 'pinned', True)
+        check_stack(3)
+        page.eval('scrollIntoProject(1)')
+        assert page.eval('head(0).getBoundingClientRect().bottom <= edge() && Math.abs(topOf(head(1)) - edge()) < 1')
+        ui.click(page, '#project-list .proj:nth-child(2) .proj-head .name')
+        assert page.eval("!projects()[1].querySelector('.row') && Math.abs(topOf(head(1)) - edge()) < 1")
+        ui.key(page, 'Enter')
+        assert page.eval("!!projects()[1].querySelector('.row')")
+        assert not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
 def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
     folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma', 'delta')]
     for folder in folders:
@@ -688,11 +784,21 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
             page.wait_for(f"document.querySelectorAll('{groups}').length === 4")
             clear = 'rgba(0, 0, 0, 0)'
             light = 'rgb(255, 255, 255)' if mode == 'tree' else clear
-            for theme, expected in [('light', light), ('dark', 'rgb(29, 29, 34)')]:
+            for theme, expected in [('light', light), ('dark', 'rgb(25, 25, 29)')]:
                 page.eval(f"applyTheme('{theme}')")
                 colors = page.eval(f"[...document.querySelectorAll('{groups}')]"
                                    ".map(group => getComputedStyle(group).backgroundColor)")
                 assert colors == [clear, expected, clear, expected]
+                assert page.eval("[...document.querySelectorAll('.session-views button')]"
+                                 ".every(b => getComputedStyle(b).backgroundColor === "
+                                 "getComputedStyle(b.closest('.side-tools').lastElementChild).backgroundColor)")
+                active = 'rgb(0, 0, 0)' if theme == 'light' else 'rgb(255, 255, 255)'
+                dim = 'rgb(110, 110, 119)' if theme == 'light' else 'rgb(132, 132, 143)'
+                page.wait_for(f"""[...document.querySelectorAll('.session-views button')].every(b => {{
+                    const icon = getComputedStyle(b.querySelector('svg'));
+                    return b.id === '{mode}-view' ? icon.stroke === '{active}' && icon.opacity === '1'
+                                                 : icon.stroke === '{dim}' && icon.opacity === '0.5';
+                }})""")
             assert page.eval("$('sessions').scrollWidth === $('sessions').clientWidth")
             assert page.eval("""[...document.querySelectorAll(GROUPS)].every(group => {
               const side = $('side'), left = side.getBoundingClientRect().left;

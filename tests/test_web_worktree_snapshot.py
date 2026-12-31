@@ -179,8 +179,8 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
     page.wait_for("!!document.querySelector('.worktree-tools input')")
     assert page.eval("document.querySelectorAll('#drawer .refresh').length === 1 && "
                      "!document.querySelector('#drawer-tools .refresh')")
-    buttons = page.eval("[...document.querySelectorAll('.worktree-tools button')].map(b => b.textContent)")
-    assert buttons == ['New', 'AI Cleanup', 'Refresh']
+    buttons = page.eval("[...document.querySelectorAll('.worktree-tools button')].map(b => b.ariaLabel)")
+    assert buttons == ['New worktree', 'AI Cleanup', 'Refresh']
     page.eval("""window.filterBox = document.querySelector('.worktree-tools input');
         window.results = () => [...document.querySelectorAll('.git-worktree:not([hidden]) .what b')]
           .map(node => node.textContent);
@@ -212,7 +212,7 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
         const top = bar.getBoundingClientRect().top;
         list.scrollTop = list.scrollHeight;
         return list.scrollTop > 0 && top === bar.getBoundingClientRect().top && bar.scrollWidth <= bar.clientWidth
-          && !bar.querySelector('.worktree-new span').checkVisibility() && bar.querySelector('.worktree-new').title;
+          && !bar.querySelector('.worktree-new').innerText && bar.querySelector('.worktree-new').title;
     })()""")
     click(page, '.wb-tabs [data-name=Branches]')
     page.wait_for("!!document.querySelector('.branch-tools .refresh')")
@@ -221,7 +221,7 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
         return bar.scrollWidth <= bar.clientWidth && bar.querySelector('.branch-mainline').offsetWidth > 0
           && bar.querySelector('input').offsetWidth >= 60 && buttons.length === 3 && buttons.every(b =>
             b.title && b.getAttribute('aria-label') && b.querySelector('.i').checkVisibility()
-            && !b.querySelector('span').checkVisibility());
+            && !b.innerText);
     })()""")
     assert page.eval("!document.querySelector('.worktree-tools')")
     click(page, '.wb-tabs [data-name=Changes]')

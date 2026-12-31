@@ -1492,7 +1492,10 @@
     "Not a text file": "不是文本文件",
     "Could not read this file": "无法读取此文件",
     "This image could not be read back": "无法重新读取此图片",
-    "take back": "撤回",
+    "Up next": "下一条",
+    "Show less": "收起",
+    "Take back": "撤回",
+    "$1 more": "还有 $1 条",
     "Back to the question, before the model reads it": "在模型读取前返回问题",
     "Back into the input, before the model reads it": "在模型读取前撤回到输入框",
     "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2009,6 +2012,8 @@
     "Open a conversation to use AI Cleanup": "打开对话后才能使用 AI清理",
     "Open this conversation's Scheduled tasks": "打开当前对话的定时任务",
     "Opening the conversation timed out. Select it again to retry.": "打开对话超时，请重新点击该对话重试。",
+    "Organize memory with AI": "AI 整理记忆",
+    "Organize rules with AI": "AI 整理规则",
     "Organize with AI": "AI 整理任务",
     "Organizing in chat…": "对话整理中…",
     "Other conversations using this worktree": "占用此工作树的其他对话",
@@ -2135,6 +2140,7 @@
     "Start from a branch, bookmark, revision number or hash": "起点：命名分支、书签、修订号或哈希",
     "Status note": "状态说明",
     "Stopping": "正在停止",
+    "Succeeded": "成功",
     "Switch back": "切回",
     "Switch directly without registering. Confirm trust on first use.": "无需登记，直接切换即可。首次使用时需确认信任。",
     "Switch or delete the other conversations before removing this worktree.": "请先将其他占用对话切换到别处或删除它们。现在仍可仅删除本对话。",
@@ -2504,7 +2510,8 @@
   }
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
-  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,"
+  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea:not(#input),"
+    + ".queue-preview,.queue-body,"
     + ".file-name,.commit-row,.palette-option,.conversation-chip .reference,.dispatch-name,#title,"
     + ".terminal-screen,.d-body,.diagnostic,.model-status,"
     + "#next-question-text,.raw,.receipt .said:not(.builtin)";

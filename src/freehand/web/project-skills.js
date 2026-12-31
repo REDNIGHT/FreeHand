@@ -3,7 +3,7 @@ window.freehandProjectSkills = (body, project, current, tr) => {
   const heading = el('div', 'project-heading');
   const title = el('h3', '', tr('Project skills'));
   const tools = el('div', 'wb-row');
-  const toggle = button('btn skills-toggle', '', tr('Expand'), icon('chev'));
+  const toggle = panelButton('chev', tr('Expand'), 'btn skills-toggle');
   const refresh = button('icon skills-refresh', tr('Refresh'), icon('refresh'));
   const list = el('section', 'project-skills');
   list.hidden = refresh.hidden = true;
@@ -34,7 +34,7 @@ window.freehandProjectSkills = (body, project, current, tr) => {
     if (expand && !list.childElementCount) await load();
     list.hidden = refresh.hidden = !expand;
     toggle.setAttribute('aria-expanded', String(expand));
-    toggle.replaceChildren(expand ? tr('Collapse') : tr('Expand'), icon('chev'));
+    setPanelIcon(toggle, 'chev', expand ? tr('Collapse') : tr('Expand'));
   });
 
   function row(skill) {

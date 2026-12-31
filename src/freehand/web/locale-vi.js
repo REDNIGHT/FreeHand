@@ -1003,6 +1003,9 @@ export default {
   "Progress updates": "Cập nhật tiến độ",
   "Project": "Dự án",
   "Project name": "Tên dự án",
+  "Flow memory": "Bộ nhớ luồng",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Khi bật, AI nhận các ghi chú này ở mỗi lượt trong luồng này.",
   "Project memory": "Bộ nhớ dự án",
   "Type / for commands and skills, // for network skills": "Nhập / cho lệnh và kỹ năng, // cho kỹ năng trực tuyến",
   "When enabled, AI receives these notes each turn in this project.":
@@ -1704,7 +1707,10 @@ export default {
   "Not a text file": "Không phải tệp văn bản",
   "Could not read this file": "Không thể đọc tệp này",
   "This image could not be read back": "Không thể đọc lại ảnh này",
-  "take back": "thu hồi",
+  "Up next": "Tiếp theo",
+  "Show less": "Hiện ít hơn",
+  "Take back": "Thu hồi",
+  "$1 more": "Còn $1 nữa",
   "Back to the question, before the model reads it": "Quay lại câu hỏi trước khi mô hình đọc",
   "Back into the input, before the model reads it": "Đưa lại vào ô nhập trước khi mô hình đọc",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2279,6 +2285,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Mở các nhiệm vụ được lên lịch của cuộc trò chuyện này",
   "Opening the conversation timed out. Select it again to retry.":
     "Khởi mở cuộc trò chuyện đã hết thời gian. Chọn lại để thử lại.",
+  "Organize memory with AI": "Sắp xếp bộ nhớ bằng AI",
+  "Organize rules with AI": "Sắp xếp quy tắc bằng AI",
   "Organize with AI": "Sắp xếp bằng AI",
   "Organizing in chat…": "Tổ chức trong chat…",
   "Other conversations using this worktree": "Các cuộc trò chuyện khác sử dụng cây công việc này",
@@ -2411,6 +2419,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Bắt đầu từ một nhánh, dấu trang, số sửa đổi hoặc băm",
   "Status note": "Ghi chú tình trạng",
   "Stopping": "Đang dừng",
+  "Succeeded": "Thành công",
   "Switch back": "Chuyển lại",
   "Switch directly without registering. Confirm trust on first use.":
     "Chuyển trực tiếp mà không cần đăng ký. Xác nhận sự tin tưởng khi sử dụng lần đầu tiên.",

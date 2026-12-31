@@ -3,6 +3,7 @@
 .wake-panel > *, .wake-form > * { flex: none; }
 .wake-panel [hidden], .wake-error:empty { display: none; }
 .wake-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wake-row:has(> button) { justify-content: flex-end; }
 .wake-row > .wake-hint:first-child { margin-right: auto; }
 .wake-card { background: var(--fill); border-radius: 12px; padding: 14px; }
 .wake-card .wake-hint { margin-top: 12px; }

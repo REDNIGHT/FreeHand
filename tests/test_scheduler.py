@@ -88,6 +88,20 @@ def test_decisions(reply, expected):
     assert decision(reply, 100)[:2] == expected
 
 
+def test_schedule_accepts_home_alias_but_not_redirected_sessions(pump, isolated_home, tmp_path, monkeypatch):
+    alias = tmp_path / 'alias'
+    try:
+        alias.symlink_to(isolated_home, target_is_directory=True)
+    except OSError:
+        pytest.skip('symlinks unavailable')
+    monkeypatch.setenv('FREEHAND_HOME', str(alias))
+    assert save(pump)['spec']['session'] == pump.sid
+    original = pump.d.rename(tmp_path / 'elsewhere')
+    pump.d.symlink_to(original, target_is_directory=True)
+    with pytest.raises(ValueError, match='会话不存在'):
+        pump.api('get', {'session': pump.sid})
+
+
 def test_summary_reads_committed_plan_without_claiming_writer(pump):
     store, sid = pump.store, pump.sid
     assert store.summary(sid) is None and not store.path.exists()

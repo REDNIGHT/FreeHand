@@ -3,7 +3,8 @@
 
 [Cómo ejecutar esta versión](#cómo-ejecutar-esta-versión) ·
 [Código fuente](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
-[Microsoft Freehand](https://github.com/microsoft/FreeHand)
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand · Edición REDNIGHT
 
@@ -393,7 +394,8 @@ ordinarias. Abre solo proyectos de confianza.
 La [aplicación de escritorio](desktop/README.md) funciona en macOS, Linux x64 y Windows x64 (versión preliminar).
 Para ejecutarla desde el código fuente necesitas Node 22.12 o posterior y el comando `freehand` en el `PATH`.
 
-**[Windows nativo](docs/windows.md) (versión preliminar 0.2.1):** instala Git for Windows y uv. Para usar REDNIGHT,
+**[Windows nativo](docs/windows.md) (versión preliminar 0.2.1):** requiere Freehand 0.2.0 o posterior.
+Instala Git for Windows y uv. Para usar REDNIGHT,
 ejecuta `.\install.ps1` en PowerShell desde la raíz de este repositorio y comprueba Git Bash con `freehand doctor`.
 `uv tool install --python 3.12 freehand-ai` instala la versión de Microsoft, **no** la de REDNIGHT.
 

@@ -66,7 +66,7 @@ def turn_target(page, n):
     # A previous click can have closed this same bar's preview without leaving the bar.
     hover(page, '#input')
     hover(page, marker)
-    row = f'.timeline-row[aria-label^="Turn {n + 1}:"]'
+    row = f'.timeline-entry:has(.timeline-bookmark[data-start="{n}"]) .timeline-row'
     page.wait_for(f"!document.querySelector('.timeline-preview').hidden && !!document.querySelector('{row}')")
     return row
 
@@ -832,6 +832,53 @@ def long_session(count=75):
                           dict(kind='assistant', text=f'Answer {i}', ts=1700000005 + i * 10)]:
                 journal.write(json.dumps(event) + '\n')
     return d.name
+
+
+def watch_pages(page):
+    """Count layout passes inside the 64-turn window, not the size of the entire conversation."""
+    page.set_viewport(1280, 460)
+    page.eval(f'openSession("{long_session(110)}")')
+    page.eval("window.originalApi = api; window.originalNodes = earlierNodes; "
+              "window.requests = window.insertions = 0; window.onPage = () => {}; "
+              "api = async (...args) => { if (args[0].includes('history?before=')) { "
+              "requests++; await onPage(requests); } return originalApi(...args); }; "
+              "earlierNodes = (...args) => { insertions++; return originalNodes(...args); }; void 0")
+
+
+def test_find_loads_every_older_page_but_lays_the_conversation_out_once(page):
+    watch_pages(page)
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    page.wait_for("$('findcount').textContent === '1 of 64'", timeout=20)
+    assert page.eval("[requests, insertions]") == [21, 1]
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => Number(n.dataset.n))") == list(range(46, 110))
+    assert page.eval("!log.timelinePage.before && view.sent.length === 64")
+
+
+def test_typing_while_older_pages_load_shares_them_and_closing_find_stops_early(page):
+    watch_pages(page)
+    page.eval("openFind(); onPage = (n) => { if (n === 2) { $('findtext').value = 'Question 7'; "
+              "findMatches(); } }; $('findtext').value = 'Q'; findMatches()")
+    page.wait_for("$('findcount').textContent === '1 of 10'", timeout=20)
+    assert page.eval("[requests, insertions]") == [21, 1]
+    page.eval("closeFind(); requests = insertions = 0; onPage = () => closeFind(); void 0")
+    page.eval(f'openSession("{long_session(110)}")')
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    page.wait_for("insertions === 1 && !log.timelinePage.before.pending")
+    assert page.eval("[requests, insertions]") == [1, 1]
+    assert page.eval("$('findbar').hidden && !!log.timelinePage.before")
+
+
+def test_a_failed_older_page_keeps_the_ones_before_it_and_can_be_retried(page):
+    watch_pages(page)
+    page.eval("onPage = (n) => { if (n === 2) throw new Error('offline'); }; "
+              "openFind(); $('findtext').value = 'Question'; findMatches()")
+    page.wait_for("!!log.timelinePage.before?.failed")
+    assert page.eval("[requests, insertions, log.querySelectorAll('.you').length]") == [2, 1, 6]
+    page.eval("log.timelinePage.before.querySelector('button').click()")
+    page.wait_for("!log.timelinePage.before?.pending")
+    page.eval("findMatches()")
+    page.wait_for("$('findcount').textContent === '1 of 64'", timeout=20)
+    assert page.eval("requests") == 22
 
 
 def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work(page):

@@ -1003,6 +1003,9 @@ export default {
   "Progress updates": "İlerleme güncellemeleri",
   "Project": "Proje",
   "Project name": "Proje adı",
+  "Flow memory": "Akış belleği",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Etkinleştirildiğinde yapay zekâ bu notları bu akışın her turunda alır.",
   "Project memory": "Proje belleği",
   "Type / for commands and skills, // for network skills": "Komutlar ve beceriler için /, ağ becerileri için // yazın",
   "When enabled, AI receives these notes each turn in this project.":
@@ -1708,7 +1711,10 @@ export default {
   "Not a text file": "Metin dosyası değil",
   "Could not read this file": "Bu dosya okunamadı",
   "This image could not be read back": "Bu görsel geri okunamadı",
-  "take back": "geri al",
+  "Up next": "Sıradaki",
+  "Show less": "Daha az göster",
+  "Take back": "Geri al",
+  "$1 more": "$1 tane daha",
   "Back to the question, before the model reads it": "Model okumadan önce soruya dön",
   "Back into the input, before the model reads it": "Model okumadan önce giriş alanına geri al",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2275,6 +2281,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Bu konuşmanın planlı görevlerini açın",
   "Opening the conversation timed out. Select it again to retry.":
     "Konuşmayı açma süresi doldu. Tekrar denemek için tekrar seçin.",
+  "Organize memory with AI": "Belleği yapay zekâ ile düzenle",
+  "Organize rules with AI": "Kuralları yapay zekâ ile düzenle",
   "Organize with AI": "Yapay zekâ ile düzenle",
   "Organizing in chat…": "Çat'ta düzenleme…",
   "Other conversations using this worktree": "Bu Çalışma Ağacını kullanan diğer sohbetler",
@@ -2406,6 +2414,7 @@ export default {
     "Bir şubeden, yer imi, revizyona numara veya hash'ten başla",
   "Status note": "Durum notu",
   "Stopping": "Durduruluyor",
+  "Succeeded": "Başarılı",
   "Switch back": "Geri dön",
   "Switch directly without registering. Confirm trust on first use.":
     "Kayıt olmadan doğrudan geçiş yapın. İlk kullanımda güven onaylayın.",

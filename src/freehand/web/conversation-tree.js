@@ -126,7 +126,8 @@ function initConversationTree() {
   function expandProject(project) {
     if (folded.delete(projectKey(project))) save();
   }
-  function toggle(id) {
+  function toggle(id, row) {
+    if (row.matches(".proj-head") && !folded.has(id)) keepProjectHeader(row);
     if (folded.has(id)) folded.delete(id); else folded.add(id);
     save();
     drawSessions();
@@ -138,7 +139,7 @@ function initConversationTree() {
       if (e.target !== row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
-      if (folded.has(id) !== (e.key === "ArrowLeft")) toggle(id);
+      if (folded.has(id) !== (e.key === "ArrowLeft")) toggle(id, row);
     });
   }
   function inFlow() {
@@ -267,7 +268,7 @@ function initConversationTree() {
       const fold = button("chev", label, "tree-fold", () => {
         // Restore the row rather than its menu button when the sidebar redraws.
         row.focus({preventScroll: true});
-        toggle(id);
+        toggle(id, row);
       });
       fold.setAttribute("aria-expanded", String(!closed));
       row.prepend(fold);
@@ -369,7 +370,7 @@ function initConversationTree() {
       const open = !project.unloaded && !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       box.projectPath = project.path;
-      const head = projectHead(project, open, () => toggle(id));
+      const head = projectHead(project, open, () => toggle(id, head));
       if (project.path && !project.missing && !project.unloaded) {
         head.querySelector(".tools").prepend(button("diamond", "New empty node", "tree-add-empty",
           guard(() => editEmpty(project, "create"))));
@@ -377,7 +378,7 @@ function initConversationTree() {
       if (!project.unloaded) bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
-      box.append(head);
+      box.append(projectBar(head));
       if (project.path) dragSource(head, top);
       dropTarget(head, top);
       top.box = el("div", "tree-children");

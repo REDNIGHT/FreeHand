@@ -85,6 +85,14 @@ def test_wait_validation_deleted_target_withdrawal_and_override(tmp_path, isolat
             a.busy = False
             client.hub.remove(a.dir.name)
         wait_until(lambda: b.wait_message.entry.get('error'), what='deleted reference')
+        monkeypatch.setattr(server, 'MAX_IDLE_CONTROLLERS', 1)
+        client.hub.create(None)
+        client.hub.create(None)
+        assert client.hub.controller(b.dir.name) is b
+        monkeypatch.setattr(server, 'MAX_IDLE_CONTROLLERS', 1)
+        client.hub.create(None)
+        client.hub.create(None)
+        assert client.hub.controller(b.dir.name) is b
         assert client.request(at + '/unqueue', {'queue_id': b.wait_message.entry['id']})[0] == 200
         assert not b.state()['queued_messages']
         mine = isolated_home / 'commands'

@@ -161,6 +161,8 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
                        [say('```memory\n第二次建议\n```')], [say('invalid')]]
     p.eval("setInput('保留聊天草稿'); keepDraft()")
     type_into(p, MEMORY, "原始记忆")
+    review_screenshots(p, 'bot-organize')
+    assert p.eval("document.querySelector('.bot-organize').ariaLabel") == 'AI 整理记忆'
     organize = "document.querySelector('.bot-organize').click()"
     p.eval(organize)
     p.wait_for("$('bot-memory').value === '简明回复'")
@@ -179,6 +181,7 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
     p.eval("$('bot-memory').blur(); window.dispatchEvent(new Event('pagehide'))")
     p.eval("document.querySelector('.bot-cancel').click()")
     assert p.eval("$('bot-memory').value") == "原始记忆"
+    assert p.eval("document.querySelector('.bot-organize').ariaLabel") == 'AI 整理记忆'
     p.eval(organize)
     p.wait_for("$('bot-memory').value === '第二次建议'")
     assert bot_panel.load(folder)["memory"] == "原始记忆"
@@ -383,6 +386,26 @@ def test_bot_routine_task_shows_real_state_jumps_and_reflects_changes(client, ch
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
     p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '等待唤醒'")
     assert not p.exceptions
+
+
+def test_one_time_schedule_shows_completion_not_timestamp_label(client, chrome_page, model):
+    p = chrome_page
+    sid = web.create(client)
+    web.start(p, client, sid)
+    p.eval("freehandLanguage('zh')")
+    model.script[:] = [[say('已唤醒')]]
+    status, saved = client.request('/api/scheduler/save', {
+        'session': sid, 'kind': 'delay', 'interval': 600, 'prompt': '单次提醒', 'confirm': 'conversation'})
+    assert status == 200, saved
+    p.eval("freehandPanels.openPanel('scheduler')")
+    p.wait_for("!!document.querySelector('.wake-card')")
+    click(p, '.wake-panel button[aria-label=立即唤醒]')
+    p.wait_for("log.innerText.includes('已唤醒') && !view.state.busy")
+    p.wait_for("!!document.querySelector('.wake-section') && !!document.querySelector('.wake-panel .ink')")
+    review_screenshots(p, 'schedule-completed')
+    assert p.eval("document.querySelector('.wake-card strong').innerText") == '已完成'
+    assert p.eval("document.querySelector('.wake-section .wake-row > span').innerText") == '成功'
+    assert len(model.requests) == 1 and not p.exceptions
 
 
 def test_bot_schedule_unavailable_is_local_and_queue_is_not_running(client, chrome_page, monkeypatch):

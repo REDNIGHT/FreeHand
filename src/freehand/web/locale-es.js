@@ -1018,6 +1018,9 @@ export default {
   "Progress updates": "Actualizaciones de progreso",
   "Project": "Proyecto",
   "Project name": "Nombre del proyecto",
+  "Flow memory": "Memoria del flujo",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Si se activa, la IA recibe estas notas en cada turno de este flujo.",
   "Project memory": "Memoria del proyecto",
   "Type / for commands and skills, // for network skills":
     "Escribe / para comandos y habilidades, // para habilidades en línea",
@@ -1734,7 +1737,10 @@ export default {
   "Not a text file": "No es un archivo de texto",
   "Could not read this file": "No se pudo leer este archivo",
   "This image could not be read back": "No se pudo volver a leer esta imagen",
-  "take back": "retirar",
+  "Up next": "Siguiente",
+  "Show less": "Mostrar menos",
+  "Take back": "Retirar",
+  "$1 more": "$1 más",
   "Back to the question, before the model reads it": "Volver a la pregunta antes de que el modelo la lea",
   "Back into the input, before the model reads it": "Devolver al campo de entrada antes de que el modelo lo lea",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2313,6 +2319,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Abre las tareas programadas de esta conversación",
   "Opening the conversation timed out. Select it again to retry.":
     "Se ha agotado el tiempo de apertura de la conversación. Seleccione de nuevo para intentarlo de nuevo.",
+  "Organize memory with AI": "Organizar la memoria con IA",
+  "Organize rules with AI": "Organizar las reglas con IA",
   "Organize with AI": "Organizar con IA",
   "Organizing in chat…": "Organizar en el chat…",
   "Other conversations using this worktree": "Otras conversaciones usando este árbol de trabajo",
@@ -2449,6 +2457,7 @@ export default {
     "Comience desde una rama, marcador, número de revisión o hash",
   "Status note": "Nota de estado",
   "Stopping": "Deteniendo",
+  "Succeeded": "Correcto",
   "Switch back": "Volver",
   "Switch directly without registering. Confirm trust on first use.":
     "Switch directamente sin registro. confirmar la confianza en el primer uso.",

@@ -50,7 +50,8 @@ from freehand.commands import trim
 from freehand.extensions import rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+                                    image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -1720,9 +1721,16 @@ class Interactive:
         """What ↑ brings back of a sent message: pasted text whole, an image file by its path (it attaches again);
         a clipboard image, which nothing can bring back, is left out."""
         text = self.expand_pastes(text)
-        for n, path in self.image_paths.items():
-            text = text.replace(f"[Image #{n}]", shlex.quote(path))
-        return re.sub(r"\[Image #\d+\] ?", "", text)
+        def image_history(match: re.Match[str]) -> str:
+            n = int(match[1])
+            if n in self.image_paths:
+                return shlex.quote(self.image_paths[n]) + match[2]
+            if n in self.images:
+                return ""
+            # Literal labels are ordinary text, not unrecoverable clipboard attachments.
+            return match[0]
+
+        return re.sub(r"\[Image #(\d+)\]( ?)", image_history, text)
 
     def paste_image(self, pasted: bool = False) -> str | None:
         """Ctrl-V, or (*pasted*) a paste that brought no text. Every way out says something: a key that seems to do
@@ -3568,14 +3576,9 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
 
     result = {}
     for model in models:
-        base = base_model(model)
-        rate = PRICING.get(base)
+        rate = PRICING.get(base_model(model))
         if not rate and isinstance(catalog, dict):
-            for key in (model, base, base.lower()):
-                entry = catalog.get(key)
-                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                    rate = entry["pricing"]
-                    break
+            rate = catalog_pricing(model, catalog)
         if rate:
             result[model] = [amount(rate.get(key)) for key in fields]
     return result

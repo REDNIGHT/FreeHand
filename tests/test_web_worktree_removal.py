@@ -110,7 +110,8 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
     if delay == 'receipt':
         assert page.eval("document.querySelectorAll('.git-worktree').length") == 3
         first = "document.querySelector('.git-worktree:has(.what[title^=one]) .danger')"
-        assert page.eval(first + '.innerText') == 'Removing…'
+        assert page.eval(first + '.ariaLabel') == 'Removing…'
+        assert page.eval(first + ".querySelector('path').getAttribute('d') === ICONS.hourglass")
     x, y = page.eval('''(() => {
       const b = remaining().querySelector('.danger');
       const r = b.getBoundingClientRect();
@@ -245,10 +246,12 @@ def test_ai_cleanup_drafts_only_and_keeps_the_snapshot_until_manual_refresh(requ
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {worktrees:true})")
     count = f"document.querySelectorAll('.{kind}-worktree').length"
     page.wait_for(count + ' === 2', timeout=35)
+    new = '新工作树' if kind == 'git' else '新建 Hg Share…'
     assert page.eval("[...document.querySelector('.worktree-tools').children]"
-                     ".filter(n => !n.matches('.hg-discover')).map(n => n.textContent || "
-                     "n.querySelector('input')?.placeholder)") == ['搜索工作树', '新建', 'AI清理', '刷新']
-    assert page.eval("document.querySelector('.worktree-cleanup span').getClientRects().length > 0")
+                     ".filter(n => !n.matches('.hg-discover')).map(n => n.ariaLabel || "
+                     "n.querySelector('input')?.placeholder)") == ['搜索工作树', new, 'AI清理', '刷新']
+    assert page.eval("[...document.querySelectorAll('.worktree-tools button')].every(b => "
+                     "!b.innerText && b.querySelector('svg')?.checkVisibility() && b.title)")
     review_screenshots(page, f'{kind}-worktree-ai-cleanup')
     page.eval('''setInput('原有草稿');
       window.snapshotReads = [];

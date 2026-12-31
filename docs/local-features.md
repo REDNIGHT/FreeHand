@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `main`（`9ef36e8`，`v0.2.2` Preview 之后 2 个提交），合并前本地 `6388063`。
+本次核对基线：官方 `main`（`07b98cca`，`v0.2.2` Preview 之后 48 个提交），合并前本地 `4a352f46`。
 本轮验收在 `sync/upstream-stability`，不代表 `local-dev` 已合回。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
@@ -37,7 +37,7 @@
 | F022 | 底栏独立搜索工作树、分支与书签，按对话记住指定分支 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
 | F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
 | F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏、按连接浏览模型 |
-| F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：跳转前淡入；保留本地布局，不采用右对齐气泡 |
+| F025 | 已发送的用户正文卡片（左右亮边）、发送时间、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：#1003、跳转前淡入；保留本地布局，不采用右对齐气泡 |
 | F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
 | F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
 | F028 | Git/Hg 主线、手动和 AI 自动合并 | `feature/merge-target`、`feature/hg-merge-target`、`feat/ai-merge` | 应用层 | 部分：合并回主工作树 |
@@ -56,11 +56,11 @@
 | F040 | 对话树选中项目，空白对话区与项目、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
 | F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档、流信息与流记忆 | `waterfall-panel` | 适配 | 无等价实现 |
 | F042 | 已有会话跨已保存连接切换模型 | `sync/upstream-features` | 应用层 | #1038 |
-| F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
+| F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037、#1375 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
-| F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
+| F045 | 当前及下一轮的推理强度，排队消息各自保留模型和强度 | `sync/upstream-features` | 应用层 | #994、#1013、#1189 |
 | F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160、#1176、#1218、#1220、#1289 |
-| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098、#1200；不采用超时放行、整轮上限或自动过期 |
+| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098、#1200、#1295；不采用超时放行、整轮上限或自动过期 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
 | F050 | 提示避开输入区，区分请求失败、重试和用户停止 | `sync/upstream-desktop` | 应用层 | #1008、#1019、#1150、#1152、#1285 |
@@ -69,7 +69,7 @@
 | F053 | 默认配置发现共享个人 Skills，设置中只读展示 | `sync/upstream-terminal` | 应用层 | #1015 |
 | F054 | 同一轮中途送达的补充消息将此前工作折叠到上方 | `sync/upstream-stability` | 应用层 | #1057 |
 | F055 | Print 模式启动失败和用户中断返回结构化结果 | `sync/upstream-stability` | 应用层 | #1059 |
-| F056 | 终端模型菜单显示输入、缓存读写和输出参考价格 | `sync/upstream-stability` | 应用层 | #1061 |
+| F056 | 终端模型菜单显示输入、缓存读写和输出参考价格 | `sync/upstream-stability` | 应用层 | #1061、#1347 |
 | F057 | 远程 MCP 浏览器登录、自动续期与本地退出 | `sync/upstream-stability` | 应用层 | #1058 |
 | F058 | 对话、文件、Git 和设置的视觉适配，HTML 导出折叠与代码着色 | `sync/upstream-stability` | 应用层 | 部分：#1060、#1206、#1215、#1223、#1286 |
 | F059 | 补全弹窗和快捷键帮助按滚动方向显示边缘渐隐 | `sync/upstream-stability` | 应用层 | #1020 |
@@ -95,7 +95,7 @@
 | F002 图片 | `extensions/history.py`、`control.py`、`web/app.js` | 按模型轮号和路径留存实际请求的回复图；与用户附件编号、文件预览和本地 SVG 分开 |
 | F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |
 | F003 | `extensions/history.py`、`extensions/history_store.py` | 会话 `log/journal.index`；检查追加、截短、替换、半行与回退 |
-| F004 | `extensions/history.py`、`control.py` | 请求结束不常驻；超预算、损坏或只读时仍可从日志读取 |
+| F004 | `extensions/history.py`、`control.py`、`server.py` | 请求结束不常驻；超预算、损坏或只读仍可读日志；#1322 仅回收无待处理状态的空闲控制器 |
 | F005 | `extensions/history.py`、`server.py`、`web/app.js` | 会话 `log/outputs/`；折叠不读全文，保留中文分段与缺失提示 |
 | F006 | `svg_preview.py`、`server.py`、`web/app.js`、`web/md.js` | 读取原文件；不执行活动内容，不改模型图片格式 |
 | F007 | `web/timeline.js`、`extensions/history.py`、`server.py` | 日志和页面状态；首轮可见、分组可达，跳转保留实时尾部 |
@@ -127,7 +127,7 @@
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
 | F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `worktree.json` 的 `merge` 保存主线与自动合并设置 |
 | F029 | 仓库根 `tests/button_perf.py`、`button_probe.js`、`button_mainline.py`、`browser_ui.py` | 临时仓库；核对命中与就绪、连点和 Share 访问 |
-| F030 草稿 | `web/app.js`、`web/state.js`、`workbench_state.py` | 首发附件确认前可恢复，保留引用和父会话键；文本按最近编辑保留 40 份 |
+| F030 草稿 | `web/app.js`、`web/state.js`、`workbench_state.py` | 消息确认前可恢复，保留引用和父会话键；文本按最近编辑保留 40 份 |
 | F030 首发连接 | `web/app.js`、`server.py`、`session.py`、`hgshares.py` | 发送时固定连接与模型，复核后再绑定工作目录 |
 | F030 | `checkout_draft.py`、`child_checkout.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
@@ -139,7 +139,7 @@
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
 | F028、F037、F041、F065、F068 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
-| F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
+| F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待期间不回收控制器，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F040 项目技能 | `project_skills.py`、`web/project-skills.js`、`web/project-panel.css` | 按需展示、模型调用勾选、打开/复制目录、移至废纸篓 |
@@ -149,11 +149,13 @@
 | F041 流记忆 | `extensions/flow_memory.py`、`waterfall.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、移区、排序与控制本流 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
-| F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
+| F043 | `web/app.js`、`extensions/history.py` | 64 轮内查找合并多页后一次插入；保留按需工具预览、已加载内容和手动重试 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
-| F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
+| F045 | `web/app.js`、`web/composer.css`、`control.py`、`server.py` | 排队消息按 ID 调整强度；引导消息优先显示，不改服务端顺序 |
+| F045 发送 | `web/app.js`、`web/state.js`、`desktop/recovery.js` | 收到回执只清理本次恢复副本，保留跨标签新编辑与 F061 引用 |
 | F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | `request_user_input: false` 全局关闭，轮间生效；自动任务不提问 |
 | F046 终端卡片 | `tui.py`、`ui.py` | 数字或鼠标选项、F2 切回草稿、Esc 拒答，支持 `keys.answer` |
+| F047 撤销 | `snapshots.py`、`snapshot_gc.py` | 保存 Git 借用的未提交内容；恢复前检查对象，缺失时不改文件、不丢检查点 |
 | F047 回收 | `snapshot_gc.py`、`snapshots.py`、`cli.py` | 单文件 10 MiB；`gc --snapshots` 预览，显式 `--yes` 仅清理未用数据 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 缓存 | `runtime/providers.py` | #1203 仅 OpenAI 直连 GPT-6.3 Astra 自动调整固定指令的请求位置；非 Persistent、非压缩请求，保存记录不变 |
@@ -168,9 +170,10 @@
 | F053 | `session.py`、`web/app.js` | 共享目录不进入自定义配置；元数据不完整时只允许手动调用 |
 | F054 | `web/app.js`、`web/history-window.js` | 保留工具顺序、分页边界、最终回复和阅读位置 |
 | F055 | `cli.py`、`session.py`、`ui.py` | `-p --json` 启动失败带错误码，中断返回 130 |
-| F056 | `ui.py`、`session.py` | 菜单仅读取内置价格和本地目录；后台目录刷新默认关闭 |
+| F056 | `ui.py`、`session.py`、`runtime/agent.py` | 内置价格优先；同步目录先查完整 ID，再查最长名称；后台目录刷新默认关闭 |
 | F057 | `mcp_oauth.py`、`mcp.py`、`cli.py`、`server.py` | 按配置目录、服务名和 URL 隔离；手动授权头优先，ACP 临时服务不复用个人登录 |
 | F057 常驻进程 | `mcp.py`、`session.py` | #1188 默认按 Git 工作树、Hg 工作副本或普通目录隔离，显式 `cwd` 优先 |
+| F058 版本控制 | `web/workbench.js`、`web/state.js` | `freehand.commitDrafts` 按仓库保存提交说明；Git 差异行号反馈只进草稿 |
 | F058 Windows | `desktop/main.js`、`desktop/preload.js`、`server.py` | #1224 托盘、保存草稿后完全退出；不接入自动安装 |
 | F058 终端 | `inputs.py`、`tui.py`、`ui.py`、`style.py` | #1288、#1290、#1291 图片粘贴、可点击链接及真彩色 |
 | F058 语言 | `web/i18n.js`、`web/locale-*.js`、`scripts/web_locales.py` | 官方通用界面 16 种语言；定制部分保留本地中英文，名称、路径、代码和正文不参与翻译 |
@@ -261,6 +264,8 @@ F041 选中附有流的空节点或瀑布流底部流按钮，共用「流信息
 选中流任务时，顶部「新建」在项目根级创建普通对话。归档区仅展示和恢复直属流的任务。
 流内对话仅空闲时可归档。归档后禁止输入并暂停定时任务，取消归档回到只读准备区，不自动排队或恢复计划。
 废纸篓恢复时跟随原流当前工作树回准备区，绑定失败保留在废纸篓；原流已删除则恢复为普通对话。不自动排队或继续。
+F012、F015 对话树和列表滚动时，文件夹项目行及其全宽顶部分割线吸附在可见分区标题下方，随本项目最后一行滚出。
+定位会话时避开吸顶标题；收起项目时标题留在原位。
 F012 同项目对话拖入输入框时与 F061 共用行内标签，按正文位置发送，服务端按项目复核 ID 并填入标题。
 标签不展开对话全文，保留草稿、撤回、点击跳转及 F038 等待状态。
 F012 空节点仅存入树布局，不创建会话。悬停普通空节点可新建子空节点（◇）或子对话（＋），子对话使用项目的工作树选项。
@@ -667,6 +672,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
 | F024 模型菜单 | `test_web_model_picker.py`、`test_web_model_picker_groups.py`、`test_web_ui.py` |
 | F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
+| F025 时间 | `test_web_polish.py` |
 | F007、F026 | `test_web_history_window.py`、`test_web_timeline_history.py`、`test_web_reading_position.py` |
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
@@ -698,11 +704,13 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
-| F045 | `test_web_composer.py`、`test_web_model_worktree.py` |
+| F045 | `test_server.py`、`test_web_composer.py`、`test_web_model_worktree.py`、`test_queue_withdrawal.py` |
+| F045 恢复 | `test_web_slow_service.py`、`test_web_user_input.py`、`desktop_recovery.js`、`desktop_service.js` |
 | F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
 | F046 全局设置 | `test_question_settings.py`、`test_progress_settings.py`、`test_web_suggestions.py` |
 | F046 回放 | `test_web_tool_titles.py`、`test_web_history_window.py`、`test_terminal.py` |
 | F047 | `test_snapshot_limits.py`、`test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
+| F047 借用与恢复 | `test_snapshot_borrowed.py`、`test_web_slow_service.py`、`test_web_file_revert.py` |
 | F047 预热与等待 | `test_web_snapshot_warm.py`、`test_web_snapshot_wait.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
 | F049 别名与数量 | `test_web_project_panel.py`、`test_web_polish.py`、`test_config_schema.py`、`test_web_e2e_more.py` |
@@ -716,9 +724,11 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F053 | `test_shared_skills.py`、`test_skill_disable_model_invocation.py`、`test_web_workbench.py` |
 | F054 | `test_web_polish.py`、`test_web_timeline.py`、`test_web_sessions.py` |
 | F055 | `test_setup.py`、`test_terminal_startup_cleanup.py` |
-| F056 | `test_terminal_model_connections.py`、`test_tui.py` |
+| F056 | `test_catalog_auto_sync.py`、`test_terminal_model_connections.py`、`test_tui.py` |
 | F057 | `test_mcp_oauth.py`、`test_mcp.py`、`test_mcp_redirect.py`、`test_acp_mcp.py`、`test_server.py` |
 | F057 常驻进程 | `test_mcp_persistent_folder.py`、`test_mcp_socket_paths.py` |
+| F058 版本控制 | `test_web_workbench.py`、`test_web_checkout_refresh.py`、`test_desktop_service_ui.py` |
+| F058 预览与终端 | `test_worktree_files.py`、`test_web_panels.py`、`test_web_math_ui.py`、`desktop_attachments.js` |
 | F058 Windows | `test_desktop_service_ui.py`、`test_desktop_notifications.py`、`test_desktop_window_chrome.py`、`test_server.py` |
 | F058 链接与终端 | `test_web_preview.py`、`test_tui.py`、`test_terminal.py`、`test_inputs.py` |
 | F058 语言 | `test_web_locales.py`、`test_web_languages.py`、`test_web_branch_picker.py`、`test_web_model_settings.py` |
