@@ -328,7 +328,8 @@ def assert_sidebar_controls(page, tree):
         && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
         && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
         && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
-        && boxes.every((b, i) => buttons[i].offsetWidth >= 24 && buttons[i].offsetHeight >= 24
+        && boxes.every((b, i) => buttons[i].offsetWidth === 34 && buttons[i].offsetHeight === 34
+          && buttons[i].querySelector('svg.i').getBoundingClientRect().width === 20
           && Math.abs(b.top + b.height / 2 - title.top - title.height / 2) < 1
           && (!i || (b.left >= boxes[i-1].right && b.left - boxes[i-1].right <= 8))
           && buttons[i].querySelector('svg.i').checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
@@ -387,7 +388,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         page.wait_for("getComputedStyle($('side')).paddingTop === '24px'")
         assert page.eval("document.querySelector('.drag').offsetHeight") == 24
         assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
-        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 24
+        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 40
     assert page.eval("!!document.querySelector('.brand #service') && !document.querySelector('.side-foot')")
     assert page.eval("$('service').getBoundingClientRect().bottom <= "
                      "$('list-view').getBoundingClientRect().top")

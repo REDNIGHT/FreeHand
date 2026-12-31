@@ -1701,6 +1701,9 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "refresh-commands":
+                c.enable_trusted_project_instructions()
+                return {"commands": hub.commands(c.cwd, c)}
             if action == "reading-position":
                 return reading_bookmark.save(c.dir, data)
             if action == "task-panel":

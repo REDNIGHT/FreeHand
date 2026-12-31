@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from browser_ui import save_worktrees
+from browser_ui import click_worktree, hover_worktree, save_worktrees
 from browser_ui import click, key, review_screenshots
 from test_gitflow import many_branches, repo
 import test_web_e2e as e2e
@@ -293,16 +293,22 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     click(page, ".wb-tabs [data-name=Worktrees]")
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     assert page.eval("""[...document.querySelectorAll('.git-worktree')].map(row =>
-        [...row.querySelectorAll('button')].map(b => [b.textContent, b.disabled]))""") == [
-        [["Current", True], ["Open project", False], ["Remove", True]],
-        [["Switch", False], ["Open project", False], ["Remove", False]],
+        [...row.querySelectorAll('button')].map(b => [b.title, b.disabled]))""") == [
+        [["Open project", False], ["Remove", True]],
+        [["Switch worktree", False], ["Open project", False], ["Remove", False]],
     ]
+    assert page.eval("!!document.querySelector('.git-worktree[aria-current=true] .ref-current')")
+    assert page.eval("document.querySelector('.tree-switch path').getAttribute('d') === ICONS.switchRef")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 5, 'y': 5})
+    page.wait_for("getComputedStyle(document.querySelector('.tree-switch')).opacity === '0'")
+    hover_worktree(page, '.tree-switch')
     assert page.eval("""[...document.querySelectorAll('.git-worktree')].every(row => {
         const rects = [...row.children].map(n => n.getBoundingClientRect());
         return rects.every(r => r.width > 0 && Math.abs(r.top + r.height / 2 - rects[0].top - rects[0].height / 2) < 1)
           && row.scrollWidth <= row.clientWidth;
     })""")
-    click(page, ".git-worktree button:first-of-type:not(:disabled)")
+    review_screenshots(page, 'git-worktree-icons')
+    click(page, '.tree-switch')
     page.wait_for("dialog.open")
     assert str(target) in page.eval("dialog.textContent")
     page.eval(r"""window.switchReads = []; window.originalApi = api;
@@ -313,7 +319,7 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     click(page, "dialog[open] .ink")
     page.wait_for("document.querySelector('.chip.branch').textContent.includes('feature/native')")
     page.wait_for("document.querySelector('.wb-tabs .on')?.dataset.name === 'Worktrees'")
-    page.wait_for("document.querySelector('.git-worktree button:disabled')?.closest('.card')"
+    page.wait_for("document.querySelector('.git-worktree[aria-current=true]')"
                   "?.textContent.includes('feature/native')")
     assert page.eval("switchReads.map(url => new URL(url, location).pathname)") == ['/api/workbench/git-summary']
     review_screenshots(page, "manual-worktree")
@@ -341,6 +347,7 @@ def test_switch_explains_unsupported_git_without_changing_folder(client, chrome_
     import os
     import shlex
     import shutil
+    import subprocess
     cwd, page = client.hub.cwd, chrome_page
     repo(cwd)
     wb.git(cwd, 'worktree', 'add', '-b', 'login', str(tmp_path / 'linked'))
@@ -359,11 +366,12 @@ case "$*" in
 esac
 ''')
     binary.chmod(0o755)
+    # Keep the host's first-launch check outside the worktree query's two-second deadline.
+    assert 'Apple Git-128' in subprocess.check_output([binary, '--version'], text=True, timeout=15)
     monkeypatch.setenv('PATH', str(binary.parent) + os.pathsep + os.environ['PATH'])
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
-    # Translating the adjacent Open project button shifts the switch button under the pointer.
-    page.wait_for("document.querySelector('.git-worktree button:nth-of-type(2)')?.textContent === '打开项目'")
-    click(page, '.git-worktree button:first-of-type:not(:disabled)')
+    page.wait_for("document.querySelector('.git-worktree .tree-open')?.title === '打开项目'")
+    click_worktree(page, '.git-worktree .tree-switch')
     page.wait_for('dialog.open')
     click(page, 'dialog[open] .ink')
     page.wait_for("document.querySelector('#notice').textContent.includes('升级 Git')")

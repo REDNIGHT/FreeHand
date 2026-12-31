@@ -1001,6 +1001,11 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         stop(httpd, srv)
 
 
+def test_investigate_completion_and_design_scope(tmp_path, page):
+    steps = {'investigate': '查阅官方源码，核实长对话的分页机制', 'simple-design': '根据调查结果提出最简单的改进方案'}
+    check_command_message(tmp_path, page, steps, ('investigate',), 'investigate-commands')
+
+
 def test_simple_design_completion_and_impact_scope(tmp_path, page):
     steps = {'simple-design': '分析技能列表刷新需求，优先复用现有能力', 'impact': '检查对其他输入框的影响'}
     check_command_message(tmp_path, page, steps, ('simple-design',), 'design-commands')
@@ -1020,6 +1025,21 @@ def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
              'verify': '运行导出相关测试', 'qa': '连续导出并中途取消', 'acceptance': '按原始需求逐项验收导出结果'}
     complete = ('logic-review', 'refactor', 'optimize', 'ui-polish', 'qa', 'acceptance')
     check_command_message(tmp_path, page, steps, complete, 'quality-commands')
+
+
+def test_test_review_completion_and_separate_scopes(tmp_path, page):
+    steps = {'test-review': '检查导出测试能否发现重复记录', 'test': '补充缺失的回归用例', 'verify': '运行导出测试'}
+    check_command_message(tmp_path, page, steps, steps, 'test-review-commands')
+
+
+def test_regression_completion_and_separate_scopes(tmp_path, page):
+    steps = {'regression': '对照主线检查导出重构是否影响历史记录', 'impact': '分析下游调用方', 'verify': '运行导出测试'}
+    check_command_message(tmp_path, page, steps, ('regression',), 'regression-commands')
+
+
+def test_release_check_completion_and_acceptance_scope(tmp_path, page):
+    steps = {'release-check': '核对预览版安装包与更新渠道，不发布', 'acceptance': '按需求验收导出功能'}
+    check_command_message(tmp_path, page, steps, ('release-check',), 'release-check-commands')
 
 
 def test_tdd_completion_and_verification_scope(tmp_path, page):
@@ -1149,10 +1169,11 @@ def check_command_message(tmp_path, page, steps, complete, group):
         page.eval("freehandLanguage('zh')")
         page.wait_for(f"view.commands.some(c => c.name === '{next(iter(steps))}' && c.kind === 'builtin')")
         remaining = text
+        # Avoid completing /login, /archive or /test instead of the longer command.
+        prefixes = {'logic-review': 'logic', 'architecture': 'archit', 'test-review': 'test-r'}
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            # Avoid selecting the page's /login or /archive instead of a message.
-            prefix = {'logic-review': 'logic', 'architecture': 'archit'}.get(name, name[:4])
+            prefix = prefixes.get(name, name[:4])
             _type(page, before + '/' + prefix)
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
             review_screenshots(page, f'{group if name == "acceptance" else name}-menu')

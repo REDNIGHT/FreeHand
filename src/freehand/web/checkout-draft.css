@@ -76,7 +76,8 @@
   .draft-option small { grid-area: 2 / 2 / 3 / -1; }
 }
 @media (max-height: 560px) {
-  main:has(#checkout-draft:not([hidden])) #log:has(> .welcome) { padding-block: 0; }
+  main:has(> #dock > #checkout-draft:not([hidden])) { --welcome-padding: 0; }
+  #log:has(> .welcome) { padding-block: var(--welcome-padding, 20px 24px); }
   #checkout-draft { margin-top: 0; max-height: 50vh; overflow: auto; }
   .draft-trees, .draft-options { padding-block: 3px; }
   .draft-summary { padding-bottom: 3px; }

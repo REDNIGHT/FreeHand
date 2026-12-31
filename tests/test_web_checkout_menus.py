@@ -204,7 +204,7 @@ def test_failed_snapshot_row_can_be_selected_again(mercurial, repo, chrome_page,
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 2")
     assert page.eval("[...document.querySelectorAll('.hg-worktree')].some(w => w.textContent.includes('更新失败') && "
-                     "[...w.querySelectorAll('button:enabled')].some(b => b.textContent === '切换'))")
+                     "[...w.querySelectorAll('button:enabled')].some(b => b.title === '切换工作树'))")
     click(page, '.chip.worktree')
     page.wait_for("!!document.querySelector('.worktrees-menu .other-tree:enabled')")
     review_screenshots(page, 'worktree-retry')

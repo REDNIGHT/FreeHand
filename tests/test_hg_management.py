@@ -46,8 +46,8 @@ def test_manage_refs(client, repo):
     op('bookmark-activate', old='renamed', node=node)
     op('bookmark-deactivate', old='renamed', node=node)
     op('bookmark-delete', old='renamed', node=node)
-    op('branch-create', name='feature')
-    hg(repo, 'commit', '-m', 'feature')
+    op('branch-create', name='feature', node=node)
+    assert hg(repo, 'log', '-r', '.', '-T', '{branch}:{desc}') == 'feature:Create branch feature'
     op('branch-close', name='feature', node=hg(repo, 'log', '-r', '.', '-T', '{node}'))
     assert 'feature' not in hg(repo, 'branches')
 
@@ -167,30 +167,68 @@ def test_merge_bookmark_fast_forward_in_share(client, repo):
     assert hgflow.current(repo)['node'] == base and (repo / 'code').read_text() == 'initial\n'
 
 
-def test_change_pending_branch_preserves_working_files(client, repo):
-    from freehand import hgflow
+def test_create_branch_commits_only_the_name_and_uses_native_bookmark_behavior(client, repo):
+    from freehand import conversation_branch, hgflow
+
     sid = create(client)
+    c = client.hub.controller(sid)
     node = hgflow.current(repo)['node']
+    hg(repo, 'bookmark', 'inactive')
+    hg(repo, 'bookmark', 'active')
+    hg(repo, 'branch', 'feature/old')
     (repo / 'code').write_text('local edits')
     (repo / 'new').write_text('untracked')
+    (repo / 'added').write_text('staged new file')
+    hg(repo, 'add', 'added')
+    before = hg(repo, 'status')
 
     def branch(name, **options):
         return post(client, 'git', sid, action='branch-create', name=name, confirm=True, **options)[0]
 
-    assert branch('feature/old', node=node) == 200
     assert branch('feature/new', node=node) == 409
     assert branch('feature/new', replace='feature/old') == 409
     assert branch('feature/new', replace='feature/old', node='0' * 40) == 409
     assert branch('feature/new', replace='other', node=node) == 409
     assert hgflow.current(repo)['branch'] == 'feature/old'
     assert branch('feature/new', replace='feature/old', node=node) == 200
-    assert branch('another', replace='feature/old', node=node) == 409
-    assert post(client, 'git', sid, action='switch', branch='default')[0] == 409
-    assert hgflow.current(repo)['branch'] == 'feature/new' and hgflow.current(repo)['node'] == node
-    assert (repo / 'code').read_text() == 'local edits' and (repo / 'new').read_text() == 'untracked'
-    assert post(client, 'git', sid, action='commit', message='new work')[0] == 200
+    created = hgflow.current(repo)
+    assert created['branch'] == 'feature/new' and created['node'] != node and not created['new_branch']
+    assert created['bookmark'] == 'active'
+    assert hg(repo, 'log', '-r', 'active', '-T', '{node}') == created['node']
+    assert hg(repo, 'log', '-r', 'inactive', '-T', '{node}') == node
+    assert hg(repo, 'log', '-r', '.', '-T', '{p1node} {files}') == node + ' '
+    assert conversation_branch.assigned(c.dir, repo) == 'feature/new'
     assert 'feature/old' not in hg(repo, 'branches') and 'feature/new' in hg(repo, 'branches')
-    assert branch('another', replace='feature/new', node=hgflow.current(repo)['node']) == 409
+    assert hg(repo, 'status') == before
+    assert (repo / 'code').read_text() == 'local edits' and (repo / 'new').read_text() == 'untracked'
+    assert branch('another', replace='feature/new', node=created['node']) == 409
+
+
+def test_hg_branch_commit_failure_restores_original_checkout(client, repo, monkeypatch):
+    from freehand import conversation_branch, hgflow
+
+    sid = create(client)
+    c = client.hub.controller(sid)
+    hg(repo, 'bookmark', 'active')
+    (repo / 'code').write_text('keep this')
+    real_hg = hgflow.hg
+
+    def fail_commit(root, *args, **kwargs):
+        if args[0] == 'commit':
+            raise hgflow.HgError('First commit failed')
+        return real_hg(root, *args, **kwargs)
+
+    monkeypatch.setattr(hgflow, 'hg', fail_commit)
+    for pending in (None, 'previous'):
+        if pending:
+            hg(repo, 'branch', pending)
+        before = hgflow.current(repo)
+        status, response = post(client, 'git', sid, action='branch-create', name='feature', confirm=True,
+                                node=before['node'], replace=pending)
+        assert status >= 400 and 'First commit failed' in str(response)
+        assert hgflow.current(repo) == before and hg(repo, 'status') == 'M code\n'
+        assert (repo / 'code').read_text() == 'keep this' and 'feature' not in hg(repo, 'branches')
+        assert conversation_branch.assigned(c.dir, repo) == 'default'
 
 
 def test_close_inactive_branch_from_dirty_share(client, repo):

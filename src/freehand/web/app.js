@@ -49,6 +49,8 @@ const ICONS = {
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
   side: "M4 5h16v14H4zM9.5 5v14",
   file: "M7 3h7l4 4v14H7zM14 3v4h4",
+  worktree: "M2 19V8.5A1.5 1.5 0 0 1 3.5 7H8l2 2M2 20l3.1-7H22l-3 7.5a1.6 1.6 0 0 1-1.5 1H3A1.1 1.1 0 0 1 2 20Z"
+    + "M13 13V6M13 10.5C13 7.4 20 9 20 6M11 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM18 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z",
   folder: "M3 7V5h6l2 2h10v13H3z", folderOpen: "M3 20V5h6l2 2h8v3M3 20l3-10h15l-3 10z", refresh: "M20 5v5h-5M20 10a8 8 0 1 0-1 7",
   skill: "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z",
   terminal: "M3 5h18v14H3zM6 9l3 3-3 3M12 15h5",
@@ -56,9 +58,10 @@ const ICONS = {
   bookmark: "M6 3h12v18l-6-4-6 4z",
   cloud: "M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 10.12 4.5 4.5 0 0 1 18 19Z",
   toMain: "M3 7h18m-4.5-4.5L21 7l-4.5 4.5", fromMain: "M21 17H3m4.5 4.5L3 17l4.5-4.5",
-  switchRef: "M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4",
-  gitmerge: "M6 7v10M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
-    + "M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 7c0 7-12 3-12 10",
+  switchRef: "M2 6a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0ZM2 18a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0Z"
+    + "M6.4 6C12 6 13 18 19 18h2m-4-4 4 4-4 4M6.4 18c2 0 3.6-1.5 5-3.8M14.5 9C16 7 17 6 19 6h2m-4-4 4 4-4 4",
+  gitmerge: "M2.8 19a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0ZM16.8 19a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0Z"
+    + "M5 16.8C5 12 12 13 12 7V3m-4 4 4-4 4 4M19 16.8C19 12 12 13 12 7",
   gitbranch: "M6.5 3.5v10.5M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
     + "M17.5 8.5a8.5 8.5 0 0 1-8.6 8.4",
   gear: "M10.2 5.3L10.6 2.9h2.8l.4 2.4L15.5 6l1.9-1.4 2 2L18 8.5l.7 1.7 2.4.4v2.8l-2.4.4-.7 1.7 1.4 1.9-2 2L15.5 18"
@@ -815,8 +818,10 @@ const nearBottom = () => view.stuck !== false;
 const syncLatest = () => {
   const b = $("latest");
   if (b) {
-    b.hidden = (nearBottom() && fromBottom() < 140) || !view.session;
-    b.textContent = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
+    const hidden = (nearBottom() && fromBottom() < 140) || !view.session;
+    if (b.hidden !== hidden) b.hidden = hidden;
+    const label = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
+    if (b._written !== label) { b._written = label; b.textContent = label; }
   }
 };
 let panelReading = null;
@@ -835,8 +840,11 @@ function followScroll() {
   // The opening composer can shrink, clamping the initial bottom offset while older messages load.
   if (log.timelinePage?.restoring && delta < 0 && fromBottom() < 2) { rememberReading(null); return; }
   interruptTimeline();
-  if (delta < 0 && fromBottom() > 0) view.stuck = false;
-  else if (fromBottom() < 2) { view.stuck = true; view.unseenContent = false; }
+  if (delta < 0 && fromBottom() > 0) {
+    view.stuck = false;
+    // A delta can already be buffered when the compositor's scroll reaches the page.
+    if (view.text && view.text.drawn < view.text.raw.length) view.unseenContent = true;
+  } else if (fromBottom() < 2) { view.stuck = true; view.unseenContent = false; }
   rememberReading();
   syncLatest();
   log.timelinePage?.scroll?.(delta);
@@ -883,11 +891,11 @@ function scheduleRender() {
 }
 
 // Smooth live bursts, but never make a person wait for text that was already there when they arrived.
-const PACE = { min: 45, catchup: 1.5 };              // characters a second; seconds per burst
+const PACE = { min: 45, catchup: 1.5, stream: 0.12 };  // characters a second; seconds per burst or steady stream
 let pacer = 0, pacedAt = 0;
 
 function paced(node, draw, end) {
-  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, rate: 0, closed: false };
+  const p = { node, draw, end, raw: "", received: 0, shown: 0, drawn: 0, due: 0, budget: 0, rate: 0, closed: false };
   view.paced.add(p);
   return p;
 }
@@ -951,8 +959,12 @@ function paceFrame(now) {
     }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
-      // Keep the burst's speed until caught up. Slowing as the gap shrinks leaves a long tail.
-      p.rate = Math.max(p.rate, PACE.min, behind / PACE.catchup);
+      // A single burst still flows in slowly. On successive frames match the incoming rate once a short
+      // backlog builds, so the last flush doesn't have to show most of an otherwise steady stream.
+      const incoming = p.raw.length - p.received;
+      const streamRate = p.rate && dt > 0 ? Math.min(incoming * 1000 / dt, behind / PACE.stream) : 0;
+      p.received = p.raw.length;
+      p.rate = Math.max(p.rate, PACE.min, behind / PACE.catchup, streamRate);
       p.budget += p.rate * dt / 1000;
       const step = Math.floor(p.budget);
       p.budget -= step;
@@ -1482,10 +1494,13 @@ function settle(change) {
   const kept = [...log.children].slice(-12).filter((n) => !n.matches(".you"));
   const before = new Map(kept.map((n) => [n, n.getBoundingClientRect().top]));
   change();
+  const bottom = log.getBoundingClientRect().bottom;
   for (const [node, top] of before) {
     if (node.parentNode !== log) continue;            // folded away into the turn's line
-    const dy = top - node.getBoundingClientRect().top;
+    const rect = node.getBoundingClientRect(), dy = top - rect.top;
     if (Math.abs(dy) < 1) continue;
+    // Sliding a newly flushed answer down past the viewport creates scrollable overflow for the whole animation.
+    if (dy > 0 && top + rect.height > bottom && node.matches(".say.final")) continue;
     // the turn's line goes from the foot of the turn to its head: it fades in there, instead of sliding up past the
     // answer; what stays in sight moves to its place
     if (node.matches(".turn")) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
@@ -2330,8 +2345,9 @@ function show(ev) {
       log.timelinePage.replayed?.push({ type: ev.type, merge: ev.merge, at: ev.at });
     } else log.timelinePage.replayed = null;  // Other live events can change the tail independently of the journal.
   }
-  // A wheel or scrollbar can move the viewport before its scroll event reaches us.
-  if (!view.replaying) followScroll();
+  // Continuing text only buffers data. The frame that actually draws it checks for a wheel or scrollbar move.
+  const continuing = ev.type === "text" && view.text && !view.text.closed;
+  if (!view.replaying && !continuing) followScroll();
   if (ev.type === "user") {
     if (!view.replaying && !ev.queued && ev.n < firstVisibleTurn(log.timelinePage?.total || 0)) return;
     // History and a live echo can name the same message; identical text in another turn is still a new one.
@@ -2342,7 +2358,7 @@ function show(ev) {
       view.userMessages.add(key);
     }
   }
-  if (!view.replaying && !nearBottom() && (ev.delta || ev.text || ev.type.startsWith("tool_"))
+  if (!view.replaying && !view.unseenContent && !nearBottom() && (ev.delta || ev.text || ev.type.startsWith("tool_"))
       && ["text", "assistant", "user", "tool_start", "tool_end", "tool_output", "reasoning"].includes(ev.type)) {
     view.unseenContent = true;
     syncLatest();
@@ -2525,7 +2541,7 @@ function showEvent(ev) {
         if (!view.replaying && !ev.buffered) freshly(node);
       }
       feed(view.text, ev.delta, ev.buffered);
-      working("Writing");
+      if (view.phase !== "Writing") working("Writing");
       break;
     case "assistant":
       view.phase = "Thinking";
@@ -2675,7 +2691,6 @@ function showEvent(ev) {
       view.callNodes = new Set();
       const cut = ev.status === "interrupted" && view.text && !view.replaying ? view.text.node : null;
       closeBlocks();
-      if (!view.replaying) catchUpReplies();
       if (cut) {                                      // what it had written stays in the conversation, for it too
         cut.classList.add("cut");
         cut.after(el("div", "note", ev.kept ? "Stopped mid-reply: the model has what it wrote so far."
@@ -2692,7 +2707,12 @@ function showEvent(ev) {
         });
       }
       if (!view.replaying) syncOutbox();
-      settle(foldTurn);
+      // Measure the old positions before flushing the last text. Folding and the flush then share one layout.
+      settle(() => {
+        if (!view.replaying) catchUpReplies();
+        foldTurn();
+      });
+      if (!view.replaying) view.pacedChanged = false;  // foldTurn already restored the reading position.
       view.phase = "Thinking";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
@@ -4386,7 +4406,8 @@ async function loadCommands(cwd = view.cwd, refresh = false) {
   if (!refresh) view.commands = [];  // Do not offer skills from the previous checkout while loading.
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
-  const data = await api(`/api/commands?${query}`).catch(e => {
+  const pending = refresh && view.session ? api(at("refresh-commands"), {}) : api(`/api/commands?${query}`);
+  const data = await pending.catch(e => {
     if (refresh && request === commandRequest) throw e;
     return null;
   });
@@ -6653,7 +6674,9 @@ function showPopup(items, pick, prefix = "") {
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(i === view.popupAt));
     if (item.label) button.title = item.key;
-    button.append(el("span", "k", item.label || item.key), el("span", "d", item.detail || ""));
+    const detail = prefix ? commandDetail(item.key, item.detail, item.run || item.kind === "builtin")
+      : el("span", "d", item.detail || "");
+    button.append(el("span", "k", item.label || item.key), detail);
     button.addEventListener("mousedown", (event) => { event.preventDefault(); pick(item); });
     popup.append(button);
   });
@@ -6698,7 +6721,7 @@ async function suggest() {
       if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
       const key = (network ? "//" : "/") + c.name;
       if (key.toLowerCase().startsWith(word) || (network && c.name.split("/").at(-1).startsWith(word.slice(2)))) {
-        items.push({key, detail: c.description, message: true});
+        items.push({key, detail: c.description, kind: c.kind, message: true});
       }
     }
     showPopup(items, (item) => {

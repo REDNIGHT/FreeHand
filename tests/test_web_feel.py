@@ -256,6 +256,49 @@ def test_a_reply_flows_in_at_a_pace_a_person_can_read(page, tmp_path):
     assert page.eval(f"{reply}.textContent.includes('THE END') && !view.paced.size")
 
 
+def test_stream_burst_does_not_refresh_the_clock_or_read_scroll_for_each_fragment(page, tmp_path):
+    session(page, tmp_path)
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    timeline.draw(page, timeline.history(5))
+    page.eval("show({type:'user', n:5, text:'Review'}); show({type:'model_call'}); show({type:'text',delta:'A'})")
+    page.wait_for("view.text.drawn === 1")
+    # A manual scroll can precede both the next buffered delta and the browser's scroll event.
+    result = page.eval("""(() => {
+      log.scrollTop -= 80;
+      const clock = log.querySelector('.turn.live .took'), first = clock.firstChild;
+      const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      let reads = 0;
+      Object.defineProperty(log, 'scrollTop', {...scroll, get() { reads++; return scroll.get.call(this); }});
+      try {
+        for (let i = 0; i < 100; i++) show({type:'text', delta:'中'});
+        return [clock.firstChild === first, reads, view.text.raw.length];
+      } finally { delete log.scrollTop; }
+    })()""")
+    assert result == [True, 0, 101]
+    page.eval("show({type:'turn_end', status:'replied'})")
+    assert page.eval("[...log.querySelectorAll('.say.final')].at(-1).dataset.raw") == 'A' + '中' * 100
+    assert page.eval("view.unseenContent && !view.stuck && !$('latest').hidden")
+
+
+def test_final_flush_and_tool_fold_share_one_bottom_update(page, tmp_path):
+    session(page, tmp_path)
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    page.eval("""show({type:'user',n:0,text:'Test'}); show({type:'model_call'});
+        show({type:'text',delta:'Checking'}); show({type:'block_end'});
+        show({type:'tool_start',name:'bash',args:{command:'echo OK'}});
+        show({type:'tool_end',ok:true,output:'OK'}); show({type:'model_call'});
+        show({type:'text',delta:'Answer '.repeat(5000)+'END'}); show({type:'block_end'});
+        window.updates = 0; const finish = finishReading;
+        finishReading = position => { updates++; finish(position); };
+        show({type:'turn_end',status:'replied'});""")
+    timeline.next_paint(page)
+    assert page.eval("updates") == 1
+    assert page.eval("log.querySelector('.say.final p:last-of-type').getBoundingClientRect().bottom < "
+                     "log.getBoundingClientRect().bottom")
+    assert page.eval("log.querySelector('.turn .say').dataset.raw === 'Checking' && "
+                     "log.querySelector('.say.final').textContent.includes('END') && fromBottom() < 2")
+
+
 def test_a_finished_turn_shows_the_whole_reply_before_the_next_frame(page, tmp_path):
     page.call("Emulation.setEmulatedMedia", MOTION)
     session(page, tmp_path)

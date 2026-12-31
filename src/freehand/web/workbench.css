@@ -14,8 +14,10 @@
 .git-heading { justify-content: space-between; }
 .git-options { border-color: transparent; font-size: 12px; color: var(--muted); }
 .git-content { display: flex; flex-direction: column; gap: 12px; }
-.branch-mainline { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  color: var(--soft); font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--hair); }
+.branch-mainline { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 42%;
+  color: var(--soft); font-size: 13px; padding: 6px; border-radius: 7px; }
+.branch-mainline .i { flex: none; width: 12px; height: 12px; }
+.branch-mainline + label { min-width: 60px; }
 .branch-mainline span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .branch-mainline:is(:enabled:hover, [aria-expanded=true]) { background: var(--hover); color: var(--ink); }
 .branch-mainline[aria-expanded=true] .i { transform: rotate(180deg); }
@@ -25,10 +27,11 @@
   color: var(--muted); }
 :is(.worktree-tools, .branch-tools) label .wb-filter { padding-inline-start: 29px; }
 .branch-tools > .wb-filter { min-width: 0; }
-:is(.worktree-tools, .branch-tools) .icon { width: auto; gap: 4px; padding-inline: 6px; font-size: 13px;
-  white-space: nowrap; }
+:is(.worktree-tools, .branch-tools) .icon, .icon.hg-set-branch { width: auto; gap: 4px; padding-inline: 6px;
+  font-size: 13px; white-space: nowrap; }
 @container (max-width: 350px) {
   :is(.worktree-tools, .branch-tools) .icon span { display: none; }
+  .branch-tools:has(+ .hg-refs) .branch-new span { display: inline; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :is(.worktree-tools, .branch-tools) .refresh:disabled .i { animation: worktree-spin 1s linear infinite; }
@@ -89,9 +92,12 @@
   flex-direction: column; gap: 8px; }
 .workbench progress { width: 100%; accent-color: var(--ink); }
 .workbench .card { flex-wrap: wrap; gap: 8px; }
-.workbench .git-worktree { flex-wrap: nowrap; gap: 5px; }
+.workbench .card.worktree-row { display: grid; grid-template-rows: auto; gap: 4px; padding: 8px 4px; }
+.worktree-row .what { grid-column: 2 / -1; grid-row: 1; }
+.worktree-row:is(:hover, :focus-within, :has([aria-busy=true])) .what { grid-column-end: 3; }
+.worktree-row .vcs-tools .danger:enabled:hover { color: var(--red); }
+.worktree-row .vcs-tools .icon[aria-busy=true] { width: auto; opacity: 1; font-size: 12px; white-space: nowrap; }
 .git-worktree .what > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.git-worktree .btn { font-size: 12px; padding: 4px 7px; }
 .appearance-row { display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 48px; border-bottom: 1px solid var(--hair); font-size: 13px; }
 .appearance-row select, .appearance-row input { width: 150px; flex: none; padding: 7px 10px;
@@ -236,18 +242,7 @@ dialog.settings .card.conn-sub .model-row-add:hover { color: var(--ink); }
 .workbench .wb-tabs.hg-tabs { flex-wrap: wrap; }
 .hg-named-heading { justify-content: space-between; }
 .hg-refs { container-type: inline-size; }
-@container (max-width: 400px) {
-  .hg-set-branch { font-size: 12px; padding: 5px 6px; }
-}
 .hg-worktree .what, .hg-scan-result { overflow-wrap: anywhere; }
-.workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }
-.hg-worktree .btn { padding: 5px 7px; font-size: 12px; white-space: nowrap; }
-.hg-worktree > button { flex: none; }
-.hg-open .i { display: none; }
-@container (max-width: 360px) {
-  .hg-open .i { display: block; }
-  .hg-open span { display: none; }
-}
 .hg-share-form label:not([hidden]) { display: block; font-size: 13px; margin-top: 14px; }
 .hg-share-form select { width: 100%; padding: 7px 30px 7px 10px; margin-top: 8px; border: 1px solid var(--hair);
   border-radius: 8px; background-color: var(--bg); color: var(--ink); }

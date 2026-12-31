@@ -28,6 +28,10 @@ def test_manual_worktree_menu_panel_and_draft(client, chrome_page, tmp_path):
     page.wait_for("document.querySelectorAll('.git-worktree time').length === 2")
     assert page.eval("document.querySelector('.worktrees-menu input').value") == 'linked'
     assert page.eval("document.querySelector('.other-tree .tree-count').title") == 'Review'
+    assert page.eval("""['.chip.worktree .checkout-icon', '.checkout-current .tree-path', '.other-tree .tree-path',
+        '.git-worktree .what b'].every(s => document.querySelector(s + ' path')?.getAttribute('d') === ICONS.worktree)
+        && document.querySelector('.tree-open path').getAttribute('d') === ICONS.folderOpen""")
+    review_screenshots(page, 'worktree-icon-menu')
     assert not page.eval("!!document.querySelector('.git-worktree .tree-count')")
     assert page.eval("document.querySelectorAll('.git-worktree .checkout-users a').length") == 2
     key(page, 'Escape')
@@ -43,6 +47,9 @@ def test_manual_worktree_menu_panel_and_draft(client, chrome_page, tmp_path):
     page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 3")
     assert page.eval("document.querySelector('.draft-trees [title*=linked] small').title") == 'Updated'
     assert not page.eval("!!document.querySelector('.draft-trees .hg-discover')")
+    assert page.eval("""document.querySelector('.draft-summary [name=directory]').previousElementSibling
+        .querySelector('path').getAttribute('d') === ICONS.worktree""")
+    review_screenshots(page, 'worktree-icon-draft')
     session.set_title(user, 'Again')
     click(page, '.draft-trees .tree-refresh')
     page.wait_for("document.querySelector('.draft-trees [title*=linked] small')?.title === 'Again'")
@@ -210,8 +217,9 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
     click(page, '.wb-tabs [data-name=Branches]')
     page.wait_for("!!document.querySelector('.branch-tools .refresh')")
     assert page.eval("""(() => {
-        const bar = document.querySelector('.branch-tools'), buttons = [...bar.querySelectorAll('button')];
-        return bar.scrollWidth <= bar.clientWidth && buttons.length === 3 && buttons.every(b =>
+        const bar = document.querySelector('.branch-tools'), buttons = [...bar.querySelectorAll('button.icon')];
+        return bar.scrollWidth <= bar.clientWidth && bar.querySelector('.branch-mainline').offsetWidth > 0
+          && bar.querySelector('input').offsetWidth >= 60 && buttons.length === 3 && buttons.every(b =>
             b.title && b.getAttribute('aria-label') && b.querySelector('.i').checkVisibility()
             && !b.querySelector('span').checkVisibility());
     })()""")

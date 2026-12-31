@@ -438,9 +438,9 @@ class Waterfall:
         sid = row['id']
         last_execution = None
         if anchor:
-            require(stage == row['stage'] and anchor != sid and any(
+            require(anchor != sid and any(
                 r['id'] == anchor and STAGES[r['stage']] == STAGES[stage] for r in rows), STALE, 409)
-        elif row['stage'] != stage:
+        if row['stage'] != stage:
             state = dict(stage=stage, run=row['run'], queued_at=time.time() if stage == 'queued' else None)
             if stop:
                 state['stop'] = stop
@@ -688,6 +688,7 @@ class Waterfall:
                     and tree.nodes.get(anchor, {}).get('flow_pinned_at')),
                     'Unpin the conversation before moving it. 请先取消置顶再移动。', 409)
             stage = data.get('stage')
+            require(not anchor or row['stage'] == stage, STALE, 409)
             require(stage == 'prep' or not tree.nodes[sid].get('archived'), STALE, 409)
             require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                     'Invalid stage. 不能移到执行中。')

@@ -1,3 +1,4 @@
+.menu .command-name { color: var(--ink); font-weight: 600; }
 .command-menu-header { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 3px 6px 3px 15px; font-size: var(--text-s); color: var(--muted); }
 .command-menu-header:has(+ .menu:not(:empty)) { border-bottom: 1px solid var(--hair); }

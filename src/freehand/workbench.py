@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
                       workbench_state)
-from freehand.git_executable import WORKTREE_LIST, git_command
+from freehand.git_executable import MAINLINE_FETCH, WORKTREE_LIST, git_command, unsupported_option
 from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
@@ -105,6 +105,13 @@ def run(cwd: Path, args: list[str] | str, timeout: int = 20, *, literal: bool = 
         name = args[0] if isinstance(args, list) else "the editor"
         raise WorkbenchError(f"Could not start {name}. Is it installed?", 409) from None
     # Git reports unsupported options as usage errors (129), even when stderr is localized.
+    if result.returncode == 129 and "init" in args and any(arg.startswith("--initial-branch=") for arg in args):
+        raise WorkbenchError(unsupported_option("git init --initial-branch"), 409)
+    if result.returncode == 129 and set(MAINLINE_FETCH).issubset(args):
+        raise WorkbenchError("Git does not support the required fetch options (--no-write-fetch-head, --refmap=). "
+                             "Upgrade Git or check Freehand's PATH, then restart Freehand. "
+                             "Git 不支持所需的拉取参数。请升级 Git 或检查 Freehand 的 PATH，然后重启 Freehand。",
+                             409, code="git_fetch_options")
     if result.returncode == 129 and args == git_command(GIT, *WORKTREE_LIST):
         executable = shutil.which(args[0]) or args[0]
         try:
@@ -193,6 +200,16 @@ def same_repository(cwd: Path, root: Path) -> bool:
     # A stale registration or a replaced/symlinked directory is not an authorization.
     source = identity(cwd)
     return bool(source and root != source[0] and identity(root) == (root, source[1]))
+
+
+def open_folder(cwd: Path) -> None:
+    if osutil.WINDOWS:
+        try:
+            os.startfile(str(cwd))
+        except OSError:
+            raise WorkbenchError("Windows could not open this folder. Use Copy path instead.", 409) from None
+    else:
+        run(cwd, ["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", str(cwd)])
 
 
 def worktree_folder(cwd: Path, raw: str) -> Path:
@@ -663,7 +680,7 @@ class Workbench:
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
         if action in ("project-info", "project-branches", "project-remotes", "project-commits", "project-agents",
-                      "project-references"):
+                      "project-references", "project-skills"):
             from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
@@ -671,6 +688,9 @@ class Workbench:
                 require(action == "project-references", "Choose a project folder.")
             else:
                 require(project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-skills":
+                from freehand import project_skills
+                return project_skills.catalog(cwd)
             if action == "project-references":
                 return project_memory.suggestions(cwd, controller, data.get('prefix'))
             if action == "project-remotes":
@@ -1077,10 +1097,16 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
-        if action in ("project-sources", "project-agents", "project-memory"):
+        if action in ("project-sources", "project-agents", "project-memory", "project-skills"):
             from freehand import task_panel
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-skills":
+                from freehand import project_skills
+                try:
+                    return project_skills.operate(cwd, data)
+                except (OSError, UnicodeError) as exc:
+                    raise WorkbenchError(str(exc), 409) from None
             if action == "project-memory":
                 from freehand.extensions import project_memory
                 return project_memory.save(project, data)
@@ -1164,13 +1190,7 @@ class Workbench:
         if action == "open-folder":
             if "worktree" in data:
                 cwd = worktree_folder(cwd, data["worktree"])
-            if osutil.WINDOWS:
-                try:
-                    os.startfile(str(cwd))
-                except OSError:
-                    raise WorkbenchError("Windows could not open this folder. Use Copy path instead.", 409) from None
-            else:
-                run(cwd, ["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", str(cwd)])
+            open_folder(cwd)
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"

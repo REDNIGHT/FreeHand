@@ -40,7 +40,8 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-tabs').previousElementSibling.matches('.hg-revision')")
     assert not page.eval("!!document.querySelector('.workbench .git-options, .hg-revision button')")
     page.eval("document.querySelector('[data-name=Remotes]').click()")
-    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
+    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Remotes · Not set')", timeout=30)
+    assert not page.eval("document.querySelector('.git-content').textContent.includes('Add path')")
     assert not page.exceptions
 
 
@@ -89,7 +90,7 @@ def test_share_menu_binds_existing_conversation_folder(client, repo, chrome_page
     page.wait_for("!!document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')")
     selected = "document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')"
     assert page.eval(selected + '.title').endswith('\n' + str(folder))
-    assert page.eval(selected + ".closest('.hg-worktree').querySelector('button:disabled').textContent") == 'Current'
+    assert page.eval(selected + ".closest('.hg-worktree').getAttribute('aria-current')") == 'true'
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
@@ -164,10 +165,9 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
         const heading = pane.querySelector('.hg-named-heading');
         return !pane.querySelector('.card') && lines.length === 3 &&
             lines.every(r => r.querySelector('code').title.includes('0:') && !r.innerText.includes('0:') &&
-                r.querySelector('.vcs-tools').getBoundingClientRect().bottom <= r.querySelector('time')
-                    .getBoundingClientRect().top && r.scrollWidth <= r.clientWidth) &&
+                r.scrollWidth <= r.clientWidth) &&
             heading.getBoundingClientRect().bottom <= lines[2].getBoundingClientRect().top &&
-            heading.querySelector('button').textContent === 'Set branch name…';
+            heading.querySelector('button').textContent === 'New branch';
     })()""")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))""") == [
@@ -177,7 +177,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     review_screenshots(page, 'hg-bookmark-copy')
     page.eval("document.querySelector('[data-ref-name=second] .ref-copy').click()")
     page.wait_for("window.copied === 'second'")
-    page.eval("document.querySelector('.branch-tools button').click()")
+    page.eval("document.querySelector('.branch-new').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
     page.wait_for("!!document.querySelector('[data-ref-name=\"my/bookmark\"]')", timeout=30)
@@ -205,18 +205,30 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('default')")
     assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.innerText)") == [
-        '新建', 'AI清理', '刷新']
+        '新建书签', 'AI清理', '刷新']
     assert page.eval("document.querySelector('.branch-new').title") == '新建书签'
-    assert page.eval("document.querySelector('.hg-set-branch').textContent") == '设置分支名…'
+    assert page.eval("document.querySelector('.hg-set-branch').textContent") == '新建分支'
+    assert page.eval("""['.branch-new', '.hg-set-branch'].every(selector => {
+      const b = document.querySelector(selector);
+      return b.ariaLabel === b.innerText && b.querySelector('path').getAttribute('d') === ICONS.plus;
+    })""")
     assert page.eval('''(() => {
       const nodes = [...document.querySelectorAll('.branch-tools input, .branch-tools button')];
       const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
-      return nodes.length === 4 && nodes.every(node => Math.abs(center(node) - center(nodes[0])) < 1)
-        && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
+      return nodes.length === 5 && nodes[0].matches('.branch-mainline')
+        && nodes.every(node => Math.abs(center(node) - center(nodes[0])) < 1);
     })()''')
     page.eval("document.querySelector('[data-ref-name=old-feature] .hg-close').focus()")
     page.wait_for("getComputedStyle(document.querySelector('[data-ref-name=old-feature] .hg-close')).opacity === '1'")
     review_screenshots(page, 'hg-branches-toolbar')
+    page.eval("document.querySelector('.workbench').style.width = '300px'")
+    assert page.eval("""['.branch-tools', '.hg-named-heading'].every(selector => {
+      const row = document.querySelector(selector);
+      const add = row.querySelector('.branch-new span, .hg-set-branch span');
+      return row.scrollWidth <= row.clientWidth && add.offsetWidth > 0;
+    })""")
+    review_screenshots(page, 'hg-branches-compact')
+    page.eval("document.querySelector('.workbench').style.width = ''")
     click(page, '.branch-tools input')
     page.call('Input.insertText', {'text': 'OLD-'})
     visible = "[...document.querySelectorAll('.hg-ref:not([hidden])')].map(row => row.dataset.refName)"
@@ -248,7 +260,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
-    for name, label in [('Branches', 'default'), ('Remotes', 'Add path')]:
+    for name, label in [('Branches', 'default'), ('Remotes', 'Remotes · Not set')]:
         page.eval(f"document.querySelector('[data-name={name}]').click()")
         page.wait_for(f"document.querySelector('.git-content').textContent.includes('{label}')", timeout=30)
     page.eval("input.value = 'Keep this draft'")
@@ -267,8 +279,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
-        [...r.querySelectorAll('button')].map(b => b.textContent))""") == [
-            ['Current', 'Open project'], ['Switch', 'Open project', 'Remove']]
+        [...r.querySelectorAll('button')].map(b => b.title))""") == [
+            ['Open project'], ['Switch worktree', 'Open project', 'Remove']]
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].every(r => {
         const mid = e => e.offsetTop + e.offsetHeight / 2;
         return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
@@ -289,16 +301,20 @@ def test_manage_and_switch_share(client, repo, chrome_page):
             return bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('button')].every(b =>
                 b.checkVisibility() && b.title && b.offsetTop === bar.querySelector('.refresh').offsetTop);
         })()""")
-        assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
-        assert page.eval("document.querySelector('.hg-open span').offsetWidth > 0") == (width > 300)
+        page.eval("document.querySelector('.tree-switch').focus()")
+        assert page.eval("document.querySelector('.tree-open .i').getBoundingClientRect().width > 0")
+        assert page.eval("document.querySelector('.tree-switch path').getAttribute('d') === ICONS.switchRef")
+        page.wait_for("getComputedStyle(document.querySelector('.tree-switch')).opacity === '1'")
+        if width == 300:
+            review_screenshots(page, 'hg-worktree-icons')
         assert page.eval("""[...document.querySelectorAll('.hg-worktree .what > *')].every(e =>
             e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
-    page.eval("document.querySelector('.hg-worktree + .hg-worktree .btn').click()")
+    page.eval("document.querySelector('.hg-worktree + .hg-worktree .tree-switch').click()")
     page.wait_for('dialog.open')
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
-    page.wait_for("document.querySelector('.hg-worktree .btn')?.disabled", timeout=30)
+    page.wait_for("!!document.querySelector('.hg-worktree[aria-current=true] .ref-current')", timeout=30)
     assert page.eval("document.querySelector('.hg-worktree .what span').textContent") == str(folder)
     assert 'Checked-out commit' in page.eval("document.querySelector('.hg-worktree time').title")
     check_checkout_times(page)
@@ -364,8 +380,10 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [
         'release · login', 'Branch unavailable']
-    assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
-        ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'], ['Switch', 'Open project', 'Remove']]
+    labels = '.map(r => [...r.querySelectorAll("button:not([title^=Register])")].map(b => b.title))'
+    assert page.eval(rows + labels) == [
+        ['Open project'], ['Switch worktree', 'Open project', 'Remove'],
+        ['Switch worktree', 'Open project', 'Remove from list']]
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for('dialog.open')
     assert str(a) in page.eval('dialog.textContent')
@@ -473,8 +491,9 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     refresh_worktrees(page, '.hg-discover')
     page.wait_for(count + ' === 2', timeout=30)
     assert not page.eval("!!document.querySelector('.hg-worktree [aria-haspopup=menu]')")
-    assert page.eval("document.querySelector('.hg-open + .hg-remove').innerText") == 'Remove from list'
-    page.eval("document.querySelector('.hg-open + .hg-remove').click()")
+    assert page.eval("document.querySelector('.hg-remove').title") == 'Remove from list'
+    assert page.eval("document.querySelector('.hg-remove path').getAttribute('d') === ICONS.close")
+    page.eval("document.querySelector('.hg-remove').click()")
     page.wait_for('dialog.open')
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
     assert page.eval("!dialog.querySelector('input[type=checkbox]')")
@@ -598,41 +617,42 @@ def test_create_hg_share_in_panel_and_retry_name(client, repo, chrome_page):
 
 
 def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
+    from browser_ui import click
+    from freehand import hgflow
+
     page = chrome_page
-    start(page, client, create(client))
-    page.eval("freehandWorkbench.open('git')")
-    page.eval("document.querySelector('[data-name=Branches]').click()")
-    page.wait_for("!!document.querySelector('.hg-set-branch')")
-    page.eval("document.querySelector('.hg-set-branch').click()")
-    page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-ref code')?.title.includes('Pending first commit')", timeout=30)
-    assert page.eval("document.querySelector('.hg-ref[aria-current] code').innerText") == 'feature/login'
-    assert not page.eval("!!document.querySelector('.hg-ref[aria-current] button:not(.ref-copy)')")
-    assert 'feature/login' not in hg(repo, 'branches')
+    hg(repo, 'bookmark', 'active')
+    hg(repo, 'branch', 'feature/pending')
     (repo / 'code').write_text('local work')
+    start(page, client, create(client))
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
+    page.wait_for("document.querySelector('.hg-set-branch')?.textContent === '新建分支'")
+    before = hgflow.current(repo)
     for confirm in (False, True):
-        page.eval("document.querySelector('.hg-set-branch').click()")
+        click(page, '.hg-set-branch')
         page.wait_for("dialog.open && !!dialog.querySelector('input')")
+        assert '首次提交不包含文件改动' in page.eval('dialog.innerText')
+        if not confirm:
+            review_screenshots(page, 'hg-create-branch-confirm')
         page.eval("dialog.querySelector('input').value = 'feature/ui'; dialog.querySelector('.ink').click()")
-        page.wait_for("dialog.open && dialog.innerText.includes('Replace pending branch name?')")
-        assert all(name in page.eval('dialog.innerText') for name in ['feature/login', 'feature/ui'])
+        page.wait_for("dialog.open && dialog.innerText.includes('feature/pending')")
+        assert 'feature/ui' in page.eval('dialog.innerText')
         if not confirm:
             page.eval("dialog.querySelector('.row button').click()")
             page.wait_for("!dialog.open && !document.querySelector('.hg-set-branch').disabled")
-            assert hg(repo, 'branch').strip() == 'feature/login'
+            assert hgflow.current(repo) == before
         else:
             page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-ref[aria-current] code')?.innerText === 'feature/ui'", timeout=30)
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'feature/ui'")
+    new_branch = "document.querySelector('[data-ref-name=\"feature/ui\"][aria-current] code')"
+    page.wait_for(f"{new_branch}?.innerText === 'feature/ui'", timeout=30)
+    page.wait_for("document.querySelector('.chip.branch .checkout-label')?.textContent === 'feature/ui'")
+    assert '待首次提交' not in page.eval(f'{new_branch}.title')
+    head = hgflow.current(repo)
+    assert head['node'] != before['node'] and head['bookmark'] == 'active' and not head['new_branch']
+    assert hg(repo, 'log', '-r', '.', '-T', '{files}') == '' and hg(repo, 'status') == 'M code\n'
     assert (repo / 'code').read_text() == 'local work'
-    page.eval("document.querySelector('[data-name=Changes]').click()")
-    page.wait_for("document.querySelector('.git-files')?.innerText.includes('First commit on feature/ui')")
-    page.eval("document.querySelector('.wb-field input').value='begin'")
-    page.eval("document.querySelector('.git-content > button').click()")
-    page.wait_for('dialog.open')
-    page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-revision .git-sync')?.innerText.startsWith('1:')", timeout=30)
-    assert 'feature/ui' in hg(repo, 'branches') and 'feature/login' not in hg(repo, 'branches')
+    assert 'feature/ui' in hg(repo, 'branches') and 'feature/pending' not in hg(repo, 'branches')
+    review_screenshots(page, 'hg-create-branch-result')
     assert not page.exceptions
 
 

@@ -247,18 +247,30 @@ def manage(root: Path, data: dict) -> dict:
     if action in ('branch-create', 'bookmark-create'):
         here = current(root)
         require(not here['merging'], 'Finish the merge first. 请先完成当前合并。', 409)
-        require(data.get('node', here['node']) == here['node'],
+        expected_node = data.get('node') if action == 'branch-create' else data.get('node', here['node'])
+        require(expected_node == here['node'],
                 'Revision changed. Refresh first. 当前修订已变更，请刷新。', 409)
         require(not any(b['bookmark'] == name for b in json.loads(hg(root, 'bookmarks', '-Tjson'))),
                 'A bookmark already uses this name. 已有同名书签。', 409)
         if here['new_branch']:
             require(name != here['branch'], 'This branch name is already in use. 当前已使用该分支名。', 409)
     if action == 'branch-create':
-        # Unlike updating to a revision, setting a branch name leaves working files untouched.
         pending = here['branch'] if here['new_branch'] else None
-        require(data.get('replace') == pending and (not pending or data.get('node') == here['node']),
+        require(data.get('replace') == pending,
                 'Confirm replacing the pending branch name. 请确认更换尚未提交的分支名称。', 409)
-        out = hg(root, 'branch', '--', name)
+        hg(root, 'branch', '--', name)
+        try:
+            # The first commit records the branch name without taking any of the user's file changes.
+            out = hg(root, 'commit', '--message', f'Create branch {name}', '--exclude', 'glob:**')
+        except HgError as exc:
+            try:
+                now = current(root)
+                if now['node'] == here['node'] and now['branch'] == name:
+                    restore = ('--', pending) if pending else ('--clean',)
+                    hg(root, 'branch', *restore)
+            except HgError as rollback:
+                raise HgError(f'{exc}\nCould not restore the previous branch name: {rollback}') from None
+            raise
     elif action == 'branch-close':
         return close_branch(root, data)
     elif action == 'bookmark-create':

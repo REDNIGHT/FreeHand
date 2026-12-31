@@ -1,13 +1,21 @@
 .session-views { display: flex; flex: none; margin-right: 4px; background: var(--fill); border-radius: 7px; }
-.session-views .i { width: 14px; height: 14px; }
 .session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
 #conversation-tree .side-head, #waterfall .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Keep the labels inset while the project bands extend to both edges of the sidebar. */
-#conversation-tree .side-head { padding-inline: 20px 12px; border-radius: 0; }
-#tree-groups > .proj { padding-inline: 12px; }
-#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #24242a); }
+#side:has(:is(#projects, #conversation-tree, #waterfall):not([hidden])) {
+  #sessions { --side-band: light-dark(#fff, #1d1d22); margin-inline: -12px; padding-inline: 0; }
+  /* Keep the resize hit area off the scrollbar without moving the divider. */
+  .resize-side { right: -7px; }
+  .resize-side::after { left: 0; }
+}
+#sessions .side-head { margin-inline: 12px; }
+#pinned-list, #conversation-list, #project-list { padding-inline: 12px; }
+#project-list > .proj { margin-inline: -12px; }
+:is(#tree-groups, #project-list) > .proj { padding-inline: 12px; }
+#tree-groups > .proj:nth-child(even) { background: var(--side-band); }
+#project-list > .proj:nth-child(even) { background: light-dark(transparent, var(--side-band)); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }
@@ -17,6 +25,16 @@
   --line-half: calc((100% - var(--title-start) - 2px) / 2);
   --click-width: calc(var(--line-half) * var(--tree-click, 0));
   align-items: center; padding: 3px 5px 3px var(--title-start); min-height: 30px; gap: 3px;
+}
+/* Leave space for all five status icons on narrow folded projects. */
+#tree-groups { container-type: inline-size; }
+@container (width < 260px) {
+  .proj-head:has(.tree-status) {
+    gap: 3px;
+    & .tools { min-width: 60px; }
+    & .tools .icon { flex-shrink: 1; min-width: 20px; }
+    & .tree-status .i { width: 12px; height: 12px; }
+  }
 }
 /* A folded branch may show four descendant states alongside its own merge badge. */
 #sessions #conversation-tree .tree-row:has(.mergePending):has(.tree-status+.tree-status+.tree-status+.tree-status) {

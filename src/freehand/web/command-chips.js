@@ -1,12 +1,44 @@
 "use strict";
 
+// Static English captions are translated by the same UI catalog as the rest of the menu.
+const commandNames = {
+  "/new": "New conversation", "/model": "Model", "/effort": "Reasoning", "/diff": "Changes", "/undo": "Undo",
+  "/rewind": "Rewind", "/context": "Context", "/rename": "Rename", "/export": "Export", "/copy": "Copy",
+  "/pin": "Pin", "/archive": "Archive", "/mcp": "MCP", "/skills": "Skills", "/add-dir": "Add a folder",
+  "/remove-dir": "Remove folder", "/login": "Sign in", "/settings": "Settings", "/help": "Help",
+  "/acceptance": "Acceptance testing", "/architecture": "Architecture", "/cleanup": "Cleanup", "/commit": "Commit",
+  "/compare": "Compare", "/debug": "Debugging", "/dispatch": "Task dispatch", "/docs": "Documentation",
+  "/explore": "Project exploration", "/handoff": "Handoff", "/impact": "Impact analysis", "/init": "Initialization",
+  "/investigate": "Technical investigation",
+  "/logic-review": "Logic review", "/merge": "Merge", "/optimize": "Performance optimization", "/plan": "Plan",
+  "/qa": "Quality assurance", "/refactor": "Refactoring", "/regression": "Regression check",
+  "/release-check": "Release check", "/review": "Code review",
+  "/simple-design": "Simple design", "/simplify": "Code simplification", "/tdd": "Test-driven development",
+  "/test": "Testing", "/test-review": "Test review",
+  "/trim": "Trim conversation", "/ui-polish": "UI polish", "/verify": "Verification",
+  "/wait": "Wait", "/worktree": "Worktree",
+};
+
+function commandDetail(key, description, builtin) {
+  const detail = el("span", "d");
+  const name = builtin && commandNames[key];
+  if (name) detail.append(el("strong", "command-name", name), ": ");
+  if (!builtin) detail.classList.add("raw");
+  detail.append(description);
+  return detail;
+}
+
 // Keep the refresh action outside the scrollable listbox and its keyboard selection.
 function commandMenuHeader(menu, prefix, refresh) {
   menu.parentElement.querySelector(".command-menu-header")?.remove();
   if (!prefix) return;
   const { tr } = window.freehandI18n;
-  const label = prefix === "//" ? tr("Network skills") : `${tr("Commands")} · ${tr("Skills")}`;
-  const bar = el("div", "command-menu-header", menu.childElementCount ? label : tr("No matches"));
+  const bar = el("div", "command-menu-header");
+  const label = el("span");
+  if (!menu.childElementCount) label.append("No matches");
+  else if (prefix === "//") label.append("Network skills");
+  else label.append("Commands", " · ", "Skills");
+  bar.append(label);
   bar.dataset.prefix = prefix;
   const button = el("button", "icon command-refresh");
   button.type = "button";

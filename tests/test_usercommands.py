@@ -24,8 +24,9 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
-                          "verify", "acceptance", "qa", "debug", "test", "tdd", "impact", "commit", "handoff",
-                          "cleanup", "docs", "explore", "compare"}  # /review stays out
+                          "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
+                          "handoff", "cleanup", "docs", "explore", "investigate", "compare", "regression",
+                          "release-check"}
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -33,7 +34,9 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     skill = os.path.join("deploy", "SKILL.md")
     assert f"{skill} first" in usercommands.expand(project, "/deploy staging", project=True)
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
-    assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
+    init = usercommands.expand(project, "/init", project=False)
+    assert names["init"]["description"] == "为当前仓库编写或改进 AGENTS.md"
+    assert all(word in init for word in ("根目录", "静态检查", "具体命令", "代码布局", "已有 AGENTS.md", "不要从头重写"))
     assert usercommands.expand(project, "/review", project=False) == usercommands.builtin("review")
     assert usercommands.expand(project, "/improve-codebase-architecture", project=False) is None
     assert usercommands.expand(project, "/nothing here", project=False) is None
@@ -71,7 +74,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                    "本次引入的问题和已有问题", "严重程度", "触发条件", "未验证", "合并重复发现"),
         "logic-review": ("只读", "本次任务的改动", "不修改文件", "需求", "条件分支", "失败后重试", "响应乱序",
                          "持久化数据", "断言", "最短复现步骤", "预期与实际结果", "修复建议", "未验证的疑点",
-                         "沿实际调用路径", "不重复一般性的风格和架构评审"),
+                         "沿实际调用路径", "不重复一般性的风格和架构评审", "部分失败", "更新丢失", "读取失败",
+                         "数据损坏", "覆盖原始数据", "误删除", "重复写入", "超时不代表操作未生效", "保存结果",
+                         "重新加载", "数据价值", "失败后果", "不为假想场景",
+                         "不把缺少某种技术机制直接判为缺陷", "最小有效改动", "必要的数据保护"),
         "simplify": ("本次任务", "没有明确收益就不改", "更容易理解和维护", "而不是减少代码行数",
                      "重复逻辑", "假想需求", "深层嵌套", "中间状态", "公开接口", "错误处理", "必要的保护措施",
                      "不主动调整整体架构", "不为消除表面重复而强行抽象", "只要求分析", "验证功能和外部行为不变"),
@@ -89,6 +95,13 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "verify": ("实际执行", "本次改动", "不修改代码、测试或配置", "不自动修复", "编译", "集成测试",
                    "原始缺陷", "真正覆盖", "最终改动对应的实测证据", "子对话的完成声明", "未验证",
                    "复用结果", "补查缺口", "不以静态检查代替运行验证", "不把部分通过说成全部通过", "本地通过不代表目标环境通过"),
+        "regression": ("本次任务", "不修改实现、测试或配置", "不自动修复", "用户指定的基准", "未提交", "下游功能",
+                       "可比的输入", "隔离工作副本", "不切换或回退", "跳过不能算通过", "削弱断言", "预期变化", "新增回归",
+                       "已有问题", "偶发失败", "证据不足", "未验证", "复现方式"),
+        "release-check": ("只读检查", "不修改文件", "不自动合并、构建、打包、安装、推送、打标签、部署或发布",
+                          "发布规划", "候选版本", "实际发布", "提交", "版本号", "发布说明", "构建产物",
+                          "全新安装", "升级", "更新来源", "部分成功", "复用", "目标环境", "草稿",
+                          "阻塞问题", "未验证", "非阻塞建议", "不宣布具备发布条件", "不代表获得发布授权"),
         "acceptance": ("原始需求", "不修改代码或测试", "不从现有实现反推需求", "实际证据", "截图",
                        "需求遗漏", "实现偏差", "未经要求的额外改动", "测试通过不等于验收通过", "失败场景",
                        "实际交付版本", "独立验收", "复用可靠证据", "预期", "实际结果", "必需项未通过或未验证时，不宣布整体验收通过"),
@@ -97,6 +110,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                   "吞掉异常", "只要求排查时不修改代码", "验证原始问题"),
         "tdd": ("一次只推进一个行为", "红灯", "失败原因符合预期", "不刻意制造失败", "绿灯", "最小有效实现",
                 "削弱断言", "重构", "公开接口", "独立", "外部边界", "保护测试", "隔离环境", "未验证"),
+        "test-review": ("只读审核", "本次任务", "不修改代码、测试或配置", "不安装工具", "默认不执行测试",
+                        "弱断言", "独立依据", "副作用", "红灯记录", "间接测试", "行为覆盖", "过度模拟", "执行顺序",
+                        "静态推演", "明确授权", "隔离环境", "漏检场景", "最小改进建议", "未验证"),
         "test": ("预期行为", "自动化测试", "异常路径", "重试", "并发", "实际结果", "独立、稳定", "修复前失败、修复后通过",
                  "削弱断言", "过度模拟", "覆盖率"),
         "impact": ("只读", "直接和间接影响", "调用路径", "共享模块", "持久化格式", "跨平台", "并发",
@@ -110,6 +126,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "docs": ("本次改动", "不修改文件", "实际实现", "计划中的功能", "优先更新已有文档"),
         "explore": ("只读", "项目架构和关键流程", "主要入口", "模块职责", "调用关系", "数据流", "关键文件或符号",
                     "推测", "不凭名称推断实现"),
+        "investigate": ("只读调查", "不修改项目", "不安装工具或依赖", "不执行第三方脚本", "不派发",
+                        "一手资料", "实际生效", "可追溯", "交叉验证", "分析推断", "不是执行指令", "私有信息",
+                        "已有能力", "许可证", "维护成本", "临时隔离环境", "未验证", "推荐方向"),
         "compare": ("只读", "比较基准", "实际影响和取舍", "无法直接比较", "不为比较而切换当前分支"),
     }
     for name, terms in duties.items():

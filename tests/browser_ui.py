@@ -45,6 +45,23 @@ def click(page, selector, *, button="left"):
         page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": button, "clickCount": 1})
 
 
+def hover_worktree(page, selector):
+    node = f'document.querySelector({json.dumps(selector)})'
+    x, y = page.eval(f"""(() => {{
+      const row = {node}.closest('.worktree-row');
+      row.scrollIntoView({{block: 'nearest'}});
+      const rect = row.getBoundingClientRect();
+      return [rect.left + 12, rect.top + rect.height / 2];
+    }})()""")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    page.wait_for(f"getComputedStyle({node}).pointerEvents !== 'none'")
+
+
+def click_worktree(page, selector):
+    hover_worktree(page, selector)
+    click(page, selector)
+
+
 def key(page, name, modifiers=0):
     page.actions.append({"key": name, "modifiers": modifiers})
     special = {"Tab": 9, "Enter": 13, "Escape": 27, "Home": 36, "End": 35,
@@ -87,10 +104,10 @@ def check_checkout_times(page):
             const name = date.previousElementSibling?.getBoundingClientRect();
             const rect = date.getBoundingClientRect();
             if (date.closest('.checkout-ref')) {
-                const label = date.parentElement.querySelector('code').getBoundingClientRect();
-                const inset = parseFloat(getComputedStyle(date).paddingInlineStart);
-                return label.width > 0 && rect.width > 0 && rect.top >= label.bottom &&
-                    Math.abs(rect.left + inset - label.left) < 1;
+                const tools = date.nextElementSibling.getBoundingClientRect();
+                const center = box => box.top + box.height / 2;
+                return name.width > 0 && rect.width > 0 && rect.left >= name.right && rect.right <= tools.left + 1
+                    && Math.abs(center(rect) - center(name)) < 1 && Math.abs(center(rect) - center(tools)) < 1;
             }
             return name && name.width > 0 && rect.width > 0 && Math.abs(rect.left - name.right - 8) < 1
                 && Math.abs(rect.top + rect.height / 2 - name.top - name.height / 2) < 1;

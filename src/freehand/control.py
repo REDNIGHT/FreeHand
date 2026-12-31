@@ -1627,6 +1627,18 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
+    def enable_trusted_project_instructions(self) -> None:
+        """A manual command refresh can opt this conversation into its project's current trust."""
+        with self.folder_lock, self.lock:
+            if self.agent.cfg.get("project_instructions") is not False:
+                return
+            project = session.project_path(session._header(self.dir))
+            if not project or session.trust(Path(project)) is not True:
+                return
+            if self.cwd != Path(project) and session.trust(self.cwd) is False:
+                return
+            self._save_config({"project_instructions": True})
+
     def _save_config(self, changes: dict[str, Any]) -> None:
         cfg = json.loads(osutil.read_text(self.dir / "config.json"))
         if "compaction" in changes:

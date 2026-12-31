@@ -53,6 +53,16 @@ const cases = {
     assert.ok(p.text.shown < p.text.raw.length, "the next small delta returns to normal speed");
   },
 
+  continuous_stream() {
+    const p = page(0.5);
+    for (let i = 0; i < 60; i++) {
+      p.context.feed(p.text, "12345678");
+      p.frame();
+    }
+    const pending = p.text.raw.length - p.drawn.at(-1).raw.length;
+    assert.ok(pending < 80, `a steady stream left ${pending} of 480 characters for the final flush`);
+  },
+
   slow_draws() {
     const p = page(12);
     p.context.feed(p.text, "word ".repeat(600));

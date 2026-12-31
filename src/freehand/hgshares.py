@@ -564,10 +564,13 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
         if action in ('remote-select', 'remote-edit'):
             from freehand import remote_choices
             return remote_choices.configure(root, data, main=main)
-        if data.get('mainPaths') and action in ('remote-add', 'remote-remove', 'push', 'pull', 'incoming', 'outgoing'):
+        if action in ('push', 'pull', 'incoming', 'outgoing'):
+            from freehand import hgremote
+            return hgremote.operate(hgremote.remote_root(root, main), data)
+        if data.get('mainPaths') and action in ('remote-add', 'remote-remove'):
             from freehand import hgremote
             return hgremote.operate(main, data)
         record = records.get(str(root), {})
-        if record.get('managed') and action in ('switch', 'commit', 'branch-close', 'merge-ref'):
+        if record.get('managed') and action in ('switch', 'commit', 'branch-create', 'branch-close', 'merge-ref'):
             verified(main, root, records)
         return hgflow.operate(root, data)
