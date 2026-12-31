@@ -115,6 +115,46 @@ def test_wide_characters_take_two_cells_and_lines_wrap_at_the_edge():
     assert screen("中文ab", cols=5, then="[s.text(), s.x, s.y]") == ["中文a\nb", 1, 1]
 
 
+def test_overwriting_either_half_of_a_wide_character_keeps_columns_and_one_visible_cursor():
+    then = "[s.text(), s.runs()[0].filter(r => r.cursor).map(r => r.text)]"
+    assert screen("漢XYZ\rN", then=then) == ["N XYZ", [" "]]
+    assert screen("漢XYZ\x1b[2GN", then=then) == [" NXYZ", ["X"]]
+    assert screen("好漢X\x1b[2G界", then=then) == [" 界 X", [" "]]
+    assert screen("ab漢", cols=4, then=then) == ["ab漢", ["漢"]]
+    assert screen("ab漢\x1b[?25l", cols=4, then=then) == ["ab漢", []]
+    assert screen("aXYZ\rN", then=then) == ["NXYZ", ["X"]]
+
+
+def test_erasing_and_shifting_cells_cannot_split_a_wide_character():
+    for column in (1, 2):
+        data = f"漢XYZ\x1b[{column}G"
+        assert screen(data + "\x1b[X") == "  XYZ"
+        assert screen(data + "\x1b[P") == " XYZ"
+    assert screen("漢XYZ\r\x1b[1K") == "  XYZ"
+    assert screen("漢XYZ\x1b[2G\x1b[@") == "   XYZ"
+    assert screen("abc漢\r\x1b[@", cols=5) == " abc"
+    assert screen("abc漢\r\x1b[2@", cols=7) == "  abc漢"
+    assert screen("漢XY\x1b[5G\x1b[5@", cols=6) == "漢XY"
+    then = "[s.text(), s.lines[0][1].ch, s.lines[0][1].attr.bg]"
+    assert screen("漢XYZ\r\x1b[44mN", then=then) == ["N XYZ", " ", "#2472c8"]
+
+
+def test_narrowing_the_screen_clears_a_clipped_wide_character_even_in_hidden_rows():
+    data = "123456789漢"
+    assert screen(data, cols=12, then="(s.resize(4, 10), s.text())") == "123456789"
+    then = "(s.resize(2, 10), s.text(true))"
+    assert screen(data + "\r\na\r\nb", rows=2, cols=12, then=then) == "123456789\na\nb"
+    then = r"(s.resize(4, 10), s.write('\x1b[?1049l'), [s.text(), s.lines[0][9].attr.bg])"
+    assert screen(data + "\x1b[?1049h\x1b[44m", cols=12, then=then) == ["123456789", None]
+
+
+def test_a_clipped_wide_character_returns_whole_when_the_screen_widens_unless_it_was_overwritten():
+    data = "123456789漢"
+    assert screen(data, cols=12, then="(s.resize(4, 10), s.resize(4, 12), s.text())") == data
+    then = r"(s.resize(4, 10), s.write('\r\x1b[9CX'), s.resize(4, 12), s.text())"
+    assert screen(data, cols=12, then=then) == "123456789X"
+
+
 def test_full_screen_programs_get_their_alternate_screen_and_scroll_region_back():
     assert screen("shell\x1b[?1049h\x1b[2Jvim\x1b[?1049l", then="[s.text(), s.lines === s.main]") == ["shell", True]
     # a scroll region scrolls only its own lines
@@ -135,6 +175,21 @@ def test_a_cursor_saved_before_the_screen_shrank_comes_back_on_the_screen():
     for save, restore in (("\x1b[?1049h", "\x1b[?1049l"), ("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u")):
         then = f"(s.resize(2, 10), s.write({json.dumps(restore + 'x')}), [s.text(), s.x, s.y])"
         assert screen("\r\n\r\n\x1b[20G" + save, then=then) == ["\n         x", 9, 1]
+
+
+def test_shell_output_survives_resizing_the_screen_under_a_full_screen_program():
+    shell = "\r\n".join(f"out{i}" for i in range(1, 8)) + "\r\n$ "
+    whole = shell.replace("\r", "") + "x"
+    leave = json.dumps("\x1b[?1049lx")
+    # less may save a cursor of its own, which is not the shell's
+    for program in ("\x1b[?1049h", "\x1b[?1049h\x1b[2;5H\x1b7"):
+        then = f"(s.resize(4, 20), s.write({leave}), [s.text(true), s.text(), s.x, s.y])"
+        assert screen(shell + program, rows=8, then=then) == [whole, "out5\nout6\nout7\n$ x", 3, 3]
+        then = f"(s.resize(4, 20), s.resize(8, 20), s.write({leave}), [s.text(), s.x, s.y])"
+        assert screen(shell + program, rows=8, then=then) == [whole, 3, 7]
+    # empty rows below the prompt go before any output does
+    then = f"(s.resize(4, 20), s.write({leave}), [s.scrollback.length, s.text(), s.x, s.y])"
+    assert screen("out1\r\n$ \x1b[?1049h", rows=8, then=then) == [0, "out1\n$ x", 3, 1]
 
 
 def test_widening_restores_clipped_cells_in_scrollback_and_on_screen():
