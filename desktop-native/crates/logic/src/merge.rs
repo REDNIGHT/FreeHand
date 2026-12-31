@@ -14,6 +14,8 @@ pub struct MergeRef {
     pub bookmark: String,
     #[serde(default)]
     pub node: String,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -24,9 +26,9 @@ pub struct MergeState {
     pub cwd: String,
     #[serde(default)]
     pub root: String,
-    #[serde(default)]
+    #[serde(default, rename = "mainRoot")]
     pub main_root: String,
-    #[serde(default)]
+    #[serde(default, rename = "worktreeBase")]
     pub worktree_base: String,
     #[serde(default)]
     pub branch: String,
@@ -34,9 +36,9 @@ pub struct MergeState {
     pub bookmark: String,
     #[serde(default)]
     pub target: String,
-    #[serde(default)]
+    #[serde(default, rename = "pendingTarget")]
     pub pending_target: Option<String>,
-    #[serde(default)]
+    #[serde(default, rename = "targetBookmark")]
     pub target_bookmark: String,
     #[serde(default)]
     pub destination: Option<MergeRef>,
@@ -50,7 +52,7 @@ pub struct MergeState {
     pub behind: u64,
     #[serde(default)]
     pub changes: bool,
-    #[serde(default)]
+    #[serde(default, rename = "aiMerge")]
     pub ai_merge: bool,
     #[serde(default)]
     pub preview: bool,
@@ -58,6 +60,16 @@ pub struct MergeState {
     pub branches: Vec<String>,
     #[serde(default)]
     pub targets: Vec<MergeRef>,
+    #[serde(default)]
+    pub branch_error: String,
+    #[serde(default)]
+    pub assigned_branch: Option<String>,
+    #[serde(default, rename = "sourceId")]
+    pub source_id: Option<String>,
+    #[serde(default, rename = "targetId")]
+    pub target_id: Option<String>,
+    #[serde(default, rename = "noMainline")]
+    pub no_mainline: bool,
 }
 
 impl MergeState {
@@ -72,6 +84,39 @@ impl MergeState {
     pub fn destination_path(&self) -> &str {
         self.destination.as_ref().map(|d| d.path.as_str()).unwrap_or("")
     }
+
+    /// `isMainline`: the selected target is this checkout itself.
+    pub fn is_mainline(&self) -> bool {
+        self.branch == self.target
+            && self
+                .destination
+                .as_ref()
+                .map(|dest| dest.path == self.root && self.bookmark == dest.bookmark)
+                .unwrap_or(true)
+    }
+}
+
+/// Composer-only swap between merge controls and the remote Push/Pull row (`showRemote`).
+pub fn show_remote(state: &MergeState, composer: bool) -> bool {
+    if !composer || !state.branch_error.is_empty() {
+        return false;
+    }
+    let assigned = state.assigned_branch.as_deref().unwrap_or(&state.branch);
+    if state.branch != assigned {
+        return false;
+    }
+    if state.preview {
+        state.target_bookmark.is_empty() && (state.target.is_empty() || state.target == state.branch)
+    } else {
+        let source = state.source_id.as_deref().unwrap_or("");
+        !source.is_empty()
+            && (state.no_mainline || (state.source_id == state.target_id && state.is_mainline()))
+    }
+}
+
+/// `merge` footer eligibility in the merge-target menu (`composer && !showRemote && (target || targetBookmark)`).
+pub fn show_merge_footer(state: &MergeState, composer: bool) -> bool {
+    composer && !show_remote(state, composer) && (!state.target.is_empty() || !state.target_bookmark.is_empty())
 }
 
 /// `[current, main]` labels, resolving duplicate bookmark names with (current)/(mainline).
@@ -248,9 +293,14 @@ pub fn mainline_choices(state: &MergeState, bookmarks: &[MergeRef]) -> MainlineC
     let live = state.is_live();
     let selected = state.destination.clone().unwrap_or(MergeRef {
         path: String::new(),
-        branch: if state.target.is_empty() { state.pending_target.clone().unwrap_or_default() } else { state.target.clone() },
+        branch: if state.target.is_empty() {
+            state.pending_target.clone().unwrap_or_default()
+        } else {
+            state.target.clone()
+        },
         bookmark: state.target_bookmark.clone(),
         node: String::new(),
+        ..Default::default()
     });
     let mut branches = Vec::new();
     let mut marks = Vec::new();
@@ -294,16 +344,10 @@ pub struct MergeActions {
 
 /// Unknown ancestry is not permission to merge into the mainline (`mergeActions`).
 pub fn merge_actions(state: &MergeState, live: bool) -> MergeActions {
-    let same = state.branch == state.target
-        && state
-            .destination
-            .as_ref()
-            .map(|dest| dest.path == state.root && state.bookmark == dest.bookmark)
-            .unwrap_or(true);
     MergeActions {
         into_main: state.merged == Some(false),
         from_main: state.incoming == Some(true),
-        allow_auto: live && !same,
+        allow_auto: live && !state.is_mainline(),
     }
 }
 
@@ -326,27 +370,384 @@ impl MergeAction {
     }
 }
 
-/// `POST /api/workbench/merge-target` body (`actionFor` and the AI checkbox callback).
+/// `POST /api/workbench/merge-target` body from `actionFor`: select/merge/merge-from-main.
+/// `target` and `destination` are omitted when undefined in the browser; `ai-merge` uses
+/// [`ai_merge_payload`] because its checkbox callback posts a different shape.
 pub fn merge_target_payload(
     state: &MergeState,
     action: MergeAction,
     target: Option<&str>,
     destination: Option<&Value>,
 ) -> Value {
+    if action == MergeAction::AiMerge {
+        return ai_merge_payload(state, state.ai_merge);
+    }
     let mut body = Map::new();
     body.insert("action".into(), Value::String(action.as_str().into()));
-    body.insert("target".into(), Value::String(target.unwrap_or("").to_string()));
+    if let Some(target) = target {
+        body.insert("target".into(), Value::String(target.to_string()));
+    }
     body.insert("expected_cwd".into(), Value::String(state.cwd.clone()));
     body.insert("branch".into(), Value::String(state.branch.clone()));
     body.insert("bookmark".into(), Value::String(state.bookmark.clone()));
-    body.insert("destination".into(), destination.cloned().unwrap_or(Value::Null));
-    body.insert("confirm".into(), Value::Bool(action != MergeAction::Select));
-    if action == MergeAction::AiMerge {
-        body.insert("aiMerge".into(), Value::Bool(state.ai_merge));
+    if let Some(destination) = destination {
+        body.insert("destination".into(), destination.clone());
     }
-    body.insert("sourceId".into(), Value::Null);
-    body.insert("targetId".into(), Value::Null);
+    body.insert("confirm".into(), Value::Bool(action != MergeAction::Select));
+    if let Some(source_id) = &state.source_id {
+        body.insert("sourceId".into(), Value::String(source_id.clone()));
+    }
+    if let Some(target_id) = &state.target_id {
+        body.insert("targetId".into(), Value::String(target_id.clone()));
+    }
     Value::Object(body)
+}
+
+/// `POST /api/workbench/merge-target` body for the AI auto-merge checkbox callback.
+pub fn ai_merge_payload(state: &MergeState, enabled: bool) -> Value {
+    let mut body = Map::new();
+    body.insert("action".into(), Value::String("ai-merge".into()));
+    body.insert("aiMerge".into(), Value::Bool(enabled));
+    body.insert("expected_cwd".into(), Value::String(state.cwd.clone()));
+    body.insert("branch".into(), Value::String(state.branch.clone()));
+    body.insert("bookmark".into(), Value::String(state.bookmark.clone()));
+    body.insert("target".into(), Value::String(state.target.clone()));
+    if let Some(destination) = &state.destination {
+        if let Ok(value) = serde_json::to_value(destination) {
+            body.insert("destination".into(), value);
+        }
+    }
+    Value::Object(body)
+}
+
+pub const REMOTE_CONFLICT_HINT: &str = "On conflict, ask AI in this chat to take over.";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemotePlan {
+    pub remote: String,
+    pub pull_remote: String,
+    pub url: String,
+    pub pull_url: String,
+    pub remote_name: String,
+    pub repository: String,
+    pub push_address: String,
+    pub pull_address: String,
+    pub ahead: u64,
+    pub behind: u64,
+    pub choose_remote: bool,
+}
+
+impl RemotePlan {
+    /// Parse a `push-info` response. Missing values behave like JS `undefined`/empty strings.
+    pub fn from_value(value: &Value) -> Self {
+        let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let count = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
+        RemotePlan {
+            remote: text("remote"),
+            pull_remote: text("pullRemote"),
+            url: text("url"),
+            pull_url: text("pullUrl"),
+            remote_name: text("remoteName"),
+            repository: text("repository"),
+            push_address: text("pushAddress"),
+            pull_address: text("pullAddress"),
+            ahead: count("ahead"),
+            behind: count("behind"),
+            choose_remote: crate::checkout::js_truthy(value.get("chooseRemote")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteLinkAction {
+    OpenRemotes,
+    ManageRemotes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteDirectionView {
+    pub action: &'static str,
+    pub label: &'static str,
+    pub text: String,
+    pub title: String,
+    pub aria_label: String,
+    pub tooltip: String,
+    pub address: String,
+    pub url: String,
+    pub local: String,
+    pub remote: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRowView {
+    pub caption: String,
+    pub link_title: String,
+    pub link_action: RemoteLinkAction,
+    pub push: Option<RemoteDirectionView>,
+    pub pull: Option<RemoteDirectionView>,
+}
+
+fn remote_direction(pull: bool, local: &str, plan: &RemotePlan) -> RemoteDirectionView {
+    let (action, label, arrow, remote, count, address, url) = if pull {
+        ("pull", "Pull", "←", plan.pull_remote.as_str(), plan.behind, &plan.pull_address, &plan.pull_url)
+    } else {
+        ("push", "Push", "→", plan.remote.as_str(), plan.ahead, &plan.push_address, &plan.url)
+    };
+    let text = format!("{local} {arrow} {remote}");
+    let title = if count > 0 {
+        format!("{text} ({count} commit{})", if count == 1 { "" } else { "s" })
+    } else {
+        text.clone()
+    };
+    let aria_label = format!("{label}: {title}");
+    let mut parts = vec![aria_label.clone()];
+    if !address.is_empty() {
+        parts.push(address.clone());
+    }
+    parts.push(REMOTE_CONFLICT_HINT.to_string());
+    RemoteDirectionView {
+        action,
+        label,
+        text,
+        title,
+        aria_label,
+        tooltip: parts.join("\n"),
+        address: address.clone(),
+        url: url.clone(),
+        local: local.to_string(),
+        remote: remote.to_string(),
+        count,
+    }
+}
+
+/// Remote Push/Pull row computed from `push-info` (`remoteRow().loadPlan`).
+pub fn remote_row_view(state: &MergeState, plan: &RemotePlan) -> RemoteRowView {
+    let local = if !state.bookmark.is_empty() { &state.bookmark } else { &state.branch };
+    let link_title = if plan.push_address.is_empty() {
+        "Remotes".to_string()
+    } else {
+        plan.push_address.clone()
+    };
+    if plan.remote.is_empty() && plan.pull_remote.is_empty() {
+        let caption = if plan.choose_remote { "Choose a remote" } else { "Add remote" };
+        let (link_title, link_action) = if plan.choose_remote {
+            (link_title, RemoteLinkAction::OpenRemotes)
+        } else {
+            ("Project → Remotes".to_string(), RemoteLinkAction::ManageRemotes)
+        };
+        return RemoteRowView {
+            caption: caption.to_string(),
+            link_title,
+            link_action,
+            push: None,
+            pull: None,
+        };
+    }
+    let caption = [plan.remote_name.as_str(), plan.repository.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    RemoteRowView {
+        caption,
+        link_title,
+        link_action: RemoteLinkAction::OpenRemotes,
+        push: (!plan.remote.is_empty()).then(|| remote_direction(false, local, plan)),
+        pull: (!plan.pull_remote.is_empty()).then(|| remote_direction(true, local, plan)),
+    }
+}
+
+/// Row state when `push-info` rejects: the actions are removed and the error becomes the tooltip.
+pub fn remote_failure_view(message: &str) -> RemoteRowView {
+    RemoteRowView {
+        caption: "Unavailable".to_string(),
+        link_title: message.to_string(),
+        link_action: RemoteLinkAction::OpenRemotes,
+        push: None,
+        pull: None,
+    }
+}
+
+/// `merge-target` remote request body: shared fields from the merge state, then `extra`.
+pub fn merge_remote_request_payload(state: &MergeState, action: &str, extra: Option<&Value>) -> Value {
+    let mut body = Map::new();
+    body.insert("action".into(), Value::String(action.to_string()));
+    body.insert("expected_cwd".into(), Value::String(state.cwd.clone()));
+    body.insert("branch".into(), Value::String(state.branch.clone()));
+    body.insert("bookmark".into(), Value::String(state.bookmark.clone()));
+    body.insert("noMainline".into(), Value::Bool(state.no_mainline));
+    if let Some(destination) = &state.destination {
+        if let Ok(value) = serde_json::to_value(destination) {
+            body.insert("destination".into(), value);
+        }
+    }
+    if let Some(source_id) = &state.source_id {
+        body.insert("sourceId".into(), Value::String(source_id.clone()));
+    }
+    if let Some(extra) = extra.and_then(Value::as_object) {
+        for (key, value) in extra {
+            body.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(body)
+}
+
+pub fn remote_push_info_payload(state: &MergeState) -> Value {
+    merge_remote_request_payload(state, "push-info", None)
+}
+
+pub fn remote_preview_payload(state: &MergeState, pull: bool, plan: &Value) -> Value {
+    let mut extra = Map::new();
+    extra.insert("plan".into(), plan.clone());
+    extra.insert("confirm".into(), Value::Bool(true));
+    let action = if pull { "pull-preview" } else { "push-preview" };
+    merge_remote_request_payload(state, action, Some(&Value::Object(extra)))
+}
+
+pub fn remote_transfer_payload(
+    state: &MergeState,
+    pull: bool,
+    plan: &Value,
+    preview: Option<&Value>,
+) -> Value {
+    let mut extra = Map::new();
+    extra.insert("plan".into(), plan.clone());
+    extra.insert("confirm".into(), Value::Bool(true));
+    if let Some(preview) = preview {
+        extra.insert("preview".into(), preview.clone());
+    }
+    merge_remote_request_payload(state, if pull { "pull" } else { "push" }, Some(&Value::Object(extra)))
+}
+
+fn js_display(value: Option<&Value>) -> String {
+    match value {
+        None => "undefined".to_string(),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        Some(Value::Number(number)) => {
+            if let Some(value) = number.as_i64() {
+                value.to_string()
+            } else if let Some(value) = number.as_u64() {
+                value.to_string()
+            } else {
+                number.to_string()
+            }
+        }
+        Some(Value::Null) => "null".to_string(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::Null => String::new(),
+                other => js_display(Some(other)),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(Value::Object(_)) => "[object Object]".to_string(),
+    }
+}
+
+/// `showHandoff(result)`: toast text when a merge/transfer was handed off to AI, else `None`.
+pub fn handoff_message(result: &Value) -> Option<String> {
+    if crate::checkout::js_truthy(result.get("handoff")) {
+        if result.get("handoff").and_then(Value::as_str) == Some("queued") {
+            Some("Merge failed. Queued for AI.".to_string())
+        } else {
+            Some("Merge failed. Sent to AI.".to_string())
+        }
+    } else if crate::checkout::js_truthy(result.get("deliveryError")) {
+        Some(format!(
+            "Merge failed. AI handoff failed: {}",
+            js_display(result.get("deliveryError"))
+        ))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemotePreviewDecision {
+    Handoff { message: String },
+    UpToDate { status: String, aria_label: String, tooltip: String },
+    Confirm { title: &'static str, message: String, confirm_label: &'static str },
+}
+
+/// Outcome of a `push-preview` / `pull-preview` check (`remoteRow().bind` click handler).
+pub fn remote_preview_decision(
+    state: &MergeState,
+    plan: &RemotePlan,
+    pull: bool,
+    check: &Value,
+) -> RemotePreviewDecision {
+    if let Some(message) = handoff_message(check) {
+        return RemotePreviewDecision::Handoff { message };
+    }
+    let local = if !state.bookmark.is_empty() { &state.bookmark } else { &state.branch };
+    let remote = if pull { &plan.pull_remote } else { &plan.remote };
+    let address = if pull { &plan.pull_address } else { &plan.push_address };
+    let url = if pull { &plan.pull_url } else { &plan.url };
+    let total = check.get("total");
+    if matches!(total, Some(Value::Number(number)) if number.as_f64() == Some(0.0)) {
+        let status = if pull {
+            format!("Pull 0 commits from {remote}")
+        } else {
+            format!("Up to date · {remote}")
+        };
+        let mut parts = vec![status.clone()];
+        if !address.is_empty() {
+            parts.push(address.clone());
+        }
+        return RemotePreviewDecision::UpToDate {
+            aria_label: status.clone(),
+            tooltip: parts.join("\n"),
+            status,
+        };
+    }
+    let one = matches!(total, Some(Value::Number(number)) if number.as_f64() == Some(1.0));
+    let count = js_display(total);
+    let detail = if pull {
+        if one {
+            format!("Pull 1 commit from {remote}")
+        } else {
+            format!("Pull {count} commits from {remote}")
+        }
+    } else if one {
+        format!("1 commit on {local} goes to {remote}.")
+    } else {
+        format!("{count} commits on {local} go to {remote}.")
+    };
+    let mut message = detail;
+    if !url.is_empty() {
+        message.push('\n');
+        message.push_str(url);
+    }
+    if pull {
+        message.push('\n');
+        message.push_str(REMOTE_CONFLICT_HINT);
+    }
+    RemotePreviewDecision::Confirm {
+        title: if pull { "Pull?" } else { "Push?" },
+        message,
+        confirm_label: if pull { "Pull" } else { "Push" },
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteTransferOutcome {
+    pub handoff: Option<String>,
+    pub toast: Option<&'static str>,
+    pub refresh: bool,
+}
+
+/// Result of a confirmed push/pull request: handoff toast wins, otherwise "Pushed"/"Pulled";
+/// a pull always refreshes `{ pr: false }`.
+pub fn remote_transfer_outcome(result: &Value, pull: bool) -> RemoteTransferOutcome {
+    let handoff = handoff_message(result);
+    RemoteTransferOutcome {
+        toast: handoff.is_none().then_some(if pull { "Pulled" } else { "Pushed" }),
+        handoff,
+        refresh: pull,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -479,7 +880,13 @@ mod tests {
             branch: "default".into(),
             bookmark: "bm".into(),
             target: "default".into(),
-            destination: Some(MergeRef { path: "/w".into(), branch: "default".into(), bookmark: "bm".into(), node: String::new() }),
+            destination: Some(MergeRef {
+                path: "/w".into(),
+                branch: "default".into(),
+                bookmark: "bm".into(),
+                node: String::new(),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         assert_eq!(merge_labels(&hg), ("bm (current)".into(), "bm (mainline)".into()));
@@ -538,5 +945,306 @@ mod tests {
         assert_eq!(entries[0].class, "no-mainline");
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[1].target, "dev");
+    }
+
+    #[test]
+    fn merge_payloads_follow_current_js_action_and_ai_checkbox_shapes() {
+        let mut s = state();
+        s.source_id = Some("src123".into());
+        s.target_id = Some("dst456".into());
+        let body = merge_target_payload(&s, MergeAction::Merge, Some("main"), None);
+        assert_eq!(body["action"], "merge");
+        assert_eq!(body["target"], "main");
+        assert_eq!(body["confirm"], true);
+        assert_eq!(body["sourceId"], "src123");
+        assert_eq!(body["targetId"], "dst456");
+        assert!(body.get("destination").is_none());
+        let destination = serde_json::json!({"path": "/w", "branch": "main", "bookmark": "", "node": "n"});
+        let select = merge_target_payload(&s, MergeAction::Select, Some(""), Some(&destination));
+        assert_eq!(select["confirm"], false);
+        assert_eq!(select["target"], "");
+        assert_eq!(select["destination"], destination);
+        let enabled = ai_merge_payload(&s, true);
+        assert_eq!(enabled["action"], "ai-merge");
+        assert_eq!(enabled["aiMerge"], true);
+        assert_eq!(enabled["target"], "main");
+        assert_eq!(enabled["expected_cwd"], "/w");
+        assert!(enabled.get("confirm").is_none());
+        assert!(enabled.get("sourceId").is_none());
+        assert!(enabled.get("destination").is_none());
+        s.destination = Some(MergeRef {
+            path: "/w".into(),
+            branch: "main".into(),
+            bookmark: "bm".into(),
+            node: "n".into(),
+            extra: BTreeMap::from([("identity".to_string(), serde_json::json!("repo-id"))]),
+        });
+        let disabled = ai_merge_payload(&s, false);
+        assert_eq!(disabled["destination"]["identity"], "repo-id");
+        assert_eq!(disabled["aiMerge"], false);
+        assert_eq!(merge_target_payload(&s, MergeAction::AiMerge, None, None), disabled);
+    }
+
+    #[test]
+    fn merge_state_deserializes_server_camel_case_and_preserves_destination_identity() {
+        let raw = serde_json::json!({
+            "vcs": "hg",
+            "cwd": "/w",
+            "root": "/w",
+            "mainRoot": "/m",
+            "worktreeBase": "/w/.wt",
+            "branch": "default",
+            "bookmark": "bm",
+            "target": "other",
+            "targetBookmark": "main-bm",
+            "pendingTarget": "pending",
+            "destination": {
+                "path": "/m",
+                "branch": "other",
+                "bookmark": "main-bm",
+                "node": "n",
+                "identity": "repo-id"
+            },
+            "aiMerge": true,
+            "sourceId": "src",
+            "targetId": "dst",
+            "noMainline": true,
+            "assigned_branch": "default",
+            "branch_error": "Invalid branch settings"
+        });
+        let state: MergeState = serde_json::from_value(raw).expect("server merge state");
+        assert_eq!(state.main_root, "/m");
+        assert_eq!(state.worktree_base, "/w/.wt");
+        assert_eq!(state.target_bookmark, "main-bm");
+        assert_eq!(state.pending_target.as_deref(), Some("pending"));
+        assert!(state.ai_merge);
+        assert_eq!(state.source_id.as_deref(), Some("src"));
+        assert_eq!(state.target_id.as_deref(), Some("dst"));
+        assert!(state.no_mainline);
+        assert_eq!(state.assigned_branch.as_deref(), Some("default"));
+        assert_eq!(state.branch_error, "Invalid branch settings");
+        let destination = state.destination.as_ref().expect("destination");
+        assert_eq!(destination.extra.get("identity"), Some(&serde_json::json!("repo-id")));
+        let roundtrip = serde_json::to_value(&state).expect("serialize");
+        assert_eq!(roundtrip["mainRoot"], "/m");
+        assert_eq!(roundtrip["sourceId"], "src");
+        assert_eq!(roundtrip["destination"]["identity"], "repo-id");
+    }
+
+    #[test]
+    fn show_remote_requires_composer_current_branch_and_matching_revision_state() {
+        let mut s = state();
+        assert!(!show_remote(&s, false));
+        assert!(!show_remote(&s, true));
+        s.source_id = Some("abc".into());
+        s.target_id = Some("def".into());
+        s.no_mainline = true;
+        assert!(show_remote(&s, true));
+        assert!(!show_merge_footer(&s, true));
+        s.no_mainline = false;
+        assert!(!show_remote(&s, true));
+        s.target_id = Some("abc".into());
+        assert!(!show_remote(&s, true), "branch feat is not the mainline target main");
+        s.branch = "feat".into();
+        s.target = "feat".into();
+        assert!(show_remote(&s, true));
+        assert!(!show_merge_footer(&s, true));
+        s.source_id = None;
+        assert!(show_merge_footer(&s, true), "no remote source keeps the merge footer");
+        s.source_id = Some("abc".into());
+        let mut s = s.clone();
+        s.destination = Some(MergeRef { path: "/other".into(), bookmark: String::new(), ..Default::default() });
+        assert!(!show_remote(&s, true));
+        s.destination = Some(MergeRef { path: "/w".into(), bookmark: String::new(), ..Default::default() });
+        assert!(show_remote(&s, true));
+        s.assigned_branch = Some("other".into());
+        assert!(!show_remote(&s, true));
+        s.assigned_branch = Some("feat".into());
+        s.branch_error = "Invalid branch settings".into();
+        assert!(!show_remote(&s, true));
+        let mut preview = state();
+        preview.preview = true;
+        preview.target = "".into();
+        preview.assigned_branch = None;
+        preview.branch_error = String::new();
+        assert!(show_remote(&preview, true));
+        preview.target = "feat".into();
+        assert!(show_remote(&preview, true));
+        preview.target_bookmark = "bm".into();
+        assert!(!show_remote(&preview, true));
+        preview.target_bookmark = String::new();
+        preview.target = "dev".into();
+        assert!(!show_remote(&preview, true));
+    }
+
+    #[test]
+    fn remote_row_view_builds_plan_caption_directions_and_missing_remote_actions() {
+        let mut s = state();
+        s.bookmark = "bm".into();
+        let plan = RemotePlan::from_value(&serde_json::json!({
+            "remote": "origin/main",
+            "pullRemote": "upstream/main",
+            "url": "https://push.example/repo.git",
+            "pullUrl": "https://pull.example/repo.git",
+            "remoteName": "origin",
+            "repository": "repo",
+            "pushAddress": "ssh://github.com/org/repo",
+            "pullAddress": "https://pull.example/repo.git",
+            "ahead": 2,
+            "behind": 1
+        }));
+        let view = remote_row_view(&s, &plan);
+        assert_eq!(view.caption, "origin · repo");
+        assert_eq!(view.link_title, "ssh://github.com/org/repo");
+        assert_eq!(view.link_action, RemoteLinkAction::OpenRemotes);
+        let push = view.push.expect("push");
+        assert_eq!(push.action, "push");
+        assert_eq!(push.text, "bm → origin/main");
+        assert_eq!(push.title, "bm → origin/main (2 commits)");
+        assert_eq!(push.aria_label, "Push: bm → origin/main (2 commits)");
+        assert_eq!(push.address, "ssh://github.com/org/repo");
+        assert_eq!(push.url, "https://push.example/repo.git");
+        assert_eq!(push.local, "bm");
+        assert_eq!(push.remote, "origin/main");
+        assert_eq!(push.count, 2);
+        assert!(push.tooltip.contains("On conflict, ask AI in this chat to take over."));
+        let pull = view.pull.expect("pull");
+        assert_eq!(pull.action, "pull");
+        assert_eq!(pull.text, "bm ← upstream/main");
+        assert_eq!(pull.title, "bm ← upstream/main (1 commit)");
+        assert_eq!(pull.aria_label, "Pull: bm ← upstream/main (1 commit)");
+        assert_eq!(pull.url, "https://pull.example/repo.git");
+        assert_eq!(pull.count, 1);
+
+        let missing = RemotePlan::from_value(&serde_json::json!({
+            "pushAddress": "ssh://github.com/org/repo",
+            "chooseRemote": false
+        }));
+        let view = remote_row_view(&s, &missing);
+        assert_eq!(view.caption, "Add remote");
+        assert_eq!(view.link_title, "Project → Remotes");
+        assert_eq!(view.link_action, RemoteLinkAction::ManageRemotes);
+        assert!(view.push.is_none() && view.pull.is_none());
+
+        let choose = RemotePlan::from_value(&serde_json::json!({"chooseRemote": 1}));
+        let view = remote_row_view(&s, &choose);
+        assert_eq!(view.caption, "Choose a remote");
+        assert_eq!(view.link_title, "Remotes");
+        assert_eq!(view.link_action, RemoteLinkAction::OpenRemotes);
+
+        let failure = remote_failure_view("offline");
+        assert_eq!(failure.caption, "Unavailable");
+        assert_eq!(failure.link_title, "offline");
+        assert!(failure.push.is_none() && failure.pull.is_none());
+    }
+
+    #[test]
+    fn remote_preview_and_transfer_outcomes_match_handoff_and_confirmation_rules() {
+        let s = state();
+        let plan_value = serde_json::json!({
+            "remote": "origin/main",
+            "pullRemote": "upstream/main",
+            "url": "https://push.example/repo.git",
+            "pullUrl": "https://pull.example/repo.git",
+            "remoteName": "origin",
+            "repository": "repo",
+            "pushAddress": "git@github.com:org/repo",
+            "pullAddress": "https://pull.example/repo.git",
+            "ahead": 1,
+            "behind": 3
+        });
+        let plan = RemotePlan::from_value(&plan_value);
+        match remote_preview_decision(&s, &plan, true, &serde_json::json!({"total": 0, "preview": "new"})) {
+            RemotePreviewDecision::UpToDate { status, aria_label, tooltip } => {
+                assert_eq!(status, "Pull 0 commits from upstream/main");
+                assert_eq!(aria_label, status);
+                assert_eq!(tooltip, "Pull 0 commits from upstream/main\nhttps://pull.example/repo.git");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let push_one = serde_json::json!({"total": 1, "preview": "abc"});
+        assert_eq!(
+            remote_preview_decision(&s, &plan, false, &push_one),
+            RemotePreviewDecision::Confirm {
+                title: "Push?",
+                message: "1 commit on feat goes to origin/main.\nhttps://push.example/repo.git".into(),
+                confirm_label: "Push",
+            }
+        );
+        let pull_three = serde_json::json!({"total": 3, "preview": "abc"});
+        assert_eq!(
+            remote_preview_decision(&s, &plan, true, &pull_three),
+            RemotePreviewDecision::Confirm {
+                title: "Pull?",
+                message: concat!(
+                    "Pull 3 commits from upstream/main\n",
+                    "https://pull.example/repo.git\n",
+                    "On conflict, ask AI in this chat to take over."
+                )
+                .into(),
+                confirm_label: "Pull",
+            }
+        );
+        assert_eq!(
+            remote_preview_decision(&s, &plan, false, &serde_json::json!({"handoff": "queued"})),
+            RemotePreviewDecision::Handoff { message: "Merge failed. Queued for AI.".into() }
+        );
+        assert_eq!(
+            remote_preview_decision(&s, &plan, false, &serde_json::json!({"handoff": true})),
+            RemotePreviewDecision::Handoff { message: "Merge failed. Sent to AI.".into() }
+        );
+        assert_eq!(
+            remote_preview_decision(&s, &plan, false, &serde_json::json!({"deliveryError": "lost"})),
+            RemotePreviewDecision::Handoff { message: "Merge failed. AI handoff failed: lost".into() }
+        );
+        let pushed = remote_transfer_outcome(&serde_json::json!({"total": 1}), false);
+        assert_eq!(pushed.handoff, None);
+        assert_eq!(pushed.toast, Some("Pushed"));
+        assert!(!pushed.refresh);
+        let pulled = remote_transfer_outcome(&serde_json::json!({"total": 3}), true);
+        assert_eq!(pulled.toast, Some("Pulled"));
+        assert!(pulled.refresh);
+        let handoff = remote_transfer_outcome(&serde_json::json!({"handoff": "queued"}), true);
+        assert_eq!(handoff.handoff.as_deref(), Some("Merge failed. Queued for AI."));
+        assert_eq!(handoff.toast, None);
+        assert!(handoff.refresh);
+    }
+
+    #[test]
+    fn remote_request_payloads_include_state_identity_and_optional_preview() {
+        let mut s = state();
+        s.source_id = Some("src".into());
+        s.no_mainline = true;
+        let info = remote_push_info_payload(&s);
+        assert_eq!(info["action"], "push-info");
+        assert_eq!(info["expected_cwd"], "/w");
+        assert_eq!(info["branch"], "feat");
+        assert_eq!(info["bookmark"], "");
+        assert_eq!(info["noMainline"], true);
+        assert_eq!(info["sourceId"], "src");
+        assert!(info.get("destination").is_none());
+        let plan = serde_json::json!({"remote": "origin/main"});
+        let preview = remote_preview_payload(&s, false, &plan);
+        assert_eq!(preview["action"], "push-preview");
+        assert_eq!(preview["confirm"], true);
+        assert_eq!(preview["plan"], plan);
+        let pull = remote_preview_payload(&s, true, &plan);
+        assert_eq!(pull["action"], "pull-preview");
+        let transfer = remote_transfer_payload(&s, true, &plan, Some(&serde_json::json!("tip")));
+        assert_eq!(transfer["action"], "pull");
+        assert_eq!(transfer["confirm"], true);
+        assert_eq!(transfer["preview"], "tip");
+        let omitted = remote_transfer_payload(&s, false, &plan, None);
+        assert_eq!(omitted["action"], "push");
+        assert!(omitted.get("preview").is_none());
+        s.destination = Some(MergeRef {
+            path: "/w".into(),
+            branch: "main".into(),
+            bookmark: "bm".into(),
+            node: "n".into(),
+            extra: BTreeMap::from([("identity".to_string(), serde_json::json!("repo-id"))]),
+        });
+        let info = remote_push_info_payload(&s);
+        assert_eq!(info["destination"]["identity"], "repo-id");
     }
 }
