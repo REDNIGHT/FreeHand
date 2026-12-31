@@ -684,7 +684,7 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
     try:
         page.eval("$('tree-view').click()")
         page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 4")
-        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(36, 36, 42)')]:
+        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(25, 25, 29)')]:
             page.eval(f"applyTheme('{theme}')")
             expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
             page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")

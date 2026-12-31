@@ -7,7 +7,7 @@
 /* Keep the labels inset while the project bands extend to both edges of the sidebar. */
 #conversation-tree .side-head { padding-inline: 20px 12px; border-radius: 0; }
 #tree-groups > .proj { padding-inline: 12px; }
-#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #24242a); }
+#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #19191d); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }
