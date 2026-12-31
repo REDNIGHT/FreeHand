@@ -673,7 +673,7 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         e2e.stop(httpd, model)
 
 
-def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_path, page):
+def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
     folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma', 'delta')]
     for folder in folders:
         folder.mkdir()
@@ -682,36 +682,30 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
     model = FakeResponses([])
     httpd, _ = e2e.serve(folders[0], model.url, page)
     try:
-        page.eval("$('tree-view').click()")
-        page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 4")
-        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(25, 25, 29)')]:
-            page.eval(f"applyTheme('{theme}')")
-            expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
-            page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
-            colors = page.eval("[...document.querySelectorAll('#tree-groups > .proj')]"
-                               ".map(group => getComputedStyle(group).backgroundColor)")
-            assert colors == ['rgba(0, 0, 0, 0)', expected, 'rgba(0, 0, 0, 0)', expected]
-            assert page.eval("""(() => {
-              const side = $('side'), scroll = $('sessions'), left = side.getBoundingClientRect().left;
-              return scroll.scrollWidth === scroll.clientWidth &&
-                [...document.querySelectorAll('#tree-groups > .proj:nth-child(even)')].every(group => {
-                  const band = group.getBoundingClientRect();
-                  const head = group.querySelector('.proj-head').getBoundingClientRect();
-                  return band.left === left && band.right === left + side.clientWidth &&
-                    head.left === left + 12 && head.right === band.right - 12;
+        for mode, group_id in [('tree', 'tree-groups'), ('list', 'project-list')]:
+            page.eval(f"$('{mode}-view').click()")
+            groups = f"#{group_id} > .proj"
+            page.wait_for(f"document.querySelectorAll('{groups}').length === 4")
+            clear = 'rgba(0, 0, 0, 0)'
+            light = 'rgb(255, 255, 255)' if mode == 'tree' else clear
+            for theme, expected in [('light', light), ('dark', 'rgb(29, 29, 34)')]:
+                page.eval(f"applyTheme('{theme}')")
+                colors = page.eval(f"[...document.querySelectorAll('{groups}')]"
+                                   ".map(group => getComputedStyle(group).backgroundColor)")
+                assert colors == [clear, expected, clear, expected]
+            assert page.eval("$('sessions').scrollWidth === $('sessions').clientWidth")
+            assert page.eval("""[...document.querySelectorAll(GROUPS)].every(group => {
+              const side = $('side'), left = side.getBoundingClientRect().left;
+              const band = group.getBoundingClientRect();
+              const head = group.querySelector('.proj-head').getBoundingClientRect();
+              return band.left === left && band.right === left + side.clientWidth &&
+                head.left === left + 12 && head.right === band.right - 12 &&
+                [...group.querySelectorAll('.row')].every(row => {
+                  const r = row.getBoundingClientRect();
+                  return r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
                 });
-            })()""")
-            assert page.eval("""[...document.querySelectorAll('#tree-groups > .proj:nth-child(even) .tree-row')].every(
-              row => {
-                const r = row.getBoundingClientRect(), g = row.closest('.proj').getBoundingClientRect();
-                return r.left >= g.left && r.right <= g.right && r.top >= g.top && r.bottom <= g.bottom;
-              })""")
-        ui.review_screenshots(page, 'tree-even-project-bands')
-        page.eval("applyTheme('system')")
-        page.eval("$('list-view').click()")
-        page.wait_for("!$('projects').hidden && document.querySelectorAll('#project-list .proj').length === 4")
-        assert page.eval("[...document.querySelectorAll('#project-list .proj')]"
-                         ".every(group => getComputedStyle(group).backgroundColor === 'rgba(0, 0, 0, 0)')")
+            })""".replace('GROUPS', json.dumps(groups)))
+            ui.review_screenshots(page, f'{mode}-even-project-bands')
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
