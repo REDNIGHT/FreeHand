@@ -1562,6 +1562,7 @@ export default {
   "Handoff": "引き継ぎ",
   "Impact analysis": "影響分析",
   "Initialization": "初期化",
+  "Technical investigation": "技術調査",
   "Logic review": "ロジックレビュー",
   "Performance optimization": "パフォーマンス最適化",
   "Quality assurance": "品質保証",

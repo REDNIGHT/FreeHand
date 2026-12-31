@@ -1758,6 +1758,7 @@ export default {
   "Handoff": "Übergabe",
   "Impact analysis": "Auswirkungsanalyse",
   "Initialization": "Initialisierung",
+  "Technical investigation": "Technische Untersuchung",
   "Logic review": "Logikprüfung",
   "Performance optimization": "Leistungsoptimierung",
   "Quality assurance": "Qualitätssicherung",

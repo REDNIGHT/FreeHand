@@ -1742,6 +1742,7 @@ export default {
   "Handoff": "Traspaso",
   "Impact analysis": "Análisis de impacto",
   "Initialization": "Inicialización",
+  "Technical investigation": "Investigación técnica",
   "Logic review": "Revisión de lógica",
   "Performance optimization": "Optimización del rendimiento",
   "Quality assurance": "Control de calidad",
