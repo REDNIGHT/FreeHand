@@ -437,8 +437,12 @@ def validate_advanced(values: dict) -> None:
             endpoint(value)
         elif key == "gateway":
             require(isinstance(value, dict)
-                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
-                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base", "model_providers"},
+                    "Gateway uses api_base, api_key_env, accounts, anthropic_api_base and model_providers.")
+            try:
+                session.validate_model_providers(value.get("model_providers", {}))
+            except session.SettingsError as exc:
+                raise WorkbenchError(str(exc)) from None
             endpoint(value.get("api_base"))
             if "anthropic_api_base" in value:
                 endpoint(value["anthropic_api_base"])
