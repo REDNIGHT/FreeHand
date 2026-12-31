@@ -46,7 +46,6 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, questions, session, style, tui, updates, usercommands)
-from freehand.commands import trim
 from freehand.extensions import context_limits
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, osutil, providers
@@ -1509,7 +1508,6 @@ class Interactive:
         if cwd is not None:
             self.cwd = cwd
         self.dir = session_dir
-        self.trim_dialog = trim.Dialogue()
         self.agent = Agent(session_dir)
         if session_dir not in self.question_boxes:
             self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
@@ -2035,10 +2033,6 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
-        if not literal and (stripped in (trim.CONFIRM, trim.CANCEL)
-                            or (cmd.lower() == "/trim" and trim.builtin(stripped, self.cwd, self.trusted()))):
-            trim.terminal(self, stripped)
-            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
@@ -3897,9 +3891,6 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
-            if trim.builtin(message.strip(), workdir, trusted):
-                console.print(Text(trim.INTERACTIVE))
-                return 2, ""
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)

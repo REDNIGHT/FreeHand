@@ -2686,11 +2686,7 @@ function showEvent(ev) {
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
-      if (ev.trimmed) {
-        trimPreview = null;
-        drawHistory(ev.history, false, ev);
-        trimNote(ev.trimmed);
-      } else updateExternalHistory(ev);
+      updateExternalHistory(ev);
       setState(ev.state);
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
@@ -6605,13 +6601,6 @@ async function send(mode = "steer") {
   }
   const typed = draftText(), text = typed.trim();
   if (!text && !view.images.length && !view.files.length) return;
-  if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
-    hidePopup();
-    notice("");
-    if (!view.images.length && !view.files.length) { setInput(""); grow(); }
-    return trimCommand(text);
-  }
-  trimPreview = null;
   if (flowDraftOnly()) return;
   // Other surrounding space would list the message twice: the session keeps it trimmed.
   if (text) rememberSent(/^\s+\//.test(typed) ? typed.trimEnd() : text);
@@ -6940,8 +6929,7 @@ async function suggest() {
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
   const slash = before.match(/(?<!\S)\/(?:\/(?:[\w-]+\/)?)?[\w-]*$/);
-  if (slash && !before.trimStart().startsWith("!") && (!slash.index || !isTrimCommand(before.trimStart()))
-      && commandProse(before).endsWith(slash[0])) {
+  if (slash && !before.trimStart().startsWith("!") && commandProse(before).endsWith(slash[0])) {
     const word = slash[0].toLowerCase(), first = slash.index === 0;
     const network = word.startsWith("//");
     if (network && !window.freehandNetSkills.commands) {
@@ -6953,7 +6941,7 @@ async function suggest() {
     const items = first && !network ? COMMANDS.filter(c => c[0].startsWith(word))
       .map(([key, detail, run]) => ({ key, detail, run })) : [];
     for (const c of network ? window.freehandNetSkills.commands || [] : view.commands) {
-      if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
+      if (!first && c.name === "wait" && c.kind === "builtin") continue;
       const key = (network ? "//" : "/") + c.name;
       if (key.toLowerCase().startsWith(word) || (network && c.name.split("/").at(-1).startsWith(word.slice(2)))) {
         items.push({key, detail: c.description, kind: c.kind, message: true});

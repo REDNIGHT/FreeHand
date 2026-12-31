@@ -108,8 +108,6 @@ def check(web=WEB):
         elif path.name == 'text-quotes.js':
             code = re.sub(r'  const (?:region|frame) = !query && raw\.match.*', '', code)
             code = re.sub(r'    const title = document.documentElement.lang .*?\n.*?;', '', code)
-        if path.name in ('app.js', 'trim.js'):
-            code = code.replace('"确认裁剪"', '""').replace('"取消裁剪"', '""')
         # These helpers take a UI label first. Other button helpers take a CSS class instead.
         helpers = 'tr|translate|fileLabel|danger|confirmDialog|askText|notice|toast|message'
         if path.name == 'workbench.js':

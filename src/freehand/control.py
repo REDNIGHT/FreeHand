@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui, waterfall
-from freehand.commands import trim, wait
+from freehand.commands import wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import compaction_settings, context_limits, read_only, reopen_checkout, turn_prompt
@@ -180,7 +180,6 @@ class Controller:
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
-        self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
         self.dispatches: dict[str, Any] = {}
@@ -534,7 +533,7 @@ class Controller:
     def can_evict(self) -> bool:
         """Under the controller lock: don't lose state that cannot be rebuilt from disk."""
         return not (self.busy or self.elsewhere or self.listeners or self.pending_returns or self._file_reverts
-                    or self.wait_message or self.waiting or self.deferred or self.trim_dialog.pending
+                    or self.wait_message or self.waiting or self.deferred
                     or self.snaps.overwritten or self.folder_lock.locked() or self.waterfall_stage == "running"
                     or self.questions.pending or (self._last_snap and not self._last_snap.is_set())
                     or self.suggestions.saved.get("status") == "pending")

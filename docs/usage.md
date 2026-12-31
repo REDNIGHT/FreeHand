@@ -106,7 +106,6 @@ sharing.
 | `/add-dir` | add a folder to this project's `@` file completion (optional path argument) |
 | `/remove-dir` | remove an additional folder from this project's `@` file completion (optional path argument) |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
-| `/trim` | review older display history with AI, then confirm or cancel in chat (interactive only) |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
 | `/fork` (or `/branch`) | go on in a copy of this session; it stays as it was (`--resume ID --fork` from the shell) |
@@ -184,23 +183,6 @@ win over personal files, which win over skills, which win over the packaged defa
 
 The first argument can follow the command on the same line or the next. Blank lines and indentation inside the
 argument are preserved. This also applies to skills invoked by name.
-
-### Trim older display history
-
-Use `/trim` in the web, desktop or terminal chat to review older **display history**. `/trim 50` keeps at least
-50 recent turns, `/trim 7d` protects the last seven days, and free text describes other preferences. A local scan
-includes turns outside the latest 64 visible ones. If there is a removable prefix, the built-in command can make
-one separately billable, tool-free request to the selected model. The Markdown instructions and JSON input (intent,
-statistics and sampled questions and replies) together are capped at 4,608 UTF-8 bytes, not a tokenizer-specific
-billing limit. It sends no full transcript, images or command output. Personal and trusted project overrides still
-run as regular message commands. The built-in command requires an interactive session.
-
-The model can refuse or recommend a smaller cut. The local preview shows the reason, counts and estimated savings.
-Reply `确认裁剪` to permanently remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it.
-Analysis and confirmation never add turns to the main model context. Confirmation and cancellation are local;
-changes to history or planned deletions require a fresh preview. Failure does not retry through the main agent.
-Only unused session image copies and command output files are eligible. Trimming leaves the transcript, snapshots,
-compaction archives and original project files intact. This is not a context reset or a way to erase every copy.
 
 ### Plan a task
 

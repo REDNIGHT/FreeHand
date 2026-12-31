@@ -15,7 +15,7 @@ const commandNames = {
   "/release-check": "Release check", "/review": "Code review",
   "/simple-design": "Simple design", "/simplify": "Code simplification", "/tdd": "Test-driven development",
   "/test": "Testing", "/test-review": "Test review",
-  "/trim": "Trim conversation", "/ui-polish": "UI polish", "/verify": "Verification",
+  "/ui-polish": "UI polish", "/verify": "Verification",
   "/wait": "Wait", "/worktree": "Worktree",
 };
 
@@ -91,11 +91,8 @@ function commandTokens(text, kinds) {
 }
 
 function draftCommands(text) {
-  if (!text.includes("/") || text.trimStart().startsWith("!") || isTrimCommand(text.trim())) {
-    return [];
-  }
-  const kinds = new Map(view.commands.filter(c => !(c.name === "trim" && c.kind === "builtin"))
-    .map(c => [c.name, c.kind]));
+  if (!text.includes("/") || text.trimStart().startsWith("!")) return [];
+  const kinds = new Map(view.commands.map(c => [c.name, c.kind]));
   if (text.includes("//")) {
     for (const c of window.freehandNetSkills.commands || []) kinds.set("/" + c.name.toLowerCase(), "skill");
   }
