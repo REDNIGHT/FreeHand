@@ -554,6 +554,7 @@ function toggleMenuClosed(anchor) {
 function leaveMenu() {
   const from = view.menuFrom;
   closeMenus();
+  if ($("command-marks").contains(from)) return input.focus({ preventScroll: true });
   const again = from && !from.isConnected && from.dataset.menu
     ? document.querySelector(`[data-menu="${CSS.escape(from.dataset.menu)}"]`) : from;
   // a row's button shows only while the row is hovered or focused: shown for the focus to land, then kept by it
@@ -5955,7 +5956,11 @@ function setInput(text, caret = text.length) {
   input.setSelectionRange(caret, caret);
 }
 
-input.addEventListener("scroll", () => { $("command-marks").scrollTop = input.scrollTop; });
+input.addEventListener("scroll", () => {
+  const marks = $("command-marks");
+  marks.scrollTop = input.scrollTop;
+  if (marks.contains(view.menuFrom)) closeMenus();
+});
 
 function fitInput() {
   input.style.height = "auto";
