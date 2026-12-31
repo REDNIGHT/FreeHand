@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterator
 
 from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui
 from freehand import workflow
-from freehand.commands import trim, wait
+from freehand.commands import wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import compaction_settings, context_limits, read_only, reopen_checkout, turn_prompt
@@ -181,7 +181,6 @@ class Controller:
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
-        self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
         self.dispatches: dict[str, Any] = {}
@@ -535,7 +534,7 @@ class Controller:
     def can_evict(self) -> bool:
         """Under the controller lock: don't lose state that cannot be rebuilt from disk."""
         return not (self.busy or self.elsewhere or self.listeners or self.pending_returns or self._file_reverts
-                    or self.wait_message or self.waiting or self.deferred or self.trim_dialog.pending
+                    or self.wait_message or self.waiting or self.deferred
                     or self.snaps.overwritten or self.folder_lock.locked() or self.workflow_stage == "running"
                     or self.questions.pending or (self._last_snap and not self._last_snap.is_set())
                     or self.suggestions.saved.get("status") == "pending")
@@ -1566,7 +1565,6 @@ class Controller:
             with self.lock:
                 self.agent.cut_items(cut)
                 self.agent.save_transcript()
-                self.agent.meta.pop("workspace", None)
                 self.questions.clear()
                 self.agent.meta.update(status="idle", finish_summary=None)
                 self.agent.journal("rewind", users=n)
@@ -1651,8 +1649,6 @@ class Controller:
         session._atomic_write_json(d / "messages.json", kept)
         (d / ".state").mkdir(exist_ok=True)
         meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
-        if n + 1 < len(shown):
-            meta.pop("workspace", None)
         session._atomic_write_json(d / ".state" / "meta.json", meta)
         copy = Agent(d)                                    # writes the transcript with its hash and last good copy
         copy.log_to_stderr = False

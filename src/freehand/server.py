@@ -45,7 +45,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       snapshots, ui, usercommands, vcs, workbench)
 from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, workflow
 from freehand.control import IMAGES_MAX, ControlError, Controller
-from freehand.commands import trim, wait
+from freehand.commands import wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -1081,8 +1081,6 @@ class Hub:
 
     def expand(self, c: Controller, text: str, invocation: dict[str, Any] | None = None) -> str:
         project = c.agent.cfg.get("project_instructions", True) is not False
-        if trim.builtin(text.strip(), c.cwd, project):
-            raise ApiError(400, trim.INTERACTIVE)
         return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
@@ -1806,11 +1804,6 @@ class Handler(BaseHTTPRequestHandler):
                     return bot_panel.operate(c, data, hub)
                 except (ValueError, OSError) as exc:
                     raise ApiError(409, str(exc)) from None
-            if action == "trim":
-                if (self.headers.get("Origin") not in self.own_origin()
-                        or self.headers.get("Sec-Fetch-Site") != "same-origin"):
-                    raise ApiError(403, "Use /trim in the Freehand UI.")
-                return trim.web(c, data)
             if action == "tree-delete":
                 tree_delete.remove(hub, c, data.get("confirmation"))
                 return {"ok": True}

@@ -58,8 +58,7 @@ def references(cwd: Path, controller, *, network: bool, project: Path | None = N
         trusted = session.trust(project) is True and session.trust(cwd) is not False
     else:
         trusted = session.trust(cwd) is True
-    return [cmd for cmd in usercommands.available(cwd, trusted, usercommands.PAGE_COMMANDS, for_model=True)
-            if not (cmd['kind'] == 'builtin' and cmd['name'] == 'trim')]
+    return usercommands.available(cwd, trusted, usercommands.PAGE_COMMANDS, for_model=True)
 
 
 def suggestions(cwd: Path, controller, prefix: str, *, project: Path | None = None) -> dict:

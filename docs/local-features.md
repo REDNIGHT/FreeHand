@@ -39,7 +39,7 @@
 | F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏、按连接浏览模型 |
 | F025 | 已发送的用户正文卡片（左右亮边）、发送时间、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：#1003、跳转前淡入；保留本地布局，不采用右对齐气泡 |
 | F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
-| F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
+| F027 | 已移除：内置 `/trim` 历史裁剪命令 | `feature/trim-bounded-analysis` | — | — |
 | F028 | Git/Hg 主线、手动和 AI 自动合并 | `feature/merge-target`、`feature/hg-merge-target`、`feat/ai-merge` | 应用层 | 部分：合并回主工作树 |
 | F028 合并命令 | `/merge` 与 AI 自动合并共用执行规则 | `builtin-merge` | 应用层 | 无 |
 | F029 | [浏览器按钮耗时与 Git/Hg 主线专项](button-perf.md) | `button-perf`、`mainline-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
@@ -123,7 +123,6 @@
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单及连接切换 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
-| F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
 | F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `worktree.json` 的 `merge` 保存主线与自动合并设置 |
 | F029 | 仓库根 `tests/button_perf.py`、`button_probe.js`、`button_mainline.py`、`browser_ui.py` | 临时仓库；核对命中与就绪、连点和 Share 访问 |
 | F030 草稿 | `web/app.js`、`web/state.js`、`workbench_state.py` | 消息确认前可恢复，保留引用和父会话键；文本按最近编辑保留 40 份 |
@@ -305,7 +304,7 @@ F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`
 内置 `/` 候选项在命令后显示随界面语言切换的短名称。Markdown 命令保留中文说明，用户命令及技能仅显示原始描述。
 已有对话中手动刷新聊天框 `/` 时，若所属项目已受信任且工作树未被单独拒绝，则为当前对话开启项目指令。自动加载不改变设置。
 `/` 重读对应目录的命令和技能，`//` 仅重读已激活的网络技能索引，不下载仓库；刷新失败保留原列表。`@` 文件补全不显示刷新按钮。
-各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径、界面命令和内置 `/trim`。
+各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径和界面命令。
 复制、撤回和回退使用原文。日志保留发送时的命令类型，旧记录不反推命令。
 组合调用各按职责分工，合并重复发现；只复用与最终版本、环境及检查范围一致的可靠证据，补查缺口。
 `/review` 默认只读审核暂存、未暂存及新增文件，也可指定提交、分支或文件。检查需求符合度和代码质量，区分新增与已有问题，按严重程度说明位置、触发条件和影响。
@@ -451,12 +450,6 @@ F024 输入框默认一行，换行、折行和改变可用宽度时重新计算
 下方工作树按钮、模型按钮分别与输入框左右边框对齐。模型与 F022 各自控制显隐，不依赖仓库状态。
 模型名和连接来源使用工具栏剩余空间，仅在空间不足时省略，优先保留模型名、推理强度和菜单箭头。
 窄屏工具栏保持单行，优先压缩右侧模型信息，再省略过长的工作树和分支名称，极窄时只显示两者的图标。
-
-F027 和 F018 共用 Markdown 发现与覆盖规则。仅内置 `/trim` 由网页、终端本地接管，不进入普通消息路径，不提供 `freehand trim` 子命令。
-本地扫描不受 F026 的 64 轮窗口限制。按需发起一次独立、无工具的模型请求；提示词与含意图、统计和摘录的 JSON
-合计最多 4,608 个 UTF-8 字节（非精确计费 Token）。超限、无可删范围或分析失败时不删除，也不回退到主对话。
-AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存中有效。分析、取消、确认均不添加模型消息。
-收到「确认裁剪」后重新核对文件和引用，变化即作废。`history_trim` 记录保留的前置图片数，完整和分页重放必须一致。
 
 F028 在已有 Git / Hg 对话底栏的分支选择器右侧显示第三个菜单，默认目标为主工作树分支。
 Git 按对话选择本地分支，不切换检出。在刷新和打开菜单时复核两个方向的提交包含关系。
@@ -679,7 +672,6 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
 | F025 时间 | `test_web_polish.py` |
 | F007、F026 | `test_web_history_window.py`、`test_web_timeline_history.py`、`test_web_reading_position.py` |
-| F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
 | F029 | `test_button_perf.py`；实测显式指定 `button_perf.py`，主线用 `FREEHAND_BUTTON_GROUP=mainline`，无 CI 耗时门槛 |
 | F010、F019 工作树表单 | `test_web_hg_draft.py`、`test_web_mercurial.py`、`test_web_checkout_refresh.py`、`test_hg_draft.py` |
