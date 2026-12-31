@@ -1617,6 +1617,15 @@ export default {
   "Your model. Your files. Room to get things done.": "Dein Modell. Deine Dateien. Platz für produktives Arbeiten.",
   "Your resource's name, as it appears in its endpoint address.":
     "Der Name deiner Ressource, wie er in der Endpunktadresse steht.",
+  "Project skills": "Projektfähigkeiten",
+  "No project skills": "Keine Projektfähigkeiten",
+  "Trust this project to load its skills.": "Vertraue diesem Projekt, um seine Fähigkeiten zu laden.",
+  "Allow model invocation": "Modellaufruf erlauben",
+  "Open folder": "Ordner öffnen",
+  "Copy folder": "Ordner kopieren",
+  "Folder copied: $1": "Ordner kopiert: $1",
+  "Move the skill folder and all its files to the Trash.":
+    "Den Ordner der Fähigkeit mit allen Dateien in den Papierkorb verschieben.",
   "Your skills": "Deine Skills",
   "Zoom in": "Vergrößern",
   "Zoom level": "Zoomstufe",

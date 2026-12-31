@@ -2,6 +2,9 @@
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
+/* With both flow actions present, leave room for the title in the narrowest sidebar. */
+#waterfall .side-tools:has(.wf-add) { max-width: calc(100% - 3em); }
+#waterfall .side-tools :is(.session-views, .icon) { flex-shrink: 1; }
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
   margin-bottom: 11px; padding-block: 2px;
   background: light-dark(#e6e6ea, #242428); border-radius: 9px; }
@@ -46,7 +49,7 @@
 .wf-plus { display: grid; place-items: center;
   width: var(--wf-dot-size); height: var(--wf-dot-size); color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
-.wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
+.wf-plus .i { width: 14px; height: 14px; }
 
 /* Cells start before the visible guides; the first column also owns the labels. */
 .wf-top-cell::before, .wf-column::before, .wf-grid > .wf-cell::before, .wf-controls::before {

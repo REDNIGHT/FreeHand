@@ -71,7 +71,7 @@ def assert_board_controls(page):
                     (active ? line.height === '2px' && line.bottom === '0px' : line.content === 'none');
             }),
             label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
-            add_flow: add.width === 24 && add.height === 24 && add.bottom <= rect(projects).top &&
+            add_flow: add.width === 34 && add.height === 34 && add.bottom <= rect(projects).top &&
                 add.right <= box('#waterfall .side-tools .wf-add + button').left,
             archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
                 button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
@@ -179,7 +179,8 @@ def test_board_and_details(board, chrome_page):
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
     assert page.eval(f"{lane}.textContent") == 'search'
     assert page.eval(f"{lane}.title") == f"工作树: {board.flows()[1]['worktree']}\n分支: feature/search"
-    assert page.eval(f"{lane}.offsetHeight === 24 && document.querySelector('.wf-add').offsetHeight === 24")
+    assert page.eval(f"{lane}.offsetHeight === 24")
+    assert page.eval("document.querySelector('.wf-project .i').getBoundingClientRect().width") == 14
     assert page.eval("""[...document.querySelectorAll('.wf-control')].every(b =>
         b.title === '开始' && !b.textContent && b.querySelector('svg').getBoundingClientRect().width === 24 &&
         getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)')""")
@@ -1509,8 +1510,9 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
         assert page.eval(f"""document.querySelector('#waterfall [aria-label="{title}"]')?.title""") == title
     assert page.eval("""(() => {
         const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
-        return tools.right <= $('side').getBoundingClientRect().right &&
-            tools.left >= document.querySelector('#waterfall h2').getBoundingClientRect().right;
+        const title = document.querySelector('#waterfall h2');
+        return tools.right <= $('side').getBoundingClientRect().right && title.scrollWidth <= title.clientWidth &&
+            tools.left >= title.getBoundingClientRect().right;
     })()""")
     click(page, '#waterfall .side-tools .wf-add')
     page.wait_for("!!document.querySelector('dialog .choices button')")

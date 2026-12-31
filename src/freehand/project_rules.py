@@ -87,13 +87,17 @@ def save(root: Path, data: dict) -> str:
     require(len(raw) <= 1_000_000, f'{name} is larger than 1 MB.')
     path = root / name
     safepath.make_parents(root, path)
+    write_file(path, raw, existing=old is not None)
+    return text
+
+
+def write_file(path: Path, raw: bytes, *, existing: bool) -> None:
     tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with tmp:
             tmp.write(raw)
-        if old is not None:
+        if existing:
             os.chmod(tmp.name, stat.S_IMODE(path.stat().st_mode) & 0o777)
         osutil.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
-    return text
