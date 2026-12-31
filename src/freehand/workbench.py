@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
                       workbench_state)
-from freehand.git_executable import MAINLINE_FETCH, WORKTREE_LIST, git_command
+from freehand.git_executable import MAINLINE_FETCH, WORKTREE_LIST, git_command, unsupported_option
 from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
@@ -105,6 +105,8 @@ def run(cwd: Path, args: list[str] | str, timeout: int = 20, *, literal: bool = 
         name = args[0] if isinstance(args, list) else "the editor"
         raise WorkbenchError(f"Could not start {name}. Is it installed?", 409) from None
     # Git reports unsupported options as usage errors (129), even when stderr is localized.
+    if result.returncode == 129 and "init" in args and any(arg.startswith("--initial-branch=") for arg in args):
+        raise WorkbenchError(unsupported_option("git init --initial-branch"), 409)
     if result.returncode == 129 and set(MAINLINE_FETCH).issubset(args):
         raise WorkbenchError("Git does not support the required fetch options (--no-write-fetch-head, --refmap=). "
                              "Upgrade Git or check Freehand's PATH, then restart Freehand. "
