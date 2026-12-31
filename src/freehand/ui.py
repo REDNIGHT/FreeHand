@@ -1006,8 +1006,6 @@ class Renderer:
         elif kind in ("compaction", "compaction_failed"):
             self.notice(compaction_note(data), "warn" if data.get("error") else "dim")
             self.spinner.start("thinking")
-        elif kind == "tool_pair_warning":
-            self.notice(data["notice"], "warn")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
@@ -3865,11 +3863,18 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
 
+    history_error: _HeadlessHistoryError | None = None
+
     @contextlib.contextmanager
     def checkpoint(text: str, at: int):
+        nonlocal history_error
         # Only a turn that acquired the session lock owns a place in the rewind history.
         snaps = Snapshots(session_dir, workdir)
-        commit = _headless_record(snaps, session_dir / "messages.json", text, at)
+        try:
+            commit = _headless_record(snaps, session_dir / "messages.json", text, at)
+        except _HeadlessHistoryError as exc:
+            history_error = exc
+            raise
         try:
             yield
         finally:
@@ -3895,6 +3900,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
+            # Unlike run(), submit() turns checkpoint exceptions into a generic turn failure.
+            if history_error is not None:
+                raise history_error
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except SessionBusy as exc:
         return startup_error(str(exc), "session_busy")

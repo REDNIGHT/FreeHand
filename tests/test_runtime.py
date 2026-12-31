@@ -603,7 +603,7 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path, k
 
 
 @pytest.mark.parametrize("backup", ["unpaired", "truncated", "unrelated"])
-def test_mismatched_last_good_never_replaces_a_valid_offline_edit(tmp_path, backup):
+def test_loading_a_stale_backup_leaves_offline_edits_on_disk(tmp_path, backup):
     srv = FakeResponses([[say("ok")], [say("after")]])
     try:
         h = make_session(tmp_path, srv.url, max_turns=4)
@@ -621,10 +621,16 @@ def test_mismatched_last_good_never_replaces_a_valid_offline_edit(tmp_path, back
                      else mod.user_message([{"type": "input_text", "text": "unrelated"}]))
             good.write_text(json.dumps({"items": [other]}))
         resumed = mod.Agent(h)
-        resumed.start()
-        assert resumed.items == transcript(h) == items
-        assert resumed.submit("second") == ("replied", "after")
-        assert all(text in str(srv.requests[-1]["input"]) for text in ("first", "offline edit", "second"))
+        if backup == "truncated":
+            with pytest.raises(json.JSONDecodeError):
+                resumed.start()
+        else:
+            assert resumed.start()
+            assert resumed.submit("second") == ("replied", "after")
+            sent = srv.requests[-1]["input"]
+            messages = [i["content"][0]["text"] for i in sent if i.get("role") == "user"]
+            assert messages == ["first", "offline edit", "second"]
+        assert transcript(h)[:len(items)] == items
     finally:
         srv.close()
 
@@ -965,12 +971,11 @@ def test_opening_a_session_running_elsewhere_leaves_its_transcript_alone(tmp_pat
             agent.run()
         before = transcript(h)
         holder = mod.Agent(h)
-        watcher = mod.Agent(h)
         with holder._session_lock():
-            mod.Agent(h).start()
+            watcher = mod.Agent(h)
             watcher.start()
             watcher.transcript_sha = "earlier"
-            assert not watcher.sync()
+            assert watcher.sync() and watcher.items == before
         assert transcript(h) == before
         assert mod.Agent(h).run() == 0
     finally:
@@ -1193,7 +1198,7 @@ def test_edited_tool_pair_is_sent_unchanged_if_api_accepts_it(tmp_path, missing,
         srv.close()
 
 
-def test_orphan_already_on_disk_is_archived_before_resume(tmp_path):
+def test_resume_leaves_stored_outputs_for_the_api_to_validate(tmp_path):
     srv = FakeResponses([[say('ok')]])
     try:
         h = make_session(tmp_path, srv.url)
@@ -1206,14 +1211,14 @@ def test_orphan_already_on_disk_is_archived_before_resume(tmp_path):
         agent.save_meta()
         assert mod.Agent(h).run() == 0
         assert len(srv.requests) == 1 and 'keep' in str(srv.requests[0]['input'])
-        assert not any(it.get('call_id') for it in srv.requests[0]['input'] + transcript(h))
-        assert 'recoverable' in next((h / '.state').glob('transcript.unpaired.*.json')).read_text()
+        assert srv.requests[0]['input'][:2] == transcript(h)[:2] == agent.items
+        assert not list((h / '.state').glob('transcript.unpaired.*.json'))
     finally:
         srv.close()
 
 
 @pytest.mark.parametrize('stop', ['crash', 'cancel'])
-def test_pending_edit_keeps_completed_and_interrupted_tools_in_recovery_tail(tmp_path, stop):
+def test_pending_edit_keeps_completed_and_interrupted_tools_in_the_resumed_transcript(tmp_path, stop):
     srv = FakeResponses([[call('bash', 1, command='first'), call('bash', 2, command='next')]])
     try:
         h = make_session(tmp_path, srv.url)
@@ -1240,10 +1245,9 @@ def test_pending_edit_keeps_completed_and_interrupted_tools_in_recovery_tail(tmp
             agent.submit('first')
         restored = mod.Agent(h)
         restored.start()
-        assert restored.edited_pending and restored.valid_pairs(restored.items)
-        tail = meta(h)['transcript_edit_tail']
-        assert restored.valid_pairs(tail)
-        results = [i for i in tail if i.get('type') == 'function_call_output']
+        assert restored.edited_pending and restored.items == transcript(h)
+        results = [i for i in restored.items if i.get('type') == 'function_call_output']
+        assert results[0] in meta(h)['transcript_edit_tail']
         assert [i['call_id'] for i in results] == ['call_bash_1', 'call_bash_2']
         assert results[0]['output'] == 'completed'
         if stop == 'cancel':

@@ -98,7 +98,7 @@ def test_missing_counters_with_budget_keeps_history_without_spending(tmp_path):
         server.close()
 
 
-def test_live_checkpoint_is_not_an_offline_edit_while_another_session_holds_the_lock(tmp_path):
+def test_loading_the_last_accepted_context_leaves_the_live_checkpoint_on_disk(tmp_path):
     h = make_session(tmp_path, "http://127.0.0.1:1")
     runtime = load_runtime(h)
     writer = runtime.Agent(h)
@@ -111,7 +111,8 @@ def test_live_checkpoint_is_not_an_offline_edit_while_another_session_holds_the_
         writer.items.append(call("bash", 1, command="test"))
         writer.save_transcript(good=False)
         reader = runtime.Agent(h)
-        assert reader.start() and reader.items == writer.items == transcript(h)
+        assert reader.start() and reader.items == [say("accepted")]
+        assert transcript(h) == writer.items
         assert not reader.notes
     resumed = runtime.Agent(h)
     assert resumed.start() and resumed.items == [say("accepted")]

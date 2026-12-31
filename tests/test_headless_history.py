@@ -78,14 +78,15 @@ def test_headless_refuses_to_replace_unreadable_message_records(tmp_path, damage
         if follow_up:
             assert ui.run_headless(h, console=console)[0] == 0
         (h / 'messages.json').write_text(damaged, encoding='utf-8')
-        paths = [h / name for name in ('messages.json', 'snapshots.json', 'transcript.json')]
-        paths.append(h / 'log' / 'journal.jsonl')
+        # The upstream Agent journals the prompt before calling the application's rewind checkpoint.
+        paths = [h / 'messages.json', h / 'snapshots.json']
         before = [p.read_bytes() if p.exists() else None for p in paths]
         response = io.StringIO()
         rc, _ = ui.run_headless(h, console=console, json_out=response, message='next' if follow_up else None)
         assert [p.read_bytes() if p.exists() else None for p in paths] == before
         assert rc == 2 and 'messages.json' in out.getvalue()
-        assert json.loads(response.getvalue().splitlines()[-1])['status'] == 'error'
+        result = json.loads(response.getvalue().splitlines()[-1])
+        assert result['status'] == 'error' and result['error_code'] == 'message_history'
         assert len(srv.requests) == int(follow_up)
     finally:
         srv.close()

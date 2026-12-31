@@ -53,7 +53,6 @@ try:                                   # imported as freehand.runtime.agent
     from . import osutil as _osutil
     from . import calltrace as _trace
     from . import imagefiles as _images
-    from . import toolpairs as _toolpairs
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -64,7 +63,6 @@ except ImportError:                    # run as a script (container mode): its o
     import osutil as _osutil  # noqa: E402
     import calltrace as _trace  # noqa: E402
     import imagefiles as _images  # noqa: E402
-    import toolpairs as _toolpairs  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -391,7 +389,6 @@ REQUIRED_ARGS = {"bash": ("command",)}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
-                      r"No tool call found for function call output|"
                       r"must be followed by tool messages responding to each|number of function response parts|"
                       r"not the same number of function calls and responses", re.I)
 
@@ -604,7 +601,8 @@ class ModelError(Exception):
         if self.status != 200 or self.code not in ("validation_error", "invalid_request_error"):
             return False
         message = error_detail(self.body)
-        return bool(UNPAIRED.search(message))
+        return ("no tool call found for function call output" in message.lower()
+                or bool(UNPAIRED.search(message)))
 
 
 def image_input_error(body: str) -> bool:
@@ -775,7 +773,7 @@ class Agent:
         self.items: list[dict[str, Any]] = []
         self.transcript_sha: str = ""
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
-        self.step_len: int | None = None   # Include unsaved notes in the accepted input, not in the tool batch.
+        self.step_len: int | None = None      # saved_len when this model call began; a mid-turn edit's tail starts here
         self.saved_bytes: int = 0           # its size
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
         self._edit_tail: list[dict[str, Any]] = []  # current turn items outside the provisional edit
@@ -1051,45 +1049,16 @@ class Agent:
             self.append_note("\n".join(self.notes))
             self.notes = []
 
-    def valid_pairs(self, items: list[dict[str, Any]]) -> bool:
-        return self.provider.name != _providers.RESPONSES or not any(_toolpairs.unmatched(items))
-
-    def archive_unpaired(self, items: list[dict[str, Any]], action: str) -> None:
-        path = self.state_dir / f"transcript.unpaired.{uuid.uuid4().hex}.json"
-        write_json(path, {"items": items})
-        notice = f"{action}: unmatched tool calls or results. Original saved in .state/{path.name}"
-        self.log(notice)
-        self.journal("tool_pair_warning", notice=notice)
-        self.observe("tool_pair_warning", notice=notice)
-
-    def _pair_calls(self, items: list[dict[str, Any]]) -> int:
-        # Responses may reuse an ID after a completed call. Its earlier result cannot answer the new call.
-        if self.provider.name == _providers.RESPONSES:
-            return _toolpairs.pair_calls(items, NO_RESULT, self.provider.tool_result)
-        return self.provider.pair_calls(items, NO_RESULT)
-
     def repair_tool_pairs(self) -> int:
-        """A legacy transcript may already be damaged, with no clean version to revert to."""
-        invalid: set[int] = set()
-        # An edit awaiting API validation is not a damaged history, even after a restart or sync.
-        if self.provider.name == _providers.RESPONSES and not self.edited_pending:
-            missing, invalid = _toolpairs.unmatched(self.items)
-            if not missing and not invalid:
-                return 0
-            if invalid:
-                self.archive_unpaired(self.items, f"Set aside {len(invalid)} unpaired item(s)")
-                self.items = [item for i, item in enumerate(self.items) if i not in invalid]
-        added = self._pair_calls(self.items)
+        """Give tool calls left without a result (a crash mid-turn) an error result, so the next request is valid."""
+        added = self.provider.pair_calls(self.items, NO_RESULT)
         if added:
-            if self.edited_pending and self._edit_tail:
-                self._pair_calls(self._edit_tail)
             self.notes.append(f"[harness] {added} tool call(s) had no result because the agent process stopped "
                               "before they returned; each got an error result. Re-run them if still needed.")
             self.journal("tool_result_repair", added=added)
-        if added or invalid:
             self.save_transcript()
             self.save_meta()
-        return added + len(invalid)
+        return added
 
     def save_mid_turn(self) -> None:
         """Write the calls and each tool result to transcript.json before the next step runs.
@@ -1146,15 +1115,13 @@ class Agent:
         follows that output so it preserves the conversation prefix of reasoning already generated."""
         p = self.h / "transcript.json"
         try:
-            raw = _osutil.read_bytes(p)
+            raw = p.read_bytes()
         except FileNotFoundError:
             return
         if sha(raw) == self.transcript_sha:
             return
-        step = self.step_len if when == "mid-turn" else None
-        start = self.saved_len if step is None else step
-        # A second edit can shorten the history past the first cut. The original batch is still in the recovery tail.
-        tail = self._edit_tail if step is not None and self.edited_pending else self.items[start:]
+        start = self.step_len if when == "mid-turn" and self.step_len is not None else self.saved_len
+        tail = self.items[start:]
         try:
             items = self._transcript_items(raw)
         except Exception as exc:  # noqa: BLE001
@@ -1169,14 +1136,9 @@ class Agent:
                        and all(_image_message(item) for item in extra))
         self.trace.edit(self.meta["turn"], when, old, items)
         if not self.edited_pending:
-            # A tool can edit again before the previous edit's accepted input is saved as last_good.
-            # Preserve that prefix, not the new edit on disk or the unsaved results in tail.
-            if when == "mid-turn":
-                write_json(self.state_dir / "transcript.last_good.json", {"items": self.items[:start]})
+            # Rejection discards the entire edit, including calls the editor kept. Only deduplicate the live view.
             self._edit_tail = tail
-        # A checkpoint may already include this batch. Deduplicate only the live view, not recovery.
-        if step is not None:
-            tail = [item for item in tail if item not in items]
+        tail = [item for item in tail if item not in items]
         self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
         if not append_view:
@@ -1204,16 +1166,14 @@ class Agent:
         meta.json; a person's edit of transcript.json leaves meta.json as it was, and is taken up as an edit."""
         disk = read_json(self.state_dir / "meta.json", None)
         theirs = disk.get("transcript_sha") if isinstance(disk, dict) else None
-        if not theirs or theirs == self.transcript_sha or self.locked_elsewhere():
+        if not theirs or theirs == self.transcript_sha:
             return False
         try:
-            if sha(_osutil.read_bytes(self.h / "transcript.json")) != theirs:
+            if sha((self.h / "transcript.json").read_bytes()) != theirs:
                 return False
         except FileNotFoundError:
             return False
         self.load_state()
-        if self.provider.name == _providers.RESPONSES:
-            self.repair_tool_pairs()
         self.context_est = None
         return True
 
@@ -1256,7 +1216,7 @@ class Agent:
         self.meta.update(meta)
         if type(meta.get("turn")) is not int or meta["turn"] < 0:
             self.meta["turn"] = self._recover_turn()
-        self.edited_pending = bool(meta.get("transcript_edit_pending"))
+        self.edited_pending = bool(self.meta.get("transcript_edit_pending"))
         self._edit_tail = list(meta.get("transcript_edit_tail", ())) if self.edited_pending else []
         p = self.h / "transcript.json"
         if not p.exists():
@@ -1265,11 +1225,11 @@ class Agent:
         good = self.state_dir / "transcript.last_good.json"
         saved_sha = meta.get("transcript_sha")
         raw_sha = sha(raw)
-        # A running writer can be between saves. For offline edits only the recorded prefix is safe to restore.
-        if saved_sha and saved_sha != raw_sha and good.is_file() and not self.locked_elsewhere():
-            accepted = _osutil.read_bytes(good)
-            if sha(accepted) == saved_sha:
-                raw, raw_sha = accepted, saved_sha
+        # An offline edit leaves the counters behind. Start from the last accepted context so the usual
+        # between-turn edit path can validate the change and keep the new user message on rejection.
+        if saved_sha and saved_sha != raw_sha and good.is_file():
+            raw = _osutil.read_bytes(good)
+            raw_sha = sha(raw)
         try:
             self.items = self._transcript_items(raw)
             self.transcript_sha = raw_sha
@@ -1731,9 +1691,6 @@ class Agent:
             return False
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
         write_json(archive, {"items": original})
-        if not self.valid_pairs(replacement):
-            self.compaction_event("compaction_failed", error="the summary would split a tool call from its result")
-            return False
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self._summary_key = summary_key
         self.items = replacement
@@ -1996,15 +1953,14 @@ class Agent:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
+                self.journal("user", text=task)
+                self.save_transcript()
+                self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
+                         f"api={self.cfg['api_base']}")
             else:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
             checkpoint = self.headless_checkpoint if not resumed else None
             with checkpoint(task, 0) if checkpoint else contextlib.nullcontext():
-                if not resumed:
-                    self.journal("user", text=task)
-                    self.save_transcript()
-                    self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
-                             f"api={self.cfg['api_base']}")
                 status, summary = self.run_turn(interactive=False)
             self.finish(status, summary)
             return 1 if status in ("error", "stopped_usage_limit") else 0
@@ -2058,20 +2014,21 @@ class Agent:
                 # Another process may have advanced the session since the button was clicked.
                 if isinstance(text, Resume) and not self.can_resume(text.turn):
                     raise ValueError("This failed request is no longer current.")
+                before = len(self.items)
+                self.flush_notes()
+                if isinstance(text, Resume):
+                    self.journal("turn_resume")
+                    self.observe("turn_resume")
+                else:
+                    self._append_user(text, images)
+                    self.journal("user", text=text, images=len(images or []))
+                self.meta["status"] = "running"
+                self.save_transcript()
+                if self.edited_pending:
+                    self.save_meta()
+                started = True
                 checkpoint = self.headless_checkpoint if not interactive and isinstance(text, str) else None
-                with checkpoint(text, len(self.items)) if checkpoint else contextlib.nullcontext():
-                    self.flush_notes()
-                    if isinstance(text, Resume):
-                        self.journal("turn_resume")
-                        self.observe("turn_resume")
-                    else:
-                        self._append_user(text, images)
-                        self.journal("user", text=text, images=len(images or []))
-                    self.meta["status"] = "running"
-                    self.save_transcript()
-                    if self.edited_pending:
-                        self.save_meta()
-                    started = True
+                with checkpoint(text, before) if checkpoint else contextlib.nullcontext():
                     status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
@@ -2097,8 +2054,6 @@ class Agent:
         submit() calls this itself, under the session lock; call it only for a turn that did not go through it."""
         for call_id in self.provider.open_calls(self.items):
             self.items.append(self.provider.tool_result(call_id, "[interrupted by the user before this finished]"))
-            if self.edited_pending:
-                self._edit_tail.append(self.items[-1])
         self.notes.append("[harness] the user interrupted your previous turn.")
         self.journal("interrupt")
         self.meta["status"] = "idle"
@@ -2171,6 +2126,7 @@ class Agent:
                     self.journal("progress_reminder", count=progress.sent)
                     self.save_transcript()
             self.observe("model_call", turn=m["turn"])
+            self.step_len = self.saved_len                # a mid-turn edit keeps the items added from here on
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:
                 resp = self.call_model()
@@ -2194,11 +2150,8 @@ class Agent:
                 # Only a manual edit should revert immediately. A compacted tail may just need the same
                 # image, tool-pair or reasoning repair as an ordinary request, without paying for a new summary.
                 if rollback is None and self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
-                    restored = self._transcript_items(_osutil.read_bytes(last_good)) + self._edit_tail
-                    if not self.valid_pairs(restored):
-                        return "error", "Cannot restore the edit: unmatched tool calls or results in recovery history."
-                    self.items = restored
-                    self._edit_tail.clear()
+                    self.items = json.loads(_osutil.read_text(last_good))["items"] + self._edit_tail
+                    self._edit_tail = []
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
                                      f"the last accepted transcript was restored. Error: {exc.body[:1500]}")
@@ -2324,7 +2277,7 @@ class Agent:
             empty_replies = 0
             if progress is not None:
                 progress.observe(reply)
-            self.step_len = response_start = len(self.items)
+            response_start = len(self.items)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..runtime import providers
+
 
 def user_item_text(item: Any) -> str:
     """The text of a message the person sent (any provider's format); "" for other items."""
@@ -19,8 +21,29 @@ def sync_transcript(agent: Any) -> None:
     agent.load_transcript_if_edited(when="between turns")
 
 
+def _paired(items: list[dict[str, Any]]) -> bool:
+    # An ID can be reused after a result, but that result cannot answer the next call too.
+    pending: set[str] = set()
+    for item in items:
+        kind = item.get("type")
+        if kind not in ("function_call", "function_call_output"):
+            continue
+        key = item.get("call_id")
+        if not isinstance(key, str) or not key:
+            return False
+        if kind == "function_call":
+            if key in pending:
+                return False
+            pending.add(key)
+        elif key in pending:
+            pending.remove(key)
+        else:
+            return False
+    return not pending
+
+
 def _can_cut(agent: Any, cut: int) -> bool:
-    if agent.valid_pairs(agent.items[:cut]):
+    if agent.provider.name != providers.RESPONSES or _paired(agent.items[:cut]):
         return True
     if not agent.edited_pending:
         return False

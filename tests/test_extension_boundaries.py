@@ -10,7 +10,7 @@ import pytest
 from freehand import control, conversation_tree, session, vcs
 from freehand.extensions import history, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
-from freehand.runtime import agent, providers, toolpairs
+from freehand.runtime import agent, providers
 
 
 def test_standalone_agent_has_no_dependency_on_the_application():
@@ -18,9 +18,8 @@ def test_standalone_agent_has_no_dependency_on_the_application():
     subprocess.run([sys.executable, '-I', '-c', '''
 import sys
 sys.path.insert(0, sys.argv[1])
-import agent, providers, toolpairs
+import agent, providers
 assert not any(m == 'freehand' or m.startswith('freehand.') for m in sys.modules)
-assert toolpairs.unmatched([]) == (set(), set())
 ''', str(runtime)], check=True)
 
 
@@ -84,7 +83,7 @@ def test_reopen_adapter_rejects_inconsistent_live_state_before_rebinding(tmp_pat
     assert controller.cwd == source and session.trust(target) is None
 
 
-def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp_path):
+def test_rewind_never_splits_a_pending_call(tmp_path):
     call = {'type': 'function_call', 'call_id': 'a'}
     result = {'type': 'function_call_output', 'call_id': 'a', 'output': 'already ran'}
     message = {'role': 'user', 'content': 'next'}
@@ -97,21 +96,20 @@ def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp
     assert rewind.cut_point(client, None, 'next', 0) is None
     with pytest.raises(ValueError, match='split a tool call'):
         rewind.apply(client, 1)
-    assert toolpairs.unmatched([result, call, result, result]) == (set(), {0, 3})
-    assert toolpairs.unmatched([call, call, result]) == (set(), {1})
     client.items = [call, result, message]
     assert rewind.cut_point(client, None, 'next', 0) == 2
-    assert client.provider.pair_calls(client.items, 'interrupted') == 0
     assert client.items == [call, result, message]
 
 
-def test_repair_only_fills_the_unanswered_occurrence_of_a_reused_call_id(tmp_path):
-    client = agent.Agent(tmp_path)
-    client.provider = providers.get(providers.RESPONSES)
-    call = {'type': 'function_call', 'call_id': 'same', 'name': 'bash', 'arguments': '{}'}
-    result = client.provider.tool_result('same', 'completed')
-    client.items = [call, result, dict(call)]
-    assert not client.valid_pairs(client.items)
-    assert client.repair_tool_pairs() == 1
-    assert client.items == [call, result, call, client.provider.tool_result('same', agent.NO_RESULT)]
-    assert client.valid_pairs(client.items) and client.repair_tool_pairs() == 0
+def test_rewind_pairs_each_responses_call_only_with_its_own_result():
+    call = {'type': 'function_call', 'call_id': 'same'}
+    result = {'type': 'function_call_output', 'call_id': 'same', 'output': 'done'}
+    message = {'role': 'user', 'content': 'next'}
+    client = SimpleNamespace(provider=providers.get(providers.RESPONSES), edited_pending=False)
+    for prefix in ([call, result, call], [call, call, result], [result, call, result], [call, result, result],
+                   [{'type': 'function_call'}]):
+        client.items = [*prefix, message]
+        assert rewind.cut_point(client, None, 'next', 0) is None, prefix
+        assert client.items == [*prefix, message]
+    client.items = [call, result, call, result, message]
+    assert rewind.cut_point(client, None, 'next', 0) == 4

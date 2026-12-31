@@ -56,13 +56,14 @@ def test_server_failure_is_not_a_rejection_of_pending_edits(runner, status):
     assert sends[-1][:2] == [edit, orphan] and "transcript_edit_tail" not in meta(agent.h)
 
 
-def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_result(runner):
+def test_second_rejected_edit_recovers_the_saved_checkpoint_and_tool_result(runner):
     mod, agent, _, _, sends, script = runner
     path = agent.h / "transcript.json"
     edit = agent.provider.user([{"type": "input_text", "text": "accepted change"}])
     script([{"output": [say("ok")]}, {"output": [call("bash", 1, command="edit")]},
             mod._providers.HTTPStatusError(400, "invalid edit"), {"output": [say("done")]}])
     agent.submit("first")
+    checkpoint = json.loads((agent.state_dir / "transcript.last_good.json").read_text())["items"]
     path.write_text(json.dumps({"items": [edit]}))
 
     def edit_again(args, k):
@@ -71,13 +72,14 @@ def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_resu
 
     agent.tool_bash = edit_again
     assert agent.submit("next")[0] == "replied"
-    assert sends[-1][:len(sends[1])] == sends[1]
+    assert sends[1][0] == edit and sends[2][0] == {"type": "invalid_edit"}
+    assert sends[-1][:len(checkpoint)] == checkpoint
     assert [i.get("output") for i in sends[-1] if i.get("call_id")] == [None, "completed exactly once"]
     assert agent.meta["tool_calls"] == 1
 
 
 @pytest.mark.parametrize("reject", [False, True])
-def test_two_tools_shortening_the_same_turn_keep_both_real_results(runner, reject):
+def test_two_tools_shortening_the_same_turn_only_roll_back_on_api_rejection(runner, reject):
     mod, agent, _, _, sends, script = runner
     calls = [call("bash", i, command="edit") for i in (1, 2)]
     failure = [mod._providers.HTTPStatusError(400, "invalid edit")] if reject else []
@@ -92,13 +94,15 @@ def test_two_tools_shortening_the_same_turn_keep_both_real_results(runner, rejec
     agent.tool_bash = shorten
     assert agent.submit("next") == ("replied", "done")
     assert len(sends) == 3 + int(reject) and agent.meta["tool_calls"] == 2
-    for items in sends[2:]:
-        assert [i["call_id"] for i in items if i.get("type") == "function_call"] == ["call_bash_1", "call_bash_2"]
-        assert [i["output"] for i in items if i.get("type") == "function_call_output"] == ["result 1", "result 2"]
+    assert sends[2][0]["content"][0]["text"] == "edit 2"
     if reject:
-        assert sends[-1][:len(sends[1])] == sends[1]
+        restored = sends[-1]
+        assert restored[:len(sends[1])] == sends[1]
+        assert [i for i in restored if i.get("type") == "function_call"] == calls
+        results = [i["output"] for i in restored if i.get("type") == "function_call_output"]
+        assert results == ["result 1", "result 2"]
     else:
-        assert sends[-1][0]["content"][0]["text"] == "edit 2"
+        assert transcript(agent.h)[0] == sends[2][0]
 
 
 @pytest.mark.parametrize('premature', [False, True], ids=['orphan', 'pending-tool'])
@@ -145,19 +149,19 @@ def test_rewinding_past_a_pending_edit_replaces_the_old_recovery_point(runner):
     assert json.loads(good.read_text())["items"] == transcript(agent.h) == kept
 
 
-def test_unpaired_recovery_copy_is_not_promoted_or_sent(runner):
+def test_api_rejection_of_the_recovery_copy_stops_after_one_restore(runner):
     mod, agent, _, _, sends, script = runner
-    script([{"output": [say("ok")]}, mod._providers.HTTPStatusError(400, "invalid edit")])
+    script([{"output": [say("ok")]}, mod._providers.HTTPStatusError(400, "invalid edit"),
+            mod._providers.HTTPStatusError(400, "No tool call found for function call output")])
     agent.submit("first")
     good = agent.state_dir / "transcript.last_good.json"
     orphan = {"type": "function_call_output", "call_id": "missing", "output": "result"}
     good.write_text(json.dumps({"items": [orphan]}))
     (agent.h / "transcript.json").write_text(json.dumps({"items": [{"type": "invalid_edit"}]}))
     status, message = agent.submit("next")
-    assert status == "error" and "unmatched" in message
-    assert len(sends) == 2 and orphan not in sends[-1] and orphan not in transcript(agent.h)
-    assert json.loads(good.read_text()) == {"items": [orphan]}
-    assert meta(agent.h)["transcript_edit_pending"]
+    assert status == "error" and "No tool call found" in message
+    assert len(sends) == 3 and orphan not in sends[1] and orphan in sends[2]
+    assert not meta(agent.h)["transcript_edit_pending"]
 
 
 def test_http_retries_end_without_spending_the_stream_budget(runner):

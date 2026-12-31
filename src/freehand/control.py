@@ -627,8 +627,6 @@ class Controller:
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
             self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
-        elif kind == "tool_pair_warning":
-            self.emit({"type": "tool_pair_warning", "note": data["notice"]})
         elif kind == "transcript_edit":
             self.emit({**edit_event(data, data.get("when") == "between turns"), "state": self.state()})
         elif kind == "delivered":

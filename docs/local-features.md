@@ -3,16 +3,16 @@
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
 本次核对基线：官方 `main`（`07b98cca`，`v0.2.2` Preview 之后 48 个提交），合并前本地 `4a352f46`。
 本轮验收在 `sync/upstream-stability`，不代表 `local-dev` 已合回。上游栏仅描述该官方基线，升级后须复查。
-开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
+开发规则见 [AGENTS.md](../AGENTS.md)，内核边界和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
 
 编号固定，分支用于追溯来源，不表示该分支当前状态。上游“部分”表示已有基础能力但不能直接替换本地实现。
-“应用层”表示无需为该功能改动 Agent 内核；“适配”表示依赖内核接口；“内核”对应已记录的例外。
+“应用层”表示无需为该功能改动 Agent 内核；“适配”表示依赖内核接口；“内核”表示由官方运行时提供，不代表有本地补丁。
 
 | 编号 | 本地功能 | 来源分支 | 内核关系 | 上游 |
 |---|---|---|---|---|
-| F001 | Responses 历史修复、安全回退与接口拒绝恢复 | `fix/tool-pair-integrity` | 内核 | 部分：#623、#562、#685；编辑由接口校验 |
+| F001 | 上下文编辑、工具保存与拒绝恢复 | `fix/tool-pair-integrity` | 内核 | 已还原官方实现；回退与分叉见 F014 |
 | F002 | 最近三轮分页、超长轮次分段与跨页操作折叠 | `feature/session-performance`、`fix/paged-turns` | 应用层 | 部分：整轮分页，最多 32 轮 |
 | F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引、尾部缓存及全日志计数 |
 | F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
@@ -90,8 +90,7 @@
 
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
-| F001 | `runtime/toolpairs.py`、`runtime/agent.py` | 历史配对、恢复增量；复用官方模型接口和附件快照 |
-| F001 轮中保存 | `runtime/agent.py` | 执行前保存整批调用，每个结果返回后再保存；活动调用与已接受的恢复前缀分开 |
+| F001 | `runtime/agent.py` | 接口校验编辑；历史修复、恢复副本和轮中检查点使用官方流程，不做本地拦截或归档 |
 | F002 图片 | `extensions/history.py`、`control.py`、`web/app.js` | 按模型轮号和路径留存实际请求的回复图；与用户附件编号、文件预览和本地 SVG 分开 |
 | F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |
 | F003 | `extensions/history.py`、`extensions/history_store.py` | 会话 `log/journal.index`；检查追加、截短、替换、半行与回退 |
@@ -109,8 +108,8 @@
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，切换成功前保持连接，慢概览不阻塞消息 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler/<会话ID>.json`；计划、最近 15 条记录及待领通知 |
-| F014 无头 | `ui.py`、`runtime/agent.py` | 取得会话锁后才登记；回退记录读失败不覆盖、不登记新消息、不请求模型 |
-| F014 | `extensions/rewind.py`、`control.py`、`ui.py`、`merge_target.py` | 回退、分叉和合并前同步；回退不拆散工具记录 |
+| F014 无头 | `ui.py` | 回退记录不可读时明确报错，不覆盖该记录、不请求模型；官方内核可能已保存用户消息 |
+| F014 | `extensions/rewind.py`、`control.py`、`ui.py`、`merge_target.py` | 回退、分叉和合并前同步；回退与分叉按顺序检查 Responses 工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py`、`runtime/osutil.py` | `git-worktrees/`、`hg-shares/` |
@@ -636,9 +635,10 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 |---|---|
 | F001、F012、F014 扩展边界 | `test_extension_boundaries.py` |
 | F001 编辑恢复 | `test_runtime.py`、`test_interactive.py`、`test_image_snapshots.py`、`test_retry.py` |
-| F001 轮中保存 | `test_runtime.py`、`test_extension_boundaries.py`、`test_compaction.py`、`test_context_window.py` |
+| F001 轮中保存 | `test_runtime.py`、`test_retry.py`、`test_compaction.py`、`test_context_window.py` |
 | F001、F014 | `test_snapshots.py`、`test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
-| F001、F014 恢复 | `test_headless_history.py`、`test_provider_conformance.py`、`test_local_action_boundaries.py` |
+| F001 恢复 | `test_state_recovery.py`、`test_provider_conformance.py` |
+| F014 回退 | `test_headless_history.py`、`test_local_action_boundaries.py` |
 | F002 图片 | `test_web_streamed_images.py`、`test_web_images.py`、`test_web_svg.py`、`test_server.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_asked_count.py`、`test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
