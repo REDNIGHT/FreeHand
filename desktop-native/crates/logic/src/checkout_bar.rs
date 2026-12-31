@@ -170,6 +170,149 @@ pub fn choice_kind(bookmark: bool) -> &'static str {
     if bookmark { "bookmark" } else { "branch" }
 }
 
+/// Mismatch-check state stored on the bar (`shown` in `drawBranch`): `actual: None` mirrors
+/// JavaScript `null`, set for a preview or before the live branch check returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownBranch {
+    pub key: String,
+    pub branch: String,
+    pub actual: Option<String>,
+    pub title: String,
+}
+
+/// Visible chips rendered by `drawBranch(s, previous)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchBar {
+    pub hidden: bool,
+    pub tree_label: String,
+    pub tree_title: String,
+    pub branch_label: String,
+    pub branch_title: String,
+    pub branch_bookmark: Option<String>,
+    pub branch_warning: bool,
+    pub mismatch: bool,
+    pub shown: Option<ShownBranch>,
+}
+
+fn value_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// `drawBranch` in `checkout-bar.js`: compute the tree/branch chip labels, bookmark suffix, branch
+/// error or mismatch title, and the `shown` record reused when the same place and branch redraw.
+pub fn branch_bar(
+    summary: &Value,
+    session_active: bool,
+    place_key: &str,
+    previous: Option<&ShownBranch>,
+) -> BranchBar {
+    let hidden = !truthy_string(summary.get("repo")) || !session_active;
+    if hidden {
+        return BranchBar {
+            hidden: true,
+            tree_label: String::new(),
+            tree_title: String::new(),
+            branch_label: String::new(),
+            branch_title: String::new(),
+            branch_bookmark: None,
+            branch_warning: false,
+            mismatch: false,
+            shown: None,
+        };
+    }
+    let hg = summary.get("vcs").and_then(Value::as_str) == Some("hg");
+    let branch_value = summary.get("branch");
+    let branch_is_string = branch_value.is_some_and(Value::is_string);
+    let branch = branch_value.and_then(Value::as_str).unwrap_or("");
+    let assigned = match summary.get("assigned_branch") {
+        None | Some(Value::Null) => branch.to_string(),
+        Some(value) => value.as_str().unwrap_or("").to_string(),
+    };
+    let assigned_matches_branch = match summary.get("assigned_branch") {
+        None | Some(Value::Null) => true,
+        Some(value) => value.as_str() == Some(branch),
+    };
+    let failed = truthy_string(summary.get("error"));
+    let label = if failed {
+        "Hg unavailable".to_string()
+    } else if !assigned.is_empty() {
+        assigned.clone()
+    } else if hg {
+        "Hg Share".to_string()
+    } else {
+        "Detached HEAD".to_string()
+    };
+    let active_bookmark = if hg && !failed {
+        summary
+            .get("bookmark")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
+    let branch_bookmark = if assigned_matches_branch { active_bookmark } else { None };
+    let mut branch_title = if failed {
+        value_text(summary.get("error"))
+    } else {
+        let mut title = format!("Branch: {label}");
+        if let Some(bookmark) = &branch_bookmark {
+            title.push_str(&format!(" · Bookmark: {bookmark}"));
+        }
+        title
+    };
+    let root = summary.get("root").and_then(Value::as_str).unwrap_or("");
+    let tree_label = crate::checkout::base_name(root);
+    let mut branch_label = label;
+    let mut branch_warning = false;
+    let mut mismatch = false;
+    let mut shown = None;
+    if truthy_string(summary.get("branch_error")) {
+        branch_label = "Invalid branch settings".to_string();
+        branch_title = value_text(summary.get("branch_error"));
+        branch_warning = true;
+    } else if !failed && branch_is_string {
+        let mut record = match previous {
+            Some(prev) if prev.key == place_key && prev.branch == assigned => prev.clone(),
+            _ => ShownBranch {
+                key: place_key.to_string(),
+                branch: assigned.clone(),
+                actual: if truthy_string(summary.get("preview")) {
+                    None
+                } else {
+                    Some(branch.to_string())
+                },
+                title: String::new(),
+            },
+        };
+        record.title = branch_title.clone();
+        if let Some(actual) = record.actual.as_deref() {
+            if actual != assigned {
+                branch_title = branch_mismatch_title(&assigned, actual).unwrap_or(branch_title);
+                mismatch = true;
+            }
+        }
+        shown = Some(record);
+    }
+    let branch_bookmark = if branch_warning { None } else { branch_bookmark };
+    BranchBar {
+        hidden: false,
+        tree_label,
+        tree_title: root.to_string(),
+        branch_label,
+        branch_title,
+        branch_bookmark,
+        branch_warning,
+        mismatch,
+        shown,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +350,84 @@ mod tests {
             branch_mismatch_title("", "side").as_deref(),
             Some("Branch mismatch. Conversation: Detached HEAD\nCurrent: side")
         );
+    }
+
+    #[test]
+    fn branch_bar_renders_chips_reuses_live_check_and_reports_errors() {
+        let hidden = branch_bar(&json!({"vcs": "git", "repo": "", "root": "/w"}), true, "k", None);
+        assert!(hidden.hidden);
+        assert_eq!(hidden.branch_label, "");
+        let no_session = branch_bar(&json!({"vcs": "git", "repo": "/w", "root": "/w"}), false, "k", None);
+        assert!(no_session.hidden);
+
+        let hg = json!({
+            "vcs": "hg", "repo": "/w", "root": "/w/.worktrees/a", "branch": "main",
+            "bookmark": "bm", "refs": {"bookmarks": [], "branches": []}
+        });
+        let normal = branch_bar(&hg, true, "k", None);
+        assert!(!normal.hidden);
+        assert_eq!(normal.tree_label, "a");
+        assert_eq!(normal.tree_title, "/w/.worktrees/a");
+        assert_eq!(normal.branch_label, "main");
+        assert_eq!(normal.branch_title, "Branch: main · Bookmark: bm");
+        assert_eq!(normal.branch_bookmark.as_deref(), Some("bm"));
+        assert!(!normal.branch_warning);
+        assert!(!normal.mismatch);
+        let shown = normal.shown.clone().unwrap();
+        assert_eq!(shown.actual.as_deref(), Some("main"));
+        assert_eq!(shown.title, "Branch: main · Bookmark: bm");
+
+        let assigned = json!({
+            "vcs": "hg", "repo": "/w", "root": "/w", "branch": "main",
+            "assigned_branch": "feat", "bookmark": "bm"
+        });
+        let mismatch = branch_bar(&assigned, true, "k", None);
+        assert_eq!(mismatch.branch_label, "feat");
+        assert_eq!(mismatch.branch_title, "Branch mismatch. Conversation: feat\nCurrent: main");
+        assert_eq!(mismatch.branch_bookmark, None);
+        assert!(mismatch.mismatch);
+        assert_eq!(mismatch.shown.as_ref().and_then(|shown| shown.actual.as_deref()), Some("main"));
+
+        let preview = json!({"vcs": "git", "repo": "/w", "root": "/w", "branch": "main", "preview": true});
+        let preview_bar = branch_bar(&preview, true, "k", None);
+        assert_eq!(preview_bar.branch_title, "Branch: main");
+        assert!(!preview_bar.mismatch);
+        let preview_shown = preview_bar.shown.clone().unwrap();
+        assert_eq!(preview_shown.actual, None);
+
+        let previous = ShownBranch {
+            key: "k".into(),
+            branch: "main".into(),
+            actual: Some("other".into()),
+            title: "old".into(),
+        };
+        let reused = branch_bar(&preview, true, "k", Some(&previous));
+        assert_eq!(reused.shown, Some(ShownBranch { title: "Branch: main".into(), ..previous.clone() }));
+        assert!(reused.mismatch);
+        assert_eq!(reused.branch_title, "Branch mismatch. Conversation: main\nCurrent: other");
+        let live = json!({"vcs": "git", "repo": "/w", "root": "/w", "branch": "main"});
+        let other_place = branch_bar(&live, true, "other", Some(&previous));
+        assert_eq!(other_place.shown.and_then(|shown| shown.actual), Some("main".into()));
+
+        let invalid = json!({
+            "vcs": "git", "repo": "/w", "root": "/w", "branch": "main",
+            "branch_error": "bad branch settings"
+        });
+        let invalid_bar = branch_bar(&invalid, true, "k", None);
+        assert_eq!(invalid_bar.branch_label, "Invalid branch settings");
+        assert_eq!(invalid_bar.branch_title, "bad branch settings");
+        assert!(invalid_bar.branch_warning);
+        assert_eq!(invalid_bar.shown, None);
+
+        let failed = json!({
+            "vcs": "hg", "repo": "/w", "root": "/w", "branch": "main",
+            "bookmark": "bm", "error": "boom"
+        });
+        let failed_bar = branch_bar(&failed, true, "k", None);
+        assert_eq!(failed_bar.branch_label, "Hg unavailable");
+        assert_eq!(failed_bar.branch_title, "boom");
+        assert_eq!(failed_bar.branch_bookmark, None);
+        assert_eq!(failed_bar.shown, None);
     }
 
     #[test]

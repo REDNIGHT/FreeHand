@@ -945,6 +945,34 @@ pub fn draft_statuses(
     branch_names: Option<&[String]>,
     target: Option<&str>,
 ) -> DraftStatuses {
+    let target = target.map_or(HgTargetChoice::Null, |key| HgTargetChoice::Value(key.to_string()));
+    draft_statuses_for_target(
+        tree,
+        rows,
+        worktree_base,
+        fields,
+        edits,
+        from_parent,
+        child_directory,
+        hg,
+        branch_names,
+        &target,
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "mirrors showStatus inputs without DOM")]
+fn draft_statuses_for_target(
+    tree: &DraftTree,
+    rows: &[DraftTree],
+    worktree_base: &str,
+    fields: &DraftFields,
+    edits: &DraftEdits,
+    from_parent: bool,
+    child_directory: Option<&str>,
+    hg: bool,
+    branch_names: Option<&[String]>,
+    target: &HgTargetChoice,
+) -> DraftStatuses {
     let name = full_name(&fields.prefix, &fields.directory);
     let reference = full_name(&fields.prefix, &fields.branch);
     let matches = matching_trees(rows, worktree_base, &name).len();
@@ -999,7 +1027,7 @@ pub fn draft_statuses(
     } else {
         None
     };
-    let target = if target.is_none() {
+    let target = if matches!(target, HgTargetChoice::Null) {
         FieldStatus { state: "invalid", reason: "Choose an existing mainline.".into() }
     } else {
         FieldStatus::clear()
@@ -1136,6 +1164,121 @@ pub fn draft_display(
         target: DraftFieldView { value: target_value, title: target_title },
         target_icon,
         hint,
+    }
+}
+
+/// Reason `draw(p, change)` was invoked; only the `target` change suppresses `mercurial.controls`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawChange {
+    Selection,
+    Target,
+    Refs,
+}
+
+/// Inputs read by `draw(p, change)` in `checkout-draft.js`: the selected tree, snapshot rows and
+/// base, raw form fields/edits, Hg state and the current `p.target` three-state value.
+#[derive(Debug, Clone)]
+pub struct DraftDrawInput<'a> {
+    pub tree: &'a DraftTree,
+    pub rows: &'a [DraftTree],
+    pub worktree_base: &'a str,
+    pub fields: &'a DraftFields,
+    pub edits: &'a DraftEdits,
+    pub from_parent: bool,
+    pub child_directory: Option<&'a str>,
+    pub hg: bool,
+    pub names: &'a [String],
+    pub branch_names: Option<&'a [String]>,
+    pub hg_targets: &'a HgTargetMap,
+    pub target: &'a HgTargetChoice,
+    pub active: Option<DraftFieldKey>,
+    pub change: DrawChange,
+}
+
+/// Complete pure result of one `draw(p, change)`: the possibly recomputed `p.target`, optional
+/// `mercurial.controls` call, effective field values written back to the DOM inputs, display with
+/// status title overrides applied, statuses, chooser panel state and mainline-load trigger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftDrawResult {
+    pub target: HgTargetChoice,
+    pub controls: Option<HgControls>,
+    pub fields: DraftFields,
+    pub display: DraftDisplay,
+    pub statuses: DraftStatuses,
+    pub panel: PanelState,
+    pub request_mainlines: bool,
+}
+
+/// `draw(p, change)` composition in `checkout-draft.js`: recompute a typed target edit first, run
+/// Hg controls unless the draw came from the target chooser, resolve defaults against the selected
+/// tree and Hg ref, write the effective field values (including `showBookmark`'s value) into the
+/// form, apply status title overrides and derive the active chooser panel from those field values.
+pub fn draw_draft(input: &DraftDrawInput<'_>) -> DraftDrawResult {
+    let target = match input.edits.target.as_deref() {
+        Some(raw) => {
+            match typed_target(raw.trim(), input.names, input.hg, &input.hg_targets.typed_labels()) {
+                Some(key) => HgTargetChoice::Value(key),
+                None => HgTargetChoice::Null,
+            }
+        }
+        None => input.target.clone(),
+    };
+    let controls = (input.hg && input.change != DrawChange::Target).then(|| hg_controls(input.tree));
+    let reference = if input.hg {
+        target.key().and_then(|key| input.hg_targets.get(key)).map(HgTarget::display_ref)
+    } else {
+        None
+    };
+    let defaults = draft_defaults(
+        &input.tree.path,
+        &input.tree.branch,
+        input.worktree_base,
+        reference.as_ref().map(|item| item.bookmark.as_str()),
+        reference.as_ref().map(|item| item.branch.as_str()),
+        target.key(),
+    );
+    let value_of = |edit: Option<&String>, default: &str| draft_field_value(edit.map(String::as_str), default);
+    let mut fields = DraftFields {
+        prefix: value_of(input.edits.prefix.as_ref(), &defaults.prefix),
+        directory: value_of(input.edits.directory.as_ref(), &defaults.directory),
+        branch: value_of(input.edits.branch.as_ref(), &defaults.branch),
+        bookmark: input.fields.bookmark.clone(),
+        target: value_of(input.edits.target.as_ref(), &defaults.target),
+    };
+    let statuses = draft_statuses_for_target(
+        input.tree,
+        input.rows,
+        input.worktree_base,
+        &fields,
+        input.edits,
+        input.from_parent,
+        input.child_directory,
+        input.hg,
+        input.branch_names,
+        &target,
+    );
+    if let Some(bookmark) = statuses.bookmark.as_ref() {
+        fields.bookmark = bookmark.value.clone();
+    }
+    let mut display = draft_display(
+        input.tree,
+        input.worktree_base,
+        input.edits,
+        input.hg,
+        target.key(),
+        reference.as_ref(),
+        statuses.bookmark.as_ref(),
+    );
+    display.apply_statuses(&statuses);
+    let panel = panel_state(input.active, &fields);
+    DraftDrawResult {
+        request_mainlines: panel_requests_mainlines(input.active, input.hg),
+        target,
+        controls,
+        fields,
+        display,
+        statuses,
+        panel,
     }
 }
 
@@ -3513,6 +3656,175 @@ mod tests {
         assert_eq!(recompute_typed_target(Some("main"), &names, true, &map), Some(Some(main_key)));
         assert_eq!(recompute_typed_target(Some("same"), &names, true, &map), Some(None));
         assert_eq!(recompute_typed_target(Some("  "), &names, true, &map), Some(Some(String::new())));
+    }
+
+    #[test]
+    fn draw_draft_recomputes_git_target_writes_defaults_and_keeps_undefined_target_valid() {
+        let rows = vec![
+            tree("/w", "main", Some("root")),
+            tree("/w/.worktrees/feat/a", "feat/topic", Some("id-a")),
+        ];
+        let selected = rows[1].clone();
+        let names = vec!["main".to_string(), "dev".to_string()];
+        let map = HgTargetMap::default();
+        let raw_fields = DraftFields { prefix: "stale".into(), directory: "stale".into(), ..Default::default() };
+        let mut edits = DraftEdits { target: Some("dev".into()), ..Default::default() };
+        let target = HgTargetChoice::Value("main".into());
+        let drawn = {
+            let input = DraftDrawInput {
+                tree: &selected,
+                rows: &rows,
+                worktree_base: "/w/.worktrees",
+                fields: &raw_fields,
+                edits: &edits,
+                from_parent: false,
+                child_directory: None,
+                hg: false,
+                names: &names,
+                branch_names: None,
+                hg_targets: &map,
+                target: &target,
+                active: Some(DraftFieldKey::Target),
+                change: DrawChange::Selection,
+            };
+            draw_draft(&input)
+        };
+        assert_eq!(drawn.target, HgTargetChoice::Value("dev".into()));
+        assert_eq!(drawn.controls, None);
+        assert_eq!(drawn.fields.prefix, "feat");
+        assert_eq!(drawn.fields.directory, "a");
+        assert_eq!(drawn.fields.branch, "topic");
+        assert_eq!(drawn.fields.target, "dev");
+        assert_eq!(drawn.display.directory.title, "/w/.worktrees/feat/a");
+        assert_eq!(drawn.display.hint, "feat/a · feat/topic → dev");
+        assert_eq!(drawn.panel.query, "dev");
+        assert_eq!(drawn.panel.options_class, "draft-options draft-targets");
+        assert!(!drawn.panel.show_trees);
+        assert!(!drawn.request_mainlines);
+        assert_eq!(drawn.statuses.target.state, "");
+
+        edits.target = Some("nope".into());
+        let unmatched = {
+            let input = DraftDrawInput {
+                tree: &selected,
+                rows: &rows,
+                worktree_base: "/w/.worktrees",
+                fields: &raw_fields,
+                edits: &edits,
+                from_parent: false,
+                child_directory: None,
+                hg: false,
+                names: &names,
+                branch_names: None,
+                hg_targets: &map,
+                target: &target,
+                active: Some(DraftFieldKey::Target),
+                change: DrawChange::Selection,
+            };
+            draw_draft(&input)
+        };
+        assert_eq!(unmatched.target, HgTargetChoice::Null);
+        assert_eq!(unmatched.fields.target, "nope");
+        assert_eq!(unmatched.display.target.title, "Choose an existing mainline.");
+        assert_eq!(unmatched.display.hint, "feat/a · feat/topic → nope");
+        assert_eq!(unmatched.statuses.target.state, "invalid");
+        assert_eq!(unmatched.panel.query, "nope");
+
+        edits.target = None;
+        let undefined_target = HgTargetChoice::Undefined;
+        let drawn = {
+            let input = DraftDrawInput {
+                tree: &selected,
+                rows: &rows,
+                worktree_base: "/w/.worktrees",
+                fields: &raw_fields,
+                edits: &edits,
+                from_parent: false,
+                child_directory: None,
+                hg: false,
+                names: &names,
+                branch_names: None,
+                hg_targets: &map,
+                target: &undefined_target,
+                active: None,
+                change: DrawChange::Selection,
+            };
+            draw_draft(&input)
+        };
+        assert_eq!(drawn.target, HgTargetChoice::Undefined);
+        assert_eq!(drawn.statuses.target.state, "");
+        assert_eq!(drawn.fields.target, "");
+        assert_eq!(drawn.display.hint, "feat/a · feat/topic → No mainline");
+        assert!(drawn.panel.show_trees);
+    }
+
+    #[test]
+    fn draw_draft_hg_controls_target_change_bookmark_value_and_mainline_trigger() {
+        let root = tree("/w", "default", Some("idw"));
+        let mut selected = tree("/w/.worktrees/feat/a", "feat/a", Some("ida"));
+        selected.bookmark = "bm".into();
+        selected.refs = Some(json!({"bookmarks": [
+            {"bookmark": "bm", "branch": "feat/a", "node": "n1"},
+            {"bookmark": "other", "branch": "side", "node": "n2"}
+        ]}));
+        let rows = vec![root, selected.clone()];
+        let names = vec!["main".to_string()];
+        let mut map = HgTargetMap::default();
+        let mark_key = add_hg_target(
+            &mut map,
+            &json!({"branch": "default", "bookmark": "mark", "node": "n1", "path": "/w", "identity": "idw"}),
+            None,
+        );
+        let fields = DraftFields::default();
+        let edits = DraftEdits { target: Some("mark".into()), ..Default::default() };
+        let target = HgTargetChoice::Undefined;
+        let input = DraftDrawInput {
+            tree: &selected,
+            rows: &rows,
+            worktree_base: "/w/.worktrees",
+            fields: &fields,
+            edits: &edits,
+            from_parent: false,
+            child_directory: None,
+            hg: true,
+            names: &names,
+            branch_names: Some(&names),
+            hg_targets: &map,
+            target: &target,
+            active: Some(DraftFieldKey::Target),
+            change: DrawChange::Selection,
+        };
+        let drawn = draw_draft(&input);
+        assert_eq!(drawn.target, HgTargetChoice::Value(mark_key.clone()));
+        assert_eq!(drawn.controls.map(|controls| controls.message), Some(None));
+        assert_eq!(drawn.fields.target, "mark");
+        assert_eq!(drawn.display.target.title, "Bookmark: mark\nBranch: default\nWorktree: /w");
+        assert_eq!(drawn.display.target_icon, TargetIcon::Bookmark);
+        assert_eq!(drawn.panel.query, "mark");
+        assert!(drawn.request_mainlines);
+
+        let target_change = DraftDrawInput { change: DrawChange::Target, ..input.clone() };
+        assert_eq!(draw_draft(&target_change).controls, None);
+
+        let bookmark_edits = DraftEdits {
+            target: Some("missing".into()),
+            bookmark: Some("newmark".into()),
+            ..Default::default()
+        };
+        let bookmark_input = DraftDrawInput {
+            edits: &bookmark_edits,
+            active: Some(DraftFieldKey::Bookmark),
+            ..input
+        };
+        let bookmark = draw_draft(&bookmark_input);
+        assert_eq!(bookmark.target, HgTargetChoice::Null);
+        assert_eq!(bookmark.fields.bookmark, "newmark");
+        assert_eq!(bookmark.display.bookmark.as_ref().map(|view| view.value.as_str()), Some("newmark"));
+        assert_eq!(bookmark.statuses.bookmark.as_ref().map(|status| status.state), Some("new"));
+        assert_eq!(bookmark.display.target.title, "Choose an existing mainline.");
+        assert_eq!(bookmark.panel.query, "newmark");
+        assert_eq!(bookmark.panel.options_class, "draft-options draft-bookmarks");
+        assert!(!bookmark.request_mainlines);
     }
 
     #[test]

@@ -663,7 +663,7 @@ pub fn inherited_branch(start: &str, source: &Value) -> Option<String> {
     branches
         .iter()
         .find(|b| {
-            !b.get("closed").and_then(Value::as_bool).unwrap_or(false)
+            !js_truthy(b.get("closed"))
                 && b.get("branch").and_then(Value::as_str) == Some(start)
         })
         .and_then(|b| b.get("branch"))
@@ -912,7 +912,7 @@ pub fn snapshot_stream_done(data: Option<&Value>) -> bool {
 
 /// `watch` snapshot projection: keep the host's root/cwd and compute `worktree` from the new main.
 pub fn snapshot_with_host_context(next: Value, host_root: &str, host_cwd: &str) -> Value {
-    let is_worktree = next.get("main").is_some_and(Value::is_string)
+    let is_worktree = js_truthy(next.get("main"))
         && next.get("main").and_then(Value::as_str) != Some(host_root);
     let mut result = next;
     if let Some(obj) = result.as_object_mut() {
@@ -930,7 +930,7 @@ pub fn snapshot_request_body(
     discover: bool,
     project_key: &str,
 ) -> Value {
-    let mut body = match session {
+    let mut body = match session.filter(|id| !id.is_empty()) {
         Some(id) => json!({"session": id, "cwd": cwd}),
         None => json!({"folder": cwd}),
     };
@@ -1271,6 +1271,21 @@ mod tests {
         assert_eq!(inherited_branch("bm", &source).as_deref(), Some("feat/bm"));
         assert_eq!(inherited_branch("feat/open", &source).as_deref(), Some("feat/open"));
         assert_eq!(inherited_branch("feat/closed", &source), None);
+        let truthy_closed = json!({
+            "node": "abc123",
+            "refs": {
+                "branches": [
+                    {"branch": "feat/num", "closed": 1},
+                    {"branch": "feat/text", "closed": "false"},
+                    {"branch": "feat/zero", "closed": 0},
+                    {"branch": "feat/open"}
+                ]
+            }
+        });
+        assert_eq!(inherited_branch("feat/num", &truthy_closed), None);
+        assert_eq!(inherited_branch("feat/text", &truthy_closed), None);
+        assert_eq!(inherited_branch("feat/zero", &truthy_closed).as_deref(), Some("feat/zero"));
+        assert_eq!(inherited_branch("feat/open", &truthy_closed).as_deref(), Some("feat/open"));
         let opts = worktree_form_options(true, "abc123", " dir ", "feat/x", false, Some("bm"), false, "")
             .unwrap();
         assert_eq!(opts["vcs"], "hg");
@@ -1379,10 +1394,16 @@ mod tests {
             "/w/x",
         );
         assert_eq!(child["worktree"], true);
+        let blank_main = snapshot_with_host_context(json!({"main": ""}), "/w", "/w/x");
+        assert_eq!(blank_main["worktree"], false);
+        let null_main = snapshot_with_host_context(json!({"main": null}), "/w", "/w/x");
+        assert_eq!(null_main["worktree"], false);
         let body = snapshot_request_body(Some("s1"), "/w", true, "p1");
         assert_eq!(body, json!({"session": "s1", "cwd": "/w", "discover": true, "projectKey": "p1"}));
         let folder = snapshot_request_body(None, "/w", false, "p2");
         assert_eq!(folder, json!({"folder": "/w", "discover": false, "projectKey": "p2"}));
+        let empty_session = snapshot_request_body(Some(""), "/w", false, "p3");
+        assert_eq!(empty_session, json!({"folder": "/w", "discover": false, "projectKey": "p3"}));
     }
 
     #[test]
