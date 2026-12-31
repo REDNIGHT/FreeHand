@@ -19,7 +19,14 @@
 .project-sources { display: flex; gap: 6px; }
 .project-sources input { flex: 1; min-width: 0; }
 .rule-new:has(+ .rule-toggle[aria-expanded="false"]) { display: none; }
-.rule-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.project-skill { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.project-skill > input { margin: 0 3px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
+.project-skill :is(b, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-skill b { max-width: 48%; font-weight: 550; }
+.project-skill span { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; }
+.project-skill .icon { flex: none; width: 24px; height: 26px; }
+.project-skill .skill-delete:hover { color: var(--red); }
+:is(.rule-toggle, .skills-toggle)[aria-expanded="true"] svg { transform: rotate(90deg); }
 .project-agents { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .project-agents .rule-tools { display: flex; align-items: center; gap: 8px; }
 .project-agents .rule-tools :is(select, .lede) { min-width: 0; flex: 1; text-overflow: ellipsis; }

@@ -1634,6 +1634,15 @@ export default {
   "Your model. Your files. Room to get things done.": "Votre modèle. Vos fichiers. De l’espace pour avancer.",
   "Your resource's name, as it appears in its endpoint address.":
     "Le nom de votre ressource, tel qu’il apparaît dans l’adresse de son point de terminaison.",
+  "Project skills": "Compétences du projet",
+  "No project skills": "Aucune compétence de projet",
+  "Trust this project to load its skills.": "Faites confiance au projet pour charger ses compétences.",
+  "Allow model invocation": "Autoriser le modèle à utiliser cette compétence",
+  "Open folder": "Ouvrir le dossier",
+  "Copy folder": "Copier le dossier",
+  "Folder copied: $1": "Dossier copié : $1",
+  "Move the skill folder and all its files to the Trash.":
+    "Placer le dossier de la compétence et tous ses fichiers dans la corbeille.",
   "Your skills": "Vos compétences",
   "Zoom in": "Zoom avant",
   "Zoom level": "Niveau de zoom",

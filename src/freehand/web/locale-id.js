@@ -1590,6 +1590,15 @@ export default {
   "Your model. Your files. Room to get things done.": "Model Anda. Berkas Anda. Ruang untuk menuntaskan pekerjaan.",
   "Your resource's name, as it appears in its endpoint address.":
     "Nama sumber daya Anda, sesuai yang tertera di alamat endpoint-nya.",
+  "Project skills": "Keahlian proyek",
+  "No project skills": "Tidak ada keahlian proyek",
+  "Trust this project to load its skills.": "Percayai proyek ini untuk memuat keahliannya.",
+  "Allow model invocation": "Izinkan pemanggilan oleh model",
+  "Open folder": "Buka folder",
+  "Copy folder": "Salin folder",
+  "Folder copied: $1": "Folder disalin: $1",
+  "Move the skill folder and all its files to the Trash.":
+    "Pindahkan folder keahlian dan semua berkasnya ke tempat sampah.",
   "Your skills": "Keterampilan Anda",
   "Zoom in": "Perbesar",
   "Zoom level": "Tingkat perbesaran",
