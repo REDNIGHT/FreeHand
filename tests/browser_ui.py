@@ -104,10 +104,10 @@ def check_checkout_times(page):
             const name = date.previousElementSibling?.getBoundingClientRect();
             const rect = date.getBoundingClientRect();
             if (date.closest('.checkout-ref')) {
-                const label = date.parentElement.querySelector('code').getBoundingClientRect();
-                const inset = parseFloat(getComputedStyle(date).paddingInlineStart);
-                return label.width > 0 && rect.width > 0 && rect.top >= label.bottom &&
-                    Math.abs(rect.left + inset - label.left) < 1;
+                const tools = date.nextElementSibling.getBoundingClientRect();
+                const center = box => box.top + box.height / 2;
+                return name.width > 0 && rect.width > 0 && rect.left >= name.right && rect.right <= tools.left + 1
+                    && Math.abs(center(rect) - center(name)) < 1 && Math.abs(center(rect) - center(tools)) < 1;
             }
             return name && name.width > 0 && rect.width > 0 && Math.abs(rect.left - name.right - 8) < 1
                 && Math.abs(rect.top + rect.height / 2 - name.top - name.height / 2) < 1;

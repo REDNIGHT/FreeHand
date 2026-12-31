@@ -17,6 +17,13 @@
 .vcs-tools { grid-column: 3; grid-row: 1; gap: 2px; }
 .vcs-entry:not(:hover, :focus-within) .vcs-tools > * { opacity: 0; pointer-events: none; }
 .vcs-entry:is(:hover, :focus-within) .vcs-title { grid-column-end: 3; }
+.checkout-ref { grid-template-columns: 26px minmax(0, max-content) minmax(0, max-content) minmax(min-content, 1fr);
+  grid-template-rows: 26px; padding-block: 4px; }
+.project-panel .checkout-ref { grid-template-columns: 0 minmax(0, max-content) minmax(0, max-content)
+    minmax(min-content, 1fr); }
+.vcs-entry.checkout-ref .vcs-title { grid-column: 2; }
+.checkout-ref .vcs-caption { grid-column: 3; grid-row: 1; padding-inline-start: 4px; }
+.checkout-ref .vcs-tools { grid-column: 4; justify-self: end; }
 .vcs-entry .icon { width: 26px; height: 26px; color: var(--muted); border-radius: 6px; }
 .vcs-entry .icon .i { width: 16px; height: 16px; }
 .remote-entry .remote-both { grid-row: 1; grid-column: 1; color: var(--accent); }
