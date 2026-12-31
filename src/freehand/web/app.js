@@ -42,6 +42,8 @@ const ICONS = {
   copy: "M9 9h10v10H9zM5 15V5h10",
   pushArrow: "M12 20V4m-7 7 7-7 7 7", pullArrow: "M12 4v16m-7-7 7 7 7-7",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  takeBack: "M9 5l-6 6 6 6M4 11h10a7 7 0 0 1 7 7v1",
+  clock: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0zM12 6.5V12l3.75 2.25",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
   history: "M3.5 10a8.75 8.75 0 1 1 1.8 7.6M3.5 5v5h5M12 7.5V12l3 2",
@@ -1684,7 +1686,7 @@ function sentFileList(files, remove) {
 }
 // The server supplies this text for the model when only images were sent.
 const IMAGE_ONLY_TEXT = "(see the image)";
-function userNode(ev) {
+function userNode(ev, sent = ev.at * 1000) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(ev.text);
@@ -1715,8 +1717,14 @@ function userNode(ev) {
     if (late) node.classList.add("reply");
     node.append(late ? answerBlock(late.pairs, late.skipped) : messageText("text", message.text, ev.command));
   }
-  // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
+  if (sent > 0) {
+    const date = new Date(sent);
+    const time = el("time", "", clockTime(sent));
+    time.dateTime = date.toISOString();
+    time.title = date.toLocaleString(freehandI18n.dateLocale());
+    actions.append(time);
+  }
   const action = (name, title, act, cls = "") => {
     const b = el("button", "act " + cls);
     b.type = "button";
@@ -2435,7 +2443,8 @@ function showEvent(ev) {
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
       }
       view.sent.push(ev.text);
-      const mine = add(userNode(ev));
+      // During replay a missing timestamp leaves the clock on the preceding event.
+      const mine = add(userNode(ev, view.replaying && !ev.at ? null : view.clock));
       mine.dataset.at = view.clock;
       if (!view.replaying) {
         mine.liveEcho = true;                       // the event clock is not the eventual journal timestamp
@@ -6013,7 +6022,8 @@ function fileTip(name, count) {
 
 addEventListener("freehand-language", () => {
   if (view.overview) drawSessions();
-  for (const time of log.querySelectorAll(".foot time[datetime]")) {
+  updateQueueCount();
+  for (const time of log.querySelectorAll(".foot time[datetime], .you .acts time[datetime]")) {
     const date = new Date(time.dateTime);
     time.textContent = clockTime(date.getTime());
     time.title = date.toLocaleString(freehandI18n.dateLocale());
@@ -6245,12 +6255,37 @@ async function attachStored(names) {
   }
 }
 
-function syncOutbox() {
+const queueMore = el("button", "queue-more"), queueCount = el("span");
+queueMore.type = "button";
+queueMore.append(queueCount, icon("down"));
+queueMore.addEventListener("click", () => {
+  syncOutbox(queueMore.getAttribute("aria-expanded") !== "true");
+  $("outbox").scrollTop = 0;
+});
+
+function syncOutbox(expanded = queueMore.getAttribute("aria-expanded") === "true") {
   const box = $("outbox");
+  // Steers are read before deferred turns. Keep view.waiting in server order for matching receipts.
+  const priority = node => node.dataset.mode === "wait" ? 2 : node.dataset.mode === "queue" ? 1 : 0;
+  const rows = [...view.waiting].sort((a, b) => priority(a) - priority(b));
   // Keep focused controls and expanded details attached across routine state refreshes.
-  for (const node of [...box.children]) if (!view.waiting.includes(node)) node.remove();
-  view.waiting.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
-  box.hidden = !view.waiting.length;
+  for (const node of [...box.children]) if (!rows.includes(node)) node.remove();
+  rows.forEach((node, i) => {
+    if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
+    node.hidden = i > 0 && !expanded;
+  });
+  box.hidden = !rows.length;
+  queueMore.setAttribute("aria-expanded", String(expanded && rows.length > 1));
+  if (rows.length < 2) { queueMore.remove(); return; }
+  if (queueMore.parentNode !== rows[0]) rows[0].append(queueMore);
+  updateQueueCount();
+}
+
+function updateQueueCount() {
+  if (!queueMore.isConnected) return;
+  const label = queueMore.getAttribute("aria-expanded") === "true"
+    ? freehandI18n.tr("Show less") : freehandI18n.tr("$1 more", view.waiting.length - 1);
+  if (queueCount.textContent !== label) queueCount.textContent = label;
 }
 
 function removeWaiting(ev) {
@@ -6284,13 +6319,16 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
+  const lead = el("span", "queue-lead", "Up next");
+  lead.prepend(icon("clock"));
+  lead.title = how;
   const message = splitMessageFiles(entry.text);
   const files = [...message.files, ...(entry.images || [])];
   const late = lateReply(message.text);
   const said = late && (late.skipped ? "Skipped" : late.pairs.map((pair) => pair.answer.split("\n")[0]).join(" · "));
   const preview = said || queuePreview(message.text, files, entry.command);
   const line = messageText("queue-preview", preview, entry.command);
-  summary.append(line);
+  summary.append(line, el("span", "queue-collapse", "Collapse"));
   const caption = how + ": " + line.textContent;
   summary.setAttribute("aria-label", caption);
   details.addEventListener("toggle", () => {
@@ -6336,7 +6374,9 @@ function waitingNode(entry) {
   details.append(body);
   // An answer to a question the model left open is not a message to edit: taken back, its question opens again.
   const answered = /^Reply to ([0-9a-f]{12}):\n/.exec(entry.text)?.[1];
-  const back = el("button", "link", "take back");
+  const back = el("button", "icon link");
+  back.append(icon("takeBack"));
+  back.setAttribute("aria-label", "Take back");
   back.type = "button";
   back.title = answered ? "Back to the question, before the model reads it"
     : "Back into the input, before the model reads it";
@@ -6388,6 +6428,7 @@ function waitingNode(entry) {
       }
     } finally { back.disabled = false; }
   }));
+  if (entry.mode !== "wait") node.append(lead);
   node.append(details, back);
   return node;
 }
@@ -6446,7 +6487,8 @@ async function send(mode = "steer") {
   }
   trimPreview = null;
   if (flowDraftOnly()) return;
-  if (text) rememberSent(text);
+  // Other surrounding space would list the message twice: the session keeps it trimmed.
+  if (text) rememberSent(/^\s+\//.test(typed) ? typed.trimEnd() : text);
   backlog.at = -1;
   notice("");
   hidePopup();
@@ -6496,7 +6538,7 @@ async function send(mode = "steer") {
       }
     } catch (error) { notice(error.message); return; }
     finally { view.sending = false; }
-    if (draftText().trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (draftText() !== typed || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
       return;
     }
   }
