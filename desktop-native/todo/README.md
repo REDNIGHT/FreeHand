@@ -9,6 +9,231 @@
 - 当前逻辑层已覆盖 P0–P5 的主干：HTTP/SSE 客户端、事件折叠、64 轮历史窗口与翻页、发消息/排队/取消排队、drafts/偏好同步、侧边栏排序与未读、会话树折叠、模型选择、工作台数据模型、基础 Markdown 解析；45 个测试 + 真实守护进程集成测试通过。
 - **结论：T01–T23 已全部完成并提交。** 逻辑层覆盖 `web/*.js` 的非 DOM 逻辑；显示层（GPUI）与 Python 后端不在本批范围。
 
+## 2026-12-31 新分支合并差异扫描
+
+`feature/gpui-desktop` 的 `27e00704` 合并了上游分支 `4a352f46`（其历史同时带入
+`local-dev-分支`、`feature/session-tree-panel`、`项目分页`、`commands-skills`、`mainline-counts`、
+`FreeHand-Waterfall`、`net-skills` 等分支）。相对本分支上次开发基线 `4e665da`，`src/freehand`
+共变更 114 个文件（+4658/-1059）；其中 locale/CSS/HTML/命令 Markdown 与 Python 后端按三层约定继续复用，
+下面记录需要在 Rust 侧复刻或对接的逻辑差异。后续批次可直接勾选本清单，完成一项改一项。
+
+### 已由 `ed14cbc1` 复刻
+
+- [x] `merge.rs` 对齐 `merge-target.js` 的主线远端流程：`showRemote` / `showMergeFooter` /
+  `isMainline`、`actionFor` 与 `ai-merge` 请求体、`MergeRef.extra`（保留 destination identity）、
+  `MergeState` 服务端 camelCase 字段、`push-info`/预览/传输请求体、`remoteRow` 成功/失败行视图、
+  预览零态度量与 handoff 文案、传输结果与 `{pr:false}` 刷新判定。
+- [x] 新增 `remote_rows.rs`：`remote-rows.js` 的分支/项目远端行选择、方向三按钮、地址 tooltip、
+  编辑/删除对话框与 `remote-select/edit/remove` 最终 `git` 请求体。
+- [x] 新增 `project_skills.rs`：`project-skills.js` 的列表标题/信任空态、展开与懒加载失败中止、
+  invocation 更新、删除确认/提示、`load_commands=true` 刷新标记与 `project-skills` 请求体。
+
+上述三模块仍未覆盖的局部差异一并列在下面（`remoteRow` 初始 Loading、`RemotePanel.private` 等）。
+
+### 待复刻清单（按建议优先级）
+
+- [ ] **P0-1 Slash 命令刷新、内置命令名与首消息 picker**
+  - `app.js::loadCommands`：`!refresh` 时先清空 `view.commands`；`refresh && view.session` 改为
+    `POST /api/sessions/{id}/refresh-commands`（body `{}`），否则仍 `GET /api/commands?...`；
+    失败仅在非 refresh 或请求仍为最新时抛出；refresh 不执行 `updateOpenCommandMenu("/")`，
+    非 refresh 成功后在菜单仍打开且 prefix 匹配时自动 `suggest()`。后端新路由在
+    `server.py` 调 `control.enable_trusted_project_instructions()`：仅当会话配置
+    `project_instructions is False`、项目已信任且 cwd 不是未信任目录时写入 `project_instructions:true`。
+  - `app.js::suggest` 把命令 `kind` 带入弹窗条目；`command-chips.js` 新增 `commandNames` 静态英文名表
+    与 `commandDetail(key, description, builtin)`（builtin 且有映射时 `<strong class="command-name">名称</strong>: 描述`，
+    非 builtin 的 detail 加 `raw`），并新增 `commandMenuHeader`（无匹配/Network skills/Commands · Skills、
+    Refresh 按钮禁用与 toast 处理）。新增内置名包括 `/architecture`、`/investigate`、`/logic-review`、
+    `/regression`、`/release-check`、`/simple-design`、`/tdd`、`/test-review`、`/ui-polish`。
+  - `app.js::createSession/ensureSession/send`：首次发送保存并在创建会话请求带
+    `picker: {connection, models_scope, model}` 与 `next` 快照；后端校验 connection 字符串、按
+    shown profile 物化配置、校验 model 与 `models_scope`（不一致 409），`next` 优先于 `view.next`。
+  - 需补 `api::Service` 的 `refresh_commands` 便捷方法，更新 `state.rs::load_commands` 与命令缓存测试。
+- [ ] **P0-2 Dispatch 暂停计时、watch 轮询与 Activity 运行标签**
+  - `commands/dispatch.py`：`Dispatch.started` 改为 `init=False` 的 monotonic 时间，新增 `paused_at`、
+    `elapsed()`、`remaining()`、`sync_wait(parent_blocked, watching)`；活动成员集合
+    `ACTIVE={running,queued,stopping}`，关注集合 `WATCHED=ACTIVE∪{waiting_input}`；有等待输入/
+    parent 阻塞且无 ACTIVE 成员时暂停（剩余预算为 0 时不再暂停），恢复时平移 started；status/poll
+    返回 `elapsed`、`paused`（不再返回 `started`）；`operate` 用 `remaining()!=0` 判预算，`watch` 每轮
+    传 `watching = now < deadline`，暂停时不再用剩余预算缩短 sleep，且 `WATCHED` 含 waiting_input。
+    `control.py` 在 `questions_changed` 与 bash `tool_end` 时对 dispatch 调 `sync_wait`。
+  - `dispatch-panel.js`：时间文本改为 `floor(dataset.elapsed + (dataset.since ? (performance.now()-since)/1000 : 0))`，
+    暂停时标题 `Paused`、`since=""`（时间冻结），否则 `Dispatching`；`dispatch.rs` 的 `DispatchRun`
+    需接收 `elapsed`/`paused`（不能再要求 `started`）并更新 `elapsed/time_text/sync` 测试。
+  - `workbench.js` Activity `doingText` 仅保留结构化标签：`thinking→Thinking`、`writing→Writing`、
+    `retrying→Retrying…`、`compacting→Compacting the context…`，其余回落 `Working`；不再显示
+    `command` 的原始命令文本，只有 `doing.label` 才加 `model-status`/shimmer 模型文本。`control.py::doing`
+    同步新语义：`tool` 仅在 `description` 非空时带 `label`，`command` 的 text 取首行截 160，
+    `retrying` 包含 `turn_resume`/`retry`，`model_call` 保持 retrying 直到首个响应事件。
+- [ ] **P0-3 流式阶段、重试恢复、发送锁与 pacing**
+  - `app.js`：`view.workDescription` 改为 `view.phase`（初始 `Thinking`）。`turn_resume`/`retry` 进入
+    `Retrying…`，`model_call` 在非 `Retrying…` 时设 `Thinking`，`assistant`/`reasoning`/`tool_start`/
+    `tool_end`/`retry_end`/`transport_notice` 设 `Thinking`，`text` 在非 `Writing` 时设 `Writing`
+    （大小写敏感）；`working(phase)` 去重；`liveIsModelText()` 仅在非 stopping/非等待回答且
+    `toolDescription(args)` 有值时为真；`liveLabel()` 优先 `Stopping…`、等待回答、tool 描述或
+    `Working`、否则 phase；`tick` 同时检查 label 与 `model-status` class 变化。`tryAgain` 重试中按钮文案
+    `Retrying…`，失败恢复 `Try again` 与 disabled=false。`resumeTurn()` 删除 receipt、把末段 turn 标记
+    live/part、设置 phase `Retrying…`、非 replay 且 state 非 busy 时置 busy/stopping=false、foldLive/announce。
+  - `control.py`：state 新增 `resuming = doing.kind == 'retrying'`；`turn_end interrupted` 的 `give_back`
+    生成 `return_id` 并缓存到 pending_returns；`flow_handoff` 随 send 保存并传给 worker，prompt suffix
+    统一清理；`app.js` 据 `return_id` 走 `restoreFollowups`。
+  - `flowDraftOnly()` / `isSendLocked()`：`input_locked || waterfall_locked` 时仍允许草稿编辑
+    （只有 `waterfall_stage` 下的发送锁才禁用 input/attach/thumbs），发送按钮对 `/wait`、`!!` 和已知命令
+    之外的内容在 busy 流程中保持 Stop；`send()` 用 `isSendLocked()` 守卫，`flowDraftOnly()` 在清理
+    trimPreview 后提前返回；发送按钮/状态 title 增加 `Sending disabled` 与 `Enter sends · Shift+Enter new line`；
+    `suggestions.js` 锁定占位文案改为 `Sending disabled. You can still edit your draft.`。
+  - Pacing：`PACE.stream=0.12`，`paced` 增加 `received`；`paceFrame` 计算
+    `incoming = raw.length - received`、`streamRate = p.rate && dt>0 ? min(incoming*1000/dt, behind/PACE.stream) : 0`，
+    更新 `received=raw.length`、`rate=max(rate, PACE.min, behind/PACE.catchup, streamRate)`。
+    `followScroll` 在 `delta<0 && fromBottom>0` 且存在未绘出缓冲文本（`drawn < raw.length`）时设
+    `unseenContent=true`；`show` 对继续的 `text` 事件跳过 `followScroll`，且仅当未 unseen 时标记新内容；
+    `settle` 对滑出视口的新 flush `.say.final` 不做位移动画；`close` 把 `catchUpReplies()` 并入
+    `settle` 后清 `pacedChanged`。这些可抽成 `timeline`/新 pacing 模块的纯状态函数并补单测。
+- [ ] **P0-4 Waterfall/flow 新任务控制、idle 驱动与交接/自动提交提示**
+  - `commands/flow.py`：`operate` 新增 `move`、`queue`、`start`、`pause`、`resume` 及 `move_task` 校验：
+    仅 prep/queued/done 可移；queue 位置 front/back/before/after 只能选一个且仅对 queued 有效；
+    同阶段移动必须带位置；`run` 只允许非 queued→queued 并保存 run 配置；front/back 按方向选
+    queued anchor（排除自身），before/after 要求 anchor 为同阶段任务；`start/pause/resume` 仅限
+    pinned 且 active desktop/web turn 的会话，`resume` 要求 held 或 problem，pause 调 `board.action('pause')`
+    否则 `start`，并 emit `waterfall_changed`；create 返回 stage=prep。
+  - `waterfall.py`：移除 5 秒 `tick` 轮询，改由 `control.py` 在会话 idle/外部结束/流结束调用
+    `on_idle(c, info)`；`waiting_for_idle` 合并 busy/elsewhere/locked_elsewhere；`refresh` 只 settle
+    不 dispatch；`change` 允许同阶段 anchor 重排（校验 anchor 存在且同 stage）并推进空闲 head；
+    `flow_handoff.snapshot(visible, current, last_execution)` 产出 `{done_count, queued_count,
+    previous{id,title,reply≤300}, next{id,title}}`，`flow_handoff.prompt_suffix` 生成 `<flow_handoff>`；
+    `last_execution` 由 running→done 记录并随 flow 持久化，`inspect` 输出时移除；`waiting_for_idle` 在
+    watch 期间把 locked_elsewhere 标成 elsewhere。现有 `waterfall.rs::move_payload`/流程状态需对齐。
+  - `extensions/auto_commit.py` + `conversation_branch.py` + `workbench.py::ai-commit`：
+    `commit_source(state)` 为 `[root, branch, bookmark||'']`；`conversation_branch.save` 在 cwd 或 branch
+    变化时移除 `aiCommit`，`describe` 新增 `aiCommit = bool(branch && branch==data.branch &&
+    saved.aiCommit == commit_source(data))` 且 assigned 改读 saved branch；`auto_commit.set_enabled`
+    校验 `aiCommit` bool、`expected_cwd == cwd`、session cwd、saved branch 且 live source 与请求一致，
+    返回 `{aiCommit}`；prompt suffix `<ai_commit>` 内含 RULES、内置 `/commit` 正文与 JSON 数据（转义 `<`/`>`）。
+- [ ] **P1-1 Workbench 工作树/分支/远端面板与新动作**
+  - `workbench.js::worktreeRow` 统一 Git/Hg 工作树行：当前标记（仅 sid 且 `tree.path===data.root`，
+    `aria-current=true`+check+`Current`）；Switch 按钮仅在 `sid && (!hg || identity && (!unregistered ||
+    selectable || needsTrust))` 出现，Git 下 disabled 当 `!view.state?.project || bare || prunable`；
+    Open project 仅 `!hg || !tree.error`；Register external Share 条件不变；remove 图标
+    `trash/close`、`aria-busy`、回收 finally 清 busy 并恢复图标；Hg 标题
+    `error || refs.join(" · ") || Branch unavailable`（含 `Pending first commit`/`Merging`），Git 标题
+    `branch || Detached HEAD`；Git tooltip `[branch,node,path].join("\n")`，Hg tooltip
+    `${kind} · ${title}\n${path}`；current 行不显示 switch/merge/delete。
+  - `workbench.js::selectedPaths(action)`：`unstage` 时对 index 为 `R` 的重命名文件先加入 `file.from`
+    再加入 `file.path`；`checkoutActions(kind,title,create,clean,label="New")` 支持 `New bookmark` 标签；
+    Hg 面板按钮文案与 `New branch` 对话框（prompt `Create and switch with a first commit that includes
+    no file changes. An active bookmark follows the commit.`，action Create；已有 pending branch 时
+    确认 replace，请求 `{name,node,replace?}`）；`branch-create` 成功 toast 改为
+    `Branch created: $1`；Git/Hg 分支行当前态不再创建 switch/merge/delete，ref 工具按钮使用
+    `checkout-activity` 新 `ref`/copy 结构（见 P1-3）；`branchHeader` 合并到现有工具条并带 Refresh 文案。
+  - `hgflow.py::manage` 的 `branch-create` 语义变化：必须显式传当前 `node`（不再默认当前 revision），
+    仅校验 `replace == pending`；执行 `hg branch -- <name>` 后紧接
+    `hg commit --message "Create branch <name>" --exclude glob:**` 创建不含用户文件改动的首个提交，
+    失败且仍处于同一 node/new branch 时恢复原分支名（pending 用 `-- <old>`，否则 `--clean`）；
+    `hgshares.operate` 的托管 Share 校验动作集合加入 `branch-create`。
+  - `workbench.js::remotePanel/projectRemotes`（项目 Remotes 分页与侧边栏）：无会话的空 items 显示
+    `Remotes · Not set`；Git 项目顶部提示 `Git uses its own credentials. Do not put passwords in remote URLs.`；
+    Hg session 提示 `Review incoming or outgoing changes first. Pull never updates files. Push is never forced.`；
+    项目 Tab 项列表新增 `projectRemotes`（位于 Branches 后、Commit stats 前）与 action
+    `project-remotes`，`manageRemotes()` 选择项目（缺项目 toast `Choose a project`）后打开该分页；
+    项目远程的 `Add remote…`/`Add path…` 对话框（空 items 时默认 path 名 `default`；Git add
+    `{name,url,confirm:true}`，Hg add `{name,url,mainPaths:true,confirm:true}`）；Hg session 的
+    Incoming/Outgoing 预览：confirm 后请求 `incoming`/`outgoing`（target `{name,url}` 不带 mainPaths），
+    展示 `total`、前 100 条 changesets（`node.slice(0,12) · branch · desc` 首行）、超出提示 `First 100 shown`，
+    total>0 时显示 `Pull…/Push…` 并带 `preview` 发起确认；`remote_rows.rs` 的 project 模式已覆盖行与
+    编辑/删除请求，但仍缺预览流程、`RemotePanel.private` 字段、`busy()` 三态并发锁与 `current()` 过期守卫。
+  - `workbench.py` / `remote_choices.py` / `hgremote.py` / `hgshares.py` / `mainline_push.py` 对接：
+    会话（带 session）禁止 `remote-add/edit/remove`（409 提示去 Project → Remotes），项目允许且 Hg
+    add/remove 强制 `mainPaths:true`；`remote_choices.panel` 的 Hg 分支面板新增 `private` 标记，
+    owner 由 `hgremote.remote_root(root, main)` 决定（私有 [paths] 且 root!=main 时用 root 并要求
+    trusted，否则 main）；编辑/删除/预览/传输/推送的目标和 settings 文件随 private owner 变化；
+    `git_url` 校验 URL 非空白、长度<2048、https 或 scp 形式，并拒绝凭据/异常 endpoint；`push_target`
+    只在 upstream 同名或 push.default 为 upstream/tracking 时沿用 upstream refspec，避免把
+    origin/main 跟踪分支推到 main；`remote_choices.configure` 校验 `confirm is True`、`expected == panel(...)`、
+    name 属于 items，按 push/pull/both 写 local config 或 Hg remotes.json；`mainline_push.operate`
+    校验 state 的 branch/sourceId/destination/noMainline/bookmark 与 `plan` 完全一致、非 push-info 需
+    `confirm is True`，返回 `total/preview` 或 `integrate/handoff`（含 hg 单 head ff、分叉交接）；
+    `RemotePlan` 还需保留 Git `push-info` 的 `endpoint`/`pullEndpoint`（当前 Rust 模型未存，重发 `plan`
+    会丢字段导致 `_check_plan` 失败），以及 `tab == "Remotes"` 时 workbench git/Hg 摘要附 `remotePanel`
+    （Hg 同时保留 `paths` 兼容）且 Git 仅非 Remotes 才查 PR。
+- [ ] **P1-2 Project 面板接入 Project skills / Remotes 与剩余显示行**
+  - `project.rs::project_tabs`/`project_tab_action` 增加 `projectRemotes`；项目页在 `sharedMemory` 与
+    `projectRules` 之间插入 `projectSkills`；project-panel 打开动作接 `freehandWorkbench.projectRemotes`
+    与 `freehandProjectSkills`（project-skills.js 的 `busy`/`current` 并发与过期守卫、删除成功后
+    `loadCommands(project.path)` + reload 由调用方串接）。
+  - `project-panel.js` 分支/书签行改用 `checkout-activity.ref(value, stamp, bookmark, current)`；
+    分支筛选等已有逻辑保持。
+- [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**
+  - `checkout-bar.js`：branch chip 在 `s.aiCommit` 为真时有 `star` + `ai-commit-mark`，title 追加
+    `\nAI auto-commit` 并同步 aria-label；分支菜单 footer 用通用 `aiCheckoutOption('commit', 'AI auto-commit',
+    hint, s.aiCommit, disabled, save)`，`disabled = !s.branch || s.branch_error || s.assigned_branch !== s.branch`，
+    hint 为 `AI commits only the changes from this task before delivery, without pushing.`；保存前校验
+    footer 仍连接且 `key === placeKey()`，`POST ai-commit {aiCommit, expected_cwd, root, branch, bookmark}`，
+    返回后更新 `s.aiCommit = saved.aiCommit` 并 `refresh({pr:false})`；picker 仅 `footer && anchor !== branchChip`
+    加 `targets-menu` class（`checkout_picker.rs` 已有 footer 几何，需补菜单描述）；treeChip 目录图标改
+    `worktree` 并前置到 tree-path，操作顺序 open/register 后 copy；`shortcuts` 对 folder 先 open 后 copy，
+    open-folder 请求体 `{worktree: value}`；treeChip 条目过滤条件为
+    `path !== data.root && !bare && !prunable && identity && !(unregistered && !selectable && !needsTrust)`，
+    match 字符串 `[path, short(path), branch, bookmark].join(" ")`，class `other-tree`；snapshots.watch/
+    update/no-snapshot 的空态与监听仍属显示层，但快照选择模型需同步。
+  - `checkout-draft.js`：`TreeChoice` 需要新增 `title`（`[branch_label, bookmark].filter(Boolean).join(' · ')`，
+    drawTrees 的 draft-option 使用）；directory 图标名 `folder→worktree`（`checkout-draft.js` 与
+    `worktree-form.js`）。`checkout-bar`/`waterfall` 的 `folder→worktree`、`mainlineIcon→switchRef` 图标名
+    同步到模型/显示层常量。
+  - `checkout-activity.js`：新增 `entry(cls)`（touch pointerdown 聚焦首个 enabled button）、`copyButton(value,
+    title='Copy', cls='ref-copy')`（disabled=!value、title/aria-label、mousedown preventDefault）、
+    `ref(name,stamp,bookmark,current)`（code.file-name.raw、vcs-entry、current 时 ref-current check 与
+    aria-current=true、bookmark/gitbranch 图标、vcs-caption 时间与 `Bookmark/Branch tip commit`
+    tooltip、copy 按钮）；需在逻辑层补对应视图模型并覆盖 project-panel 调用。
+- [ ] **P1-4 远端与合并目标的剩余局部状态**
+  - `merge-target.js::remoteRow`：初始状态渲染 `Loading…` 与 disabled Push/Pull（preview 模式不发起
+    push-info，按钮保持 disabled）；`loadPlan` 仅在仍连接且 placeKey 未变时更新；`remoteActions` 以
+    `JSON.stringify([branch, bookmark, sourceId, noMainline])` 缓存并在强制 load 时清空；
+    footer 的 `direction()`/`incoming`/`outgoing`/`merge-now` 文案与 disabled 规则；
+    `aiCheckoutOption` 通用 busy/rollback 行为（Rust 目前只有 merge 请求体与远端行结果模型）。
+  - `workbench.py`/`remote_choices.py` 的错误与响应字段：`remote-choices` 的 `private`、`RemotePanel.expected`
+    必须原样回传（含 Hg `url`/`mainPaths` 规则）；有 session 时 Git remote 地址管理被拒绝的 409 文案；
+    `remote-select` 的 direction 校验与 stale 文案；这些在 `api.rs` 调用层与 `remote_rows.rs` 测试中补齐。
+- [ ] **P2-1 Markdown 表格可选外框竖线**
+  - `md.js::markdownBlocks` 表格数据行循环改为 `lines[i].includes("|")`；当 `cells` 仅 1 列且该行不同时匹配
+    `/^\s*\|.*\|\s*$/` 时停止，避免行内代码/数学中的 `|` 被误判为表格行。`markdown.rs::parse_blocks`
+    当前仍按无外框竖线的简单行读取，需补与 `md.js` 一致的测试。
+- [ ] **P2-2 Workbench Activity 分页/实时预览与连接登录状态**
+  - `workbench.js` Activity：每页 50 条与 `More…` 追加、筛选切换重置 limit、mark-reviewed 只重绘；
+    `activityRows(view.overview)` 先渲染 sid 侧已知的 busy/question_count 行（filter 优先 answers，
+    否则 running，fill 用 `{kind:"working"}` 与 asked 时间），加载后替换；轮询每 3 tick 一次带
+    `refreshing` 锁，失败在 bar 后显示错误节点，成功移除；tap `doingText` 见 P0-2。
+  - 连接设置：`connectionService` 先按 preset id 匹配，否则按 api_base + provider（缺省
+    `openai-responses`）+ chatgpt auth 匹配；`refreshConnections` 统一重载；未完成连接保存 payload 改
+    `{id, name, config: unfinished.config, preset: config, key, default}`；`signInVersion` 版本守卫
+    覆盖 Cancel/切换服务/交叉登录结果（`settings.signin.service` 缺省 chatgpt），consent 通过
+    Promise 等待且不重复启动 poller，错误/状态用 reveal 滚动显示（display）。
+- [ ] **P2-3 其余需要跟进的纯状态/接口细节**
+  - `app.js`：`setState` 仅在 `dispatches` 引用变化时 `dispatchPanel.sync`；
+    `questionForm.update` 的等待组 note 计算（按 `pages.find(p=>p.group.wait)?.group` 取等待组，
+    多个问题显示 `Waiting for answers a–b`，单个显示 `Waiting for your answer (n / total)`）；
+    `copy()` 对 `.web-copy` 改移除 title、设置 aria-label 并调 `showLinkConfirmation`（显示层位置计算）；
+    `bindMarkdown` 把 web link 包进 `.web-ref` 并加 `.web-copy`（细节在显示层，但纯结构可测试）；
+    `projectHead` 的 Loading/Unloaded/Load 节点文案；`findTextRanges` 排除 `.web-copy`；
+    `clearSession` 非 loading/非 project/非 going 时加载项目 commands；`openFolder` 不再在已知文件夹
+    分支单独 loadCommands；`drawSendButton`/`drawStopping` 的 flow draft 提示与按钮状态见 P0-3。
+  - `server.py`/`workbench.py`/`git_executable.py`：`linked_file` 用 `session.local_path(raw)`，非本地路径
+    400 `That is not a local file path.`；editor 动作只接受 code/cursor/windsurf/zed 并在服务端映射
+    executable（不再信任请求字段）；`open_folder` 抽离并供 `open-folder` 动作使用；Git 能力探测新增
+    `SNAPSHOT_ADD`/`INITIAL_BRANCH`/`MAINLINE_FETCH`/`FETCH_PROBE`，`workbench.run` 对 129 产出
+    `unsupported_option(...)` 与 `git_fetch_options` 409 错误，`snapshots` 用 `SNAPSHOT_ADD`；
+    `workbench.tasks` 只列 interactive 且已加载项目的会话，activity 详情按 config/.state 的 stamp
+    缓存（model/outcome/summary），`usage` 才填 cost/model/service/plan/input/output；
+    `workbench.py` 的 `gitflow.summary` 无 upstream 时用 `remote_choices.git_targets` 选默认 remote，
+    `push_plan` 返回的 track 标记随同名/新 upstream 判定；`project_skills.py` 后端 catalog/operate
+    的 trust/version/path/confirm 校验与前端模型保持一致。
+  - `scheduler.js`/`suggestions.js` 的 “Input locked” 文案改为 “Sending disabled” 相关文案，属于
+    i18n/显示层；若后续逻辑模型保存提示字符串需同步替换。
+
+### 本次合并的边界说明
+
+- `locale-*.js`、`i18n.js` 的界面文案与翻译、CSS/HTML、命令 Markdown 内容。
+- Python 后端 `src/freehand/`（继续复用 `freehand web`，不重写；上列只记录与其对接的字段/动作/错误码）。
+- GPUI 显示层（`desktop-native/crates/app`）；P1/P2 中的 DOM 事件绑定、滚动/布局与动效在显示层实现。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
