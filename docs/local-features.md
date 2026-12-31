@@ -146,7 +146,7 @@
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
 | F041 执行交接 | `waterfall.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
 | F041 流记忆 | `extensions/flow_memory.py`、`waterfall.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
-| F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、排队 |
+| F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、移区、排序与控制本流 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
@@ -229,7 +229,10 @@ F041 流内对话每轮都有一句身份提示和 `flow --help` 入口，区分
 F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属流和阶段；`flow show [流 ID]` 默认查本流，
 列出任务标题、阶段、状态和执行顺序（队首为 1）。加 `--archived` 包含归档。正文另用 `conversation show/search` 读取。
 桌面或网页的置顶对话可在当前回合按用户要求管理本流：`flow create 标题` 只创建准备任务；`flow send 对话ID`
-从标准输入给允许输入的空闲任务发送消息；`flow queue 对话ID` 将准备任务追加到队尾。排队不启动空闲流，已启动的流会按顺序执行。
+从标准输入给允许输入的空闲任务发送消息；`flow move 对话ID prep|queued|done` 在准备、排队、结束间移区，不移动执行区任务。
+`flow queue 对话ID` 将准备或结束任务追加到队尾，入队时可用 `--run` 同时更新执行消息（`-` 从标准输入读）。
+入队或调整已有队位用 `--first`、`--last`、`--before 对话ID`、`--after 对话ID`，按执行顺序而非面板从上到下的显示顺序。
+排队不启动空闲流。`flow start` 启动，`flow pause` 暂停并中断当前执行，`flow resume` 继续，沿用面板调度规则。
 `flow create` 和 `flow config 对话ID` 支持 `--run`（`-` 从标准输入读）、`--connection`（ID 或唯一名称）、
 `--model`、`--effort`、`--compact`（百分比、Token 数、`auto` 或 `off`）。创建默认继承置顶对话的连接、模型、推理和压缩配置，
 切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
