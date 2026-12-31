@@ -745,6 +745,9 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
                 colors = page.eval(f"[...document.querySelectorAll('{groups}')]"
                                    ".map(group => getComputedStyle(group).backgroundColor)")
                 assert colors == [clear, expected, clear, expected]
+                assert page.eval("[...document.querySelectorAll('.session-views button')]"
+                                 ".every(b => getComputedStyle(b).backgroundColor === "
+                                 "getComputedStyle(b.closest('.side-tools').lastElementChild).backgroundColor)")
                 active = 'rgb(0, 0, 0)' if theme == 'light' else 'rgb(255, 255, 255)'
                 dim = 'rgb(110, 110, 119)' if theme == 'light' else 'rgb(132, 132, 143)'
                 page.wait_for("[...document.querySelectorAll('.session-views button')].every(b => "

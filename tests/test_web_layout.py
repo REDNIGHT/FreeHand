@@ -322,10 +322,11 @@ def assert_sidebar_controls(page, tree):
       const add = $(view.tree ? 'tree-add' : 'add-project'), head = add.closest('.side-head');
       const bounds = head.getBoundingClientRect(), title = head.querySelector('h2').getBoundingClientRect();
       const buttons = [...head.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
-      const selected = head.querySelector('[aria-pressed=true]'), other = head.querySelector('[aria-pressed=false]');
+      const views = head.querySelector('.session-views');
       return document.querySelectorAll('.session-views').length === 1 && !head.closest('.folded')
         && buttons.map(b => b.id).join() === 'list-view,tree-view,waterfall-view,' + add.id
-        && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
+        && getComputedStyle(views).backgroundColor === 'rgba(0, 0, 0, 0)'
+        && buttons.every(b => getComputedStyle(b).boxShadow === 'none')
         && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
         && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
         && boxes.every((b, i) => buttons[i].offsetWidth === 34 && buttons[i].offsetHeight === 34
