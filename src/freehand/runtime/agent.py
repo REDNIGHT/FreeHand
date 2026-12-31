@@ -1263,9 +1263,16 @@ class Agent:
             return bool(meta)
         raw = _osutil.read_bytes(p)
         good = self.state_dir / "transcript.last_good.json"
+        saved_sha = meta.get("transcript_sha")
+        raw_sha = sha(raw)
+        # A running writer can be between saves. For offline edits only the recorded prefix is safe to restore.
+        if saved_sha and saved_sha != raw_sha and good.is_file() and not self.locked_elsewhere():
+            accepted = _osutil.read_bytes(good)
+            if sha(accepted) == saved_sha:
+                raw, raw_sha = accepted, saved_sha
         try:
             self.items = self._transcript_items(raw)
-            self.transcript_sha = sha(raw)
+            self.transcript_sha = raw_sha
         except (ValueError, KeyError):
             raw = _osutil.read_bytes(good)
             self.items = self._transcript_items(raw)
@@ -1978,17 +1985,6 @@ class Agent:
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed and not self.locked_elsewhere():
-            # Only the exact accepted prefix may stand in for an offline edit. Otherwise a stale or
-            # unpaired backup could be repaired and written over the valid file before the first turn.
-            saved_sha = self.meta.get("transcript_sha")
-            good = self.state_dir / "transcript.last_good.json"
-            if saved_sha and self.transcript_sha != saved_sha and good.is_file():
-                accepted = _osutil.read_bytes(good)
-                if sha(accepted) == saved_sha:
-                    # Leave the edit on disk for the normal between-turn load and API validation.
-                    self.items = self._transcript_items(accepted)
-                    self.transcript_sha = saved_sha
-                    self.saved_len, self.saved_bytes = len(self.items), len(accepted)
             self.repair_tool_pairs()
         return resumed
 
