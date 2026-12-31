@@ -553,6 +553,19 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     assert not page.exceptions
 
 
+def test_add_remote_opens_project_management_not_conversation(client, chrome_page):
+    targets.repo(client.hub.cwd)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === '添加远端'")
+    click(page, '.mainline-remote')
+    page.wait_for("document.querySelector('[data-section=projectRemotes]')?.textContent.includes('添加远程仓库')")
+    assert page.eval('!view.session') and not page.exceptions
+
+
 def test_select_current_mainline_updates_branches_and_shows_push(client, checkout, chrome_page):
     page, (c, sent) = chrome_page, checkout
     commit(c.cwd, 'pending')

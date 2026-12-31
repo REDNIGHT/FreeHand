@@ -142,6 +142,8 @@ export default {
   "Use for push and pull": "プッシュとプルの両方に使用",
   "Set push destination": "プッシュ先に設定",
   "Set pull source": "プル元に設定",
+  "This affects all branches and worktrees using this remote.":
+    "このリモートを使うすべてのブランチと作業ツリーに影響します。",
   "Choose a remote": "リモートを選択",
   "Add remote…": "リモートを追加…",
   "Add script…": "スクリプトを追加…",

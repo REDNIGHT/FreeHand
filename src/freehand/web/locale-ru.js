@@ -156,6 +156,8 @@ export default {
   "Use for push and pull": "Использовать для отправки и получения",
   "Set push destination": "Назначить для отправки",
   "Set pull source": "Назначить для получения",
+  "This affects all branches and worktrees using this remote.":
+    "Затрагивает все ветки и рабочие деревья, использующие этот репозиторий.",
   "Choose a remote": "Выберите удалённый репозиторий",
   "Add remote…": "Добавить удалённый репозиторий…",
   "Add script…": "Добавить скрипт…",

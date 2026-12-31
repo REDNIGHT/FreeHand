@@ -7,7 +7,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from freehand import gitflow, hgflow, hgremote, hgshares, session
-from freehand.workbench import endpoint, git, push_target, read_git, read_json, require
+from freehand.vcs import hg_root
+from freehand.workbench import endpoint, git, git_root, push_target, read_git, read_json, require
 
 
 STALE = 'Remote or branch changed. Refresh first. 远端或分支已改变，请刷新。'
@@ -73,17 +74,26 @@ def _git_address(root: Path, name: str) -> dict:
             'editable': editable and safe == url, 'version': hashlib.sha256(f'{url}\0{push}'.encode()).hexdigest()}
 
 
-def panel(root: Path, branch: str, *, main: Path | None = None, remotes: list[str] | None = None) -> dict:
+def panel(root: Path, branch: str | None, *, main: Path | None = None, remotes: list[str] | None = None) -> dict:
     if main:
-        paths = hgremote.paths(main)
-        push, pull = hg_targets(main, branch, {path['name']: path for path in paths})
-        items = [dict(path, address=path['url'], editable=True) for path in paths]
+        items = [dict(path, address=path['url'], editable=True) for path in hgremote.paths(main)]
     else:
         if remotes is None:
             remotes = read_git(root, 'remote', names=[]).splitlines()
-        push, pull, _ = git_targets(root, branch, remotes) if branch else ('', '', '')
         items = [_git_address(root, name) for name in remotes]
+    if branch is None:
+        return {'items': items}
+    if main:
+        push, pull = hg_targets(main, branch, {item['name']: item for item in items})
+    else:
+        push, pull, _ = git_targets(root, branch, remotes) if branch else ('', '', '')
     return {'push': push, 'pull': pull, 'branch': branch, 'items': items}
+
+
+def project_panel(cwd: Path) -> dict:
+    if root := hg_root(cwd):
+        return {'cwd': str(cwd), 'vcs': 'hg', 'remotePanel': panel(root, None, main=hgshares.main_root(root))}
+    return {'cwd': str(cwd), 'vcs': 'git', 'remotePanel': panel(git_root(cwd), None)}
 
 
 def git_url(url: str) -> None:
@@ -96,7 +106,10 @@ def git_url(url: str) -> None:
 
 def configure(root: Path, data: dict, *, main: Path | None = None) -> dict:
     require(data.get('confirm') is True, 'Confirm the remote configuration change.')
-    branch = hgflow.current(root)['branch'] if main else read_git(root, 'branch', '--show-current', names=[]).strip()
+    branch = None
+    if data.get('session'):
+        branch = (hgflow.current(root)['branch'] if main
+                  else read_git(root, 'branch', '--show-current', names=[]).strip())
     info = panel(root, branch, main=main)
     require(data.get('expected') == info, STALE, 409)
     name = data.get('name')

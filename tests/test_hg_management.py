@@ -79,7 +79,9 @@ def test_remote(client, repo, tmp_path):
     def op(action, **data):
         return post(client, 'git', sid, action=action, name='default', url=str(other), confirm=True, **data)
 
-    assert op('remote-add')[0] == 200
+    config = dict(folder=str(repo), expected_cwd=str(repo), mainPaths=True, confirm=True,
+                  name='default', url=str(other))
+    assert post(client, 'git', action='remote-add', **config)[0] == 200
     assert get(client, 'hg-info', sid, cwd=repo, tab='remotes')[1]['paths'][0]['url'] == str(other)
     assert op('push')[0] == 409
     outgoing = op('outgoing')[1]
@@ -97,16 +99,17 @@ def test_remote(client, repo, tmp_path):
     assert hg(repo, 'log', '-r', 'tip', '-T', '{desc}') == 'next'
     assert (repo / 'code').read_text() == 'initial\n'
     assert op('incoming')[1]['total'] == 0
-    assert op('remote-remove')[0] == 200
+    assert post(client, 'git', action='remote-remove', **config)[0] == 200
     assert path.read_bytes().startswith(old) and 'default =' not in path.read_text()
 
 
 def test_trust_and_stale_operations(client, repo):
     sid = create(client)
     args = {'action': 'remote-add', 'url': 'https://example.invalid/repo', 'name': 'default', 'confirm': True}
-    assert post(client, 'git', sid, **{**args, 'url': 'https://example.invalid/x\n[ui]'})[0] == 400
+    args.update(folder=str(repo), expected_cwd=str(repo), mainPaths=True)
+    assert post(client, 'git', **{**args, 'url': 'https://example.invalid/x\n[ui]'})[0] == 400
     session.set_trust(repo, False)
-    assert post(client, 'git', sid, **args)[0] == 403
+    assert post(client, 'git', **args)[0] == 403
     assert not (repo / '.hg/hgrc').exists()
     session.set_trust(repo, True)
     a = share(client).cwd

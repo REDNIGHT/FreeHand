@@ -1,4 +1,4 @@
-// Both panels select destinations here. Network operations stay on the existing, confirmed buttons.
+// Project rows manage repository addresses without a branch selection.
 window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) => {
   const { tr } = freehandI18n;
   const expected = data.remotePanel, hg = data.vcs === 'hg';
@@ -6,52 +6,55 @@ window.freehandRemoteRows = ({ pane, data, op, iconButton, danger, preview }) =>
   pane.append(list);
   for (const item of expected.items) {
     const { name, address } = item;
-    const entry = el('div', 'remote-entry');
+    const entry = freehandCheckoutActivity.entry('remote-entry');
     entry.dataset.name = name;
-    const push = expected.push === name, pull = expected.pull === name, both = push && pull;
-    entry.dataset.selected = both ? 'both' : push ? 'push' : pull ? 'pull' : '';
     const submit = (action, extra) => op(action, { confirm: true, name, expected, ...extra });
-    const choose = direction => submit('remote-select', { direction });
-    const left = iconButton('check', tr('Use for push and pull'), () => choose('both'), 'remote-both');
-    left.setAttribute('aria-pressed', String(both));
-    left.disabled = !expected.branch;
     const alias = el('span', 'remote-alias raw', name);
     alias.title = name;
-    const title = el('div', 'remote-title');
+    const title = el('div', 'vcs-title');
     title.append(icon('cloud'), alias);
-    const tools = el('div', 'remote-tools');
-    for (const direction of ['push', 'pull']) {
-      const send = direction === 'push';
-      const label = send ? tr('Set push destination') : tr('Set pull source');
-      const button = iconButton(direction + 'Arrow', label, () => choose(direction), 'remote-' + direction);
-      button.setAttribute('aria-pressed', String(send ? push : pull));
-      button.disabled = !expected.branch;
-      tools.append(button);
-    }
-    const edit = iconButton('pencil', tr('Edit'), async () => {
-      const url = await askText(tr('Remote URL'), name, address, { action: tr('Save') });
-      if (url && url !== address) await submit('remote-edit', { url });
-    }, 'remote-edit');
-    edit.disabled = !item.editable;
-    const duplicate = iconButton('copy', tr('Copy link address'), () => copy(address), 'remote-copy');
-    duplicate.disabled = !address;
-    const remove = iconButton('trash', tr('Remove'), async () => {
-      const note = hg ? address : tr('Local branches and commits are kept.');
-      if (await danger(hg ? tr('Remove path?') : tr('Remove remote?'), `${name}\n${note}`, tr('Remove'))) {
-        await submit('remote-remove', hg ? { url: item.url, mainPaths: true } : {});
+    const tools = el('div', 'vcs-tools remote-tools');
+    const duplicate = freehandCheckoutActivity.copyButton(address, tr('Copy link address'), 'remote-copy');
+    if (expected.branch !== undefined) {
+      const push = expected.push === name, pull = expected.pull === name, both = push && pull;
+      entry.dataset.selected = both ? 'both' : push ? 'push' : pull ? 'pull' : '';
+      const choose = direction => submit('remote-select', { direction });
+      const left = iconButton('check', tr('Use for push and pull'), () => choose('both'), 'remote-both');
+      left.setAttribute('aria-pressed', String(both));
+      left.disabled = !expected.branch;
+      for (const direction of ['push', 'pull']) {
+        const send = direction === 'push';
+        const label = send ? tr('Set push destination') : tr('Set pull source');
+        const button = iconButton(direction + 'Arrow', label, () => choose(direction), 'remote-' + direction);
+        button.setAttribute('aria-pressed', String(send ? push : pull));
+        button.disabled = !expected.branch;
+        tools.append(button);
       }
-    }, 'remote-remove');
-    tools.append(el('span', 'remote-divider'), edit, duplicate, remove);
-    const url = el('div', 'remote-address raw', address || tr('Unavailable'));
+      entry.append(left);
+      tools.append(el('span', 'remote-divider'), duplicate);
+    } else {
+      const warning = tr('This affects all branches and worktrees using this remote.');
+      const edit = iconButton('pencil', tr('Edit'), async () => {
+        const url = await askText(tr('Remote URL'), `${name}\n${warning}`, address, { action: tr('Save') });
+        if (url && url !== address) await submit('remote-edit', { url });
+      }, 'remote-edit');
+      edit.disabled = !item.editable;
+      const remove = iconButton('trash', tr('Remove'), async () => {
+        const note = hg ? address : tr('Local branches and commits are kept.');
+        const title = hg ? tr('Remove path?') : tr('Remove remote?');
+        if (await danger(title, `${name}\n${note}\n${warning}`, tr('Remove'))) {
+          await submit('remote-remove', hg ? { url: item.url, mainPaths: true } : {});
+        }
+      }, 'remote-remove');
+      tools.append(edit, duplicate, remove);
+    }
+    const url = el('div', 'vcs-caption remote-address raw', address || tr('Unavailable'));
     url.title = address;
     if (item.pushAddress && item.pushAddress !== address) {
       url.title = `${tr('Push')}: ${item.pushAddress}\n${tr('Pull')}: ${address}`;
     }
-    entry.append(left, title, tools, url);
+    entry.append(title, tools, url);
     if (preview) preview(entry, item);
-    entry.onpointerdown = e => {
-      if (e.pointerType === 'touch' && !e.target.closest('button')) left.focus({ preventScroll: true });
-    };
     list.append(entry);
   }
 };

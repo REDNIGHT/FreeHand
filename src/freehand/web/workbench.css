@@ -235,13 +235,9 @@ dialog.settings .card.conn-sub .model-row-add:hover { color: var(--ink); }
 .vcs-pane:empty { display: none; }
 .workbench .wb-tabs.hg-tabs { flex-wrap: wrap; }
 .hg-named-heading { justify-content: space-between; }
-.hg-refs { gap: 12px; container-type: inline-size; }
-.hg-ref { flex-wrap: nowrap; }
-.hg-ref .file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hg-ref .btn { flex-shrink: 0; }
+.hg-refs { container-type: inline-size; }
 @container (max-width: 400px) {
-  .hg-ref { gap: 4px; }
-  .hg-ref .btn, .hg-set-branch { font-size: 12px; padding: 5px 6px; }
+  .hg-set-branch { font-size: 12px; padding: 5px 6px; }
 }
 .hg-worktree .what, .hg-scan-result { overflow-wrap: anywhere; }
 .workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }
@@ -256,9 +252,8 @@ dialog.settings .card.conn-sub .model-row-add:hover { color: var(--ink); }
 .hg-share-form select { width: 100%; padding: 7px 30px 7px 10px; margin-top: 8px; border: 1px solid var(--hair);
   border-radius: 8px; background-color: var(--bg); color: var(--ink); }
 .hg-share-form .wb-error { color: var(--red); }
-.checkout-title, .checkout-ref { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.checkout-ref { flex: 1; }
-.checkout-title b, .checkout-ref .file-name { min-width: 0;
+.checkout-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.checkout-title b { min-width: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .checkout-time { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }

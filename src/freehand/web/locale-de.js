@@ -162,6 +162,8 @@ export default {
   "Use for push and pull": "Für Push und Pull verwenden",
   "Set push destination": "Push-Ziel festlegen",
   "Set pull source": "Pull-Quelle festlegen",
+  "This affects all branches and worktrees using this remote.":
+    "Dies betrifft alle Branches und Worktrees, die dieses Remote verwenden.",
   "Choose a remote": "Remote auswählen",
   "Add remote…": "Remote hinzufügen…",
   "Add script…": "Skript hinzufügen…",

@@ -157,6 +157,8 @@ export default {
   "Use for push and pull": "Gönderme ve çekme için kullan",
   "Set push destination": "Gönderme hedefi olarak ayarla",
   "Set pull source": "Çekme kaynağı olarak ayarla",
+  "This affects all branches and worktrees using this remote.":
+    "Bu uzak depoyu kullanan tüm dallar ve çalışma ağaçları etkilenir.",
   "Choose a remote": "Uzak depo seç",
   "Add remote…": "Uzak depo ekle…",
   "Add script…": "Betik ekle…",
