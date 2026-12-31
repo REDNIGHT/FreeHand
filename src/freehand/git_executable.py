@@ -12,12 +12,19 @@ import tempfile
 
 WORKTREE_LIST = ('worktree', 'list', '--porcelain', '-z')
 FILTERED_LOG = ('log', '--since-as-filter=@1', '--branches', '--')
+SNAPSHOT_ADD = ('add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul')
+INITIAL_BRANCH = ('init', '--template=', '--initial-branch=main', 'project')
 MAINLINE_FETCH = ('fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap=')
 # An empty wildcard match succeeds even in an unborn bare repository. Never probe against a user's remote.
 FETCH_PROBE = (*MAINLINE_FETCH, '--dry-run', '--', '.', 'refs/heads/*:refs/remotes/probe/*')
 MACOS = sys.platform == 'darwin'
 SYSTEM_GIT = '/usr/bin/git'
 LOCAL_GITS = ('/opt/homebrew/bin/git', '/usr/local/bin/git')
+
+
+def unsupported_option(option: str) -> str:
+    return (f"Git does not support {option}. Upgrade Git or check Freehand's PATH, then restart Freehand. "
+            "当前 Git 不支持该参数。请升级 Git 或检查 Freehand 的 PATH，然后重启 Freehand。")
 
 
 def git_command(prefix: Sequence[str], *args: str) -> list[str]:
@@ -28,6 +35,10 @@ def git_command(prefix: Sequence[str], *args: str) -> list[str]:
             argv[0] = _capable_git(path, WORKTREE_LIST)
         elif args[:1] == ('log',) and any(arg.startswith('--since-as-filter=') for arg in args):
             argv[0] = _capable_git(path, FILTERED_LOG)
+        elif args[-len(SNAPSHOT_ADD):] == SNAPSHOT_ADD:
+            argv[0] = _capable_git(path, SNAPSHOT_ADD)
+        elif args[:1] == ('init',) and any(arg.startswith('--initial-branch=') for arg in args):
+            argv[0] = _capable_git(path, INITIAL_BRANCH)
         elif args[:len(MAINLINE_FETCH)] == MAINLINE_FETCH:
             argv[0] = _capable_git(path, FETCH_PROBE)
     return argv
@@ -56,9 +67,11 @@ def _capable_git(path: str, probe: tuple[str, ...]) -> str:
     # Probe in an empty repository, independent of the current project and its configuration.
     try:
         with tempfile.TemporaryDirectory() as cwd:
-            if _probe(cwd, SYSTEM_GIT, 'init', '--bare', '--template=')[0] != 0:
+            # In a bare repo, add fails before parsing its options.
+            init = ('init', '--template=') if probe == SNAPSHOT_ADD else ('init', '--bare', '--template=')
+            if _probe(cwd, SYSTEM_GIT, *init)[0] != 0:
                 return 'git'
-            # Apple Git rejects an unknown log argument with 128, but worktree and fetch options with 129.
+            # Apple Git rejects an unknown log argument with 128, but unsupported command options with 129.
             unsupported = 128 if probe == FILTERED_LOG else 129
             if _probe(cwd, SYSTEM_GIT, *probe)[0] != unsupported:
                 return 'git'

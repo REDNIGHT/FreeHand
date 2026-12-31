@@ -97,7 +97,7 @@ def test_inline_skills_are_memory_text_not_separate_settings(client, isolated_ho
     status, result = wb.get(client, "project-references", sid, prefix="/")
     assert status == 200
     items = {item["name"]: item for item in result["items"]}
-    assert items["review"] == {"name": "review", "description": "Review a change"}
+    assert items["review"] == {"name": "review", "description": "Review a change", "kind": "skill"}
     assert "manual" not in items and "trim" not in items and "plan" in items
     assert "skills" not in data
     memory = "提交前用 /review 检查。保留 /missing。"

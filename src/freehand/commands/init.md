@@ -1,9 +1,7 @@
 ---
-description: write an AGENTS.md for this repository
+description: 为当前仓库编写或改进 AGENTS.md
 fold: true
 ---
 
-Look through this repository and write an AGENTS.md at its root for coding agents that work here: how to set
-it up, build, lint and run the tests (the exact commands), how the code is laid out, and the conventions and
-rules that matter here. Keep it short and specific to this repository. If there is an AGENTS.md already,
-improve it rather than starting over.
+查看当前仓库，在根目录为在此工作的编程 Agent 编写 AGENTS.md。说明环境配置、构建、静态检查和运行测试的具体命令，
+介绍代码布局以及重要的约定和规则。内容要简短，针对本仓库。如果已有 AGENTS.md，请在原有基础上改进，不要从头重写。
