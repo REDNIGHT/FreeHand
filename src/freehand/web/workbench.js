@@ -651,12 +651,9 @@
     refresh.title = "Refresh local branches";
     refresh.setAttribute("aria-label", refresh.title);
     refresh.replaceChildren(icon("refresh"), el("span", "", "Refresh"));
-    if (tools) {
-      tools.append(refresh);
-      return field;
-    }
-    const bar = el("div", "branch-tools");
-    bar.append(field, refresh);
+    const bar = tools || el("div", "branch-tools");
+    bar.prepend(field);
+    bar.append(refresh);
     return bar;
   }
 
