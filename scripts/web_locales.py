@@ -84,14 +84,14 @@ def check(web=WEB):
     yield from issues('zh', source, source)
     for path in sorted(web.glob('locale-*.js')):
         yield from issues(path.name, source, catalog(path))
-    # Waterfall is the only extension with a bilingual catalog.
+    # Workflow is the only extension with a bilingual catalog.
     registered = set(source)
     if '  const localZh = {' in (web / 'i18n.js').read_text(encoding='utf-8'):
         local = catalog(web / 'i18n.js', 'localZh')
         yield from issues('localZh', local, local)
         registered.update(local)
     for path in sorted(web.glob('*.js')):
-        if path.name.startswith('locale-') or path.name == 'waterfall.js':
+        if path.name.startswith('locale-') or path.name == 'workflow.js':
             continue
         code = path.read_text(encoding='utf-8')
         if path.name == 'i18n.js':

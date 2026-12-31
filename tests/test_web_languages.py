@@ -288,7 +288,7 @@ def test_local_panels_follow_language_without_replacing_drafts(client, chrome_pa
         assert page.eval("draft.isConnected && draft.value === 'Task panel $1' && "
                          "draft.placeholder === freehandI18n.tr('Continue the previous work…')")
         assert page.eval("freehandI18n.tr('Merge $1 into $2', 'hotfix-$2', 'main')").count('hotfix-$2') == 1
-        assert page.eval("freehandI18n.tr('Waterfall')") == 'Waterfall'
+        assert page.eval("freehandI18n.tr('Workflow')") == 'Workflow'
         if lang == 'fr':
             review_screenshots(page, 'localized-scheduler')
     assert client.hub.controller(sid).agent.meta['model_calls'] == 0

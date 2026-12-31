@@ -979,7 +979,7 @@ class Workbench:
             return self._post(action, data)
         if action in ("restore", "flow"):
             # Like a flow checkout switch, take the scheduler lock before the workbench lock.
-            with self.hub.waterfall.lock, self.lock:
+            with self.hub.workflow.lock, self.lock:
                 return self._post(action, data)
         with self.lock:
             if action == "git" and data.get("action") in (
@@ -1018,10 +1018,10 @@ class Workbench:
             require(source.is_dir() and (source / "session.json").is_file(), "Not a session.")
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
-            from freehand import waterfall
-            task = waterfall.load_task(source)
+            from freehand import workflow
+            task = workflow.load_task(source)
             if task:
-                self.hub.waterfall.restore(source, target, task)
+                self.hub.workflow.restore(source, target, task)
             else:
                 cwd = Path(read_json(source / "config.json").get("workdir") or source)
                 with checkout_guard.binding(cwd, restore=True):
@@ -1168,7 +1168,7 @@ class Workbench:
             return worktree_switch.queue(self, c, cwd, data)
         if action == "switch-worktree":
             from freehand import conversation_branch, worktree_snapshot
-            require(not c.waterfall_stage, conversation_branch.FLOW_CHECKOUT, 409)
+            require(not c.workflow_stage, conversation_branch.FLOW_CHECKOUT, 409)
             worktree_snapshot.verify_selection(cwd, data)
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             return {"state": self._switch(c, cwd, data)}

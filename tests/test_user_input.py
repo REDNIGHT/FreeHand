@@ -761,7 +761,7 @@ def test_headless_followup_does_not_advertise_or_run_the_tool(tmp_path, isolated
         srv.close()
 
 
-def test_unattended_waterfall_does_not_block_and_next_manual_turn_can_ask(tmp_path, isolated_home):
+def test_unattended_workflow_does_not_block_and_next_manual_turn_can_ask(tmp_path, isolated_home):
     srv = FakeResponses([[ask(wait=True)], [say("OK")], [ask()], [say("Ready")]])
     try:
         session.save_setting("api_base", srv.url)

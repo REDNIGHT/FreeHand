@@ -135,14 +135,14 @@ jobs:
       - name: Install MathML font on Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-lmodern
-      - name: Windows file, terminal, attachment and waterfall journeys
+      - name: Windows file, terminal, attachment and workflow journeys
         if: runner.os == 'Windows'
         env:
           FREEHAND_UI_ARTIFACTS: test-results/failures
         run: >-
           uv run --no-sync python .github/scripts/ci.py retry --
           uv run --no-sync pytest -q --suite=browser --require-browser
-          tests/test_web_workbench.py tests/test_web_images.py tests/test_web_waterfall.py
+          tests/test_web_workbench.py tests/test_web_images.py tests/test_web_workflow.py
           -k "test_drive_paths or test_terminal_does_not_send or test_workbench_panels_file_csv_git
           or test_files_shows_its_folder or test_image_actions_copy
           or test_add_and_remove_checkout_from_board or test_switch_flow_from_board_and_tree

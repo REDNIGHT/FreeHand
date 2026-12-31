@@ -4,12 +4,12 @@ from freehand.extensions import auto_commit, auto_merge, bot_context, flow_hando
 
 
 def _flow_hint(c, info) -> str:
-    if not c.waterfall_stage:
+    if not c.workflow_stage:
         return ''
     command = session.own_command()
-    if c.waterfall_stage == 'prep' and info.get('flow_pinned_at'):
-        return f'\n\n当前对话是瀑布流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。'
-    return f'\n\n当前对话属于瀑布流，可通过 `{command} flow --help` 查询相关流和对话信息。'
+    if c.workflow_stage == 'prep' and info.get('flow_pinned_at'):
+        return f'\n\n当前对话是工作流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。'
+    return f'\n\n当前对话属于工作流，可通过 `{command} flow --help` 查询相关流和对话信息。'
 
 
 def suffix(c, *, command: dict) -> str:
@@ -17,7 +17,7 @@ def suffix(c, *, command: dict) -> str:
               or command.get('kinds', {}).get('merge') == 'builtin')
     info = session._header(c.dir)
     # An ordinary conversation can have a tree parent too.
-    flow_id = info.get('tree_parent') if c.waterfall_stage else None
+    flow_id = info.get('tree_parent') if c.workflow_stage else None
     explicit_commit_or_merge = (command.get('name') in ('commit', 'merge')
                                 or any(name in command.get('kinds', {}) for name in ('commit', 'merge')))
     commit = '' if explicit_commit_or_merge else auto_commit.prompt_suffix(c)

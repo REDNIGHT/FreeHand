@@ -27,7 +27,7 @@
 | F012 | 对话树空节点、排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
 | F013 | 定时发送消息，继续已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 对话回退与分叉 | `refactor/extension-boundaries` | 应用层 | 使用官方消息定位和 `Agent.cut_items()` |
-| F015 | 侧栏顶部靠右：设置、搜索、活动、新建会话、收起侧栏；项目标题行：对话列表、对话树、瀑布流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
+| F015 | 侧栏顶部靠右：设置、搜索、活动、新建会话、收起侧栏；项目标题行：对话列表、对话树、工作流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 部分：跨进程快照与删除互斥 |
 | F018 | Markdown 内置命令、任务规划、对话调度与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
@@ -54,7 +54,7 @@
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
 | F039 | 对话模式菜单：正常、只读、禁止发送 | `FreeHand-Waterfall-01` | 适配 | 无 |
 | F040 | 对话树选中项目，空白对话区与项目、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
-| F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档、流信息与流记忆 | `waterfall-panel` | 适配 | 无等价实现 |
+| F041 | 工作流项目面板：工作树流、阶段队列、调度执行、归档、流信息与流记忆 | `waterfall-panel` | 适配 | 无等价实现 |
 | F042 | 已有会话跨已保存连接切换模型 | `sync/upstream-features` | 应用层 | #1038 |
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037、#1375 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
@@ -142,9 +142,9 @@
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F040 项目技能 | `project_skills.py`、`web/project-skills.js`、`web/project-panel.css` | 按需展示、模型调用勾选、打开/复制目录、移至废纸篓 |
 | F040 AI 项目规则 | `web/project-rules.js`、`project_rules.py` | 多工具规则预览、编辑、创建、导入及 AI 整理草稿 |
-| F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
-| F041 执行交接 | `waterfall.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
-| F041 流记忆 | `extensions/flow_memory.py`、`waterfall.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
+| F041 | `workflow.py`、`workflow_checkout.py`、`web/workflow.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
+| F041 执行交接 | `workflow.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
+| F041 流记忆 | `extensions/flow_memory.py`、`workflow.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、移区、排序与控制本流 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 64 轮内查找合并多页后一次插入；保留按需工具预览、已加载内容和手动重试 |
@@ -186,8 +186,8 @@
 | F062 窗口 | `extensions/context_limits.py`、`web/session-info.*` | 按会话、连接和模型保存手填窗口；清空恢复自动识别，重开只在内存补缺 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 全局默认 80%，对话只保存 Token 阈值；百分比按当前窗口显示 |
 | F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py` | 每库独立缓存，按需补全；项目与 Bot 记忆只解析显式引用 |
-| F064 | `server.py`、`session.py`、`session_search.py`、`waterfall.py` | 按项目过滤摘要和搜索预热，保留排序 |
-| F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/waterfall.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
+| F064 | `server.py`、`session.py`、`session_search.py`、`workflow.py` | 按项目过滤摘要和搜索预热，保留排序 |
+| F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/workflow.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
 | F065 | `extensions/project_memory.py`、`extensions/turn_prompt.py`、`workbench.py` | `config.json` 按项目保存，默认关闭 |
 | F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
 | F067 | `commit_stats.py`、`workbench.py`、`web/commit-stats.js`、`web/project-panel.*` | 按需统计本地 Git/Hg 提交，可排除合并，不加载对话 |
@@ -256,7 +256,7 @@ F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、�
 调度失败时停流，未发出的任务保留队位；执行区区分手动暂停、中断、执行失败和重启未完成。
 执行消息在流分页全程可编辑并自动保存，仅从排队区进入执行区时发送，不影响当前回合。详情按需查询，不读取版本历史。
 每次调度前核对流、对话与实际工作树和分支。不一致时任务留在原位并停流，禁用的分支按钮仍保留黄色警告。
-F041 选中附有流的空节点或瀑布流底部流按钮，共用「流信息」分页，显示流名称、工作树路径、分支和主线。
+F041 选中附有流的空节点或工作流底部流按钮，共用「流信息」分页，显示流名称、工作树路径、分支和主线。
 「主线」下方可开启流记忆，自动保存，支持 `/` 命令和技能、`//` 网络技能。仅本流对话（含置顶、自动执行）从下一轮共享。
 空白、关闭或超过 2,000 字符时不发送，保留原文。流改名、切换工作树、对话归档恢复不影响记忆；删除流后不再保留。
 仅从流信息整体切换至同仓库未绑定其他流的工作树，包含嵌套和归档对话。任一成员忙碌或有 `/wait` 时拒绝，失败回滚，不删除原目录。
@@ -272,7 +272,7 @@ F012 空节点仅存入树布局，不创建会话。悬停普通空节点可新
 双击名称重命名，支持拖动排序、嵌套和折叠；右键删除后子项原位上移一级。
 回归：`tests/test_conversation_tree.py`、`tests/test_web_conversation_tree.py`。
 对话树当前选中行仅在鼠标悬停时显示右侧新建子对话和更多按钮，移开即隐藏；右键菜单与状态图标保留。
-F015 侧栏取消底部服务网址按钮，列表与树占满剩余高度。瀑布流（F041）是左侧独立面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
+F015 侧栏取消底部服务网址按钮，列表与树占满剩余高度。工作流（F041）是左侧独立面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
 F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示待答、运行和未读；重开或标为已查看后消除未读。
 普通列表和置顶区保留服务端顺序，运行、完成、已读或草稿变化只更新标记。置顶与对话树的层级顺序不变。
 F018、F024、F030 发送失败或首发中途切换时，原文、图片、文件和对话引用回到所属草稿，排在后续输入之前。
@@ -373,7 +373,7 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 macOS 15 及以上、Windows 和 Linux（需要 `gio trash`）均移入系统废纸篓或回收站。
 系统回收不可用或移动失败时保留登记并报错，不改为永久删除。
 右侧工作树和删除对话时，手动勾选可回收外部 Hg Share，无需创建登记。主目录和外部 Share 须均已信任，
-现场核对共享仓库和目录身份；不勾选不动磁盘文件。AI 和瀑布流清理仍限托管 Share。
+现场核对共享仓库和目录身份；不勾选不动磁盘文件。AI 和工作流清理仍限托管 Share。
 移除 Hg Share 不要求提交已合入主线，共享仓库保留提交历史。
 系统废纸篓放回文件夹不会恢复托管登记。
 清洁度按 Git / Hg 原生忽略规则判断，已跟踪改动及普通未跟踪文件仍阻止移除。被忽略文件不阻止清理：
@@ -586,7 +586,7 @@ F033 右侧工作树分页的搜索、新建、刷新及 Hg 收集固定在同�
 只收集未归档对话。归档或取消归档后手动刷新，右栏名单、搜索、工作树菜单和新对话的数量与悬停名称同步更新。
 快照不可读或版本不符时提示手动刷新，不显示过期数据、不自动扫描或改写。删除工作树时仍独立检查包括归档对话在内的所有绑定。
 失效不自动重查，创建、换对话、搜索、回合结束、重启都不改快照。切换、删除和首发独立实时复核。
-手动切换（含瀑布流）采用工作树实际分支或书签，Git 移除也不要求版本与列表一致。上次读取失败不阻止重新选择；
+手动切换（含工作流）采用工作树实际分支或书签，Git 移除也不要求版本与列表一致。上次读取失败不阻止重新选择；
 仍核对目录身份与仓库归属，目录被替换时拒绝。
 
 F034 任务数据固定存放在当前 Git 工作树或 Hg Share 的 `.tasks/`，按需创建。项目共享多个平级资料目录，
@@ -694,10 +694,10 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F038 | `test_wait.py`、`test_web_wait.py` |
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py`、`test_project_skills.py` |
-| F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py`；[跨平台验收](todo/瀑布流.md#跨平台验收) |
-| F041 执行交接 | `test_flow_handoff.py`、`test_waterfall.py` |
-| F041 流记忆 | `test_flow_memory.py`、`test_web_waterfall.py` |
-| F041 流命令 | `test_flow_command.py`、`test_web_waterfall.py` |
+| F041 | `test_workflow.py`、`test_web_workflow.py`、`test_web_layout.py`；[跨平台验收](todo/工作流.md#跨平台验收) |
+| F041 执行交接 | `test_flow_handoff.py`、`test_workflow.py` |
+| F041 流记忆 | `test_flow_memory.py`、`test_web_workflow.py` |
+| F041 流命令 | `test_flow_command.py`、`test_web_workflow.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
@@ -737,7 +737,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F062 窗口 | `test_context_window.py`、`test_session_connection_move.py`、`test_web_session_info.py` |
 | F062 压缩 | `test_web_workbench.py`、`test_workbench.py`、`test_web_session_info.py` |
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |
-| F064 | `test_server.py`、`test_web_project_panel.py`、`test_waterfall.py` |
+| F064 | `test_server.py`、`test_web_project_panel.py`、`test_workflow.py` |
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |
 | F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 | F067 | `test_commit_stats.py`、`test_web_project_panel.py` |
@@ -780,4 +780,4 @@ AI Bash 命令在用户的 `pre_bash` 钩子前检查。只防常见误写，不
 不拦截用户手动执行的 `!` 命令。关闭后恢复原提示，不改历史记录。
 
 F039 禁止发送时仍可编辑草稿和增删附件，阻止发送、排队与重试，并暂停该会话定时任务（含立即唤醒）。
-解除后计划仍暂停，需要手动启用。瀑布流自动执行不受手动输入限制。
+解除后计划仍暂停，需要手动启用。工作流自动执行不受手动输入限制。

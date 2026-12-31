@@ -765,7 +765,7 @@
       mark.append(icon("check"));
       line.setAttribute("aria-current", "true");
       line.prepend(mark);
-    } else if (sid && !view.state?.waterfall_stage &&
+    } else if (sid && !view.state?.workflow_stage &&
         (!hg || tree.identity && (!tree.unregistered || tree.selectable || tree.needsTrust))) {
       const change = iconButton("switchRef", tr("Switch worktree"),
         () => window.freehandPanels.switchWorktree(tree, data.cwd), "tree-switch");
@@ -1148,7 +1148,7 @@
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const { tools } = refRow(item.bookmark, item, item.active);
-        if (!item.active && !view.state?.waterfall_stage) {
+        if (!item.active && !view.state?.workflow_stage) {
           tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args)));
         }
         tools.append(iconButton("pencil", tr("Rename…"), async () => {
@@ -1184,7 +1184,7 @@
         await ok("branch-create", args);
       }, "hg-set-branch");
       const named = row(el("span", "git-sync", tr("Named branches")));
-      if (!view.state?.waterfall_stage) named.append(createBranch);
+      if (!view.state?.workflow_stage) named.append(createBranch);
       named.classList.add("hg-named-heading");
       pane.append(named);
       if (data.new_branch) {
@@ -1195,7 +1195,7 @@
         const current = b.node === data.node && b.branch === data.branch;
         const label = b.branch + (b.closed ? tr(" · closed") : "");
         const { tools } = refRow(label, b, current);
-        if (!current && !view.state?.waterfall_stage) {
+        if (!current && !view.state?.workflow_stage) {
           tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
         }
         if (!b.closed) {
@@ -1281,7 +1281,7 @@
     taskPanel: (body, sid) => window.freehandTaskPanel.open(body, sid),
     sessionInfo: (body, sid) => window.freehandSessionInfo(body, sid),
     bot: (body, sid) => window.freehandBotPanel.open(body, sid),
-    flow: (body, sid) => window.freehandWaterfall.taskPanel(body, sid),
+    flow: (body, sid) => window.freehandWorkflow.taskPanel(body, sid),
     scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
     // Leave mounted controls in English for the observer. Rebuilding the drawer to change languages
     // would lose the selected folder, draft commit message or live preview.
@@ -1642,7 +1642,7 @@
             line.dataset.branch = branch;
             branchRows.append(line);
             if (branch === data.branch) continue;
-            if (!view.state?.waterfall_stage) {
+            if (!view.state?.workflow_stage) {
               tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch })));
             }
             tools.append(
@@ -2158,7 +2158,7 @@
             const done = await post("restore", { id: s.id });
             await loadOverview();
             await openSession(done.id);
-            if (view.state?.waterfall_stage) await window.freehandWaterfall.tasksChanged(view.state);
+            if (view.state?.workflow_stage) await window.freehandWorkflow.tasksChanged(view.state);
           }), forget));
       }
       if (!data.items.length) body.append(el("div", "card empty", tr("Trash is empty.")));

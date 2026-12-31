@@ -16,7 +16,7 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 [Compétences en ligne](#05-compétences-en-ligne) ·
 [Panneau des tâches](#07-panneau-des-tâches) ·
 [Bot](#09-bot) ·
-[Flux en cascade](#10-flux-en-cascade) ·
+[Flux de travail](#10-flux-de-travail) ·
 [Liste des fonctions (en chinois)](docs/local-features.md)
 
 > **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
@@ -36,7 +36,7 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 | [07 Panneau des tâches](#07-panneau-des-tâches) | Transformer les documents en tâches à valider |
 | [08 Tâches planifiées](#08-tâches-planifiées) | Reprendre la conversation à l’heure voulue |
 | [09 Bot](#09-bot) | Attribuer une mission et une mémoire à une conversation |
-| [10 Flux en cascade](#10-flux-en-cascade) | Exécuter les tâches dans l’ordre par répertoire |
+| [10 Flux de travail](#10-flux-de-travail) | Exécuter les tâches dans l’ordre par répertoire |
 
 [Autres fonctionnalités](#autres-fonctionnalités) ·
 Modes de conversation · Questions de l’IA · Préfixes de branche ·
@@ -293,7 +293,7 @@ pour le dépôt Git ou Mercurial local. Il n’est pas nécessaire de charger le
 
 ![Rôle, mémoire et prochaine exécution](docs/assets/rednight/bot-en.png)
 
-## 10 Flux en cascade
+## 10 Flux de travail
 
 **Exécuter les tâches dans l’ordre par répertoire.**
 

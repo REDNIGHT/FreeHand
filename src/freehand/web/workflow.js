@@ -1,8 +1,8 @@
 // A project selection here is local to the board. It never replaces the conversation or its draft.
-window.freehandWaterfall = (() => {
+window.freehandWorkflow = (() => {
   const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
   const {button} = freehandPanels;
-  const board = $('wf-board'), projects = $('wf-projects'), url = '/api/waterfall/flows';
+  const board = $('wf-board'), projects = $('wf-projects'), url = '/api/workflow/flows';
   const viewport = el('div', 'wf-viewport'), frame = el('div', 'wf-frame');
   viewport.append(frame);
   const stages = ['prep', 'queued', 'running', 'done'];
@@ -32,7 +32,7 @@ window.freehandWaterfall = (() => {
   addFlow.onclick = guard(add);
   const refresh = button('icon', 'Refresh flows', icon('refresh'));
   refresh.onclick = guard(() => load(path, true));
-  $('waterfall').querySelector('.side-tools').append(refresh);
+  $('workflow').querySelector('.side-tools').append(refresh);
   const client = crypto.randomUUID();  // Local actions already refresh the board after the response.
   const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, client, ...data});
   const select = id => {
@@ -40,7 +40,7 @@ window.freehandWaterfall = (() => {
     keep('freehand.waterfallSelected', selected);
   };
   function sync() {
-    if ($('waterfall').hidden) {
+    if ($('workflow').hidden) {
       stream?.abort();
       if (path) ++request;
       path = projectList = null;
@@ -79,7 +79,7 @@ window.freehandWaterfall = (() => {
     }
     if (!project) return;
     // Only an explicit refresh settles finished turns and rechecks the open task's input mode.
-    const session = view.state?.waterfall_stage && view.state.project === path ? view.session : null;
+    const session = view.state?.workflow_stage && view.state.project === path ? view.session : null;
     const data = manual ? await act('refresh', {session}, project) : await api(url + query(path));
     if (ticket !== request) return;
     if (data.state && data.state.id === view.session) {
@@ -258,7 +258,7 @@ window.freehandWaterfall = (() => {
     b.ondragstart = e => {
       dragging = {row, flow};
       e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('application/x-freehand-waterfall', row.id);
+      e.dataTransfer.setData('application/x-freehand-workflow', row.id);
     };
     b.ondragend = () => { dragging = null; clearTarget(); };
   }
@@ -594,7 +594,7 @@ window.freehandWaterfall = (() => {
   }
   function syncComposer() {
     const st = view.state, current = document.querySelector('.wf-composer');
-    const sid = st?.waterfall_stage === 'prep' && !st.archived && log.querySelector('.welcome') ? st.id : null;
+    const sid = st?.workflow_stage === 'prep' && !st.archived && log.querySelector('.welcome') ? st.id : null;
     if (current && current.dataset.sid !== sid) current.remove();
     if (!sid || current?.dataset.sid === sid) return;
     const body = el('div', 'wf-composer');

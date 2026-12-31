@@ -43,7 +43,7 @@ from typing import Any, Callable, Literal
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session,
                       session_search,
                       snapshots, ui, usercommands, vcs, workbench)
-from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, waterfall
+from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, workflow
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -395,8 +395,8 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.scheduler = Scheduler(self)
-        self.waterfall = waterfall.Waterfall(self)
-        self.waterfall.recover()  # Controllers opened by recovery can already report an external release.
+        self.workflow = workflow.Workflow(self)
+        self.workflow.recover()  # Controllers opened by recovery can already report an external release.
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
@@ -591,8 +591,8 @@ class Hub:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
         its session.json, as its title is."""
         c = self.controller(sid)
-        if name == "archived" and c.waterfall_stage:
-            self.waterfall.archive(c, on)
+        if name == "archived" and c.workflow_stage:
+            self.workflow.archive(c, on)
         else:
             if name == "archived" and on:
                 self.scheduler.revoke(sid)
@@ -643,9 +643,9 @@ class Hub:
         return path
 
     def _idle_project_sessions(self, path: str) -> list[dict[str, Any]]:
-        if self.waterfall.active:
-            nodes = self.waterfall.layout(background=True).empty_nodes
-            if any(nodes.get(fid, {}).get("project") == path for fid in self.waterfall.active):
+        if self.workflow.active:
+            nodes = self.workflow.layout(background=True).empty_nodes
+            if any(nodes.get(fid, {}).get("project") == path for fid in self.workflow.active):
                 raise ApiError(409, "A flow is running in this project.")
         rows = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) == path)
         for s in rows:
@@ -657,7 +657,7 @@ class Hub:
     def set_project_loaded(self, path: Any, loaded: Any) -> None:
         if not isinstance(path, str) or not Path(path).is_absolute() or not isinstance(loaded, bool):
             raise ApiError(400, "Choose a project and loading state.")
-        with self.waterfall.lock:
+        with self.workflow.lock:
             rows = [] if loaded else self._idle_project_sessions(path)
             with session._settings_lock():
                 settings = session.read_settings()
@@ -1012,8 +1012,8 @@ class Hub:
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
         if any(t.owner == c.dir.name and t.process.poll() is None for t in list(self.workbench.terminals.values())):
             raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
-        if c.waterfall_stage == "running":
-            self.waterfall.settle_before_removal(c.dir.name)
+        if c.workflow_stage == "running":
+            self.workflow.settle_before_removal(c.dir.name)
 
     def trash(self, c: Controller) -> None:
         session._move_to_trash(c.dir)  # Both removal paths already hold the session and checkpoint locks.
@@ -1347,17 +1347,17 @@ class Handler(BaseHTTPRequestHandler):
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "flow":
-            self.json(hub.waterfall.task_info(parts[2]))
-        elif parts == ["api", "waterfall", "flows"]:
-            self.json(hub.waterfall.snapshot(query.get('path'), current=query.get('session')))
-        elif parts == ["api", "waterfall", "flows", "events"]:
+            self.json(hub.workflow.task_info(parts[2]))
+        elif parts == ["api", "workflow", "flows"]:
+            self.json(hub.workflow.snapshot(query.get('path'), current=query.get('session')))
+        elif parts == ["api", "workflow", "flows", "events"]:
             self.send_response(200)
             self.send_header('Content-Type', 'application/x-ndjson')
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.close_connection = True
             try:
-                for item in hub.waterfall.updates(query.get('path')):
+                for item in hub.workflow.updates(query.get('path')):
                     self.wfile.write(((json.dumps(item) if item else '') + '\n').encode())
                     self.wfile.flush()
             except OSError:
@@ -1658,8 +1658,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
-        if len(parts) == 4 and parts[:3] == ["api", "waterfall", "flows"]:
-            return hub.waterfall.action(parts[3], data)
+        if len(parts) == 4 and parts[:3] == ["api", "workflow", "flows"]:
+            return hub.workflow.action(parts[3], data)
         if len(parts) == 3 and parts[:2] == ["api", "scheduler"]:
             try:
                 return hub.scheduler.api(parts[2], data)
@@ -1933,7 +1933,7 @@ class Handler(BaseHTTPRequestHandler):
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
                 key = str(data.get("key"))
-                if key in ("read_only", "input_locked") and c.waterfall_stage:
+                if key in ("read_only", "input_locked") and c.workflow_stage:
                     raise ControlError("The flow controls the input mode. 流内对话的输入模式由流管理。")
                 c.configure(key, data.get("value"), data.get("connection"))
                 if key in session.CONVERSATION_DEFAULTS:
@@ -1959,7 +1959,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     def close_workbench() -> None:
         hub.waits.stop.set()
         hub.scheduler.close()
-        hub.waterfall.close()
+        hub.workflow.close()
         for controller in list(hub.controllers.values()):
             controller.closed = True
             controller.suggestions.cancel()

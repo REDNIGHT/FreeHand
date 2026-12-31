@@ -32,7 +32,7 @@ window.freehandProject = (() => {
     if (project.nodeId) {
       const group = view.overview.projects.find(p => p.path === project.path);
       if (group?.empty_nodes?.some(n => n.id === project.nodeId && n.flow)) {
-        return freehandWaterfall.info(project.path, project.nodeId);
+        return freehandWorkflow.info(project.path, project.nodeId);
       }
       return openDrawer('emptyNode', '', [], []);
     }

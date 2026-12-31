@@ -19,7 +19,7 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 [Network skills](#05-network-skills) ·
 [Task panel](#07-task-panel) ·
 [Bot](#09-bot) ·
-[Waterfall](#10-waterfall) ·
+[Workflow](#10-workflow) ·
 [Full feature list (Chinese)](docs/local-features.md)
 
 > **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
@@ -39,7 +39,7 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 | [07 Task panel](#07-task-panel) | Turn source documents into tasks you can review |
 | [08 Scheduled tasks](#08-scheduled-tasks) | Resume the original conversation at a chosen time |
 | [09 Bot](#09-bot) | Give one conversation a standing role and its own memory |
-| [10 Waterfall](#10-waterfall) | Run a worktree’s queue in order |
+| [10 Workflow](#10-workflow) | Run a worktree’s queue in order |
 
 [Other features](#other-features) ·
 Conversation modes · Proactive questions · Branch prefixes ·
@@ -290,7 +290,7 @@ You can check the repository even when the project’s conversations are unloade
 
 ![Duties, memory and next wake-up](docs/assets/rednight/bot-en.png)
 
-## 10 Waterfall
+## 10 Workflow
 
 **Run a worktree’s queue in order.**
 
