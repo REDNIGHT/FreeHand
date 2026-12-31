@@ -391,7 +391,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (key !== 'branch') bar.listKeys(box, field, key === 'directory' ? p.trees.list : p.list);
     }
     input('prefix', tr('Prefix'));
-    input('directory', tr('Worktree'), 'folder');
+    input('directory', tr('Worktree'), 'worktree');
     input('branch', tr('Branch'), 'gitbranch');
     if (p.hg) input('bookmark', tr('Bookmark'), 'bookmark');
     input('target', mainLabel(), 'gitmerge');

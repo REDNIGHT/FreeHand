@@ -1,3 +1,5 @@
+.worktrees-menu .tree-path .i, .worktree-row .what b .i { width: 16px; height: 16px;
+  vertical-align: -3px; margin-inline-end: 6px; color: var(--muted); }
 .worktrees-menu .checkout-current { align-items: center; }
 .worktrees-menu .tree-count { margin-inline-start: auto; font-size: 11px; color: var(--muted); flex: none;
   min-width: 22px; background: var(--fill); padding: 2px 6px; border-radius: 8px; text-align: center; }

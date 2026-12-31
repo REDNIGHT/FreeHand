@@ -1542,6 +1542,8 @@ def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     show(board, page)
     click(page, f'.wf-lane[data-flow="{flow}"]')
     page.wait_for("!!document.querySelector('.wf-switch')")
+    assert page.eval("document.querySelector('.wf-switch path').getAttribute('d') === ICONS.switchRef")
+    review_screenshots(page, 'flow-switch-icon')
     click(page, '.wf-switch')
     page.wait_for("document.querySelectorAll('.worktree-list button').length === 2")
     assert page.eval("document.querySelector('.worktree-list button:has(svg)').title") == original

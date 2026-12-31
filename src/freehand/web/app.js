@@ -49,6 +49,8 @@ const ICONS = {
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
   side: "M4 5h16v14H4zM9.5 5v14",
   file: "M7 3h7l4 4v14H7zM14 3v4h4",
+  worktree: "M2 19V8.5A1.5 1.5 0 0 1 3.5 7H8l2 2M2 20l3.1-7H22l-3 7.5a1.6 1.6 0 0 1-1.5 1H3A1.1 1.1 0 0 1 2 20Z"
+    + "M13 13V6M13 10.5C13 7.4 20 9 20 6M11 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0ZM18 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z",
   folder: "M3 7V5h6l2 2h10v13H3z", folderOpen: "M3 20V5h6l2 2h8v3M3 20l3-10h15l-3 10z", refresh: "M20 5v5h-5M20 10a8 8 0 1 0-1 7",
   skill: "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z",
   terminal: "M3 5h18v14H3zM6 9l3 3-3 3M12 15h5",

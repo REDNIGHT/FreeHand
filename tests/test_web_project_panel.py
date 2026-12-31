@@ -1,5 +1,5 @@
 """The tree's project selection never borrows a conversation for a project action."""
-from browser_ui import click, key, refresh_worktrees, review_screenshots
+from browser_ui import click, click_worktree, key, refresh_worktrees, review_screenshots
 from freehand import server, session
 from freehand.vcs import hg
 from test_conversation_tree import saved
@@ -284,7 +284,7 @@ def test_project_worktree_management_without_session(client, chrome_page):
     click(page, '.worktree-form .btn:not(.ink)')
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
-    click(page, '.git-worktree .danger:not(:disabled)')
+    click_worktree(page, '.git-worktree .danger:not(:disabled)')
     assert page.eval("!dialog.querySelector('input') && dialog.innerText.includes('保留分支和提交历史')")
     page.wait_for("!$('toasts').childElementCount")
     review_screenshots(page, 'project-remove-confirm')
@@ -332,7 +332,7 @@ def test_reopened_worktree_panel_receives_pending_removal(client, chrome_page, m
         return remove(*args, **kwargs)
 
     monkeypatch.setattr(client.hub.workbench, 'remove_git_worktree', delayed)
-    click(page, '.git-worktree .danger:enabled')
+    click_worktree(page, '.git-worktree .danger:enabled')
     click(page, 'dialog .danger')
     try:
         assert removing.wait(5)

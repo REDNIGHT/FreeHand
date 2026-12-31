@@ -672,7 +672,7 @@ window.freehandWaterfall = (() => {
     const field = (key, value) => details.append(el('dt', '', key), el('dd', 'raw', value || '—'));
     field(tr('Worktree', '工作树'), f.worktree);
     const project = detail.path;
-    const change = button('icon wf-switch', tr('Switch worktree', '切换工作树'), mainlineIcon());
+    const change = button('icon wf-switch', tr('Switch worktree', '切换工作树'), icon('switchRef'));
     change.onclick = guard(() => switchMenu(change, project, f));
     details.lastChild.append(change);
     field(tr('Branch', '分支'), f.branch);

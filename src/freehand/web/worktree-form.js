@@ -58,7 +58,7 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
       error.textContent = '';
       if (branch.readOnly) branch.value = inherited();
       preview.replaceChildren();
-      for (const [name, input] of [['folder', dir], ['gitbranch', branch], ['bookmark', bookmark]]) {
+      for (const [name, input] of [['worktree', dir], ['gitbranch', branch], ['bookmark', bookmark]]) {
         if (!input) continue;
         const value = input.value.trim() || '—';
         const item = el('span');

@@ -100,7 +100,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     if (!branchChip.hidden) {
       const assigned = s.assigned_branch ?? s.branch;
       const { label, bookmark } = selectedRef({ ...s, branch: assigned });
-      chip(treeChip, "folder", baseName(s.root), s.root);
+      chip(treeChip, "worktree", baseName(s.root), s.root);
       chip(branchChip, "gitbranch", label, s.error || `${tr("Branch")}: ${label}`,
         assigned === s.branch && bookmark);
       if (s.branch_error) {
@@ -125,6 +125,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   }
   function treePath(path) {
     const text = el("bdi", "tree-path", path);
+    text.prepend(icon("worktree"));
     text.title = path;
     text.dir = "ltr";
     return text;

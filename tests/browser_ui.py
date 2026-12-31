@@ -45,6 +45,23 @@ def click(page, selector, *, button="left"):
         page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": button, "clickCount": 1})
 
 
+def hover_worktree(page, selector):
+    node = f'document.querySelector({json.dumps(selector)})'
+    x, y = page.eval(f"""(() => {{
+      const row = {node}.closest('.worktree-row');
+      row.scrollIntoView({{block: 'nearest'}});
+      const rect = row.getBoundingClientRect();
+      return [rect.left + 12, rect.top + rect.height / 2];
+    }})()""")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    page.wait_for(f"getComputedStyle({node}).pointerEvents !== 'none'")
+
+
+def click_worktree(page, selector):
+    hover_worktree(page, selector)
+    click(page, selector)
+
+
 def key(page, name, modifiers=0):
     page.actions.append({"key": name, "modifiers": modifiers})
     special = {"Tab": 9, "Enter": 13, "Escape": 27, "Home": 36, "End": 35,

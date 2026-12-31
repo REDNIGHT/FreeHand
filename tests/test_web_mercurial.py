@@ -90,7 +90,7 @@ def test_share_menu_binds_existing_conversation_folder(client, repo, chrome_page
     page.wait_for("!!document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')")
     selected = "document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')"
     assert page.eval(selected + '.title').endswith('\n' + str(folder))
-    assert page.eval(selected + ".closest('.hg-worktree').querySelector('button:disabled').textContent") == 'Current'
+    assert page.eval(selected + ".closest('.hg-worktree').getAttribute('aria-current')") == 'true'
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
@@ -279,8 +279,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
-        [...r.querySelectorAll('button')].map(b => b.textContent))""") == [
-            ['Current', 'Open project'], ['Switch', 'Open project', 'Remove']]
+        [...r.querySelectorAll('button')].map(b => b.title))""") == [
+            ['Open project'], ['Switch worktree', 'Open project', 'Remove']]
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].every(r => {
         const mid = e => e.offsetTop + e.offsetHeight / 2;
         return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
@@ -301,16 +301,20 @@ def test_manage_and_switch_share(client, repo, chrome_page):
             return bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('button')].every(b =>
                 b.checkVisibility() && b.title && b.offsetTop === bar.querySelector('.refresh').offsetTop);
         })()""")
-        assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
-        assert page.eval("document.querySelector('.hg-open span').offsetWidth > 0") == (width > 300)
+        page.eval("document.querySelector('.tree-switch').focus()")
+        assert page.eval("document.querySelector('.tree-open .i').getBoundingClientRect().width > 0")
+        assert page.eval("document.querySelector('.tree-switch path').getAttribute('d') === ICONS.switchRef")
+        page.wait_for("getComputedStyle(document.querySelector('.tree-switch')).opacity === '1'")
+        if width == 300:
+            review_screenshots(page, 'hg-worktree-icons')
         assert page.eval("""[...document.querySelectorAll('.hg-worktree .what > *')].every(e =>
             e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
-    page.eval("document.querySelector('.hg-worktree + .hg-worktree .btn').click()")
+    page.eval("document.querySelector('.hg-worktree + .hg-worktree .tree-switch').click()")
     page.wait_for('dialog.open')
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
-    page.wait_for("document.querySelector('.hg-worktree .btn')?.disabled", timeout=30)
+    page.wait_for("!!document.querySelector('.hg-worktree[aria-current=true] .ref-current')", timeout=30)
     assert page.eval("document.querySelector('.hg-worktree .what span').textContent") == str(folder)
     assert 'Checked-out commit' in page.eval("document.querySelector('.hg-worktree time').title")
     check_checkout_times(page)
@@ -376,9 +380,10 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [
         'release · login', 'Branch unavailable']
-    assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
-        ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'],
-        ['Switch', 'Open project', 'Remove from list']]
+    labels = '.map(r => [...r.querySelectorAll("button:not([title^=Register])")].map(b => b.title))'
+    assert page.eval(rows + labels) == [
+        ['Open project'], ['Switch worktree', 'Open project', 'Remove'],
+        ['Switch worktree', 'Open project', 'Remove from list']]
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for('dialog.open')
     assert str(a) in page.eval('dialog.textContent')
@@ -486,8 +491,9 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     refresh_worktrees(page, '.hg-discover')
     page.wait_for(count + ' === 2', timeout=30)
     assert not page.eval("!!document.querySelector('.hg-worktree [aria-haspopup=menu]')")
-    assert page.eval("document.querySelector('.hg-open + .hg-remove').innerText") == 'Remove from list'
-    page.eval("document.querySelector('.hg-open + .hg-remove').click()")
+    assert page.eval("document.querySelector('.hg-remove').title") == 'Remove from list'
+    assert page.eval("document.querySelector('.hg-remove path').getAttribute('d') === ICONS.close")
+    page.eval("document.querySelector('.hg-remove').click()")
     page.wait_for('dialog.open')
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
     assert page.eval("!dialog.querySelector('input[type=checkbox]')")

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_ui import click, key, review_screenshots, save_worktrees
+from browser_ui import click, click_worktree, key, review_screenshots, save_worktrees
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as init_git
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -45,7 +45,7 @@ def test_remove_two_worktrees_without_reopening(request, chrome_page, kind):
           return priorFetch(url, ...args);
         }""")
     for remaining in (2, 1):
-        click(page, action)
+        click_worktree(page, action)
         page.wait_for('dialog.open')
         target = Path(page.eval("dialog.querySelector('p').textContent.split('\\n')[0]"))
         assert target in targets
@@ -99,7 +99,7 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
       window.remaining = () => [...document.querySelectorAll('.git-worktree')].find(row =>
         row.querySelector('.what b').textContent === 'two');
     })()''')
-    click(page, '.git-worktree:has(.what[title^=one]) .danger')
+    click_worktree(page, '.git-worktree:has(.what[title^=one]) .danger')
     page.wait_for('dialog.open')
     click(page, 'dialog[open] button.danger')
     page.wait_for('!!window.deletedCount')
@@ -117,6 +117,7 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
       return [r.left + r.width / 2, r.top + r.height / 2];
     })()''')
     point = {'x': x, 'y': y, 'button': 'left', 'clickCount': 1}
+    page.call('Input.dispatchMouseEvent', dict(point, type='mouseMoved'))
     page.call('Input.dispatchMouseEvent', dict(point, type='mousePressed', buttons=1))
     page.eval('releaseRefresh()')
     if delay == 'receipt':
@@ -148,7 +149,7 @@ def test_failed_second_removal_keeps_the_row_and_can_retry(client, chrome_page):
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
 
     def remove(name):
-        click(page, f'.git-worktree:has(.what[title^={name}]) .danger')
+        click_worktree(page, f'.git-worktree:has(.what[title^={name}]) .danger')
         page.wait_for('dialog.open')
         click(page, 'dialog[open] button.danger')
 
@@ -188,7 +189,7 @@ def test_snapshot_write_failure_does_not_report_a_failed_deletion(client, chrome
         write(file, data)
 
     monkeypatch.setattr(session, '_atomic_write_json', fail_snapshot)
-    click(page, '.git-worktree .danger:not(:disabled)')
+    click_worktree(page, '.git-worktree .danger:not(:disabled)')
     click(page, 'dialog[open] button.danger')
     page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
     messages = page.eval("$('toasts').innerText")
@@ -208,11 +209,11 @@ def test_filtered_removal_keeps_query_and_cancel_preserves_row(client, chrome_pa
     click(page, '.worktree-tools input')
     page.call('Input.insertText', {'text': 'only-match'})
     remove = '.git-worktree:not([hidden]) .danger'
-    click(page, remove)
+    click_worktree(page, remove)
     page.wait_for('dialog.open')
     key(page, 'Escape')
     page.wait_for("!dialog.open && !!document.querySelector('.git-worktree:not([hidden]) .danger:enabled')")
-    click(page, remove)
+    click_worktree(page, remove)
     page.wait_for('dialog.open')
     click(page, 'dialog[open] button.danger')
     page.wait_for("!!document.querySelector('.worktree-no-match')")
@@ -246,7 +247,7 @@ def test_ai_cleanup_drafts_only_and_keeps_the_snapshot_until_manual_refresh(requ
     page.wait_for(count + ' === 2', timeout=35)
     assert page.eval("[...document.querySelector('.worktree-tools').children]"
                      ".filter(n => !n.matches('.hg-discover')).map(n => n.textContent || "
-                     "n.querySelector('input')?.placeholder)") == ['搜索工作树', '新建', 'AI 清理', '刷新']
+                     "n.querySelector('input')?.placeholder)") == ['搜索工作树', '新建', 'AI清理', '刷新']
     assert page.eval("document.querySelector('.worktree-cleanup span').getClientRects().length > 0")
     review_screenshots(page, f'{kind}-worktree-ai-cleanup')
     page.eval('''setInput('原有草稿');
