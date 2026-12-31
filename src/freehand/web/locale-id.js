@@ -1731,6 +1731,7 @@ export default {
   "Handoff": "Serah terima",
   "Impact analysis": "Analisis dampak",
   "Initialization": "Inisialisasi",
+  "Technical investigation": "Investigasi teknis",
   "Logic review": "Tinjauan logika",
   "Performance optimization": "Optimasi kinerja",
   "Quality assurance": "Jaminan kualitas",

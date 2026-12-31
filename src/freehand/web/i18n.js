@@ -1501,6 +1501,7 @@
     "Handoff": "任务交接",
     "Impact analysis": "影响分析",
     "Initialization": "初始化",
+    "Technical investigation": "技术调查",
     "Logic review": "逻辑审查",
     "Performance optimization": "性能优化",
     "Quality assurance": "质量检查",

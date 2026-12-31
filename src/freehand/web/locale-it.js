@@ -1763,6 +1763,7 @@ export default {
   "Handoff": "Passaggio di consegne",
   "Impact analysis": "Analisi di impatto",
   "Initialization": "Inizializzazione",
+  "Technical investigation": "Indagine tecnica",
   "Logic review": "Revisione logica",
   "Performance optimization": "Ottimizzazione prestazioni",
   "Quality assurance": "Controllo qualità",
