@@ -194,6 +194,9 @@ pub struct BranchBar {
     pub branch_bookmark: Option<String>,
     pub branch_warning: bool,
     pub mismatch: bool,
+    /// `s.aiCommit` truthiness adds the `star` (`ai-commit-mark`) before the dropdown chevron and
+    /// appends `\nAI auto-commit` to the chip title/aria-label.
+    pub ai_commit: bool,
     pub shown: Option<ShownBranch>,
 }
 
@@ -225,6 +228,7 @@ pub fn branch_bar(
             branch_bookmark: None,
             branch_warning: false,
             mismatch: false,
+            ai_commit: false,
             shown: None,
         };
     }
@@ -274,12 +278,17 @@ pub fn branch_bar(
     let mut branch_label = label;
     let mut branch_warning = false;
     let mut mismatch = false;
+    let mut ai_commit = false;
     let mut shown = None;
     if truthy_string(summary.get("branch_error")) {
         branch_label = "Invalid branch settings".to_string();
         branch_title = value_text(summary.get("branch_error"));
         branch_warning = true;
     } else if !failed && branch_is_string {
+        ai_commit = truthy_string(summary.get("aiCommit"));
+        if ai_commit {
+            branch_title.push_str("\nAI auto-commit");
+        }
         let mut record = match previous {
             Some(prev) if prev.key == place_key && prev.branch == assigned => prev.clone(),
             _ => ShownBranch {
@@ -313,8 +322,170 @@ pub fn branch_bar(
         branch_bookmark,
         branch_warning,
         mismatch,
+        ai_commit,
         shown,
     }
+}
+
+pub const AI_AUTO_COMMIT_LABEL: &str = "AI auto-commit";
+pub const AI_COMMIT_HINT: &str = "AI commits only the changes from this task before delivery, without pushing.";
+pub const REOPEN_MENU_MESSAGE: &str = "Reopen the menu.";
+
+/// `aiCheckoutOption('commit', 'AI auto-commit', hint, s.aiCommit, disabled, save)` from
+/// `branchMenu` in `checkout-bar.js`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiCommitOption {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub hint: &'static str,
+    pub enabled: bool,
+    pub disabled: bool,
+}
+
+fn js_strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(Value::String(left)), Some(Value::String(right))) => left == right,
+        (Some(Value::Bool(left)), Some(Value::Bool(right))) => left == right,
+        (Some(Value::Number(left)), Some(Value::Number(right))) => left.as_f64() == right.as_f64(),
+        (Some(Value::Null), Some(Value::Null)) => true,
+        _ => false,
+    }
+}
+
+pub fn ai_commit_option(summary: &Value) -> AiCommitOption {
+    let disabled = !truthy_string(summary.get("branch"))
+        || truthy_string(summary.get("branch_error"))
+        || !js_strict_eq(summary.get("assigned_branch"), summary.get("branch"));
+    AiCommitOption {
+        kind: "commit",
+        label: AI_AUTO_COMMIT_LABEL,
+        hint: AI_COMMIT_HINT,
+        enabled: truthy_string(summary.get("aiCommit")),
+        disabled,
+    }
+}
+
+/// `POST ai-commit` body from the branch footer callback: `{aiCommit, expected_cwd, root, branch,
+/// bookmark}` (`undefined` summary fields are omitted like `JSON.stringify`).
+pub fn ai_commit_payload(summary: &Value, enabled: bool) -> Value {
+    let mut body = Map::new();
+    body.insert("aiCommit".into(), Value::Bool(enabled));
+    for (target, source) in [
+        ("expected_cwd", "cwd"),
+        ("root", "root"),
+        ("branch", "branch"),
+        ("bookmark", "bookmark"),
+    ] {
+        if let Some(value) = summary.get(source) {
+            body.insert(target.into(), value.clone());
+        }
+    }
+    Value::Object(body)
+}
+
+/// The footer callback starts with `if (!footer.isConnected || key !== placeKey()) throw new
+/// Error(tr('Reopen the menu.'));`.
+pub fn ai_commit_menu_ready(footer_connected: bool, place_current: bool) -> Result<(), &'static str> {
+    if footer_connected && place_current {
+        Ok(())
+    } else {
+        Err(REOPEN_MENU_MESSAGE)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiCommitSaved {
+    /// `saved.aiCommit`; `None` mirrors JavaScript `undefined` when the response omitted the key.
+    pub ai_commit: Option<Value>,
+}
+
+/// After `post('ai-commit', ...)` returns: stale menus ignore the response, otherwise assign
+/// `s.aiCommit = saved.aiCommit` and call `refresh({ pr: false })`.
+pub fn ai_commit_saved(response: &Value, place_current: bool) -> Option<AiCommitSaved> {
+    place_current.then(|| AiCommitSaved { ai_commit: response.get("aiCommit").cloned() })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutButton {
+    pub kind: &'static str,
+    pub title: String,
+    pub icon: &'static str,
+    pub prevent_mousedown: bool,
+}
+
+/// `shortcuts(value, folder, title)` toolbar order: a folder row shows Open working folder first,
+/// then Copy path (the generic Copy label is only used for ref rows).
+pub fn shortcut_buttons(folder: bool, copy_title: Option<&str>) -> Vec<ShortcutButton> {
+    let mut buttons = Vec::new();
+    if folder {
+        buttons.push(ShortcutButton {
+            kind: "open",
+            title: "Open working folder".into(),
+            icon: "folderOpen",
+            prevent_mousedown: true,
+        });
+    }
+    let title = if folder { "Copy path".to_string() } else { copy_title.unwrap_or("Copy").to_string() };
+    buttons.push(ShortcutButton {
+        kind: "copy",
+        title,
+        icon: "copy",
+        prevent_mousedown: true,
+    });
+    buttons
+}
+
+/// `post('open-folder', { worktree: value })` from the folder shortcut.
+pub fn open_folder_payload(worktree: &str) -> Value {
+    serde_json::json!({"worktree": worktree})
+}
+
+fn field_truthy(tree: &Value, camel: &str, snake: &str) -> bool {
+    match tree.get(camel) {
+        Some(value) => truthy_string(Some(value)),
+        None => truthy_string(tree.get(snake)),
+    }
+}
+
+/// Picker rows built by `treeChip`'s `entries(data)` in `checkout-bar.js`: sort through
+/// `checkoutActivity.sorted`, drop the current root and unusable worktrees, then expose the match
+/// haystack `[path, short(path), branch, bookmark].join(' ')` and `other-tree` class.
+pub fn tree_chip_choices(data: &Value, home: Option<&str>) -> Vec<crate::checkout_picker::PickerChoice> {
+    let Some(rows) = data.get("worktrees").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let root = data.get("root").and_then(Value::as_str);
+    let main = data.get("main").and_then(Value::as_str);
+    let project_view = truthy_string(data.get("projectView"));
+    crate::checkout_activity::sorted_trees(rows, root, main, project_view)
+        .into_iter()
+        .filter_map(|item| {
+            let tree = &item.tree;
+            if Some(item.path.as_str()) == root
+                || truthy_string(tree.get("bare"))
+                || truthy_string(tree.get("prunable"))
+                || !field_truthy(tree, "identity", "identity")
+                || (field_truthy(tree, "unregistered", "unregistered")
+                    && !field_truthy(tree, "selectable", "selectable")
+                    && !field_truthy(tree, "needsTrust", "needs_trust"))
+            {
+                return None;
+            }
+            let branch = tree.get("branch").and_then(Value::as_str).unwrap_or("");
+            let bookmark = tree.get("bookmark").and_then(Value::as_str).unwrap_or("");
+            let short_path = crate::util::short(Some(item.path.as_str()), home);
+            let match_text = [item.path.as_str(), short_path.as_str(), branch, bookmark].join(" ");
+            Some(crate::checkout_picker::PickerChoice {
+                label: item.path.clone(),
+                title: item.path.clone(),
+                match_text,
+                cls: "other-tree".into(),
+                copy_value: Some(item.path),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 /// `branchMenu` rows(s): bookmarks first (current bookmark already excluded by `branch_menu`),
@@ -760,6 +931,159 @@ mod tests {
         assert_eq!(failed_bar.branch_title, "boom");
         assert_eq!(failed_bar.branch_bookmark, None);
         assert_eq!(failed_bar.shown, None);
+    }
+
+    #[test]
+    fn branch_bar_marks_ai_commit_on_valid_branch_only() {
+        let valid = json!({
+            "vcs": "git", "repo": "/w", "root": "/w", "branch": "main",
+            "assigned_branch": "main", "aiCommit": true
+        });
+        let bar = branch_bar(&valid, true, "k", None);
+        assert!(bar.ai_commit);
+        assert_eq!(bar.branch_title, "Branch: main\nAI auto-commit");
+        assert_eq!(bar.shown.as_ref().unwrap().title, "Branch: main\nAI auto-commit");
+
+        let mismatch = json!({
+            "vcs": "git", "repo": "/w", "root": "/w", "branch": "main",
+            "assigned_branch": "feat", "aiCommit": true
+        });
+        let mismatch_bar = branch_bar(&mismatch, true, "k", None);
+        assert!(mismatch_bar.ai_commit);
+        assert_eq!(
+            mismatch_bar.branch_title,
+            "Branch mismatch. Conversation: feat\nCurrent: main"
+        );
+        assert_eq!(mismatch_bar.shown.as_ref().unwrap().title, "Branch: feat\nAI auto-commit");
+
+        let invalid = json!({
+            "vcs": "git", "repo": "/w", "root": "/w", "branch": "main",
+            "branch_error": "bad", "aiCommit": true
+        });
+        assert!(!branch_bar(&invalid, true, "k", None).ai_commit);
+        let failed = json!({
+            "vcs": "hg", "repo": "/w", "root": "/w", "branch": "main",
+            "error": "boom", "aiCommit": true
+        });
+        assert!(!branch_bar(&failed, true, "k", None).ai_commit);
+        let preview = json!({
+            "vcs": "git", "repo": "/w", "root": "/w", "branch": "main",
+            "preview": true, "aiCommit": "yes"
+        });
+        let preview_bar = branch_bar(&preview, true, "k", None);
+        assert!(preview_bar.ai_commit);
+        assert_eq!(preview_bar.branch_title, "Branch: main\nAI auto-commit");
+        assert_eq!(preview_bar.shown.as_ref().unwrap().actual, None);
+    }
+
+    #[test]
+    fn ai_commit_option_payload_and_save_guards_match_branch_footer() {
+        let ready = json!({
+            "vcs": "git", "cwd": "/w", "root": "/w", "branch": "main",
+            "assigned_branch": "main", "bookmark": "bm", "aiCommit": true
+        });
+        let option = ai_commit_option(&ready);
+        assert_eq!(
+            option,
+            AiCommitOption {
+                kind: "commit",
+                label: "AI auto-commit",
+                hint: AI_COMMIT_HINT,
+                enabled: true,
+                disabled: false,
+            }
+        );
+        assert_eq!(
+            ai_commit_payload(&ready, false),
+            json!({
+                "aiCommit": false, "expected_cwd": "/w", "root": "/w",
+                "branch": "main", "bookmark": "bm"
+            })
+        );
+        let minimal = json!({"branch": "main", "assigned_branch": "main"});
+        assert_eq!(ai_commit_payload(&minimal, true), json!({"aiCommit": true, "branch": "main"}));
+        assert!(ai_commit_option(&minimal).enabled == false);
+
+        let no_assigned = json!({"branch": "main"});
+        assert!(ai_commit_option(&no_assigned).disabled);
+        let detached = json!({"branch": "", "assigned_branch": ""});
+        assert!(ai_commit_option(&detached).disabled);
+        let invalid = json!({"branch": "main", "assigned_branch": "main", "branch_error": "bad"});
+        assert!(ai_commit_option(&invalid).disabled);
+        let null_assigned = json!({"branch": "main", "assigned_branch": null});
+        assert!(ai_commit_option(&null_assigned).disabled);
+        let null_pair = json!({"branch": null, "assigned_branch": null});
+        assert!(ai_commit_option(&null_pair).disabled);
+        let falsy = json!({"branch": "main", "assigned_branch": "main", "aiCommit": 0});
+        assert!(!ai_commit_option(&falsy).enabled);
+
+        assert_eq!(ai_commit_menu_ready(true, true), Ok(()));
+        assert_eq!(ai_commit_menu_ready(false, true), Err("Reopen the menu."));
+        assert_eq!(ai_commit_menu_ready(true, false), Err("Reopen the menu."));
+        assert_eq!(ai_commit_menu_ready(false, false), Err("Reopen the menu."));
+        assert_eq!(
+            ai_commit_saved(&json!({"aiCommit": true}), true),
+            Some(AiCommitSaved { ai_commit: Some(Value::Bool(true)) })
+        );
+        assert_eq!(ai_commit_saved(&json!({"aiCommit": true}), false), None);
+        assert_eq!(
+            ai_commit_saved(&json!({}), true),
+            Some(AiCommitSaved { ai_commit: None })
+        );
+        assert_eq!(
+            ai_commit_saved(&json!({"aiCommit": false}), true),
+            Some(AiCommitSaved { ai_commit: Some(Value::Bool(false)) })
+        );
+    }
+
+    #[test]
+    fn shortcuts_open_folder_and_tree_chip_choices_follow_the_tree_menu() {
+        let copy_only = shortcut_buttons(false, None);
+        assert_eq!(copy_only.len(), 1);
+        assert_eq!(copy_only[0].kind, "copy");
+        assert_eq!(copy_only[0].title, "Copy");
+        assert_eq!(copy_only[0].icon, "copy");
+        assert!(copy_only[0].prevent_mousedown);
+        let ref_copy = shortcut_buttons(false, Some("Copy · main"));
+        assert_eq!(ref_copy[0].title, "Copy · main");
+        let folder = shortcut_buttons(true, Some("ignored"));
+        assert_eq!(folder.len(), 2);
+        assert_eq!(folder[0].kind, "open");
+        assert_eq!(folder[0].title, "Open working folder");
+        assert_eq!(folder[0].icon, "folderOpen");
+        assert_eq!(folder[1].kind, "copy");
+        assert_eq!(folder[1].title, "Copy path");
+        assert_eq!(folder[1].icon, "copy");
+        assert_eq!(open_folder_payload("/w/.worktrees/a"), json!({"worktree": "/w/.worktrees/a"}));
+
+        let data = json!({
+            "root": "/w",
+            "projectView": false,
+            "worktrees": [
+                {"path": "/w", "branch": "main", "identity": "id0", "committed": 1.0},
+                {"path": "/home/u/tracked", "branch": "feat/a", "bookmark": "bm",
+                 "identity": "id1", "committed": 50.0},
+                {"path": "/w/bare", "branch": "b", "identity": "id2", "bare": true},
+                {"path": "/w/prune", "branch": "p", "identity": "id3", "prunable": true},
+                {"path": "/w/no-id", "branch": "n"},
+                {"path": "/w/unreg", "branch": "u", "identity": "id4", "unregistered": true},
+                {"path": "/w/select", "branch": "s", "identity": "id5",
+                 "unregistered": true, "selectable": true, "committed": 20.0},
+                {"path": "/w/trust", "branch": "t", "identity": "id6",
+                 "unregistered": true, "needsTrust": true, "committed": 10.0}
+            ]
+        });
+        let choices = tree_chip_choices(&data, Some("/home/u"));
+        let paths: Vec<_> = choices.iter().map(|choice| choice.label.as_str()).collect();
+        assert_eq!(paths, vec!["/home/u/tracked", "/w/select", "/w/trust"]);
+        assert_eq!(choices[0].title, "/home/u/tracked");
+        assert_eq!(choices[0].cls, "other-tree");
+        assert_eq!(choices[0].copy_value.as_deref(), Some("/home/u/tracked"));
+        assert_eq!(choices[0].match_text, "/home/u/tracked ~/tracked feat/a bm");
+        assert_eq!(choices[0].match_text.contains("~/tracked"), true);
+        assert_eq!(choices[1].cls, "other-tree");
+        assert_eq!(choices[2].match_text, "/w/trust /w/trust t ");
+        assert!(tree_chip_choices(&json!({}), None).is_empty());
     }
 
     #[test]

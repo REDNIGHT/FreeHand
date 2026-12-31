@@ -74,6 +74,27 @@ pub fn picker_empty(trees: bool, hg: bool, query: &str) -> &'static str {
     }
 }
 
+/// Popup classes from `picker(...)`: `pop checkout-menu worktrees-menu|branches-menu`, plus
+/// `targets-menu` only when a footer is present on an anchor other than the branch chip.
+pub fn picker_menu_classes(trees: bool, has_footer: bool, branch_anchor: bool) -> String {
+    let mut class = format!("pop checkout-menu {}-menu", if trees { "worktrees" } else { "branches" });
+    if has_footer && !branch_anchor {
+        class.push_str(" targets-menu");
+    }
+    class
+}
+
+/// `pop.setAttribute("aria-label", title || (trees ? tr("Choose a worktree") : refs))` with
+/// `refs = hg ? tr("Branches and bookmarks") : tr("Branches")`; empty titles also fall back.
+pub fn picker_menu_aria_label(trees: bool, hg: bool, title: Option<&str>) -> String {
+    match title.filter(|text| !text.is_empty()) {
+        Some(text) => text.to_string(),
+        None if trees => "Choose a worktree".to_string(),
+        None if hg => "Branches and bookmarks".to_string(),
+        None => "Branches".to_string(),
+    }
+}
+
 /// `draw()` in `picker(...)`: filter choices by `match.toLowerCase().includes(trimmedLowerQuery)`
 /// while preserving choice order. A group heading is emitted before the first visible row of a
 /// non-empty group; an empty or missing group resets grouping (matching the JS `group` variable).
@@ -241,6 +262,28 @@ mod tests {
         c.group = Some("Bookmarks".into());
         let d = PickerChoice::new("Loose", "delta");
         vec![a, b, c, d]
+    }
+
+    #[test]
+    fn menu_classes_and_aria_labels_cover_footer_targets_and_titles() {
+        assert_eq!(picker_menu_classes(true, false, false), "pop checkout-menu worktrees-menu");
+        assert_eq!(
+            picker_menu_classes(false, true, false),
+            "pop checkout-menu branches-menu targets-menu"
+        );
+        assert_eq!(
+            picker_menu_classes(false, true, true),
+            "pop checkout-menu branches-menu"
+        );
+        assert_eq!(
+            picker_menu_classes(true, true, true),
+            "pop checkout-menu worktrees-menu"
+        );
+        assert_eq!(picker_menu_aria_label(true, false, None), "Choose a worktree");
+        assert_eq!(picker_menu_aria_label(false, true, None), "Branches and bookmarks");
+        assert_eq!(picker_menu_aria_label(false, false, None), "Branches");
+        assert_eq!(picker_menu_aria_label(false, false, Some("Custom")), "Custom");
+        assert_eq!(picker_menu_aria_label(true, true, Some("")), "Choose a worktree");
     }
 
     #[test]

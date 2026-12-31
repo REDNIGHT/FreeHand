@@ -1985,6 +1985,9 @@ pub struct TreeChoice {
     pub main: bool,
     pub branch_label: String,
     pub bookmark: Option<String>,
+    /// `ref.title = [branch.textContent, w.bookmark].filter(Boolean).join(' · ')` for the
+    /// draft-option row tooltip (`TreeChoice.title`).
+    pub title: String,
     pub info: String,
     pub info_running: bool,
     pub info_title: Option<String>,
@@ -2064,6 +2067,12 @@ pub fn tree_choices(
             } else {
                 row.branch.clone()
             };
+            let bookmark = (!row.bookmark.is_empty()).then(|| row.bookmark.clone());
+            let title = [branch_label.as_str(), bookmark.as_deref().unwrap_or("")]
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
             let chosen = selected && row.path == tree.path && row.identity == tree.identity;
             Some(TreeChoice {
                 index,
@@ -2072,7 +2081,8 @@ pub fn tree_choices(
                 disabled: row.disabled(),
                 main: row.main,
                 branch_label,
-                bookmark: (!row.bookmark.is_empty()).then(|| row.bookmark.clone()),
+                bookmark,
+                title,
                 info: tags.join(" · "),
                 info_running,
                 info_title,
@@ -2261,14 +2271,17 @@ mod tests {
         assert!(choices[0].main);
         assert_eq!(choices[0].branch_label, "feat/busy");
         assert_eq!(choices[0].bookmark.as_deref(), Some("mark"));
+        assert_eq!(choices[0].title, "feat/busy · mark");
         assert_eq!(choices[0].info, "Main · 2 chats · Running");
         assert!(choices[0].info_running);
         assert_eq!(choices[0].info_title.as_deref(), Some("Chat A\nChat B"));
         assert_eq!(choices[1].branch_label, "fedcba9876");
         assert_eq!(choices[1].bookmark, None);
+        assert_eq!(choices[1].title, "fedcba9876");
         assert_eq!(choices[1].info, "0 chats · Idle");
         assert!(!choices[1].info_running);
         assert_eq!(choices[1].info_title.as_deref(), Some(""));
+        assert_eq!(choices[2].title, "m");
         assert_eq!(choices[2].info, "Not refreshed");
         assert_eq!(choices[2].info_title, None);
 

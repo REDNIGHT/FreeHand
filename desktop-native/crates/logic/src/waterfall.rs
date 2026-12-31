@@ -157,6 +157,229 @@ pub fn lane_view(flow: &FlowLane, selected_id: &str, expanded_archive: bool) -> 
     json!({"wide": wide, "byStage": by_stage})
 }
 
+pub const MOVE_DESTINATIONS: [&str; 3] = ["prep", "queued", "done"];
+pub const MOVE_STAGE_ERROR: &str = "Only preparation, queued and done tasks can be moved.";
+pub const MOVE_POSITION_ERROR: &str = "Choose one queue position.";
+pub const MOVE_SAME_STAGE_ERROR: &str =
+    "Task already in this stage. Queue a preparation or done task, or specify a queue position.";
+pub const MOVE_ANCHOR_ERROR: &str = "Supply a queued task ID.";
+pub const MOVED_RUN_ERROR: &str = "Use config --run for a task already queued.";
+pub const FLOW_STALE: &str = "Flow changed. Refresh and try again. 流已变化，请刷新后重试。";
+
+fn stage_rank(stage: &str) -> Option<u8> {
+    match stage {
+        "prep" => Some(0),
+        "queued" => Some(1),
+        "running" | "stopped" => Some(2),
+        "done" => Some(3),
+        _ => None,
+    }
+}
+
+fn python_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// Validated result of `commands/flow.py::move_task` before `waterfall.change` saves the row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveTaskPlan {
+    pub stage: String,
+    pub anchor: Option<String>,
+    pub after: bool,
+    /// Trimmed `run` when the request included it (only allowed when newly entering queued).
+    pub run: Option<String>,
+}
+
+/// Pure port of `flow.py::move_task` plus the anchor guard from `waterfall.py::change`.
+/// `rows` is the flow's execution order (including archived rows when the caller passes them),
+/// `target_index` is the chosen unpinned non-archived task. Errors are the server's 409 messages.
+pub fn plan_task_move(rows: &[FlowRow], target_index: usize, data: &Value) -> Result<MoveTaskPlan, String> {
+    let Some(row) = rows.get(target_index) else {
+        return Err(FLOW_STALE.to_string());
+    };
+    let op = data.get("op").and_then(Value::as_str).unwrap_or("");
+    let stage = if op == "queue" {
+        Some("queued")
+    } else {
+        data.get("stage").and_then(Value::as_str)
+    };
+    if !MOVE_DESTINATIONS.contains(&row.stage.as_str())
+        || !stage.is_some_and(|value| MOVE_DESTINATIONS.contains(&value))
+    {
+        return Err(MOVE_STAGE_ERROR.to_string());
+    }
+    let stage = stage.unwrap_or("");
+    let positions: Vec<&str> = ["front", "back", "before", "after"]
+        .into_iter()
+        .filter(|key| data.get(*key).is_some())
+        .collect();
+    if positions.len() > 1 || (!positions.is_empty() && stage != "queued") {
+        return Err(MOVE_POSITION_ERROR.to_string());
+    }
+    if stage == row.stage && positions.is_empty() {
+        return Err(MOVE_SAME_STAGE_ERROR.to_string());
+    }
+    let where_ = positions.first().copied();
+    let after = matches!(where_, Some("back") | Some("after"));
+    let mut anchor = None;
+    if matches!(where_, Some("front") | Some("back")) {
+        if after {
+            anchor = rows
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(index, candidate)| {
+                    *index != target_index && candidate.stage == "queued"
+                })
+                .map(|(_, candidate)| candidate.id.clone());
+        } else {
+            anchor = rows
+                .iter()
+                .enumerate()
+                .find(|(index, candidate)| {
+                    *index != target_index && candidate.stage == "queued"
+                })
+                .map(|(_, candidate)| candidate.id.clone());
+        }
+    } else if matches!(where_, Some("before") | Some("after")) {
+        let value = data.get(where_.unwrap_or("")).unwrap_or(&Value::Null);
+        if !python_truthy(value) {
+            return Err(MOVE_ANCHOR_ERROR.to_string());
+        }
+        let Some(name) = value.as_str() else {
+            return Err(FLOW_STALE.to_string());
+        };
+        anchor = Some(name.to_string());
+    }
+    let mut run = None;
+    if let Some(object) = data.as_object() {
+        if object.contains_key("run") {
+            if stage != "queued" || row.stage == "queued" {
+                return Err(MOVED_RUN_ERROR.to_string());
+            }
+            for key in ["run", "connection", "model", "effort", "compact"] {
+                if let Some(value) = object.get(key) {
+                    let valid = value.as_str().is_some_and(|text| !text.trim().is_empty());
+                    if !valid {
+                        return Err(format!("Supply a non-empty --{key}."));
+                    }
+                }
+            }
+            run = object.get("run").and_then(Value::as_str).map(|text| text.trim().to_string());
+        }
+    }
+    if let Some(name) = &anchor {
+        let same_stage = rows
+            .iter()
+            .any(|candidate| &candidate.id == name && candidate.stage == stage);
+        if name == &row.id || !same_stage {
+            return Err(FLOW_STALE.to_string());
+        }
+    }
+    Ok(MoveTaskPlan { stage: stage.to_string(), anchor, after, run })
+}
+
+/// Apply `waterfall.py::change`'s row ordering for a validated [`MoveTaskPlan`]: anchor placement
+/// when present, otherwise stage-order insertion on a stage change or archived row, otherwise the
+/// row keeps its position (same-stage reorder without an anchor is rejected by `plan_task_move`).
+pub fn apply_task_move(
+    rows: &[FlowRow],
+    target_index: usize,
+    plan: &MoveTaskPlan,
+    archived: bool,
+) -> Result<Vec<FlowRow>, String> {
+    let Some(row) = rows.get(target_index) else {
+        return Err(FLOW_STALE.to_string());
+    };
+    if let Some(anchor) = &plan.anchor {
+        let same_stage = rows
+            .iter()
+            .any(|candidate| &candidate.id == anchor && candidate.stage == plan.stage);
+        if anchor == &row.id || !same_stage {
+            return Err(FLOW_STALE.to_string());
+        }
+    }
+    let mut out = rows.to_vec();
+    out.remove(target_index);
+    let mut moved = row.clone();
+    moved.stage = plan.stage.clone();
+    let insert_at = if let Some(anchor) = &plan.anchor {
+        let position = out
+            .iter()
+            .position(|candidate| &candidate.id == anchor)
+            .ok_or_else(|| FLOW_STALE.to_string())?;
+        position + usize::from(plan.after)
+    } else if stage_rank(&row.stage) != stage_rank(&plan.stage) || archived {
+        let destination = stage_rank(&plan.stage).unwrap_or(u8::MAX);
+        out.iter()
+            .filter(|candidate| stage_rank(&candidate.stage).is_some_and(|rank| rank <= destination))
+            .count()
+    } else {
+        target_index.min(out.len())
+    };
+    out.insert(insert_at.min(out.len()), moved);
+    Ok(out)
+}
+
+pub const FLOW_OPERATIONS: [&str; 8] =
+    ["create", "config", "send", "queue", "move", "start", "pause", "resume"];
+pub const FLOW_PIN_ERROR: &str = "Only a pinned conversation can manage its own flow.";
+pub const FLOW_TURN_ERROR: &str = "Use an active desktop or web turn.";
+pub const FLOW_PAUSED_ERROR: &str = "This flow is not paused.";
+
+/// Guard from `flow.py::operate` for a pinned conversation managing its own flow:
+/// `flow_pinned_at && !archived && waterfall_stage == 'prep' && fid && flow matches fid`.
+pub fn manages_own_flow(
+    flow_pinned_at: bool,
+    archived: bool,
+    waterfall_stage: &str,
+    has_flow: bool,
+    requested_flow_matches: bool,
+) -> bool {
+    flow_pinned_at && !archived && waterfall_stage == "prep" && has_flow && requested_flow_matches
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlowControlPlan {
+    pub board_action: &'static str,
+    pub emit_waterfall_changed: bool,
+}
+
+/// `start`/`pause`/`resume` controls in `flow.py::operate`: only pinned flows with an active
+/// desktop/web turn can call them; `resume` additionally requires `held` or a flow problem.
+/// `pause` calls `board.action('pause')`, `start` and `resume` call `action('start')`.
+pub fn plan_flow_control(
+    op: &str,
+    manages_flow: bool,
+    active_turn: bool,
+    held: bool,
+    has_problem: bool,
+) -> Result<FlowControlPlan, String> {
+    if !matches!(op, "start" | "pause" | "resume") {
+        return Err("Unknown flow operation.".into());
+    }
+    if !manages_flow {
+        return Err(FLOW_PIN_ERROR.into());
+    }
+    if !active_turn {
+        return Err(FLOW_TURN_ERROR.into());
+    }
+    if op == "resume" && !(held || has_problem) {
+        return Err(FLOW_PAUSED_ERROR.into());
+    }
+    Ok(FlowControlPlan {
+        board_action: if op == "pause" { "pause" } else { "start" },
+        emit_waterfall_changed: true,
+    })
+}
+
 /// `move` request body: queue moves drop after the anchor unless `below_anchor`.
 pub fn move_payload(flow: &str, id: &str, stage: &str, anchor: &str, below_anchor: bool) -> Value {
     let after = if stage == "queued" && !anchor.is_empty() { !below_anchor } else { below_anchor };
@@ -368,6 +591,223 @@ mod tests {
         assert!(!editor.dirty);
         editor.input("");
         assert_eq!(editor.submit(), Err("Enter a message".into()));
+    }
+
+    #[test]
+    fn task_move_plan_validates_destinations_positions_anchors_and_run() {
+        let rows = vec![
+            FlowRow { id: "p".into(), stage: "prep".into(), title: "Prep".into() },
+            FlowRow { id: "q1".into(), stage: "queued".into(), title: "Q1".into() },
+            FlowRow { id: "q2".into(), stage: "queued".into(), title: "Q2".into() },
+            FlowRow { id: "d".into(), stage: "done".into(), title: "Done".into() },
+            FlowRow { id: "r".into(), stage: "running".into(), title: "Run".into() },
+        ];
+        assert_eq!(
+            plan_task_move(&rows, 4, &json!({"op": "move", "stage": "done"})),
+            Err(MOVE_STAGE_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "move", "stage": "running"})),
+            Err(MOVE_STAGE_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "move"})),
+            Err(MOVE_STAGE_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "front": true, "back": true})),
+            Err(MOVE_POSITION_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "move", "stage": "done", "back": true})),
+            Err(MOVE_POSITION_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 1, &json!({"op": "move", "stage": "queued"})),
+            Err(MOVE_SAME_STAGE_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "before": ""})),
+            Err(MOVE_ANCHOR_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "before": 5})),
+            Err(FLOW_STALE.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "before": "p"})),
+            Err(FLOW_STALE.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "before": "q1"})).unwrap(),
+            MoveTaskPlan { stage: "queued".into(), anchor: Some("q1".into()), after: false, run: None }
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "after": "q2"})).unwrap(),
+            MoveTaskPlan { stage: "queued".into(), anchor: Some("q2".into()), after: true, run: None }
+        );
+        // First/last pick the queued anchor in rows order or reversed, excluding the target row.
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "front": true})).unwrap().anchor.as_deref(),
+            Some("q1")
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "back": true})).unwrap().anchor.as_deref(),
+            Some("q2")
+        );
+        assert_eq!(
+            plan_task_move(&rows, 1, &json!({"op": "queue", "front": true})).unwrap().anchor.as_deref(),
+            Some("q2")
+        );
+        assert_eq!(
+            plan_task_move(&rows, 1, &json!({"op": "queue", "back": true})).unwrap().anchor.as_deref(),
+            Some("q2")
+        );
+        assert_eq!(
+            plan_task_move(&rows, 2, &json!({"op": "queue", "back": true})).unwrap().anchor.as_deref(),
+            Some("q1")
+        );
+        // Moving q1 with `back` still finds the remaining queued row q2; exclude only the target.
+        let back_from_second = plan_task_move(&rows, 1, &json!({"op": "queue", "back": true})).unwrap();
+        assert_eq!(back_from_second.anchor.as_deref(), Some("q2"));
+        let single = plan_task_move(
+            &[FlowRow { id: "only".into(), stage: "queued".into(), title: String::new() }],
+            0,
+            &json!({"op": "queue", "back": true}),
+        )
+        .unwrap();
+        assert_eq!(single.anchor, None);
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "before": "q1", "run": "  next  "})).unwrap(),
+            MoveTaskPlan {
+                stage: "queued".into(),
+                anchor: Some("q1".into()),
+                after: false,
+                run: Some("next".into()),
+            }
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "run": " "})),
+            Err("Supply a non-empty --run.".into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "run": 5})),
+            Err("Supply a non-empty --run.".into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "queue", "run": "x", "model": " "})),
+            Err("Supply a non-empty --model.".into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 1, &json!({"op": "queue", "back": true, "run": "x"})),
+            Err(MOVED_RUN_ERROR.into())
+        );
+        assert_eq!(
+            plan_task_move(&rows, 0, &json!({"op": "move", "stage": "done", "run": "x"})),
+            Err(MOVED_RUN_ERROR.into())
+        );
+    }
+
+    #[test]
+    fn task_move_applies_anchor_and_stage_order_like_waterfall_change() {
+        let rows = vec![
+            FlowRow { id: "a".into(), stage: "queued".into(), title: "A".into() },
+            FlowRow { id: "b".into(), stage: "queued".into(), title: "B".into() },
+            FlowRow { id: "c".into(), stage: "queued".into(), title: "C".into() },
+            FlowRow { id: "d".into(), stage: "done".into(), title: "D".into() },
+        ];
+        let before_b = plan_task_move(&rows, 2, &json!({"op": "queue", "before": "b"})).unwrap();
+        let reordered = apply_task_move(&rows, 2, &before_b, false).unwrap();
+        assert_eq!(
+            reordered.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "c", "b", "d"]
+        );
+        let after_a = plan_task_move(&rows, 2, &json!({"op": "queue", "after": "a"})).unwrap();
+        assert_eq!(
+            apply_task_move(&rows, 2, &after_a, false)
+                .unwrap()
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "c", "b", "d"]
+        );
+        // Moving a done row into an empty queue inserts by stage rank even with no anchor.
+        let done_plan = plan_task_move(&rows, 3, &json!({"op": "move", "stage": "queued"})).unwrap();
+        let moved = apply_task_move(&rows, 3, &done_plan, false).unwrap();
+        assert_eq!(
+            moved.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b", "c", "d"]
+        );
+        assert_eq!(moved[3].stage, "queued");
+        // Same-stage move without anchor keeps its position via the original index.
+        let rows = vec![
+            FlowRow { id: "p".into(), stage: "prep".into(), title: "P".into() },
+            FlowRow { id: "q".into(), stage: "queued".into(), title: "Q".into() },
+        ];
+        let plan = MoveTaskPlan { stage: "queued".into(), anchor: None, after: false, run: None };
+        assert_eq!(apply_task_move(&rows, 1, &plan, false).unwrap(), rows);
+        // Archived rows fall back to stage-rank insertion instead of keeping the index.
+        let rows = vec![
+            FlowRow { id: "p".into(), stage: "prep".into(), title: "P".into() },
+            FlowRow { id: "q".into(), stage: "queued".into(), title: "Q".into() },
+        ];
+        let archived = MoveTaskPlan { stage: "queued".into(), anchor: None, after: false, run: None };
+        let moved = apply_task_move(&rows, 0, &archived, true).unwrap();
+        assert_eq!(
+            moved.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["q", "p"]
+        );
+        assert_eq!(moved[1].stage, "queued");
+        assert_eq!(apply_task_move(&rows, 9, &plan, false), Err(FLOW_STALE.into()));
+        let stale_anchor = MoveTaskPlan {
+            stage: "queued".into(),
+            anchor: Some("missing".into()),
+            after: false,
+            run: None,
+        };
+        assert_eq!(apply_task_move(&rows, 1, &stale_anchor, false), Err(FLOW_STALE.into()));
+    }
+
+    #[test]
+    fn flow_management_guard_and_controls_match_flow_operate() {
+        assert!(manages_own_flow(true, false, "prep", true, true));
+        assert!(!manages_own_flow(false, false, "prep", true, true));
+        assert!(!manages_own_flow(true, true, "prep", true, true));
+        assert!(!manages_own_flow(true, false, "queued", true, true));
+        assert!(!manages_own_flow(true, false, "prep", false, true));
+        assert!(!manages_own_flow(true, false, "prep", true, false));
+        assert_eq!(
+            plan_flow_control("start", true, true, false, false),
+            Ok(FlowControlPlan { board_action: "start", emit_waterfall_changed: true })
+        );
+        assert_eq!(
+            plan_flow_control("pause", true, true, false, false),
+            Ok(FlowControlPlan { board_action: "pause", emit_waterfall_changed: true })
+        );
+        assert_eq!(
+            plan_flow_control("resume", true, true, true, false).unwrap().board_action,
+            "start"
+        );
+        assert_eq!(
+            plan_flow_control("resume", true, true, false, true).unwrap().board_action,
+            "start"
+        );
+        assert_eq!(
+            plan_flow_control("resume", true, true, false, false),
+            Err(FLOW_PAUSED_ERROR.into())
+        );
+        assert_eq!(
+            plan_flow_control("start", false, true, false, false),
+            Err(FLOW_PIN_ERROR.into())
+        );
+        assert_eq!(
+            plan_flow_control("pause", true, false, false, false),
+            Err(FLOW_TURN_ERROR.into())
+        );
+        assert_eq!(
+            plan_flow_control("delete", true, true, false, false),
+            Err("Unknown flow operation.".into())
+        );
     }
 
     #[test]

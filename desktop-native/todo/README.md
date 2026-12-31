@@ -97,7 +97,11 @@
     `unseenContent=true`；`show` 对继续的 `text` 事件跳过 `followScroll`，且仅当未 unseen 时标记新内容；
     `settle` 对滑出视口的新 flush `.say.final` 不做位移动画；`close` 把 `catchUpReplies()` 并入
     `settle` 后清 `pacedChanged`。这些可抽成 `timeline`/新 pacing 模块的纯状态函数并补单测。
-- [ ] **P0-4 Waterfall/flow 新任务控制、idle 驱动与交接/自动提交提示**
+- [ ] **P0-4 Waterfall/flow 新任务控制、idle 驱动与交接/自动提交提示**（本批完成 Rust 侧
+  `move/queue` 校验与重排：`waterfall.rs::plan_task_move`/`apply_task_move` 对齐 `flow.py::move_task`
+  与 `waterfall.py::change` 的 destination/位置/anchor/run 校验、front/back 选 anchor 和阶段插入；
+  新增 `manages_own_flow`/`plan_flow_control`；剩 `waterfall.py` 去轮询改 `on_idle`/`flow_handoff`/
+  `auto_commit` 等见下）
   - `commands/flow.py`：`operate` 新增 `move`、`queue`、`start`、`pause`、`resume` 及 `move_task` 校验：
     仅 prep/queued/done 可移；queue 位置 front/back/before/after 只能选一个且仅对 queued 有效；
     同阶段移动必须带位置；`run` 只允许非 queued→queued 并保存 run 配置；front/back 按方向选
@@ -172,9 +176,11 @@
     `loadCommands(project.path)` + reload 由调用方串接）。
   - `project-panel.js` 分支/书签行改用 `checkout-activity.ref(value, stamp, bookmark, current)`；
     分支筛选等已有逻辑保持。
-- [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**（本批新增
-  `checkout_activity.rs`：`entry`/`copy_button`/`ref_entry`/`sorted_trees`/`conversation_users` 与
-  `relative_time` 单位模型；剩 checkout-bar `aiCommit`、`TreeChoice.title` 与图标名等见下）
+- [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**（本批补齐
+  `checkout_bar.rs`：`BranchBar.ai_commit` 星标/title 后缀与 `ShownBranch.title`、`ai_commit_option`/
+  `ai_commit_payload`/`ai_commit_menu_ready`/`ai_commit_saved`、`shortcut_buttons`/`open_folder_payload`、
+  `tree_chip_choices`；`checkout_picker.rs`：`picker_menu_classes`（`targets-menu`）与
+  `picker_menu_aria_label`；`checkout_draft.rs`：`TreeChoice.title`；剩显示层图标名与 DOM 绑定见下）
   - `checkout-bar.js`：branch chip 在 `s.aiCommit` 为真时有 `star` + `ai-commit-mark`，title 追加
     `\nAI auto-commit` 并同步 aria-label；分支菜单 footer 用通用 `aiCheckoutOption('commit', 'AI auto-commit',
     hint, s.aiCommit, disabled, save)`，`disabled = !s.branch || s.branch_error || s.assigned_branch !== s.branch`，
