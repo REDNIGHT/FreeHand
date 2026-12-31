@@ -14,8 +14,10 @@
 .git-heading { justify-content: space-between; }
 .git-options { border-color: transparent; font-size: 12px; color: var(--muted); }
 .git-content { display: flex; flex-direction: column; gap: 12px; }
-.branch-mainline { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  color: var(--soft); font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--hair); }
+.branch-mainline { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 42%;
+  color: var(--soft); font-size: 13px; padding: 6px; border-radius: 7px; }
+.branch-mainline .i { flex: none; width: 12px; height: 12px; }
+.branch-mainline + label { min-width: 60px; }
 .branch-mainline span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .branch-mainline:is(:enabled:hover, [aria-expanded=true]) { background: var(--hover); color: var(--ink); }
 .branch-mainline[aria-expanded=true] .i { transform: rotate(180deg); }

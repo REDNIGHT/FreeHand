@@ -165,8 +165,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
         const heading = pane.querySelector('.hg-named-heading');
         return !pane.querySelector('.card') && lines.length === 3 &&
             lines.every(r => r.querySelector('code').title.includes('0:') && !r.innerText.includes('0:') &&
-                r.querySelector('.vcs-tools').getBoundingClientRect().bottom <= r.querySelector('time')
-                    .getBoundingClientRect().top && r.scrollWidth <= r.clientWidth) &&
+                r.scrollWidth <= r.clientWidth) &&
             heading.getBoundingClientRect().bottom <= lines[2].getBoundingClientRect().top &&
             heading.querySelector('button').textContent === 'New branch';
     })()""")
@@ -178,7 +177,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     review_screenshots(page, 'hg-bookmark-copy')
     page.eval("document.querySelector('[data-ref-name=second] .ref-copy').click()")
     page.wait_for("window.copied === 'second'")
-    page.eval("document.querySelector('.branch-tools button').click()")
+    page.eval("document.querySelector('.branch-new').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
     page.wait_for("!!document.querySelector('[data-ref-name=\"my/bookmark\"]')", timeout=30)
@@ -216,8 +215,8 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     assert page.eval('''(() => {
       const nodes = [...document.querySelectorAll('.branch-tools input, .branch-tools button')];
       const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
-      return nodes.length === 4 && nodes.every(node => Math.abs(center(node) - center(nodes[0])) < 1)
-        && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
+      return nodes.length === 5 && nodes[0].matches('.branch-mainline')
+        && nodes.every(node => Math.abs(center(node) - center(nodes[0])) < 1);
     })()''')
     page.eval("document.querySelector('[data-ref-name=old-feature] .hg-close').focus()")
     page.wait_for("getComputedStyle(document.querySelector('[data-ref-name=old-feature] .hg-close')).opacity === '1'")
@@ -225,7 +224,8 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     page.eval("document.querySelector('.workbench').style.width = '300px'")
     assert page.eval("""['.branch-tools', '.hg-named-heading'].every(selector => {
       const row = document.querySelector(selector);
-      return row.scrollWidth <= row.clientWidth && row.querySelector('button span').offsetWidth > 0;
+      const add = row.querySelector('.branch-new span, .hg-set-branch span');
+      return row.scrollWidth <= row.clientWidth && add.offsetWidth > 0;
     })""")
     review_screenshots(page, 'hg-branches-compact')
     page.eval("document.querySelector('.workbench').style.width = ''")

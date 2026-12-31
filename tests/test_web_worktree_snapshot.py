@@ -217,8 +217,9 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
     click(page, '.wb-tabs [data-name=Branches]')
     page.wait_for("!!document.querySelector('.branch-tools .refresh')")
     assert page.eval("""(() => {
-        const bar = document.querySelector('.branch-tools'), buttons = [...bar.querySelectorAll('button')];
-        return bar.scrollWidth <= bar.clientWidth && buttons.length === 3 && buttons.every(b =>
+        const bar = document.querySelector('.branch-tools'), buttons = [...bar.querySelectorAll('button.icon')];
+        return bar.scrollWidth <= bar.clientWidth && bar.querySelector('.branch-mainline').offsetWidth > 0
+          && bar.querySelector('input').offsetWidth >= 60 && buttons.length === 3 && buttons.every(b =>
             b.title && b.getAttribute('aria-label') && b.querySelector('.i').checkVisibility()
             && !b.querySelector('span').checkVisibility());
     })()""")

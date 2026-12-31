@@ -243,7 +243,7 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
           return read(url, ...args);
         };
         freehandWorkbench.open('git', {tab:'Branches'})''')
-    page.wait_for("document.querySelector('.branch-tools button:enabled')?.textContent === 'New'")
+    page.wait_for("document.querySelector('.branch-new:enabled')?.textContent === 'New'")
     git(root, 'branch', 'second')
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     click(page, '.branch-tools .refresh:last-child')
@@ -269,7 +269,7 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
     page.eval('dialog.close()')
     click(page, '.branch-tools input')
     page.call('Input.insertText', {'text': 'second'})
-    click(page, '.branch-tools button')
+    click(page, '.branch-new')
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'created'; dialog.querySelector('.ink').click()")
     page.wait_for("!!document.querySelector('[data-branch=created]:not([hidden])')")
@@ -307,8 +307,8 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     assert page.eval('''(() => {
       const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');
       const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
-      return [...nodes].every(node => Math.abs(center(node) - center(nodes[0])) < 1)
-        && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
+      return nodes.length === 5 && nodes[0].matches('.branch-mainline')
+        && [...nodes].every(node => Math.abs(center(node) - center(nodes[0])) < 1);
     })()''')
     review_screenshots(page, 'git-branches-toolbar')
     click(page, '.branch-tools input')
