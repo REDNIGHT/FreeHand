@@ -276,7 +276,7 @@ def test_projects_toggle_and_add_button_are_separate_keyboard_controls(client, c
     assert page.eval("$('projects').classList.contains('folded') && document.activeElement.ariaExpanded === 'false'")
     e2e._press(page, " ", 32)
     assert page.eval("!$('projects').classList.contains('folded') && document.activeElement.ariaExpanded === 'true'")
-    for name in ("list-view", "tree-view", "waterfall-view", "add-project"):
+    for name in ("list-view", "tree-view", "workflow-view", "add-project"):
         e2e._press(page, "Tab", 9)
         assert page.eval("document.activeElement.id") == name
 
@@ -340,7 +340,7 @@ def assert_sidebar_controls(page, tree):
       const boxes = buttons.map(b => b.getBoundingClientRect());
       const views = head.querySelector('.session-views');
       return document.querySelectorAll('.session-views').length === 1 && !head.closest('.folded')
-        && buttons.map(b => b.id).join() === 'list-view,tree-view,waterfall-view,' + add.id
+        && buttons.map(b => b.id).join() === 'list-view,tree-view,workflow-view,' + add.id
         && getComputedStyle(views).backgroundColor === 'rgba(0, 0, 0, 0)'
         && buttons.every(b => getComputedStyle(b).boxShadow === 'none')
         && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
@@ -415,7 +415,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     e2e._press(page, 'Escape', 27)
     page.wait_for('!dialog.open')
     for anchor, names in [("#settings", ("quick", "inbox", "new", "hide-side")),
-                          ("#projects-heading button", ("list-view", "tree-view", "waterfall-view", "add-project"))]:
+                          ("#projects-heading button", ("list-view", "tree-view", "workflow-view", "add-project"))]:
         page.eval(f"document.querySelector('{anchor}').focus()")
         for name in names:
             e2e._press(page, "Tab", 9)
@@ -433,12 +433,12 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         })()""")
         if language == "en":
             assert labels == ["Settings", "Search", "Activity", "New conversation", "Hide the sidebar",
-                              "List", "Tree", "Waterfall"]
+                              "List", "Tree", "Workflow"]
             prefixes = ["Settings", "Search", "Activity", "New conversation", "Hide the sidebar",
-                        "List", "Tree", "Waterfall"]
+                        "List", "Tree", "Workflow"]
         else:
-            assert labels == ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
-            prefixes = ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
+            assert labels == ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "工作流"]
+            prefixes = ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "工作流"]
         assert all(hint.startswith(prefix) for hint, prefix in zip(hints, prefixes))
         for tree in (False, True):
             click_control(page, "#tree-view" if tree else "#list-view")
@@ -486,7 +486,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     assert not page.exceptions
 
 
-def test_waterfall_sidebar_remembers_selection(client, chrome_page):
+def test_workflow_sidebar_remembers_selection(client, chrome_page):
     page = chrome_page
     sid = wb.create(client)
     start(page, client, sid)
@@ -502,25 +502,25 @@ def test_waterfall_sidebar_remembers_selection(client, chrome_page):
     assert expected[1][1] == 51
     assert expected[1][1] > page.eval("document.querySelector('.primary-nav').getBoundingClientRect().bottom")
     for target in ("tree", "list"):
-        page.eval("$('waterfall-view').focus()")
+        page.eval("$('workflow-view').focus()")
         press_enter(page)
-        page.wait_for("!$('waterfall').hidden")
-        assert page.eval("document.activeElement.id") == "waterfall-view"
-        assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["waterfall"]
+        page.wait_for("!$('workflow').hidden")
+        assert page.eval("document.activeElement.id") == "workflow-view"
+        assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["workflow"]
         page.wait_for("!!document.querySelector('#wf-projects button')")
         assert page.eval(positions) == expected
-        assert page.eval("[...document.querySelectorAll('#waterfall .session-views button')]"
+        assert page.eval("[...document.querySelectorAll('#workflow .session-views button')]"
                          ".map(b => [b.id, b.ariaPressed])") == [
-            ["list-view", "false"], ["tree-view", "false"], ["waterfall-view", "true"]]
+            ["list-view", "false"], ["tree-view", "false"], ["workflow-view", "true"]]
         assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
         if target == "tree":
             page.eval("saveDrafts(); freehandStorage.flush()")
             page.eval("window.beforeReload = true")
             page.call("Page.reload")
-            page.wait_for("!window.beforeReload && typeof view !== 'undefined' && view.state && !$('waterfall').hidden")
+            page.wait_for("!window.beforeReload && typeof view !== 'undefined' && view.state && !$('workflow').hidden")
         click_control(page, f"#{target}-view")
         page.wait_for("!$('conversation-tree').hidden" if target == "tree" else "!$('projects').hidden")
-        assert page.eval("$('waterfall').hidden")
+        assert page.eval("$('workflow').hidden")
         assert page.eval(positions) == expected
         assert_sidebar_controls(page, target == "tree")
         assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]

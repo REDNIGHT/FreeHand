@@ -84,7 +84,7 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   running: "M21 12a9 9 0 1 1-9-9",
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M9 15l6-6",
-  waterfall: "M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
+  workflow: "M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
     + "M12 1.8a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM12 17.2a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
   tree: "M5 4v14h5M5 7h5M10 4h10v6H10zM10 15h10v6H10z",
   questionCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.4 9.4a2.7 2.5 0 1 1 4 2.2Q12 12.4 12 13.7M12 17h.01",
@@ -99,7 +99,7 @@ const icon = (name) => {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", ICONS[name]);
   if (name === "more" || name === "moreVertical") path.setAttribute("stroke-width", "2.6");
-  if (name === "waterfall") {
+  if (name === "workflow") {
     const sides = path.cloneNode();
     sides.setAttribute("d", "M3 7q1.5 1.75 0 3.5t0 3.5M21 11q1.5 2 0 4t0 4");
     sides.setAttribute("stroke-width", "2.4");
@@ -2497,25 +2497,25 @@ function showEvent(ev) {
       syncOutbox();
       break;
     }
-    case "waterfall":
+    case "workflow":
       if (view.state) {
-        view.state.waterfall_stage = ev.stage;
-        view.state.waterfall_locked = ev.locked;
+        view.state.workflow_stage = ev.stage;
+        view.state.workflow_locked = ev.locked;
         drawStopping(); drawInputMode();
         if (view.drawer) window.freehandPanels.drawTabs(view.drawer);
         if (!ev.stage && document.querySelector('.wf-task')) closeDrawer();
-        else window.freehandWaterfall.refreshTask();
+        else window.freehandWorkflow.refreshTask();
       }
       break;
-    case "waterfall_changed":
-      if (!view.replaying) guard(window.freehandWaterfall.tasksChanged)(ev);
+    case "workflow_changed":
+      if (!view.replaying) guard(window.freehandWorkflow.tasksChanged)(ev);
       break;
-    case "waterfall_queue":
-      if (view.state?.waterfall_stage === "queued") {
-        view.state.waterfall_locked = ev.locked;
+    case "workflow_queue":
+      if (view.state?.workflow_stage === "queued") {
+        view.state.workflow_locked = ev.locked;
         drawStopping();
       }
-      window.freehandWaterfall.refreshTask();
+      window.freehandWorkflow.refreshTask();
       break;
     case "input_mode":
       applyInputMode(ev);
@@ -3767,12 +3767,12 @@ function showMergeSendTip() {
 }
 // /wait is a separate dependency, and !! never shares output with the running turn.
 function flowDraftOnly() {
-  if (!view.state?.waterfall_stage || !view.state.busy) return false;
+  if (!view.state?.workflow_stage || !view.state.busy) return false;
   const [command] = input.value.split(/\s/, 1);
   return !/^(?:\/wait$|!!)/i.test(command) && !COMMANDS.some(([name]) => command === name);
 }
 function isSendLocked() {
-  return Boolean(view.state?.input_locked || view.state?.waterfall_locked);
+  return Boolean(view.state?.input_locked || view.state?.workflow_locked);
 }
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
@@ -3786,7 +3786,7 @@ function drawSendButton() {
   $("create-session").disabled = reading;
   $("attach").hidden = !view.session;
   // A manual send lock still allows drafting. Flow execution and archive locks also disable editing.
-  const draftLocked = sendLocked && Boolean(view.state.waterfall_stage);
+  const draftLocked = sendLocked && Boolean(view.state.workflow_stage);
   $("input").disabled = draftLocked;
   $("attach").disabled = draftLocked;
   $("thumbs").inert = draftLocked;
@@ -3802,7 +3802,7 @@ function drawSendButton() {
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
   else if (sendLocked) send.title = freehandI18n.tr("Sending disabled");
   else if (merging) send.title = freehandI18n.tr("Merge in progress. Wait for it to finish before sending.");
-  else if (view.state?.waterfall_stage && !view.state.elsewhere) send.title = "Enter sends · Shift+Enter new line";
+  else if (view.state?.workflow_stage && !view.state.elsewhere) send.title = "Enter sends · Shift+Enter new line";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -3817,12 +3817,12 @@ function drawStopping() {
   window.freehandBotPanel?.syncInput();
   const state = view.state;
   syncQuestions(state);
-  $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
+  $("hint").textContent = state?.workflow_stage === "queued" && state.workflow_locked
     ? (freehandI18n.tr("Queued, waiting for this flow"))
-    : state?.waterfall_stage === "done" && state.waterfall_locked
+    : state?.workflow_stage === "done" && state.workflow_locked
     ? (freehandI18n.tr("Pause this flow to send messages"))
     : state?.busy && state.stopping ? "Stopping…"
-    : state?.waterfall_stage && state.busy && !state.waterfall_locked
+    : state?.workflow_stage && state.busy && !state.workflow_locked
     ? freehandI18n.tr("You can edit your draft. Send it after this turn finishes or stops.")
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
@@ -3921,7 +3921,7 @@ function questionForm() {
     prev.disabled = group.sending || index === 0;
     next.disabled = group.sending || index === pages.length - 1;
     // A blocking answer belongs to this turn. A late answer (including Skip) sends a new message.
-    const locked = !group.wait && view.state?.waterfall_stage && (atWork(view.state) || isSendLocked());
+    const locked = !group.wait && view.state?.workflow_stage && (atWork(view.state) || isSendLocked());
     skip.disabled = group.sending || locked;
     skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
     sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
@@ -4294,7 +4294,7 @@ function drawInputMode() {
     button.replaceChildren(icon(inputModes[mode][0]));
     button.title = inputModes[mode][1];
   }
-  const inFlow = Boolean(view.state?.waterfall_stage);
+  const inFlow = Boolean(view.state?.workflow_stage);
   log.classList.toggle("in-flow", view.treeUI.inFlow());
   const checkout = $("checkout-bar");
   if (checkout) checkout.disabled = inFlow;
@@ -4970,8 +4970,8 @@ function drawSessionLists() {
   list.replaceChildren();
   results.replaceChildren();
   $("conversation-tree").hidden = !view.tree;
-  $("waterfall").hidden = view.sidebar !== "waterfall";
-  window.freehandWaterfall?.sync();
+  $("workflow").hidden = view.sidebar !== "workflow";
+  window.freehandWorkflow?.sync();
   if (!view.tree) $("tree-groups").replaceChildren();
   $("sidebar-history").hidden = !view.sidebarPage;
   if (view.sidebar !== "list" || view.sidebarPage) {
@@ -5161,7 +5161,7 @@ const flagSession = guard(async (id, name, on, undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
   if (id === view.session) setState(data.state);
   await loadOverview();
-  if (name === "archived" && data.state.waterfall_stage) await window.freehandWaterfall.tasksChanged(data.state);
+  if (name === "archived" && data.state.workflow_stage) await window.freehandWorkflow.tasksChanged(data.state);
   if (view.found) find.dispatchEvent(new Event("input"));     // a search showing it: found again, as it now is
   // archiving takes the session out of sight: one click brings it back, without a search for it
   toast(name === "pinned" ? (on ? "pinned to the top of the list" : "unpinned")
@@ -7013,7 +7013,7 @@ function help() {
   openDialog((box, done) => {
     box.append(el("h2", "", "Keys and commands"));
     const list = el("div", "list");
-    const enter = view.state?.waterfall_stage ? [["Enter", "Send"]] : [
+    const enter = view.state?.workflow_stage ? [["Enter", "Send"]] : [
       ["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
     ];
     const rows = [...enter,

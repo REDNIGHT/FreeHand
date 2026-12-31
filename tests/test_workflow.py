@@ -1,4 +1,4 @@
-"""Waterfall uses real checkout and session storage, and a local scripted model."""
+"""Workflow uses real checkout and session storage, and a local scripted model."""
 import json
 from pathlib import Path
 from queue import Queue
@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 import pytest
 
 from fakes import FakeResponses, say
-from freehand import conversation_tree, server, session, vcs, waterfall, workbench
+from freehand import conversation_tree, server, session, vcs, workflow, workbench
 from repl_driver import wait_until
 from test_gitflow import repo
 from test_mercurial import repo as mercurial
@@ -22,7 +22,7 @@ class Board:
     def __init__(self, client):
         self.client = client
         self.path = str(client.hub.cwd)
-        self.url = '/api/waterfall/flows'
+        self.url = '/api/workflow/flows'
         self.flow = ''
         source = self.post('options')['worktrees'][0]
         self.source = dict(source=source['path'], identity=source['identity'], node=source['node'])
@@ -39,7 +39,7 @@ class Board:
         return result['flows']
 
     def state(self):
-        return self.client.hub.waterfall.snapshot(self.path)['flows'][0]
+        return self.client.hub.workflow.snapshot(self.path)['flows'][0]
 
     def create(self):
         return self.post('create')['id']
@@ -48,7 +48,7 @@ class Board:
         return workbench.read_json(session.sessions_dir() / sid / 'config.json')
 
     def task(self, sid):
-        return waterfall.load_task(session.sessions_dir() / sid)
+        return workflow.load_task(session.sessions_dir() / sid)
 
     def queue(self, sid):
         self.post('move', id=sid, stage='queued')
@@ -75,7 +75,7 @@ def board(tmp_path, request):
 @pytest.fixture
 def delayed_idle(board, monkeypatch):
     # The user can act after the controller has released its lock but before the flow handles idle.
-    flow = board.client.hub.waterfall
+    flow = board.client.hub.workflow
     idle, pending = flow.on_idle, Queue()
     monkeypatch.setattr(flow, 'on_idle', lambda *args: pending.put(args))
     return lambda: idle(*pending.get(timeout=5))
@@ -112,7 +112,7 @@ def test_versions_are_independent_of_tasks_and_skip_unchanged_heads(board, monke
         board.post('move', id=board.create(), stage='done')
     heads = {board.flow: board.source['node']}
     with monkeypatch.context() as patch:
-        patch.setattr(waterfall, 'history', lambda f: pytest.fail('unexpected history query'))
+        patch.setattr(workflow, 'history', lambda f: pytest.fail('unexpected history query'))
         assert board.post('versions', heads=heads) == {}
         assert len(board.flows()[0]['rows']) == 2
     git(board.path, 'commit', '--allow-empty', '-m', 'unrelated')
@@ -132,7 +132,7 @@ def test_order_and_automatic_execution(board):
     board.post('start')
     wait_until(lambda: not board.state()['active'], timeout=5)
     assert len(board.fake.requests) == 2
-    assert 'chosen' in str(board.fake.requests[0]) and waterfall.RUN.splitlines()[0] in str(board.fake.requests[1])
+    assert 'chosen' in str(board.fake.requests[0]) and workflow.RUN.splitlines()[0] in str(board.fake.requests[1])
     assert not board.config(a).get('read_only')
     assert all(r['stage'] == 'done' and 'commit' not in r for r in board.state()['rows'])
 
@@ -146,7 +146,7 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
     finish_a, finish_b = threading.Event(), threading.Event()
     board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
                             lambda body: finish_b.wait(15) and [say('B')]]
-    flow = board.client.hub.waterfall
+    flow = board.client.hub.workflow
     try:
         board.post('start')
         wait_until(lambda: len(board.fake.requests) == 1)
@@ -171,7 +171,7 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
 
 def test_queue_change_preserves_concurrent_tree_rename(board, monkeypatch):
     sid = board.create()
-    flow = board.client.hub.waterfall
+    flow = board.client.hub.workflow
     save = flow.save
 
     def save_and_rename(controller, state):
@@ -200,7 +200,7 @@ def test_pinned_conversations_chat_but_do_not_enter_the_queue(board):
     main_flow, side_flow = board.flows()
     assert [(r['id'], r['stage']) for r in main_flow['rows']] == expected
     assert side_flow['rows'] == [] and main_flow['order'] == order
-    restarted = waterfall.Waterfall(board.client.hub)
+    restarted = workflow.Workflow(board.client.hub)
     try:
         assert [(r['id'], r['stage']) for r in restarted.snapshot(board.path)['flows'][0]['rows']] == expected
     finally:
@@ -218,7 +218,7 @@ def test_pinned_conversations_chat_but_do_not_enter_the_queue(board):
     assert [(r['id'], r['stage']) for r in board.state()['rows']] == [*expected[:2], (queued, 'done')]
     assert len(board.fake.requests) == 2
     assert 'Plan the next task' in str(board.fake.requests[0])
-    assert waterfall.RUN.splitlines()[0] in str(board.fake.requests[1])
+    assert workflow.RUN.splitlines()[0] in str(board.fake.requests[1])
     board.post('unpin', id=first)
     assert board.client.request(f'/api/sessions/{first}/flow')[1]['stage'] == 'prep'
     board.queue(first)
@@ -276,11 +276,11 @@ def test_restore_deleted_queue_member_never_requeues_or_reorders(board):
         board.post('edit', id=sid, run=title)
         board.queue(sid)
     hub = board.client.hub
-    waterfall.queue_reply(hub.controller(b), pending=True)
+    workflow.queue_reply(hub.controller(b), pending=True)
     hub.remove(b)
     restore_from_trash(board, b)
     assert board.task(b) == dict(stage='prep', run='B', queued_at=None)
-    assert board.config(b)['read_only'] and not hub.controller(b).state()['waterfall_locked']
+    assert board.config(b)['read_only'] and not hub.controller(b).state()['workflow_locked']
     assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [a, c]
     board.post('start')
     wait_until(lambda: not board.state()['active'])
@@ -300,7 +300,7 @@ def test_restore_after_flow_removal_opens_ordinary_conversation(board):
     assert conversation_tree.layout().parents[sid] == ''
     info = session.info(session.sessions_dir() / sid)
     assert not info.get('tree_parent') and info['waterfall_run'] == '保存执行消息'
-    assert not board.client.hub.controller(sid).state()['waterfall_locked'] and not board.fake.requests
+    assert not board.client.hub.controller(sid).state()['workflow_locked'] and not board.fake.requests
 
 
 def test_restore_after_flow_switch_follows_binding_before_requeue(board, tmp_path):
@@ -340,7 +340,7 @@ def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, mo
         def fail(*args):
             raise OSError('restore failed')
 
-        monkeypatch.setattr(waterfall.shutil, 'move', fail)
+        monkeypatch.setattr(workflow.shutil, 'move', fail)
         with pytest.raises(OSError, match='restore failed'):
             board.client.hub.workbench.post('restore', dict(id=sid))
     elif failure == 'branch':
@@ -399,7 +399,7 @@ def test_pause_after_final_reply_does_not_leave_a_stopped_task(board, delayed_id
     delayed_idle()
     state = board.state()
     assert board.task(a)['stage'] == 'done' and not state['held'] and not state['active']
-    assert not hub.controller(a).state()['waterfall_locked']
+    assert not hub.controller(a).state()['workflow_locked']
     board.post('start')
     assert len(board.fake.requests) == 1
 
@@ -429,7 +429,7 @@ def test_restart_defers_recovery_until_the_running_task_is_released(board, outco
     board.queue(a)
     board.queue(b)
     hub = board.client.hub
-    flow, c = hub.waterfall, hub.controller(a)
+    flow, c = hub.workflow, hub.controller(a)
     tree = flow.layout()
     rows = flow.rows(tree, board.flow)
     flow.change(tree, board.flow, rows, rows[0], 'running')
@@ -478,9 +478,9 @@ def test_restart_does_not_reuse_a_previous_reply(board):
     wait_until(lambda: not c.busy)
     board.queue(sid)
     # The new dispatch is persisted, but its own reply was never recorded.
-    tree = hub.waterfall.layout()
-    rows = hub.waterfall.rows(tree, board.flow)
-    hub.waterfall.change(tree, board.flow, rows, rows[0], 'running')
+    tree = hub.workflow.layout()
+    rows = hub.workflow.rows(tree, board.flow)
+    hub.workflow.change(tree, board.flow, rows, rows[0], 'running')
     board.client.close()
     board.client = Client(Path(board.path))
     assert board.task(sid)['stop'] == {'reason': 'restart'} and board.state()['held']
@@ -517,7 +517,7 @@ def test_pause_and_manual_turn(board):
     assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == '继续执行未完成的任务'
     assert execution_context(board.fake.requests[2])['next'] == dict(id=b, title='更新后的任务名')
     assert board.task(a)['run'] == '下一次排队的执行消息'
-    assert board.fake.requests[3]['input'][-1]['content'][-1]['text'].endswith(waterfall.RUN)
+    assert board.fake.requests[3]['input'][-1]['content'][-1]['text'].endswith(workflow.RUN)
     board.queue(a)
     board.post('start')
     wait_until(lambda: not board.state()['active'])
@@ -579,13 +579,13 @@ def test_busy_can_queue_but_cannot_start(board):
         wait_until(lambda: board.fake.requests)
         board.queue(sid)
         board.post('start', status=409)
-        assert board.task(sid)['stage'] == c.state()['waterfall_stage'] == 'queued'
+        assert board.task(sid)['stage'] == c.state()['workflow_stage'] == 'queued'
         board.post('edit', id=sid, run='edited while busy')
         saved = board.task(sid)
         assert saved.pop('awaiting_reply')
         assert saved['queued_at'] and saved['run'] == 'edited while busy'
         assert board.state()['rows'][0]['stage'] == 'queued'
-        assert c.state()['waterfall_locked']
+        assert c.state()['workflow_locked']
         assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'no'})[0] == 409
     finally:
         release.set()
@@ -617,19 +617,19 @@ def test_interrupted_queue_preserves_dcb_until_d_gets_a_successful_reply(board):
     wait_until(lambda: not controller.busy)
     assert not board.state()['held']
     assert [r['id'] for r in board.state()['rows']] == [a, d, c, b]
-    assert board.client.hub.waterfall.task_info(d)['blocked']
+    assert board.client.hub.workflow.task_info(d)['blocked']
     board.post('start')
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and board.task(a)['stage'] == 'done'
     assert len(board.fake.requests) == 2
-    assert not controller.state()['waterfall_locked']
+    assert not controller.state()['workflow_locked']
     board.post('edit', id=d, run='run edited D')
     assert 'D' in board.post('start', status=409)['error']
     assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [d, c, b]
     assert board.task(d)['queued_at'] == queued_at and len(board.fake.requests) == 2
     controller.send('resolve D')
     wait_until(lambda: not controller.busy)
-    assert not board.client.hub.waterfall.task_info(d).get('blocked')
+    assert not board.client.hub.workflow.task_info(d).get('blocked')
     assert board.state()['held'] and len(board.fake.requests) == 3
     board.post('start')
     wait_until(lambda: not board.state()['active'])
@@ -670,7 +670,7 @@ def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkey
     wait_until(lambda: not board.state()['active'])
     assert board.task(c)['stage'] == 'done' and len(board.fake.requests) == 2
     assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [d, b]
-    assert board.state()['held'] and board.client.hub.waterfall.task_info(d)['blocked']
+    assert board.state()['held'] and board.client.hub.workflow.task_info(d)['blocked']
 
 
 @pytest.mark.parametrize('change', ['reorder', 'cancel'])
@@ -692,7 +692,7 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
         finish_a.set()
         wait_until(lambda: board.task(a)['stage'] == 'done')
         assert board.state()['active'] and board.task(c)['stage'] == 'queued'
-        assert board.client.hub.controller(a).state()['waterfall_locked']
+        assert board.client.hub.controller(a).state()['workflow_locked']
         assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
         if change == 'reorder':
             board.post('move', id=c, stage='queued', anchor=d)
@@ -754,12 +754,12 @@ def test_resume_without_another_queued_task(board):
         board.post('pause')
         release.set()
         wait_until(lambda: not c.busy)
-        assert not c.state()['waterfall_locked']
+        assert not c.state()['workflow_locked']
         board.post('start')
     finally:
         release.set()
     wait_until(lambda: not c.busy and not board.state()['active'])
-    assert board.task(sid)['stage'] == 'done' and waterfall.RESUME in str(board.fake.requests[-1])
+    assert board.task(sid)['stage'] == 'done' and workflow.RESUME in str(board.fake.requests[-1])
 
 
 @pytest.mark.parametrize('interrupt', [False, True])
@@ -782,7 +782,7 @@ def test_resume_follows_the_current_manual_turn_without_resending(board, interru
         assert '<flow_handoff>' not in board.fake.requests[1]['instructions']
         board.post('start')
         assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
-        assert controller.state()['waterfall_locked'] and not controller.waiting
+        assert controller.state()['workflow_locked'] and not controller.waiting
         board.post('edit', id=a, run='下次执行')
         board.post('move', id=a, stage='prep', status=409)
         assert board.state()['active'] and not board.state()['held']
@@ -799,7 +799,7 @@ def test_resume_follows_the_current_manual_turn_without_resending(board, interru
     else:
         assert all(row['stage'] == 'done' for row in board.state()['rows'])
         assert len(board.fake.requests) == 3
-        assert board.fake.requests[2]['input'][-1]['content'][-1]['text'].endswith(waterfall.RUN)
+        assert board.fake.requests[2]['input'][-1]['content'][-1]['text'].endswith(workflow.RUN)
 
 
 def test_resume_rejects_stopping_and_recognizes_a_reply_just_before_idle(board, monkeypatch):
@@ -809,7 +809,7 @@ def test_resume_rejects_stopping_and_recognizes_a_reply_just_before_idle(board, 
     stopped, replied, idle = threading.Event(), threading.Event(), threading.Event()
 
     def turn(text, images):
-        if text == waterfall.RUN:
+        if text == workflow.RUN:
             stopped.wait(10)
             return False
         c.emit({'type': 'turn_end', 'status': 'replied'})
@@ -850,7 +850,7 @@ def test_pause_unlocks_tasks_and_resume_checks_writable_and_queued_tasks(board, 
     finally:
         release.set()
     wait_until(lambda: not board.client.hub.controller(a).busy)
-    assert all(not board.client.hub.controller(sid).state()['waterfall_locked'] for sid in (a, b, c))
+    assert all(not board.client.hub.controller(sid).state()['workflow_locked'] for sid in (a, b, c))
     sid = c
     if busy_stage == 'done':
         sid = board.create()
@@ -891,7 +891,7 @@ def test_start_and_advance_allow_read_only_prep_but_wait_for_writable_done(board
         assert '更新文档' in board.post('start', status=409)['error']
         assert not board.state()['active'] and len(board.fake.requests) == 2
         assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == queued
-        assert not board.client.hub.controller(done).state()['waterfall_locked']
+        assert not board.client.hub.controller(done).state()['workflow_locked']
         board.post('move', id=done, stage='prep')
         assert '更新文档' in board.post('start', status=409)['error']
         finish.set()
@@ -975,7 +975,7 @@ def test_active_flow_locks_done_tasks_only_in_its_own_lane(board):
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
-        assert controller.state()['waterfall_locked']
+        assert controller.state()['workflow_locked']
         assert board.client.request(f'/api/sessions/{done}/message', {'text': 'blocked'})[0] == 409
         with pytest.raises(ControlError, match='暂停'):
             controller.send('blocked', unattended=True)
@@ -986,7 +986,7 @@ def test_active_flow_locks_done_tasks_only_in_its_own_lane(board):
     finally:
         release.set()
     wait_until(lambda: not board.state()['active'])
-    assert not controller.state()['waterfall_locked']
+    assert not controller.state()['workflow_locked']
     assert board.client.request(f'/api/sessions/{done}/message', {'text': 'manual'})[0] == 200
     wait_until(lambda: not controller.busy)
     assert len(board.fake.requests) == 4
@@ -1010,11 +1010,11 @@ def test_restart_blocks_an_unfinished_queue_head_even_on_repeated_start(board):
     board.queue(c)
     controller = board.client.hub.controller(d)
     with controller.lock:
-        waterfall.queue_reply(controller, pending=True)
+        workflow.queue_reply(controller, pending=True)
     original = board.task(d)
     board.client.close()
     board.client = Client(Path(board.path))
-    assert board.client.hub.waterfall.task_info(d)['blocked']
+    assert board.client.hub.workflow.task_info(d)['blocked']
     for _ in range(2):
         board.post('start', status=409)
         state = board.state()
@@ -1026,8 +1026,8 @@ def test_restart_holds_running_flow(board):
     sid = board.create()
     c = board.client.hub.controller(sid)
     with c.session_lock():
-        session._atomic_write_json(c.dir / waterfall.FILE, {**board.task(sid), 'stage': 'running'})
-    board.client.hub.waterfall.recover()
+        session._atomic_write_json(c.dir / workflow.FILE, {**board.task(sid), 'stage': 'running'})
+    board.client.hub.workflow.recover()
     assert board.state()['held'] and board.state()['rows'][0]['stage'] == 'stopped'
     assert board.task(sid)['stop']['reason'] == 'restart'
     assert not board.fake.requests
@@ -1065,14 +1065,14 @@ def test_tree_rejects_new_children_and_drops_throughout_a_flow(board):
     edit = dict(project=board.path, revision=tree.revision)
     for parent in (board.flow, task):
         status, data = board.client.request('/api/sessions', dict(parent=parent, flow_task=True))
-        assert status == 409 and 'waterfall panel' in data['error']
+        assert status == 409 and 'workflow panel' in data['error']
         status, _ = board.client.request('/api/tree/node', dict(edit, action='create', parent=parent))
         assert status == 409
     for sid in (ordinary, empty):
         for target, placement in [(board.flow, 'inside'), (task, 'before'), (task, 'after'), (task, 'inside')]:
             move = dict(edit, id=sid, target=target, placement=placement)
             status, data = board.client.request('/api/tree/move', move)
-            assert status == 409 and 'waterfall panel' in data['error']
+            assert status == 409 and 'workflow panel' in data['error']
     assert conversation_tree.layout().parents == tree.parents
     assert tree.parents[task] == board.flow and tree.parents[ordinary] == tree.parents[empty] == ''
     assert board.client.request('/api/tree/move', dict(edit, id=empty, target=board.flow, placement='after'))[0] == 200
@@ -1087,14 +1087,14 @@ def test_flow_task_cannot_spawn_a_branch_or_task_panel_child(board):
     wait_until(lambda: not c.busy)
     before = set(session.sessions_dir().iterdir())
     status, data = board.client.request(f'/api/sessions/{sid}/branch', dict(n=0))
-    assert status == 409 and 'waterfall panel' in data['error']
-    with pytest.raises(conversation_tree.TreeError, match='waterfall panel'):
+    assert status == 409 and 'workflow panel' in data['error']
+    with pytest.raises(conversation_tree.TreeError, match='workflow panel'):
         conversation_tree.fork(c.dir)
     req = endpoint(board.client, sid)
     args = req('binding')
     task = seed(**args, item={'title': 'Child'})
     result = req('execute', 409, id=task['task']['id'], version=task['version'], child=True, **args)
-    assert 'waterfall panel' in result['error']
+    assert 'workflow panel' in result['error']
     assert set(session.sessions_dir().iterdir()) == before and len(board.fake.requests) == 1
 
 
@@ -1107,12 +1107,12 @@ def test_cli_cannot_fork_or_create_a_worktree_child_from_a_flow_task(board, monk
     monkeypatch.setenv('FREEHAND_SESSION', str(session.sessions_dir() / sid))
     monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
     assert cli.main(['--resume', sid, '--fork']) == 1
-    assert 'waterfall panel' in capsys.readouterr().err
+    assert 'workflow panel' in capsys.readouterr().err
     # Reach the flow restriction after the CLI checks the local service.
     monkeypatch.setattr(daemon, 'read_state', lambda: dict(url=board.client.base, token=board.client.hub.token))
     monkeypatch.setattr(cli.sys, 'stdin', io.StringIO('Run in a child'))
     assert cli.main(['worktree', 'start', 'child']) == 1
-    assert 'waterfall panel' in capsys.readouterr().err
+    assert 'workflow panel' in capsys.readouterr().err
     assert len(board.post('options')['worktrees']) == 1
     assert not board.fake.requests
 
@@ -1165,7 +1165,7 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     board.client.hub.flag(b, 'archived', True)
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['id'] for r in board.state()['rows']] == [a]
-    assert board.task(b) == dict(stage='prep', run=waterfall.RUN, queued_at=None)
+    assert board.task(b) == dict(stage='prep', run=workflow.RUN, queued_at=None)
     controller = board.client.hub.controller(b)
     assert controller.state()['input_locked'] and not board.config(b)['read_only']
     url = f'/api/sessions/{b}'
@@ -1236,7 +1236,7 @@ def test_task_panel_turn_respects_queue_until_paused(board, action):
     assert not board.fake.requests and task_panel.read_turn_state(c.dir) is None
     assert board.task(sid) == queued
 
-    board.client.hub.waterfall.update_flow(board.path, board.flow, held=True)
+    board.client.hub.workflow.update_flow(board.path, board.flow, held=True)
     board.fake.script[0] = [say('{"status":"in_progress"}' if action == 'execute' else '{"tasks":[]}')]
     assert panel(action, **args)['session'] == sid
     wait_until(lambda: not c.busy)
@@ -1291,7 +1291,7 @@ def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, mon
     item = seed(item={'title': '核对排序'}, **binding)
     monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
     assert cli.main(['conversation', 'archive', sid]) == 0
-    board.client.hub.waterfall.update_flow(board.path, board.flow, held=True)
+    board.client.hub.workflow.update_flow(board.path, board.flow, held=True)
     assert panel('refresh', **binding)['tasks'][0]['title'] == '核对排序'
     panel('execute', 409, id=item['task']['id'], version=item['version'], **binding)
     assert not board.fake.requests
@@ -1312,7 +1312,7 @@ def test_cli_restore_does_not_requeue_task(board, monkeypatch, stage):
     assert cli.main(['conversation', 'unarchive', sid]) == 0
     assert not board.config(sid)['input_locked']
     state = board.client.hub.controller(sid).state()
-    assert state['read_only'] and not state['input_locked'] and state['waterfall_stage'] == 'prep'
+    assert state['read_only'] and not state['input_locked'] and state['workflow_stage'] == 'prep'
     board.post('start')
     assert board.state()['rows'][0]['stage'] == 'prep' and not board.fake.requests
     assert board.config(sid)['read_only']
@@ -1328,7 +1328,7 @@ def test_web_unarchive_after_cli_archive_unlocks_open_task(board, monkeypatch):
     monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
     assert cli.main(['conversation', 'archive', sid]) == 0
     hub.flag(sid, 'archived', False)
-    assert c.waterfall_stage == 'prep' and not c.state()['waterfall_locked']
+    assert c.workflow_stage == 'prep' and not c.state()['workflow_locked']
 
 
 @pytest.mark.parametrize('trash', [False, True])
@@ -1390,7 +1390,7 @@ def test_busy_done_cannot_be_hidden_to_start_a_second_writable_turn(board, monke
         c.send('manual')
         wait_until(lambda: board.fake.requests)
         status, result = board.client.request(f'/api/sessions/{done}/flag', dict(name='archived', on=True))
-        assert status == 409 and result['error'] == waterfall.ARCHIVE_BUSY
+        assert status == 409 and result['error'] == workflow.ARCHIVE_BUSY
         assert cli.main(['conversation', 'archive', done]) == 1
         assert scheduler.store.get(done)['state'] == 'waiting'
         assert c.busy and not c.state()['archived'] and not c.state()['read_only']
@@ -1500,7 +1500,7 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
         raise OSError('test dispatch failed')
 
     def fail_running(path, data):
-        if path == controller.dir / waterfall.FILE and data['stage'] == 'running':
+        if path == controller.dir / workflow.FILE and data['stage'] == 'running':
             fail()
         write(path, data)
 
@@ -1515,7 +1515,7 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
     assert state['held'] and state['problem'] == 'test dispatch failed'
     assert [row['id'] for row in state['rows'] if row['stage'] == 'queued'] == [b, c]
     assert board.task(a)['stage'] == 'done' and board.task(b) == original
-    assert not board.client.hub.controller(a).state()['waterfall_locked']
+    assert not board.client.hub.controller(a).state()['workflow_locked']
     assert board.config(b)['read_only'] and len(board.fake.requests) == 1
     board.post('start')
     wait_until(lambda: not board.state()['active'])
@@ -1616,7 +1616,7 @@ def test_branch_change_between_tasks_holds_before_sending_next_message(board):
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and 'Branch mismatch' in board.state()['problem']
     assert board.task(a)['stage'] == 'done' and board.task(b) == original
-    assert not board.client.hub.controller(a).state()['waterfall_locked']
+    assert not board.client.hub.controller(a).state()['workflow_locked']
     assert board.config(b)['read_only'] and len(board.fake.requests) == 1
 
 
@@ -1627,7 +1627,7 @@ def test_failure_to_finish_holds_and_reports_without_taking_next_task(board, mon
     write = session._atomic_write_json
 
     def fail_done(path, data):
-        if path.name == waterfall.FILE and data['stage'] == 'done':
+        if path.name == workflow.FILE and data['stage'] == 'done':
             raise OSError('cannot save result')
         write(path, data)
 
@@ -1654,7 +1654,7 @@ def test_model_failure_stops_and_keeps_detail_until_stage_changes(board, monkeyp
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and not board.fake.requests
     board.post('edit', id=a, run='updated')
-    detail = board.client.hub.waterfall.task_info(a)
+    detail = board.client.hub.workflow.task_info(a)
     assert detail['stop'] == dict(reason='failed', detail='offline test error')
     assert board.task(b)['stage'] == 'queued'
     board.post('move', id=a, stage='prep')
@@ -1675,7 +1675,7 @@ def test_delete_flow_checks_all_tasks_before_detaching_any(board):
         state = board.state()
         assert '准备任务' in board.post('delete', status=409)['error']
         assert board.state() == state and c.busy and not c.stopping
-        assert hub.controller(queued).state()['waterfall_locked']
+        assert hub.controller(queued).state()['workflow_locked']
     finally:
         finish.set()
     wait_until(lambda: not c.busy and (c._last_snap is None or c._last_snap.is_set()))
@@ -1692,8 +1692,8 @@ def test_deleting_flow_releases_queued_child(board):
     board.queue(sid)
     board.post('delete')
     assert conversation_tree.layout().parents[sid] == ''
-    assert not (session.sessions_dir() / sid / waterfall.FILE).exists()
-    assert not board.client.hub.controller(sid).state()['waterfall_stage']
+    assert not (session.sessions_dir() / sid / workflow.FILE).exists()
+    assert not board.client.hub.controller(sid).state()['workflow_stage']
     assert not board.fake.requests
 
 
@@ -1842,7 +1842,7 @@ def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(session, '_atomic_write_json', fail_layout)
         with pytest.raises(OSError, match='write failed'):
-            board.client.hub.waterfall.action('switch', dict(path=board.path, flow=board.flow, **change))
+            board.client.hub.workflow.action('switch', dict(path=board.path, flow=board.flow, **change))
     assert board.state() == before
     for sid in ids:
         c = board.client.hub.controller(sid)
@@ -1873,7 +1873,7 @@ def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch)
     first, second = board.create(), board.create()
     board.queue(first)
     board.queue(second)
-    monkeypatch.setattr(waterfall, 'history', lambda f: pytest.fail('unexpected history query'))
+    monkeypatch.setattr(workflow, 'history', lambda f: pytest.fail('unexpected history query'))
     board.post('edit', id=second, run='本对话执行消息')
     status, detail = info(second)
     assert status == 200 and detail == dict(flow=board.flow, title=board.state()['title'], stage='queued',
@@ -1887,36 +1887,36 @@ def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch)
 def test_edit_only_writes_the_task_file(board):
     sid = board.create()
     folder = session.sessions_dir() / sid
-    assert not (session.sessions_dir() / create(board.client) / waterfall.FILE).exists()
+    assert not (session.sessions_dir() / create(board.client) / workflow.FILE).exists()
     config = folder / 'config.json'
     before = config.stat().st_ino, config.read_bytes()
     board.post('edit', id=sid, run='只修改流任务')
     assert (config.stat().st_ino, config.read_bytes()) == before
-    assert 'waterfall' not in board.config(sid)
+    assert 'workflow' not in board.config(sid)
     assert board.task(sid) == dict(stage='prep', queued_at=None, run='只修改流任务')
-    task = folder / waterfall.FILE
+    task = folder / workflow.FILE
     task.write_text('{', encoding='utf-8')
     result = board.post('edit', id=sid, run='不可覆盖', status=409)
-    assert waterfall.FILE in result['error'] and task.read_text() == '{'
+    assert workflow.FILE in result['error'] and task.read_text() == '{'
 
 
 def test_started_flow_blocks_project_unload_even_while_waiting(board):
     hub = board.client.hub
-    with hub.waterfall.lock:
-        hub.waterfall.active[board.flow] = None
+    with hub.workflow.lock:
+        hub.workflow.active[board.flow] = None
         try:
             with pytest.raises(server.ApiError, match='flow is running'):
                 hub.set_project_loaded(board.path, False)
             assert not session.unloaded_projects()
         finally:
-            hub.waterfall.active.clear()
+            hub.workflow.active.clear()
 
 
 def test_unloaded_flow_keeps_tasks_for_explicit_edits_and_reload(board):
     sid = board.create()
     hub = board.client.hub
     hub.set_project_loaded(board.path, False)
-    assert sid not in hub.waterfall.layout(background=True).nodes
-    assert hub.waterfall.layout().parents[sid] == board.flow
+    assert sid not in hub.workflow.layout(background=True).nodes
+    assert hub.workflow.layout().parents[sid] == board.flow
     hub.set_project_loaded(board.path, True)
     assert board.state()['rows'][0]['id'] == sid

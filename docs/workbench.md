@@ -77,7 +77,7 @@ German, Brazilian Portuguese, Russian, Italian, Turkish, Vietnamese, Indonesian,
 interface does not translate prompts, conversations, filenames, code, diagnostics or Git output.
 
 Local panels use the same language packs, including tasks, schedules, Bot settings, project rules, network
-skills and Git/Mercurial controls. Waterfall-specific labels remain in English and Simplified Chinese.
+skills and Git/Mercurial controls. Workflow-specific labels remain in English and Simplified Chinese.
 Checkout names are user data, including tooltips on branch, bookmark and worktree choices.
 
 ### Adding or changing labels

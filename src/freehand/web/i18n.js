@@ -2281,7 +2281,7 @@
     "Weekly peak": "单周最高",
     "Exclude merge commits": "排除合并提交",
   };
-  // Waterfall controls still ship in English and Simplified Chinese only.
+  // Workflow controls still ship in English and Simplified Chinese only.
   const localZh = {
     "Enter sends · Shift+Enter new line": "Enter 发送 · Shift+Enter 换行",
     "You can edit your draft. Send it after this turn finishes or stops.": "可编辑草稿，当前回合完成或停止后再发送",
@@ -2290,8 +2290,8 @@
     "Add flow": "新增流",
     "Flow node": "流节点",
     "Refresh flows": "刷新流",
-    "Waterfall": "瀑布流",
-    "A flow is running in this project.": "该项目有正在运行的瀑布流，暂时无法卸载。",
+    "Workflow": "工作流",
+    "A flow is running in this project.": "该项目有正在运行的工作流，暂时无法卸载。",
     "Flow": "流",
     "Flow info": "流信息",
     "Archived. Unarchive to send messages.": "已归档，取消归档后可发送消息",

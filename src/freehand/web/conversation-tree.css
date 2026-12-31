@@ -2,11 +2,11 @@
 .session-views [aria-pressed=false] { color: var(--faint); }
 .session-views [aria-pressed=false] .i { opacity: .5; }
 .session-views [aria-pressed=true] { color: light-dark(#000, #fff); }
-#conversation-tree .side-head, #waterfall .side-head { bottom: auto; }
+#conversation-tree .side-head, #workflow .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Keep the labels inset while the project bands extend to both edges of the sidebar. */
-#side:has(:is(#projects, #conversation-tree, #waterfall):not([hidden])) {
+#side:has(:is(#projects, #conversation-tree, #workflow):not([hidden])) {
   #sessions { --side-band: light-dark(#fff, #19191d); margin-inline: -12px; padding-inline: 0; }
   /* Keep the resize hit area off the scrollbar without moving the divider. */
   .resize-side { right: -7px; }

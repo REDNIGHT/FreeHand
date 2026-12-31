@@ -142,7 +142,7 @@ def describe(c, cwd: Path, data: dict) -> dict:
                     name = data['branch']
                     save(c.dir, cwd, name)
         data['assigned_branch'] = name
-        if c.waterfall_stage:
+        if c.workflow_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
         data['aiCommit'] = bool(name and name == data['branch'] and saved.get('aiCommit') == commit_source(data))
     except (ControlError, conversation_tree.TreeError) as exc:
@@ -153,7 +153,7 @@ def describe(c, cwd: Path, data: dict) -> dict:
 def check_send(c, *, flow: dict | None = None) -> None:
     cwd = Path(c.agent.cfg.get('workdir') or c.cwd)
     saved = read(c.dir)
-    if flow is None and c.waterfall_stage:
+    if flow is None and c.workflow_stage:
         try:
             flow = conversation_tree.task_flow(c.dir.name)
         except conversation_tree.TreeError as exc:
@@ -183,7 +183,7 @@ def change(bench, data: dict) -> dict:
     c, cwd = bench.context(data)
     with c.folder_lock, c.lock:
         c._check_open()
-        require(not c.waterfall_stage, FLOW_CHECKOUT, 409)
+        require(not c.workflow_stage, FLOW_CHECKOUT, 409)
         c.idle()
         require(c.cwd == cwd and read_json(c.dir / 'session.json').get('cwd') == str(cwd),
                 'The working folder changed. Reopen this conversation.', 409)

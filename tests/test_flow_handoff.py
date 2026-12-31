@@ -1,4 +1,4 @@
-"""Inspect the exact requests made at a waterfall execution boundary, using scripted replies."""
+"""Inspect the exact requests made at a workflow execution boundary, using scripted replies."""
 from pathlib import Path
 
 import pytest
@@ -7,7 +7,7 @@ from fakes import call, say
 from freehand import session
 from repl_driver import wait_until
 from test_server import Client
-from test_waterfall import board as board_fixture, execution_context
+from test_workflow import board as board_fixture, execution_context
 
 board = board_fixture
 
@@ -16,7 +16,7 @@ def run(board, *ids):
     for sid in ids:
         board.queue(sid)
     board.post('start')
-    wait_until(lambda: board.flow not in board.client.hub.waterfall.active, timeout=10)
+    wait_until(lambda: board.flow not in board.client.hub.workflow.active, timeout=10)
     state = next(f for f in board.flows() if f['id'] == board.flow)
     assert not state['held'] and not state['problem']
 

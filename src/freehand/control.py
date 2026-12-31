@@ -22,7 +22,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui, waterfall
+from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui
+from freehand import workflow
 from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
@@ -175,7 +176,7 @@ class Controller:
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
         session.fill_missing_window(self.agent.cfg)
-        self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        self.workflow_stage = (workflow.load_task(self.dir) or {}).get("stage")
         self.flow_handoff: dict | None = None
         session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
@@ -233,7 +234,7 @@ class Controller:
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
         conversation_branch.initialize(self.dir, self.cwd)
-        waterfall.sync_read_only(self)  # A deferred move may have outlived the previous service.
+        workflow.sync_read_only(self)  # A deferred move may have outlived the previous service.
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
@@ -366,7 +367,7 @@ class Controller:
         limit = compaction.threshold(cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
         with self.lock:
             info = session.info(self.dir)
-            waterfall.sync_archive(self, info)
+            workflow.sync_archive(self, info)
             dispatches = self.dispatch_state()
             waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
             if self.wait_message:
@@ -385,8 +386,8 @@ class Controller:
                 "workdir": str(cfg.get("workdir") or self.cwd),
                 "read_only": cfg.get("read_only") is True,
                 "input_locked": cfg.get("input_locked") is True,
-                "waterfall_stage": self.waterfall_stage,
-                "waterfall_locked": waterfall.input_locked(self),
+                "workflow_stage": self.workflow_stage,
+                "workflow_locked": workflow.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": effort,
                 "turn_effort": cfg.get("reasoning_effort"),     # a queued message's own level while it runs
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
@@ -536,7 +537,7 @@ class Controller:
         """Under the controller lock: don't lose state that cannot be rebuilt from disk."""
         return not (self.busy or self.elsewhere or self.listeners or self.pending_returns or self._file_reverts
                     or self.wait_message or self.waiting or self.deferred or self.trim_dialog.pending
-                    or self.snaps.overwritten or self.folder_lock.locked() or self.waterfall_stage == "running"
+                    or self.snaps.overwritten or self.folder_lock.locked() or self.workflow_stage == "running"
                     or self.questions.pending or (self._last_snap and not self._last_snap.is_set())
                     or self.suggestions.saved.get("status") == "pending")
 
@@ -579,7 +580,7 @@ class Controller:
                 self.emit({"type": "external", "state": self.state(), **page, "done": was and not now})
                 task = self._idle_task() if not now else None
             if task:
-                self.workbench.hub.waterfall.on_idle(self, task)
+                self.workbench.hub.workflow.on_idle(self, task)
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
@@ -693,15 +694,15 @@ class Controller:
                 for name, data in images or []]
 
     def _check_input_mode(self) -> None:
-        waterfall.sync_archive(self)
+        workflow.sync_archive(self)
         if self.agent.cfg.get("input_locked"):
-            if self.waterfall_stage:
+            if self.workflow_stage:
                 raise ControlError("已归档，取消归档后可发送消息。")
             raise ControlError("当前对话已禁止发送，请先切换对话模式。")
 
     def check_input(self) -> None:
         self._check_input_mode()
-        if waterfall.input_locked(self):
+        if workflow.input_locked(self):
             raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
 
     def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
@@ -721,12 +722,12 @@ class Controller:
         with self.lock:
             self._check_open()
             # Only the scheduler starts the execution it just locked. Late answers and merge handoffs are new turns.
-            if self.waterfall_stage == "running" and flow_handoff is not None:
+            if self.workflow_stage == "running" and flow_handoff is not None:
                 self._check_input_mode()
-            elif self.waterfall_stage or isinstance(text, Resume) or queue_id:
+            elif self.workflow_stage or isinstance(text, Resume) or queue_id:
                 self.check_input()
             # A flow owns the queue: a follow-up must not start under the previous stage's mode.
-            if self.waterfall_stage or isinstance(text, Resume):
+            if self.workflow_stage or isinstance(text, Resume):
                 self.idle()
             conversation_branch.check_send(self)
             if isinstance(text, Resume):
@@ -762,9 +763,9 @@ class Controller:
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
-            waterfall.sync_read_only(self)
-            if self.waterfall_stage == "queued":
-                waterfall.queue_reply(self, pending=True)
+            workflow.sync_read_only(self)
+            if self.workflow_stage == "queued":
+                workflow.queue_reply(self, pending=True)
             self.invalidate_suggestion()
             # Automated turns reuse the desktop controller but have no one waiting to answer.
             handler = self.questions if self.interactive_questions and not unattended else None
@@ -938,7 +939,7 @@ class Controller:
                 task = self._finish_checkout(completed, branch_problem)
             # Advancing a flow can take other controller locks. Release this one first.
             if task:
-                self.workbench.hub.waterfall.on_idle(self, task)
+                self.workbench.hub.workflow.on_idle(self, task)
 
     def _next_model(self) -> tuple[str, str] | None:
         """The model and connection of the queued message up next, when the chat's latest choice is another."""
@@ -1006,9 +1007,9 @@ class Controller:
         if self.stopping:
             self.questions.clear()
         self.mine()
-        if self.waterfall_stage == "queued" and completed:
+        if self.workflow_stage == "queued" and completed:
             try:
-                waterfall.queue_reply(self, pending=False)
+                workflow.queue_reply(self, pending=False)
             except (OSError, ValueError) as exc:
                 branch_problem = str(exc)
         self.busy = False
@@ -1031,7 +1032,7 @@ class Controller:
 
     def _idle_task(self) -> dict | None:
         # Capture membership before a concurrent delete can move this conversation to trash.
-        return session._header(self.dir) if self.workbench and self.waterfall_stage else None
+        return session._header(self.dir) if self.workbench and self.workflow_stage else None
 
     def return_waiting(self) -> None:
         # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
@@ -1297,8 +1298,8 @@ class Controller:
                 raise ControlError("The file checkpoint is still being saved. Please try again shortly.")
             if self.workbench is not None:
                 take(self.workbench.lock)
-                if self.waterfall_stage == "running":
-                    take(self.workbench.hub.waterfall.lock)
+                if self.workflow_stage == "running":
+                    take(self.workbench.hub.workflow.lock)
             # Another process can still be writing after its session lock has been released.
             try:
                 stack.enter_context(session.checkpointing(self.dir, exclusive=True))
@@ -1391,7 +1392,7 @@ class Controller:
         with self.lock:
             self._check_open()
             self.check_input()
-            if share and self.waterfall_stage:
+            if share and self.workflow_stage:
                 self.idle()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
@@ -1416,7 +1417,7 @@ class Controller:
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
             with self.lock:
-                if self.busy and self.waterfall_stage:
+                if self.busy and self.workflow_stage:
                     share = False  # A turn started while the command was running.
                 elif self.busy:
                     self.agent.queue_message(shared)

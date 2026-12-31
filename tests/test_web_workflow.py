@@ -1,4 +1,4 @@
-"""Exercise the waterfall from the existing sidebar, without a real provider or checkout."""
+"""Exercise the workflow from the existing sidebar, without a real provider or checkout."""
 from pathlib import Path
 import threading
 
@@ -7,7 +7,7 @@ import pytest
 from browser_ui import click, key, review_screenshots
 from fakes import say
 from freehand import session
-from test_waterfall import board as fixture, delayed_idle as delay_fixture
+from test_workflow import board as fixture, delayed_idle as delay_fixture
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
 from test_workbench import create
@@ -21,7 +21,7 @@ def show(board, page):
     sid = create(board.client)
     start(page, board.client, sid)
     page.set_viewport(1440, 900)
-    page.eval("freehandLanguage('zh'); $('waterfall-view').click()")
+    page.eval("freehandLanguage('zh'); $('workflow-view').click()")
     page.wait_for("!!document.querySelector('.wf-lane')")
     return sid
 
@@ -50,7 +50,7 @@ def assert_board_controls(page):
         const start = box('.wf-area').left;
         const button = box('.wf-archive'), icon = box('.wf-archive svg'), versions = box('.wf-versions');
         const play = box('.wf-control'), glyph = box('.wf-control svg');
-        const footer = box('.wf-footer'), add = box('#waterfall .side-tools .wf-add'), lane = box('.wf-lane');
+        const footer = box('.wf-footer'), add = box('#workflow .side-tools .wf-add'), lane = box('.wf-lane');
         const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
         const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
         const projects = $('wf-projects'), project = projects.querySelector('[aria-pressed=true]');
@@ -60,8 +60,8 @@ def assert_board_controls(page):
         const controls = document.querySelectorAll('.wf-controls');
         const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
         return {
-            project_bar: rect(project).top === box('#waterfall .side-head').bottom + 2 &&
-                rect(project).left === box('#waterfall').left && rect(project).right === box('#waterfall').right &&
+            project_bar: rect(project).top === box('#workflow .side-head').bottom + 2 &&
+                rect(project).left === box('#workflow').left && rect(project).right === box('#workflow').right &&
                 getComputedStyle(project).boxShadow !== 'none' &&
                 project.querySelector('svg path')?.getAttribute('d') === ICONS.folder,
             flow_underline: [...document.querySelectorAll('.wf-lane')].every(button => {
@@ -72,7 +72,7 @@ def assert_board_controls(page):
             }),
             label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
             add_flow: add.width === 34 && add.height === 34 && add.bottom <= rect(projects).top &&
-                add.right <= box('#waterfall .side-tools .wf-add + button').left,
+                add.right <= box('#workflow .side-tools .wf-add + button').left,
             archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
                 button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
                 icon.top >= button.top && icon.bottom <= button.bottom,
@@ -137,14 +137,14 @@ def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chro
     page.eval("void openSettings('trash')")
     page.wait_for("!!document.querySelector('.workbench[data-section=trash] .card button')")
     click(page, '.workbench[data-section=trash] .card button')
-    page.wait_for(f"view.state?.id === '{restored}' && view.state.waterfall_stage === 'prep'")
+    page.wait_for(f"view.state?.id === '{restored}' && view.state.workflow_stage === 'prep'")
     if page.eval("!!document.querySelector('dialog.settings[open]')"):
         key(page, 'Escape')
     page.wait_for(f"!!document.querySelector('.wf-dot.prep[data-id=\"{restored}\"]')", timeout=4)
     assert page.eval(f"document.querySelector('.wf-dot.queued')?.dataset.id === '{queued}' && !$('input').disabled")
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for("document.querySelector('.wf-message')?.value === '补充搜索结果高亮测试。'")
-    review_screenshots(page, 'waterfall-trash-prep')
+    review_screenshots(page, 'workflow-trash-prep')
     assert not board.fake.requests and not page.exceptions
 
 
@@ -208,7 +208,7 @@ def test_board_and_details(board, chrome_page):
         page.eval(f"applyTheme('{theme}')")
         assert page.eval("getComputedStyle(document.querySelector('.wf-column [data-stage=prep]'), "
                          "'::before').backgroundColor") == expected
-    review_screenshots(page, 'waterfall-details')
+    review_screenshots(page, 'workflow-details')
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
     assert counts == [44] * 4 and archive > 44
@@ -229,7 +229,7 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 4'
     assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
     assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'
-    review_screenshots(page, 'waterfall-archive')
+    review_screenshots(page, 'workflow-archive')
     click(page, '.wf-toggle[aria-expanded=true]')
     assert page.eval("!document.querySelector('[data-stage=archive]') && "
                      "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 4'")
@@ -272,7 +272,7 @@ def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chr
     def widths(width):
         resize_board(page, width)
         left, right, *sizes = page.eval("""(() => {
-            const panel = $('waterfall').getBoundingClientRect();
+            const panel = $('workflow').getBoundingClientRect();
             const buttons = [...$('wf-projects').children].map(b => b.getBoundingClientRect());
             return [buttons[0].left - panel.left, panel.right - buttons.at(-1).right, ...buttons.map(b => b.width)];
         })()""")
@@ -281,7 +281,7 @@ def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chr
 
     before = widths(560)
     after = widths(660)
-    review_screenshots(page, 'waterfall-projects')
+    review_screenshots(page, 'workflow-projects')
     assert [a - b for a, b in zip(after, before)] == pytest.approx([20] * 5, abs=.02)
 
 
@@ -327,12 +327,12 @@ def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chro
     check(366, [3])
     check(367, [0, 3])
     check(507, [0, 1, 3])
-    review_screenshots(page, 'waterfall-width-selected')
+    review_screenshots(page, 'workflow-width-selected')
     click(page, f'.wf-dot[data-id="{tasks[4]}"]')
     page.wait_for(f"view.session === '{tasks[4]}'")
     check(510, [0, 1, 4])
     check(681, [0, 1, 2, 3, 4])
-    review_screenshots(page, 'waterfall-width-all')
+    review_screenshots(page, 'workflow-width-all')
     check(264, [4])
     assert page.eval("document.querySelector('.wf-viewport').scrollWidth > 264")
     assert page.eval("document.querySelector('.wf-dot[aria-pressed=true]').dataset.id") == tasks[4]
@@ -476,7 +476,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     assert new_side['running'][0] > side['running'][0]
     assert new_side['running'][0] == end_of_queue
     check_visible_layout()
-    review_screenshots(page, 'waterfall-independent-columns')
+    review_screenshots(page, 'workflow-independent-columns')
 
 
 @pytest.mark.parametrize('prep_count, queue_count', [(12, 0), (18, 13)])
@@ -536,7 +536,7 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page, prep_count, queu
 
     check_execution_rows(scrolled=False)
     suffix = '-queue' if queue else ''
-    review_screenshots(page, 'waterfall-overflow' + suffix)
+    review_screenshots(page, 'workflow-overflow' + suffix)
     controls = ("['.wf-top-cell', '.wf-plus', '.wf-control']"
                 ".map(s => document.querySelector(s).getBoundingClientRect().top)")
     before = page.eval(controls)
@@ -554,7 +554,7 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page, prep_count, queu
             const gap = run.top - head.getBoundingClientRect().bottom;
             return gap >= 0 && gap < head.offsetHeight;
         }})()""")
-    review_screenshots(page, 'waterfall-scrolled' + suffix)
+    review_screenshots(page, 'workflow-scrolled' + suffix)
     click(page, '.wf-toggle')
     assert page.eval(scroll_top) == 0
     click(page, '.wf-toggle')
@@ -567,7 +567,7 @@ def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
     page = chrome_page
     show(board, page)
     click(page, '.wf-control')
-    page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/waterfall/flows/start'))")
+    page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/workflow/flows/start'))")
     page.wait_for("!document.querySelector('.wf-control').disabled")
     assert page.eval("document.querySelector('.wf-control').title") == '开始'
     assert not board.state()['active'] and board.task(sid)['stage'] == 'prep'
@@ -578,7 +578,7 @@ def test_create_and_execute(board, chrome_page):
     page = chrome_page
     show(board, page)
     click(page, '.wf-plus')
-    page.wait_for("view.state?.waterfall_stage === 'prep' && !!document.querySelector('.wf-dot')")
+    page.wait_for("view.state?.workflow_stage === 'prep' && !!document.querySelector('.wf-dot')")
     click(page, '.wf-dot', button='right')
     page.wait_for("!!document.querySelector('.wf-menu')")
     assert not page.eval("document.querySelector('.wf-menu').textContent.includes('编辑执行消息')")
@@ -595,13 +595,13 @@ def test_create_and_execute(board, chrome_page):
         page.eval("document.querySelector('.wf-message').select()")
         page.call('Input.insertText', {'text': '下次执行时补充搜索示例'})
         page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
-        assert page.eval("$('input').disabled && view.state.waterfall_stage === 'running'")
+        assert page.eval("$('input').disabled && view.state.workflow_stage === 'running'")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
             .every(el => getComputedStyle(el).transform === 'none')""")
         assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
-        review_screenshots(page, 'waterfall-running')
+        review_screenshots(page, 'workflow-running')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
         })
@@ -639,7 +639,7 @@ def test_pause_before_idle_notification_continues_with_next_task(board, chrome_p
     assert page.eval("!$('input').disabled && !!document.querySelector('.wf-control.held')")
     delayed_idle()
     assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1
-    review_screenshots(page, 'waterfall-paused-after-reply')
+    review_screenshots(page, 'workflow-paused-after-reply')
     click(page, button)
     wait_until(lambda: len(board.fake.requests) == 2 and not hub.controller(b).busy)
     assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('检查结果高亮。')
@@ -659,7 +659,7 @@ def test_busy_flow_task_keeps_draft_instead_of_steering_or_queuing(board, chrome
     board.fake.script[0] = lambda body: release.wait(30) and [say('已核对排序规则。')]
     show(board, page)
     click(page, f'.wf-dot[data-id="{sid}"]')
-    page.wait_for(f"view.session === '{sid}' && view.state.waterfall_stage === 'prep'")
+    page.wait_for(f"view.session === '{sid}' && view.state.workflow_stage === 'prep'")
     try:
         assert '排队' not in page.eval("$('send').title")
         page.eval("setInput('请核对搜索结果的排序规则。')")
@@ -671,7 +671,7 @@ def test_busy_flow_task_keeps_draft_instead_of_steering_or_queuing(board, chrome
             key(page, 'Enter', modifiers=modifier)
             assert page.eval("input.value === '再检查同分时的排序。' && $('send').classList.contains('stop')")
         assert page.eval("!$('send').disabled && $('outbox').hidden && !view.state.stopping")
-        review_screenshots(page, 'waterfall-busy-draft')
+        review_screenshots(page, 'workflow-busy-draft')
     finally:
         release.set()
     page.wait_for("!view.state.busy && !$('send').classList.contains('stop')")
@@ -702,14 +702,14 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
     try:
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.running')")
-        page.wait_for("view.state.waterfall_stage === 'queued' && $('input').disabled")
+        page.wait_for("view.state.workflow_stage === 'queued' && $('input').disabled")
         wait_until(lambda: len(board.fake.requests) == 1)
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
         assert page.eval("document.querySelector('.wf-stop path').getAttribute('d') === ICONS.pause")
         first.set()
         page.wait_for("!$('hint').textContent && !$('attach').disabled")
-        review_screenshots(page, 'waterfall-queue-paused')
+        review_screenshots(page, 'workflow-queue-paused')
         click(page, f'.wf-dot[data-id="{a}"]')
         page.wait_for(f"view.session === '{a}' && !view.state?.busy && !$('input').disabled")
         page.eval('freehandPanels.openPanel("flow")')
@@ -721,13 +721,13 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
         click(page, '#send')
         wait_until(lambda: len(board.fake.requests) == 2)
         page.wait_for("view.state.busy && !!document.querySelector('.wf-control.held')")
-        review_screenshots(page, 'waterfall-manual-paused')
+        review_screenshots(page, 'workflow-manual-paused')
         click(page, button)
         page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{a}' && $('input').disabled")
         assert page.eval(f"document.querySelector('.wf-dot.queued').dataset.id === '{b}'")
         page.wait_for("!!document.querySelector('.wf-task dd.running')")
         assert page.eval("!document.querySelector('.wf-message').readOnly && !view.state.queued.length")
-        review_screenshots(page, 'waterfall-resumed')
+        review_screenshots(page, 'workflow-resumed')
         click(page, f'.wf-dot[data-id="{b}"]')
         page.wait_for(f"view.session === '{b}' && $('input').disabled")
     finally:
@@ -747,7 +747,7 @@ def test_done_composer_follows_its_flow_without_losing_the_draft(board, chrome_p
     board.queue(running)
     show(board, page)
     click(page, f'.wf-dot[data-id="{done}"]')
-    page.wait_for(f"view.session === '{done}' && view.state?.waterfall_stage === 'done' && !$('input').disabled")
+    page.wait_for(f"view.session === '{done}' && view.state?.workflow_stage === 'done' && !$('input').disabled")
     page.eval("setInput('补充搜索示例')")
     button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
     first, second = threading.Event(), threading.Event()
@@ -757,12 +757,12 @@ def test_done_composer_follows_its_flow_without_losing_the_draft(board, chrome_p
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
         assert page.eval("$('send').disabled && $('attach').disabled && $('hint').innerText.includes('暂停后')")
-        review_screenshots(page, 'waterfall-done-locked')
+        review_screenshots(page, 'workflow-done-locked')
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
         first.set()
         assert page.eval("!$('hint').textContent && !$('send').disabled && !$('attach').disabled")
-        review_screenshots(page, 'waterfall-done-paused')
+        review_screenshots(page, 'workflow-done-paused')
         page.wait_for("!!document.querySelector('.wf-control.held')")
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
@@ -802,7 +802,7 @@ def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
         click(page, '.wf-controls:nth-of-type(2) .wf-control')
         page.wait_for(f"{order} === 'DCB' && document.querySelector('.wf-dot.running')?.title.startsWith('A')")
         click(page, head)
-        page.wait_for(f"view.session === '{b}' && view.state.waterfall_stage === 'queued'")
+        page.wait_for(f"view.session === '{b}' && view.state.workflow_stage === 'queued'")
         page.eval('freehandPanels.openPanel("flow")')
         page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
         assert page.eval("""(() => {
@@ -811,7 +811,7 @@ def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
             return queued[0].top < queued[1].top && queued[1].top < queued[2].top &&
                 queued[2].bottom < run.top && run.top - queued[2].bottom < queued[2].height;
         })()""")
-        review_screenshots(page, 'waterfall-queue-bottom')
+        review_screenshots(page, 'workflow-queue-bottom')
         move('上移', 'DBC')
         move('下移', 'DCB')
         move('移到队尾', 'BDC')
@@ -856,7 +856,7 @@ def test_waiting_hourglass_only_on_the_busy_queue_head(board, chrome_page):
         assert page.eval("[...document.querySelectorAll('.wf-dot:has(.wf-wait)')].map(b => b.dataset.id)") == [b]
         assert page.eval("document.querySelector('.wf-dot.queued:has(.wf-wait)').title").endswith('等待当前对话处理完成')
         assert page.eval("document.querySelector('.wf-wait path').getAttribute('d') === ICONS.hourglass")
-        review_screenshots(page, 'waterfall-waiting-head')
+        review_screenshots(page, 'workflow-waiting-head')
         manual.set()
         page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{b}'")
         assert not page.eval("!!document.querySelector('.wf-wait')")
@@ -891,7 +891,7 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
             board.queue(sid)
         show(board, page)
         click(page, f'.wf-dot[data-id="{d}"]')
-        page.wait_for(f"view.session === '{d}' && view.state.waterfall_stage === 'queued'")
+        page.wait_for(f"view.session === '{d}' && view.state.workflow_stage === 'queued'")
         page.eval('freehandPanels.openPanel("flow")')
         page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
         assert page.eval("!document.querySelector('.wf-dot.queued .wf-stop')")
@@ -901,7 +901,7 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
         badge = f'.wf-dot.queued[data-id="{d}"] .wf-stop path'
         page.wait_for(f"document.querySelector('{badge}')?.getAttribute('d') === ICONS.exclamation")
         assert page.eval(f"document.querySelector('.wf-dot.running').dataset.id === '{a}'")
-        review_screenshots(page, 'waterfall-queue-interrupted')
+        review_screenshots(page, 'workflow-queue-interrupted')
     finally:
         running.set()
         manual.set()
@@ -910,7 +910,7 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
     queue = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.dataset.id)"
     assert page.eval(queue) == [b, c, d] and len(board.fake.requests) == 2
     assert not page.eval("!!document.querySelector('.wf-dot.running, .wf-dot.stopped')")
-    review_screenshots(page, 'waterfall-queue-held')
+    review_screenshots(page, 'workflow-queue-held')
     controller.send('继续检查。')
     page.wait_for("!document.querySelector('.wf-dot.queued .wf-stop, .wf-task dd.blocked')")
     assert page.eval(queue) == [b, c, d] and page.eval("!!document.querySelector('.wf-control.held')")
@@ -941,11 +941,11 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
     assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]
     click(page, '.wf-dot.stopped')
-    page.wait_for("view.state?.waterfall_stage === 'stopped'")
+    page.wait_for("view.state?.workflow_stage === 'stopped'")
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for(f"document.querySelector('.wf-task')?.textContent.includes('{detail}')")
     assert page.eval("document.querySelector('.wf-task dd.stopped').textContent") == label
-    review_screenshots(page, 'waterfall-stopped' if status == 'error' else 'waterfall-interrupted')
+    review_screenshots(page, 'workflow-stopped' if status == 'error' else 'workflow-interrupted')
     assert not board.fake.requests and not page.exceptions
 
 
@@ -983,7 +983,7 @@ def test_pinned_management_area(board, chrome_page):
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
     assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
-    review_screenshots(page, 'waterfall-pinned')
+    review_screenshots(page, 'workflow-pinned')
     click(page, '.wf-archive')
     assert_summary_fills(page)
     click(page, '.wf-archive')
@@ -1005,15 +1005,15 @@ def test_idle_board_follows_another_window_and_background_manager(board, chrome_
     session.set_title(hub.controller(sid).dir, '确认排序方案')
     show(board, page)
     click(page, '.wf-dot.prep')
-    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
     page.eval("setInput('保留此草稿')")
     board.queue(sid)
     queued = f'document.querySelector(`.wf-dot.queued[data-id="{sid}"]`)'
-    page.wait_for(f'view.state.waterfall_locked && !!{queued}')
-    assert not hub.waterfall.active
+    page.wait_for(f'view.state.workflow_locked && !!{queued}')
+    assert not hub.workflow.active
     review_screenshots(page, 'flow-task-other-window')
     board.post('move', id=sid, stage='prep')
-    page.wait_for(f'!view.state.waterfall_locked && !{queued}')
+    page.wait_for(f'!view.state.workflow_locked && !{queued}')
 
     parent = hub.controller(manager)
     parent.busy = True
@@ -1063,7 +1063,7 @@ def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, 
     page.wait_for('!view.state.busy')
     assert page.eval(f"view.session === '{manager}' && view.state.read_only")
     assert len(board.fake.requests) == 1 and not page.exceptions
-    review_screenshots(page, 'waterfall-manager')
+    review_screenshots(page, 'workflow-manager')
 
 
 def test_pinned_manager_requeues_starts_and_pauses_on_open_board(board, chrome_page):
@@ -1106,7 +1106,7 @@ def test_pinned_manager_requeues_starts_and_pauses_on_open_board(board, chrome_p
     assert page.eval(f"view.session === '{manager}'")
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
     assert not page.exceptions
-    review_screenshots(page, 'waterfall-manager-paused')
+    review_screenshots(page, 'workflow-manager-paused')
 
 
 def test_drag_order_and_restore_archive(board, chrome_page):
@@ -1161,7 +1161,7 @@ def test_flow_archive_requires_idle_then_locks_the_composer(board, chrome_page):
         archive()
         page.wait_for("$('notice').textContent.includes('停止后再归档')")
         assert page.eval("view.state.busy && !view.state.archived && !!document.querySelector('.wf-dot.done')")
-        review_screenshots(page, 'waterfall-archive-busy')
+        review_screenshots(page, 'workflow-archive-busy')
     finally:
         release.set()
     page.wait_for('!view.state.busy')
@@ -1187,13 +1187,13 @@ def test_refresh_after_cli_archive_syncs_open_flow_task(board, chrome_page, monk
     monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
     show(board, page)
     click(page, f'.wf-dot.{stage}')
-    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === '{stage}'")
+    page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === '{stage}'")
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for(f"!!document.querySelector('.wf-task dd.{stage}')")
     if stage == 'done':
         page.eval("setInput('请补充一个排序示例。')")
     assert cli.main(['conversation', 'archive', sid]) == 0
-    refresh = '#waterfall .side-tools > button[aria-label=刷新流]'
+    refresh = '#workflow .side-tools > button[aria-label=刷新流]'
     if stage == 'queued':
         click(page, '.wf-archive')
         click(page, refresh)
@@ -1201,20 +1201,20 @@ def test_refresh_after_cli_archive_syncs_open_flow_task(board, chrome_page, monk
         page.wait_for("view.state.archived && !!document.querySelector('.wf-task dd.archive')", timeout=3)
         assert page.eval("$('title').classList.contains('archived') && $('input').disabled && "
                          "$('input').placeholder.includes('取消归档') && $('attach').disabled")
-        assert c.agent.cfg['input_locked'] and c.waterfall_stage == 'prep'
-        review_screenshots(page, 'waterfall-cli-archived')
+        assert c.agent.cfg['input_locked'] and c.workflow_stage == 'prep'
+        review_screenshots(page, 'workflow-cli-archived')
         click(page, '.wf-archive')
     # A complete archive/restore between refreshes must also reset a writable task.
     assert cli.main(['conversation', 'unarchive', sid]) == 0
     click(page, refresh)
     page.wait_for("!!document.querySelector('.wf-dot.prep')")
-    page.wait_for("view.state.waterfall_stage === 'prep' && !!document.querySelector('.wf-task dd.prep')", timeout=3)
+    page.wait_for("view.state.workflow_stage === 'prep' && !!document.querySelector('.wf-task dd.prep')", timeout=3)
     assert page.eval("view.state.read_only && !view.state.archived && !$('input').disabled && !$('attach').disabled")
     assert page.eval("document.querySelector('.wf-message').value") == '补充搜索结果高亮测试。'
-    assert c.waterfall_stage == 'prep' and c.agent.cfg['read_only'] and not c.agent.cfg.get('input_locked')
+    assert c.workflow_stage == 'prep' and c.agent.cfg['read_only'] and not c.agent.cfg.get('input_locked')
     if stage == 'done':
         assert page.eval("$('input').value") == '请补充一个排序示例。'
-    review_screenshots(page, f'waterfall-cli-{stage}-restored')
+    review_screenshots(page, f'workflow-cli-{stage}-restored')
     assert not board.fake.requests and not page.exceptions
 
 
@@ -1233,7 +1233,7 @@ def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page)
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for("!!document.querySelector('.wf-task dd.archive')")
     assert page.eval("$('input').disabled && $('input').placeholder.includes('取消归档') && $('attach').disabled")
-    review_screenshots(page, 'waterfall-archive-locked')
+    review_screenshots(page, 'workflow-archive-locked')
     click(page, '#more')
     page.wait_for("[...document.querySelectorAll('.pop button')].some(b=>b.textContent === '取消归档')")
     page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '取消归档').click()")
@@ -1243,7 +1243,7 @@ def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page)
     click(page, '.wf-toggle')
     assert page.eval("document.querySelector('.wf-dot.prep').dataset.id") == a
     assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [c, b]
-    review_screenshots(page, 'waterfall-unarchived')
+    review_screenshots(page, 'workflow-unarchived')
     assert not board.fake.requests and not page.exceptions
 
 
@@ -1276,14 +1276,14 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
             assert not drop(page, sid, child, fraction)
     click(page, node + ' .name')
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
-    review_screenshots(page, 'waterfall-tree')
+    review_screenshots(page, 'workflow-tree')
     click(page, child + ' .name', button='right')
     page.wait_for("document.querySelector('.pop')?.innerText.includes('归档')")
     assert '新建子对话' not in page.eval("document.querySelector('.pop').innerText")
-    review_screenshots(page, 'waterfall-tree-task-menu')
+    review_screenshots(page, 'workflow-tree-task-menu')
     key(page, 'Escape')
     click(page, child + ' .name')
-    page.wait_for(f"view.state?.id === '{task}' && !!view.state.waterfall_stage")
+    page.wait_for(f"view.state?.id === '{task}' && !!view.state.workflow_stage")
     click(page, '#new')
     assert page.eval('!view.session && !view.newParent')
     assert not page.exceptions
@@ -1298,17 +1298,17 @@ def test_bot_organize_button_follows_flow_input_lock(board, chrome_page):
     session.set_title(board.client.hub.controller(sid).dir, '检查搜索排序')
     show(board, page)
     click(page, '.wf-dot.prep')
-    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
     bot_tab(page)
     page.eval(f"{SWITCH}.click()")
     page.wait_for("!!document.querySelector('.bot-organize:enabled')")
     board.queue(sid)
     page.wait_for("$('input').disabled && !!document.querySelector('.bot-organize:disabled')", timeout=4)
-    click(page, '#waterfall .side-tools > button[aria-label=刷新流]')
+    click(page, '#workflow .side-tools > button[aria-label=刷新流]')
     page.wait_for("!!document.querySelector('.wf-dot.queued')")
     type_into(page, MEMORY, '优先核对搜索排序规则。')
     assert page.eval("!$('bot-memory').readOnly && !$('bot-duty').disabled")
-    review_screenshots(page, 'waterfall-bot-queued')
+    review_screenshots(page, 'workflow-bot-queued')
     board.post('move', id=sid, stage='prep')
     page.wait_for("!$('input').disabled && !!document.querySelector('.bot-organize:enabled')")
     assert page.eval("$('bot-memory').value") == '优先核对搜索排序规则。'
@@ -1334,7 +1334,7 @@ def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
     show(board, page)
     dot = f'.wf-dot[data-id="{sid}"]'
     click(page, dot)
-    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
     page.eval('freehandPanels.openPanel("taskPanel")')
     page.wait_for("!!document.querySelector('.tp-refresh')")
     click(page, '.tp-refresh')
@@ -1343,7 +1343,7 @@ def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
     click(page, dot, button='right')
     label = '排队执行' if stage == 'queued' else '跳到结束'
     page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
-    page.wait_for(f"view.state.waterfall_stage === '{stage}'")
+    page.wait_for(f"view.state.workflow_stage === '{stage}'")
     assert page.eval(enabled) == (0 if stage == 'queued' else 2)
     button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
     release = threading.Event()
@@ -1354,13 +1354,13 @@ def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
         assert page.eval("document.querySelectorAll('.tp-send:disabled').length") == 2
         assert page.eval("!document.querySelector('.tp-refresh').disabled")
-        review_screenshots(page, f'waterfall-panel-{stage}-locked')
+        review_screenshots(page, f'workflow-panel-{stage}-locked')
         click(page, '.tp-card .btn:not(.tp-send)')
         page.eval("document.querySelector('.tp-edit textarea').value = '保留编辑内容'")
         click(page, button)
         page.wait_for(f"!$('input').disabled && {enabled} === 2")
         assert page.eval("document.querySelector('.tp-edit textarea').value") == '保留编辑内容'
-        review_screenshots(page, f'waterfall-panel-{stage}-paused')
+        review_screenshots(page, f'workflow-panel-{stage}-paused')
     finally:
         release.set()
     assert len(board.fake.requests) == 1 and not page.exceptions
@@ -1378,7 +1378,7 @@ def test_queued_question_only_answers_a_blocking_tool(board, chrome_page, blocki
     session.set_title(c.dir, '确认排序方案')
     show(board, page)
     click(page, '.wf-dot.prep')
-    page.wait_for(f"view.session === '{sid}' && !!view.state?.waterfall_stage")
+    page.wait_for(f"view.session === '{sid}' && !!view.state?.workflow_stage")
     finish = Finish('排序方案已整理。')
     question = dict(title='按什么排序？', options=['价格', '时间'])
     board.fake.script[:] = [[call('request_user_input', 1, questions=[question], wait=blocking)],
@@ -1394,7 +1394,7 @@ def test_queued_question_only_answers_a_blocking_tool(board, chrome_page, blocki
             assert page.eval(locked)
             assert '随时可以回答' not in page.eval("$('questions').innerText")
         board.queue(sid)
-        page.wait_for('view.state.waterfall_locked')
+        page.wait_for('view.state.workflow_locked')
         if blocking:
             assert not page.eval(f"document.querySelector('{submit}').disabled")
             review_screenshots(page, 'flow-question-blocking')
@@ -1405,7 +1405,7 @@ def test_queued_question_only_answers_a_blocking_tool(board, chrome_page, blocki
             assert page.eval(locked) and len(board.fake.requests) == 2
             review_screenshots(page, 'flow-question-queued')
             board.post('move', id=sid, stage='prep')
-            page.wait_for(f"!view.state.waterfall_locked && !document.querySelector('{submit}').disabled")
+            page.wait_for(f"!view.state.workflow_locked && !document.querySelector('{submit}').disabled")
             assert page.eval("document.querySelector('.answer-choice input').checked")
             click(page, submit)
             page.wait_for("$('questions').hidden && document.body.innerText.includes('已收到回答。')")
@@ -1482,7 +1482,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
         return [dot.width, dot.height, dot.boxShadow, getComputedStyle(pin).outlineStyle];
     })()"""
     assert page.eval(pin_style) == ['9px', '9px', 'none', 'none']
-    review_screenshots(page, 'waterfall-versions')
+    review_screenshots(page, 'workflow-versions')
     link = "document.querySelector('[data-stage=versions] svg path').getAttribute('d')"
     original = page.eval(link)
     resize_board(page, 249)
@@ -1505,7 +1505,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
             card.top < pin.top && card.bottom > pin.bottom && card.right < innerWidth;
     })()""")
     assert page.eval(pin_style) == ['11px', '11px', 'none', 'none']
-    review_screenshots(page, 'waterfall-commit')
+    review_screenshots(page, 'workflow-commit')
     click(page, '.wf-commit-text')
     assert page.eval("!!document.querySelector('.wf-commit:popover-open')")
     click(page, '.wf-pin:not([data-merge])')
@@ -1589,17 +1589,19 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     page = chrome_page
     show(board, page)
     resize_board(page, 209)
-    page.wait_for("document.querySelector('#waterfall .side-tools .wf-add')?.title === '新增流'")
+    page.wait_for("document.querySelector('#workflow .side-tools .wf-add')?.title === '新增流'")
     for language, title in [('zh', '刷新流'), ('en', 'Refresh flows'), ('zh', '刷新流')]:
         page.eval(f"freehandLanguage('{language}')")
-        assert page.eval(f"""document.querySelector('#waterfall [aria-label="{title}"]')?.title""") == title
+        heading = '工作流' if language == 'zh' else 'Workflow'
+        assert page.eval("document.querySelector('#workflow h2').textContent") == heading
+        assert page.eval(f"""document.querySelector('#workflow [aria-label="{title}"]')?.title""") == title
     assert page.eval("""(() => {
-        const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
-        const title = document.querySelector('#waterfall h2');
+        const tools = document.querySelector('#workflow .side-tools').getBoundingClientRect();
+        const title = document.querySelector('#workflow h2');
         return tools.right <= $('side').getBoundingClientRect().right && title.scrollWidth <= title.clientWidth &&
             tools.left >= title.getBoundingClientRect().right;
     })()""")
-    click(page, '#waterfall .side-tools .wf-add')
+    click(page, '#workflow .side-tools .wf-add')
     page.wait_for("!!document.querySelector('dialog .choices button')")
     click(page, 'dialog .choices button')
     page.wait_for("!!document.querySelector('.worktree-form')")
@@ -1628,7 +1630,7 @@ def test_flow_task_checkout_panel_keeps_inspection_but_not_switches(board, chrom
     save_worktrees(board.client)
     show(board, page)
     click(page, '.wf-dot.queued')
-    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_locked")
+    page.wait_for(f"view.session === '{sid}' && view.state?.workflow_locked")
     page.eval('freehandWorkbench.open("git", {worktrees:true})')
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     assert page.eval("!!document.querySelector('.tree-open') && !document.querySelector('.tree-switch')")
@@ -1670,7 +1672,7 @@ def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
     assert page.eval(f"{lane}.textContent") == target.name
     assert page.eval(f"{lane}.title") == f"工作树: {target}\n分支: feature/next"
-    review_screenshots(page, 'waterfall-switched-worktree')
+    review_screenshots(page, 'workflow-switched-worktree')
     assert board.config(sid)['workdir'] == str(target)
     click(page, '#tree-view')
     selector = f'.tree-empty[data-sid="{flow}"] .name'
@@ -1698,7 +1700,7 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=bot]')")
     assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=flow]')")
     page.eval(f"openSession('{sid}')")
-    page.wait_for(f"view.session === '{sid}' && view.state.waterfall_stage === 'queued'")
+    page.wait_for(f"view.session === '{sid}' && view.state.workflow_stage === 'queued'")
     page.eval('freehandPanels.openPanel("files")')
     tab = '.drawer-tabs [data-panel=flow]'
     page.wait_for(f"document.querySelector('{tab}')?.previousElementSibling.dataset.panel === 'bot'")
@@ -1759,17 +1761,17 @@ def test_flow_branch_warning(board, chrome_page):
                 getComputedStyle(el).filter === 'none' && getComputedStyle(el).opacity === '1') &&
             Number(getComputedStyle(chip.querySelector('.checkout-label')).opacity) < 1;
     }})()""")
-    review_screenshots(page, 'waterfall-branch-warning')
+    review_screenshots(page, 'workflow-branch-warning')
     click(page, '.wf-dot.queued', button='right')
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
-    page.wait_for("view.state.waterfall_stage === 'prep' && !input.disabled")
+    page.wait_for("view.state.workflow_stage === 'prep' && !input.disabled")
     page.eval("setInput('请检查搜索结果的排序规则。')")
     click(page, '#send')
     page.wait_for("$('notice').textContent.includes('changed') && !view.sending")
     notice = page.eval("$('notice').textContent")
     assert '恢复流绑定的分支' in notice and 'feature/search' in notice and '选择分支' not in notice
     assert page.eval('input.value') == '请检查搜索结果的排序规则。' and not board.fake.requests
-    review_screenshots(page, 'waterfall-branch-send-blocked')
+    review_screenshots(page, 'workflow-branch-send-blocked')
     git(root, 'switch', 'feature/search')
     page.eval("dispatchEvent(new Event('focus'))")
     page.wait_for('!' + WARNING)
@@ -1791,14 +1793,14 @@ def test_flow_locks_composer_controls_until_leaving_flow(board, chrome_page):
     for stage in ('prep', 'queued', 'done'):
         if stage != 'prep':
             board.post('move', id=sid, stage=stage)
-        page.wait_for(f"view.state.waterfall_stage === '{stage}'")
+        page.wait_for(f"view.state.workflow_stage === '{stage}'")
         assert page.eval(f"{controls}.length === 5 && {controls}.every(b => b.matches(':disabled'))")
         assert page.eval(f"{controls}.every(b => Number(getComputedStyle(b).opacity) < 1)")
         page.eval(f"{controls}.forEach(b => b.click())")
         assert not page.eval("document.querySelector('.pop') || $('model').disabled")
     review_screenshots(page, 'flow-disabled-controls')
     board.post('delete')
-    page.wait_for("!view.state.waterfall_stage && !$('read-only').disabled")
+    page.wait_for("!view.state.workflow_stage && !$('read-only').disabled")
     assert page.eval("[...document.querySelectorAll('#checkout-bar .chip:not(.quick-merge)')]"
                      ".every(b => b.matches(':enabled'))")
     click(page, '#read-only')

@@ -4,11 +4,11 @@ function initConversationTree() {
   const views = root.querySelector(".session-views");
   const folded = new Set(recall("freehand.treeFolded", []));
   const pendingMerges = recall("freehand.treePendingMerge", {});
-  const scroll = {list: 0, tree: 0, waterfall: 0};
+  const scroll = {list: 0, tree: 0, workflow: 0};
   let nodes = new Map(), lastOpened = null, drag = null, hover, timer, animation, velocity = 0;
   const save = () => keep("freehand.treeFolded", [...folded]);
   const projectKey = p => `project:${p.path || ""}`;
-  const panels = {list: $("projects"), tree: $("conversation-tree"), waterfall: $("waterfall")};
+  const panels = {list: $("projects"), tree: $("conversation-tree"), workflow: $("workflow")};
   function placeViewSwitch(active) {
     const tools = panels[view.sidebar].querySelector(".side-tools");
     if (views.parentNode === tools) return;
@@ -22,7 +22,7 @@ function initConversationTree() {
     }
   };
   view.sidebar = recall("freehand.treeView", false) ? "tree" : "list";
-  if (recall("freehand.waterfall", false)) view.sidebar = "waterfall";
+  if (recall("freehand.waterfall", false)) view.sidebar = "workflow";
   updateButtons();
   const switchTo = guard(async name => {
     if (name === view.sidebar) return;
@@ -35,10 +35,10 @@ function initConversationTree() {
       find.parentNode.hidden = true;
       find.value = view.filter = "";
     }
-    keep("freehand.waterfall", name === "waterfall");
-    if (name !== "waterfall") keep("freehand.treeView", view.tree);
+    keep("freehand.waterfall", name === "workflow");
+    if (name !== "workflow") keep("freehand.treeView", view.tree);
     updateButtons();
-    if (name === "waterfall") drawSessions();
+    if (name === "workflow") drawSessions();
     else await loadOverview();
     if (name === view.sidebar) root.scrollTop = scroll[name];
   });
@@ -143,7 +143,7 @@ function initConversationTree() {
     });
   }
   function inFlow() {
-    return Boolean(view.state?.waterfall_stage || (view.tree && nodes.get(view.session)?.inFlow));
+    return Boolean(view.state?.workflow_stage || (view.tree && nodes.get(view.session)?.inFlow));
   }
   function menu(id, reminder) {
     const node = nodes.get(id);
@@ -221,7 +221,7 @@ function initConversationTree() {
       if (title) await editEmpty(project, "rename", {id, title});
     });
     const remove = guard(async () => {
-      if (s.flow) return freehandWaterfall.remove(project.path, id, s.title);
+      if (s.flow) return freehandWorkflow.remove(project.path, id, s.title);
       if (await confirmDialog("Delete this node?", "Its children will move up one level.", "Delete", {danger: true})) {
         await editEmpty(project, "delete", {id});
       }

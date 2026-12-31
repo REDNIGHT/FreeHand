@@ -1,4 +1,4 @@
-"""Project waterfall lanes: empty tree nodes own ordering; conversations own execution state."""
+"""Project workflow lanes: empty tree nodes own ordering; conversations own execution state."""
 from __future__ import annotations
 
 from contextlib import ExitStack
@@ -10,7 +10,7 @@ import threading
 import time
 
 from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
-from freehand import project_access, session, tree_delete, vcs, waterfall_checkout, workbench
+from freehand import project_access, session, tree_delete, vcs, workflow_checkout, workbench
 from freehand.extensions import flow_handoff, flow_memory
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, require
@@ -51,7 +51,7 @@ def load_task(folder):
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
     require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
             and isinstance(state.get('run'), str) and 'queued_at' in state,
-            f'Invalid waterfall.json: {folder.name}', 409)
+            f'Invalid {FILE}: {folder.name}', 409)
     return task_state(state)
 
 
@@ -95,26 +95,26 @@ def set_archived(info, on, *, save_task=None):
 
 def sync_archive(c, info=None):
     # The CLI can both archive and restore between two web requests. In either case the task is back in prep.
-    if not c.waterfall_stage or c.busy or c.elsewhere or c.waterfall_stage == 'running':
+    if not c.workflow_stage or c.busy or c.elsewhere or c.workflow_stage == 'running':
         return
-    if c.waterfall_stage != 'prep' and (load_task(c.dir) or {}).get('stage') != 'prep':
+    if c.workflow_stage != 'prep' and (load_task(c.dir) or {}).get('stage') != 'prep':
         return
     if info is None:
         info = workbench.read_json(c.dir / 'session.json')
     if not info:
         return
     archived = bool(info.get('archived'))
-    if c.waterfall_stage != 'prep' or archived != bool(c.agent.cfg.get('input_locked')):
-        c.waterfall_stage = 'prep'
+    if c.workflow_stage != 'prep' or archived != bool(c.agent.cfg.get('input_locked')):
+        c.workflow_stage = 'prep'
         c.agent.cfg.update(input_locked=archived, read_only=not archived)
         c.agent.load_prompt()
 
 
 def sync_read_only(c):
     # A move never changes a turn in progress. A new send can beat the idle notification.
-    if not c.waterfall_stage or c.agent.cfg.get('input_locked'):
+    if not c.workflow_stage or c.agent.cfg.get('input_locked'):
         return True
-    readonly = c.waterfall_stage in ('prep', 'queued')
+    readonly = c.workflow_stage in ('prep', 'queued')
     if bool(c.agent.cfg.get('read_only')) != readonly:
         if c.busy or c.elsewhere:
             return False
@@ -149,12 +149,12 @@ def queue_reply(c, *, pending):
 
 
 def input_locked(c):
-    if c.waterfall_stage == 'done' and c.workbench:
-        active = c.workbench.hub.waterfall.active
+    if c.workflow_stage == 'done' and c.workbench:
+        active = c.workbench.hub.workflow.active
         return bool(active) and conversation_tree.task_flow(c.dir.name)['id'] in active
-    if c.waterfall_stage == 'queued':
+    if c.workflow_stage == 'queued':
         return not conversation_tree.task_flow(c.dir.name)['held']
-    return c.waterfall_stage == 'running'
+    return c.workflow_stage == 'running'
 
 
 def history(flow):
@@ -221,7 +221,7 @@ def add(root, data):
     return {'id': conversation_tree.layout(projects=[path], edit=register).created_id}
 
 
-class Waterfall:
+class Workflow:
     def __init__(self, hub):
         self.hub = hub
         self.lock = threading.RLock()
@@ -333,7 +333,7 @@ class Waterfall:
         flows.sort(key=lambda f: (f['worktree'] != path, f['created']))
         result = {'flows': flows}
         c = self.hub.controllers.get(current)
-        if c and c.waterfall_stage:
+        if c and c.workflow_stage:
             result['state'] = c.state()
         return result
 
@@ -365,16 +365,16 @@ class Waterfall:
         if tree is not None:
             for sid, c in list(self.hub.controllers.items()):
                 if c.listeners and session.project_path(tree.nodes.get(sid, {})) == path:
-                    c.emit({'type': 'waterfall_changed', 'project': path, 'client': client})
+                    c.emit({'type': 'workflow_changed', 'project': path, 'client': client})
 
     def save(self, c, state):
         with c.lock:
-            # Only the waterfall writes this file. A manual turn must not delay persisting a queue entry or edit.
+            # Only the workflow writes this file. A manual turn must not delay persisting a queue entry or edit.
             if state is not None:
                 session._atomic_write_json(c.dir / FILE, state)
-            c.waterfall_stage = state['stage'] if state else None
+            c.workflow_stage = state['stage'] if state else None
             self.sync_mode(c)
-            c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c)})
+            c.emit({'type': 'workflow', 'stage': c.workflow_stage, 'locked': input_locked(c)})
 
     def restore(self, source, target, state):
         metadata, config = source / 'session.json', source / 'config.json'
@@ -385,12 +385,12 @@ class Waterfall:
         task = source / FILE
         # Do not expose the former queue position or paused turn to the next handoff, even briefly.
         with checkout_guard.binding(cwd, restore=True), ExitStack() as undo:
-            undo.callback(waterfall_checkout.restore_files, {metadata: info.copy(), config: cfg.copy(), task: state})
+            undo.callback(workflow_checkout.restore_files, {metadata: info.copy(), config: cfg.copy(), task: state})
             info.pop('flow_pinned_at', None)
             info.pop('archived', None)
             cfg['input_locked'] = False
             if flow:
-                waterfall_checkout.rebind_restored(source, info, cfg, flow, undo)
+                workflow_checkout.rebind_restored(source, info, cfg, flow, undo)
                 cfg['read_only'] = True
                 session._atomic_write_json(task, dict(stage='prep', run=state['run'], queued_at=None))
             else:
@@ -421,7 +421,7 @@ class Waterfall:
         self.pending.discard(c)
         if c.closed:
             return
-        if c.waterfall_stage:
+        if c.workflow_stage:
             if not sync_read_only(c):
                 self.pending.add(c)
         else:
@@ -442,10 +442,10 @@ class Waterfall:
             c = self.hub.controllers.get(sid)
             if not c or not c.listeners:
                 continue
-            if c.waterfall_stage == 'queued':
-                c.emit({'type': 'waterfall_queue', 'locked': not held})
-            elif c.waterfall_stage == 'done':
-                c.emit({'type': 'waterfall', 'stage': 'done', 'locked': not held and fid in self.active})
+            if c.workflow_stage == 'queued':
+                c.emit({'type': 'workflow_queue', 'locked': not held})
+            elif c.workflow_stage == 'done':
+                c.emit({'type': 'workflow', 'stage': 'done', 'locked': not held and fid in self.active})
 
     def change(self, tree, fid, rows, row, stage, *, held=None, stop=None, anchor=None, after=False):
         sid = row['id']
@@ -635,7 +635,7 @@ class Waterfall:
                     with c.lock:
                         self.sync_mode(c)
                 changed = False
-                if fid not in self.active and c.waterfall_stage == 'running' and not c.closed:
+                if fid not in self.active and c.workflow_stage == 'running' and not c.closed:
                     # Startup deferred this task while another process held its session.
                     self.recover_running(self.layout(background=True), fid)
                     changed = True
@@ -646,8 +646,8 @@ class Waterfall:
                     if rows is not None:
                         self.advance(tree, fid, rows)
                         changed = True
-                if not c.closed and c.waterfall_stage == 'queued':
-                    c.emit({'type': 'waterfall_queue', 'locked': input_locked(c)})
+                if not c.closed and c.workflow_stage == 'queued':
+                    c.emit({'type': 'workflow_queue', 'locked': input_locked(c)})
                     changed = True
                 if changed:
                     self.notify(path)
@@ -724,7 +724,7 @@ class Waterfall:
                 except Exception as exc:
                     self.fail(tree.empty_nodes[fid]['project'], fid, exc)
         else:
-            raise WorkbenchError('Unknown waterfall action.')
+            raise WorkbenchError('Unknown workflow action.')
 
     def delete_flow(self, tree, fid, path, flow, confirmation):
         require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
@@ -783,12 +783,12 @@ class Waterfall:
             if action == 'create':
                 result = self.create(path, fid, flow, data)
             elif action in ('switch-options', 'switch'):
-                require(fid not in self.active, waterfall_checkout.BUSY, 409)
+                require(fid not in self.active, workflow_checkout.BUSY, 409)
                 with self.hub.workbench.lock:
                     choices = options(root)
                     if action == 'switch-options':
-                        return {'worktrees': waterfall_checkout.available(tree, fid, choices)}
-                    waterfall_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
+                        return {'worktrees': workflow_checkout.available(tree, fid, choices)}
+                    workflow_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
             elif action == 'delete':
                 self.delete_flow(tree, fid, path, flow, data.get('confirmation'))
             elif action == 'start':

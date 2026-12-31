@@ -7,11 +7,11 @@ from freehand import bot_panel, conversation_tree, net_skills, session
 from freehand.extensions import flow_memory, project_memory
 from repl_driver import wait_until
 import test_net_skills as net
-import test_waterfall as waterfall
-from test_web_waterfall import chrome_page as browser, show
+import test_workflow as workflow
+from test_web_workflow import chrome_page as browser, show
 from test_workbench import create
 
-board = waterfall.board
+board = workflow.board
 chrome_page = browser
 github = net.github
 
@@ -35,7 +35,7 @@ def test_memory_stays_with_the_flow_not_the_checkout(board, tmp_path):
     conversation_tree.layout(node=dict(action='rename', project=board.path, id=board.flow,
                                        title='改名', revision=tree.revision))
     board.client.hub.flag(sid, 'archived', True)
-    board.post('switch', **waterfall.switch_target(board, tmp_path / 'next'))
+    board.post('switch', **workflow.switch_target(board, tmp_path / 'next'))
     board.client.hub.flag(sid, 'archived', False)
     assert memory(board) == dict(empty, enabled=True, memory='保留队首顺序')
     c = board.client.hub.controller(sid)
@@ -162,7 +162,7 @@ def test_flow_editor_uses_selected_checkout_and_survives_board_updates(board, ch
     assert '/search-check ' in text and text.endswith('//web-design ')
     wait_until(lambda: flow_memory.read(side)['memory'] == text)
     page.eval(f"window.editedMemory = {area}; window.oldHeading = document.querySelector('.wf-info h2');"
-              "document.querySelector('#waterfall [aria-label=刷新流]').click()")
+              "document.querySelector('#workflow [aria-label=刷新流]').click()")
     page.wait_for("!window.oldHeading.isConnected")
     assert page.eval("window.editedMemory.isConnected && document.activeElement === window.editedMemory")
     review_screenshots(page, 'flow-memory')

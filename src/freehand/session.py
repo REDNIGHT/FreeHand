@@ -1046,8 +1046,8 @@ def _visible(s: dict[str, Any]) -> bool:
     if s.get("turns") or s.get("has_messages") or s.get("keep_empty"):
         return True
     if str(s.get("tree_parent")).startswith("empty-"):
-        from freehand import waterfall
-        return waterfall.load_task(s["path"]) is not None
+        from freehand import workflow
+        return workflow.load_task(s["path"]) is not None
     return False
 
 
