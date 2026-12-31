@@ -775,9 +775,10 @@ class Agent:
         self.items: list[dict[str, Any]] = []
         self.transcript_sha: str = ""
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
+        self.step_len: int | None = None   # Include unsaved notes in the accepted input, not in the tool batch.
         self.saved_bytes: int = 0           # its size
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
-        self._edit_tail: list[dict[str, Any]] = []  # completed work and messages outside the provisional edit
+        self._edit_tail: list[dict[str, Any]] = []  # current turn items outside the provisional edit
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
         self.state_loaded = False           # start() has read the session's transcript and metadata
@@ -1090,13 +1091,13 @@ class Agent:
             self.save_meta()
         return added + len(invalid)
 
-    def save_mid_turn(self, response_start: int) -> None:
+    def save_mid_turn(self) -> None:
         """Write the calls and each tool result to transcript.json before the next step runs.
 
         A process killed mid-turn then resumes knowing which calls ran; calls still without a result get one
         from repair_tool_pairs(). good=False keeps this unaccepted state out of transcript.last_good.json.
         """
-        self.load_transcript_if_edited(when="mid-turn", response_start=response_start)
+        self.load_transcript_if_edited(when="mid-turn")
         self.save_transcript(good=False)
         # A stale transcript hash makes our own checkpoint look like an offline edit on resume.
         self.save_meta()
@@ -1140,8 +1141,7 @@ class Agent:
         if good and not self.edited_pending:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
-    def load_transcript_if_edited(self, when: str = "before the call", *,
-                                  response_start: int | None = None) -> None:
+    def load_transcript_if_edited(self, when: str = "before the call") -> None:
         """Adopt an edited transcript.json and keep the current turn's unsaved output. An append-only image edit
         follows that output so it preserves the conversation prefix of reasoning already generated."""
         p = self.h / "transcript.json"
@@ -1151,10 +1151,10 @@ class Agent:
             return
         if sha(raw) == self.transcript_sha:
             return
-        # Checkpoints advance saved_len. Recovery still starts at the model's accepted input, even if a
-        # second tool rewrites a prefix shortened by the first. Never persist this boundary across turns.
-        start = self.saved_len if response_start is None else response_start
-        tail = self._edit_tail if response_start is not None and self.edited_pending else self.items[start:]
+        step = self.step_len if when == "mid-turn" else None
+        start = self.saved_len if step is None else step
+        # A second edit can shorten the history past the first cut. The original batch is still in the recovery tail.
+        tail = self._edit_tail if step is not None and self.edited_pending else self.items[start:]
         try:
             items = self._transcript_items(raw)
         except Exception as exc:  # noqa: BLE001
@@ -1175,7 +1175,7 @@ class Agent:
                 write_json(self.state_dir / "transcript.last_good.json", {"items": self.items[:start]})
             self._edit_tail = tail
         # A checkpoint may already include this batch. Deduplicate only the live view, not recovery.
-        if response_start is not None:
+        if step is not None:
             tail = [item for item in tail if item not in items]
         self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
@@ -2324,14 +2324,14 @@ class Agent:
             empty_replies = 0
             if progress is not None:
                 progress.observe(reply)
-            response_start = len(self.items)
+            self.step_len = response_start = len(self.items)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
             if calls:
-                self.save_mid_turn(response_start)  # persist the batch before executing its first call
+                self.save_mid_turn()                 # the calls are on disk before any of them runs
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2363,12 +2363,12 @@ class Agent:
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
                 if self.edited_pending:              # an earlier tool in this batch edited the transcript
                     self._edit_tail.append(self.items[-1])
-                self.save_mid_turn(response_start)  # persist the result before the next step or a crash
+                self.save_mid_turn()                 # and the result, before the next step or a crash
                 self.observe("tool_end", name=name, args=args, result=result)
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
-            self.load_transcript_if_edited(when="mid-turn", response_start=response_start)
+            self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             if prune is not None:
                 new_ids = {
                     it["id"] for it in new_items

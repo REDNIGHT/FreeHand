@@ -76,6 +76,31 @@ def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_resu
     assert agent.meta["tool_calls"] == 1
 
 
+@pytest.mark.parametrize("reject", [False, True])
+def test_two_tools_shortening_the_same_turn_keep_both_real_results(runner, reject):
+    mod, agent, _, _, sends, script = runner
+    calls = [call("bash", i, command="edit") for i in (1, 2)]
+    failure = [mod._providers.HTTPStatusError(400, "invalid edit")] if reject else []
+    script([{"output": [say("previous")]}, {"output": calls}, *failure, {"output": [say("done")]}])
+    assert agent.submit("first")[0] == "replied"
+
+    def shorten(args, k):
+        item = agent.provider.user([{"type": "input_text", "text": f"edit {k}"}])
+        (agent.h / "transcript.json").write_text(json.dumps({"items": [item]}))
+        return f"result {k}"
+
+    agent.tool_bash = shorten
+    assert agent.submit("next") == ("replied", "done")
+    assert len(sends) == 3 + int(reject) and agent.meta["tool_calls"] == 2
+    for items in sends[2:]:
+        assert [i["call_id"] for i in items if i.get("type") == "function_call"] == ["call_bash_1", "call_bash_2"]
+        assert [i["output"] for i in items if i.get("type") == "function_call_output"] == ["result 1", "result 2"]
+    if reject:
+        assert sends[-1][:len(sends[1])] == sends[1]
+    else:
+        assert sends[-1][0]["content"][0]["text"] == "edit 2"
+
+
 @pytest.mark.parametrize('premature', [False, True], ids=['orphan', 'pending-tool'])
 def test_api_rejection_keeps_real_tool_results_and_rewind_boundaries(runner, premature):
     mod, agent, _, _, sends, script = runner
