@@ -2,7 +2,8 @@
 [한국어](README.ko.md) · [Français](README.fr.md) · [Español](README.es.md)
 
 [运行定制版](#运行定制版) ·
-[查看源码](https://github.com/REDNIGHT/FreeHand/tree/local-dev) · [微软原项目](https://github.com/microsoft/FreeHand)
+[查看源码](https://github.com/REDNIGHT/FreeHand/tree/local-dev) · [微软原项目](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand · REDNIGHT 定制版
 

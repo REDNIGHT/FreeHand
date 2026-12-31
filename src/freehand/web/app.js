@@ -2900,7 +2900,7 @@ function watchHistory(page) {
   page.observe();
 }
 
-function loadHistoryEdge(page, edge) {
+function loadHistoryEdge(page, edge, searching = false) {
   if (edge.pending) return edge.pending;
   // The latest dot can land below a visible gap when the live tail is shorter than one screen.
   // Fill from the live side, keeping the old window on screen until the adjacent page is ready.
@@ -2918,7 +2918,28 @@ function loadHistoryEdge(page, edge) {
   edge.failed = false;
   if (retry) retry.textContent = "Loading…";
   else edge.append(el("span", "", "Loading…"));
-  edge.pending = api(route, undefined, signal).then((data) => {
+  // Find shares the edge request with scrolling and later queries. Insert all the older slices in one
+  // layout, without replacing the live tail. Keep the pages already fetched on a partial failure.
+  let partial = false;
+  async function read() {
+    let data = await api(route, undefined, signal);
+    if (!searching || !data.history.length || data.before === edge.cursor) return data;
+    const chunks = [data.history];
+    while (!signal.aborted && edge.isConnected && !$("findbar").hidden && $("findtext").value
+           && recentPage(data, firstVisibleTurn(page.total)).before) {
+      try {
+        const older = await api(at(`history?before=${encodeURIComponent(data.before)}`), undefined, signal);
+        if (!older.history.length || older.before === data.before) throw new Error();
+        chunks.push(older.history);
+        data = older;
+      } catch {
+        partial = true;
+        break;
+      }
+    }
+    return { ...data, history: chunks.reverse().flat() };
+  }
+  edge.pending = read().then((data) => {
     if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
     if (!forward) data = recentPage(data, firstVisibleTurn(page.total));
     if (!data.history.length || (forward ? data.after : data.before) === boundary.cursor) throw new Error();
@@ -2970,18 +2991,21 @@ function loadHistoryEdge(page, edge) {
       rememberReading();
       syncLatest();
     }
+    if (partial && page.before) failed(page.before);
     page.observe();
   }).catch(() => {
-    if (signal.aborted || !edge.isConnected) return;
-    edge.failed = true;
+    if (!signal.aborted && edge.isConnected) failed(edge);
+  }).finally(() => { if (!signal.aborted) edge.pending = null; });
+  function failed(node) {
+    node.failed = true;
     const button = retry || el("button");
     button.type = "button";
     button.textContent = forward ? "Retry loading later messages" : "Retry loading earlier messages";
     if (!retry) {
-      button.addEventListener("click", () => loadHistoryEdge(page, edge));
-      edge.replaceChildren(button);
+      button.addEventListener("click", () => loadHistoryEdge(page, node));
+      node.replaceChildren(button);
     }
-  }).finally(() => { if (!signal.aborted) edge.pending = null; });
+  }
   return edge.pending;
 }
 
@@ -9086,7 +9110,7 @@ async function findEarlier(q, generation, load) {
   while (current()) {
     const edge = page?.before;
     if (!edge || edge.failed || page.jump || page.range) break;
-    await loadHistoryEdge(page, edge);
+    await loadHistoryEdge(page, edge, true);
     if (edge.isConnected) break;
   }
   if (!current()) return;

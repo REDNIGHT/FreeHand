@@ -729,7 +729,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 :root[data-font="serif"] #next-question { font-family: Georgia, "Songti SC", serif; }
 @media (pointer: coarse) { #next-question kbd { display: none; } }
 #input:focus { outline: none; }
-#input-wrap:has(> #next-question:not([hidden])) > #input::placeholder { color: transparent; }
+/* Avoid restyling the conversation for every history insertion. */
+#input[aria-describedby="next-question-text"]::placeholder { color: transparent; }
 #input::placeholder { color: var(--faint); white-space: nowrap; text-overflow: ellipsis; }
 .model-logo { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; flex: none;
               background: var(--logo) center / contain no-repeat; }
