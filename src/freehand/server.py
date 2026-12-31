@@ -26,6 +26,8 @@ import re
 import secrets
 import select
 import socket
+import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -33,12 +35,13 @@ import threading
 import time
 import urllib.parse
 import zlib
-from collections import Counter
+from collections import Counter, OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session,
+                      session_search,
                       snapshots, ui, usercommands, vcs, workbench)
 from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
@@ -75,6 +78,7 @@ def themed(page: bytes) -> bytes:
     return page.replace(b'<html lang="en">', b'<html lang="en" data-theme="' + theme.encode() + b'">', 1)
 
 
+MAX_IDLE_CONTROLLERS = 8      # keep recently viewed histories warm without polling every chat ever opened
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
 TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
@@ -147,28 +151,71 @@ def linked_file(c: Controller, raw: str, *, purpose: Literal["access", "menu", "
     raw = urllib.parse.unquote(raw)
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
-    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     try:
         path = session.local_path(raw)
         # Keep only explicitly named locations: an absolute path or a path under the current user's home.
         own_home = raw.startswith(("~/", "~" + os.sep))
         location = path if path.is_absolute() and (own_home or not raw.startswith("~")) else None
-        path = (path if path.is_absolute() else workdir / path).resolve()
-        if (not any(path == r or r in path.parents for r in roots)
-                and not workbench.in_related_worktree(workdir, path)):
-            # Never reveal a symlink target or return file metadata for an external menu.
-            if purpose != "reveal" or path != location:
-                extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
-                raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                               "and the session or temporary directories.", **extra)
-        if not path.is_file():
-            raise ApiError(404, "This file no longer exists, or is not a regular file.")
-        return path
+        return resolve_reply_file(c, path, purpose=purpose, location=location)
     except ValueError:
         raise ApiError(400, "That is not a local file path.") from None
     except (OSError, RuntimeError):
         raise ApiError(404, "This file could not be found or read.") from None
+
+
+def _checked_reply_file(root: Path, path: Path) -> Path | None:
+    # Recheck the canonical path from the authorized root, without following any further links.
+    try:
+        checked = safepath.check_within(root, path)
+        if checked != path:
+            return None
+        info = checked.lstat()
+    except (safepath.OutsideRoot, FileNotFoundError, NotADirectoryError):
+        return None
+    if stat.S_ISREG(info.st_mode) and not getattr(info, "st_reparse_tag", 0):
+        return checked
+    return None
+
+
+def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access", "menu", "reveal"] = "access",
+                       location: Path | None = None) -> Path:
+    """Prefer the working directory, even when a reply image or document also exists in the session."""
+    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
+    folder = c.dir.resolve()
+    roots = {workdir, folder, Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    path = Path(os.path.realpath(workdir / source))
+    root = next((r for r in roots if path.is_relative_to(r)), None)
+    if root is None:
+        root = workbench.related_worktree_root(workdir, path)
+    if root is not None:
+        checked = _checked_reply_file(root, path)
+        if checked is not None:
+            return checked
+    if not source.anchor:
+        # Treat ../<this session>/ as a label, not as permission to walk up to the sessions directory.
+        parts = source.parts
+        if parts[:2] == ("..", folder.name):
+            parts = parts[2:]
+        if parts and all(part != ".." and not Path(part).anchor for part in parts):
+            candidate = Path(os.path.realpath(folder.joinpath(*parts)))
+            checked = _checked_reply_file(folder, candidate)
+            if checked is not None:
+                return checked
+    if root is None:
+        if purpose == "reveal" and location is not None and path == location:
+            # Verify every component of this exact local filename. Its parent is not an authorized root.
+            anchors = (f"{d}:\\" for d in string.ascii_uppercase) if os.name == "nt" else ("/",)
+            for anchor in anchors:
+                if location.anchor.upper() == anchor:
+                    exact = _checked_reply_file(Path(anchor), location)
+                    if exact is not None:
+                        return exact
+                    break
+        # Never reveal a symlink target or return file metadata for an external menu.
+        extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
+        raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                       "and the session or temporary directories.", **extra)
+    raise ApiError(404, "This file no longer exists, or is not a regular file.")
 
 
 def linked_file_info(path: Path) -> dict[str, Any]:
@@ -334,7 +381,9 @@ class Hub:
         self.cwd = cwd.resolve()
         self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
-        self.controllers: dict[str, Controller] = {}
+        self.controllers: OrderedDict[str, Controller] = OrderedDict()
+        self._requests: dict[int, set[Controller]] = {}
+        self._seq_floor = 0
         self.waits = wait.Waits(self.controllers)
         self.sidebar_index = session.SidebarIndex()
         self.search_index = session_search.Index(self.search_sessions)
@@ -421,8 +470,37 @@ class Hub:
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
                 cwd = session.info(d, with_title=False).get("cwd") or self.cwd
-                self.controllers[sid] = Controller(d, Path(cwd), workbench=self.workbench, user_input=True)
-            return self.controllers[sid]
+                c = Controller(d, Path(cwd), workbench=self.workbench, user_input=True)
+                c.seq = self._seq_floor
+                self.controllers[sid] = c
+            self.controllers.move_to_end(sid)
+            c = self.controllers[sid]
+            held = self._requests.get(threading.get_ident())
+            if held is not None:
+                held.add(c)
+            self._trim_idle()
+            return c
+
+    def _trim_idle(self) -> None:
+        """Called under the hub lock. Never block a request waiting on another session's turn."""
+        if len(self.controllers) <= MAX_IDLE_CONTROLLERS:
+            return
+        held = set().union(*self._requests.values())
+        kept = 0
+        for sid, c in reversed(list(self.controllers.items())):
+            if c in held or not c.lock.acquire(blocking=False):
+                continue
+            try:
+                if not c.can_evict():
+                    continue
+                kept += 1
+                if kept > MAX_IDLE_CONTROLLERS:
+                    # An EventSource reconnecting with an old Last-Event-ID must get a snapshot, not an empty replay.
+                    self._seq_floor = max(self._seq_floor, c.seq + 1)
+                    c.closed = True
+                    del self.controllers[sid]
+            finally:
+                c.lock.release()
 
     def listed_sessions(self, include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
         # Usage needs every run. Activity and the sidebar can skip headless histories before reading details.
@@ -1068,10 +1146,7 @@ class Hub:
                                **(session_options or {}))
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
-        with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d, with_title=False)["cwd"]),
-                                                   workbench=self.workbench, user_input=True)
-            return self.controllers[d.name]
+        return self.controller(d.name)
 
 
 def unexpected(exc: Exception) -> dict[str, Any]:
@@ -1086,6 +1161,18 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "freehand"
     protocol_version = "HTTP/1.1"
     hub: Hub
+
+    def handle_one_request(self) -> None:
+        # A handler can be between looking up a controller and subscribing or starting a turn on it.
+        ident = threading.get_ident()
+        with self.hub.lock:
+            self.hub._requests[ident] = set()
+        try:
+            super().handle_one_request()
+        finally:
+            with self.hub.lock:
+                if self.hub._requests.pop(ident):
+                    self.hub._trim_idle()
 
     def log_message(self, *args: Any) -> None:     # the terminal that started the server stays quiet
         pass
@@ -1841,6 +1928,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "answers" not in data:
                     raise ControlError("An answer or explicit skip is required.")
                 c.answer(str(data.get("id") or ""), data["answers"])
+                return {"ok": True}
+            if action == "queue-effort":
+                c.set_queue_effort(str(data.get("queue_id") or ""), data.get("reasoning_effort"))
                 return {"ok": True}
             if action == "unqueue":
                 c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))

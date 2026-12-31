@@ -69,12 +69,13 @@ def _maintain(repo: Path, cutoff: float, apply: bool) -> str:
         stale = _temporary_objects(repo, cutoff)
         rows = store._git('for-each-ref', '--format=%(refname) %(objectname) %(committerdate:unix)', snapshots.PIN)
         updates = []
+        retained = set()
         for row in rows.splitlines():
             ref, oid, stamp = row.split()
             owner, _, name = ref.removeprefix(snapshots.PIN).rpartition('/')
-            if owner and not re.fullmatch('[0-9a-f]{16}', owner):
-                continue
-            if name != oid or oid in live or owner in owners or int(stamp) >= cutoff:
+            if (owner and not re.fullmatch('[0-9a-f]{16}', owner) or name != oid or oid in live
+                    or owner in owners or int(stamp) >= cutoff):
+                retained.add(oid)
                 continue
             updates.append(f'delete {ref}\0{oid}\0')
         if not updates and not stale:
@@ -87,6 +88,8 @@ def _maintain(repo: Path, cutoff: float, apply: bool) -> str:
         for path in stale:
             path.unlink()
         if updates:
+            # Pin borrowed copies for all surviving checkpoints and put-back handles before dropping refs.
+            store.keep_live(retained)
             store._git('update-ref', '--stdin', '-z', stdin=''.join(updates))
             store._git('-c', 'pack.threads=2', '-c', 'pack.windowMemory=64m', 'gc', '--quiet', '--prune=1.day.ago')
         return 'removed ' + result

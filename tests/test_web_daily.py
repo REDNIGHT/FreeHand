@@ -143,6 +143,21 @@ def test_repeated_terminal_open_does_not_create_multiple_shells(daily):
     assert daily.eval("held.filter(r => !r.body).length") == 1
 
 
+def test_worktree_creation_never_automatically_runs_project_scripts(client, chrome_page):
+    page = chrome_page
+    original, created = wb.create(client), wb.create(client)
+    scripts = [{"name": name, "command": f"echo {name}", "setup": True} for name in ("one", "two")]
+    status, data = wb.post(client, "scripts", original, items=scripts)
+    assert status == 200 and all("setup" not in item for item in data["items"])
+    start(page, client, original)
+    terminal_requests(page)
+    # REDNIGHT runs project scripts manually only. Opening a checkout must not launch a terminal in either chat.
+    detail = {"id": created, "worktree": {"branch": "new"}}
+    page.eval(f"dispatchEvent(new CustomEvent('freehand-session-created', {{detail: {json.dumps(detail)}}}))")
+    page.eval("new Promise(resolve => setTimeout(resolve, 350))")
+    assert page.eval("!held.length && $('termdock').hidden && !document.querySelector('.term-tab')")
+
+
 @pytest.mark.parametrize("stage", ["list", "start"])
 def test_terminal_late_response_stays_with_its_original_conversation(daily, client, stage):
     second = wb.create(client, True)

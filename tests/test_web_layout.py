@@ -10,7 +10,7 @@ import pytest
 import test_web_e2e as e2e
 import test_workbench as wb
 from browser_ui import review_screenshots
-from freehand import server
+from freehand import server, session
 from test_web_workbench import start
 
 chrome_page = e2e.chrome_page
@@ -266,6 +266,21 @@ def test_header_has_three_aligned_icons_with_and_without_a_project(client, chrom
     assert not chrome_page.exceptions
 
 
+def test_projects_toggle_and_add_button_are_separate_keyboard_controls(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(1440, 900)
+    assert page.eval("!$('add-project').parentElement.closest('button, [role=button]')")
+    page.eval("document.querySelector('#projects .side-head [aria-expanded]').focus()")
+    press_enter(page)
+    assert page.eval("$('projects').classList.contains('folded') && document.activeElement.ariaExpanded === 'false'")
+    e2e._press(page, " ", 32)
+    assert page.eval("!$('projects').classList.contains('folded') && document.activeElement.ariaExpanded === 'true'")
+    for name in ("list-view", "tree-view", "waterfall-view", "add-project"):
+        e2e._press(page, "Tab", 9)
+        assert page.eval("document.activeElement.id") == name
+
+
 def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
@@ -290,7 +305,7 @@ def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_p
     x, y = chrome_page.eval("(() => {const r = $('conversations-heading').getBoundingClientRect(); "
                             "return [r.x + r.width / 2, r.y + r.height / 2]})()")
     chrome_page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-    assert chrome_page.eval("document.querySelectorAll('#conversations .side-head button').length") == 1
+    assert chrome_page.eval("document.querySelectorAll('#conversations .side-tools button').length") == 1
     assert chrome_page.eval("!$('search') && !$('conversations-menu')")
     chrome_page.eval("$('new-conversation').click()")
     chrome_page.wait_for("view.session === null && view.cwd === null")
@@ -321,7 +336,8 @@ def assert_sidebar_controls(page, tree):
     assert page.eval("""(() => {
       const add = $(view.tree ? 'tree-add' : 'add-project'), head = add.closest('.side-head');
       const bounds = head.getBoundingClientRect(), title = head.querySelector('h2').getBoundingClientRect();
-      const buttons = [...head.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
+      const buttons = [...head.querySelectorAll('.side-tools button')];
+      const boxes = buttons.map(b => b.getBoundingClientRect());
       const views = head.querySelector('.session-views');
       return document.querySelectorAll('.session-views').length === 1 && !head.closest('.folded')
         && buttons.map(b => b.id).join() === 'list-view,tree-view,waterfall-view,' + add.id
@@ -399,7 +415,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     e2e._press(page, 'Escape', 27)
     page.wait_for('!dialog.open')
     for anchor, names in [("#settings", ("quick", "inbox", "new", "hide-side")),
-                          ("#projects .side-head", ("list-view", "tree-view", "waterfall-view", "add-project"))]:
+                          ("#projects-heading button", ("list-view", "tree-view", "waterfall-view", "add-project"))]:
         page.eval(f"document.querySelector('{anchor}').focus()")
         for name in names:
             e2e._press(page, "Tab", 9)
@@ -416,12 +432,12 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
           return [buttons.map(b => b.ariaLabel), buttons.map(b => b.title)];
         })()""")
         if language == "en":
-            assert labels == ["Settings", "Quick switcher", "Activity", "New conversation", "Hide the sidebar",
+            assert labels == ["Settings", "Search", "Activity", "New conversation", "Hide the sidebar",
                               "List", "Tree", "Waterfall"]
             prefixes = ["Settings", "Search", "Activity", "New conversation", "Hide the sidebar",
                         "List", "Tree", "Waterfall"]
         else:
-            assert labels == ["设置", "快速切换", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
+            assert labels == ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
             prefixes = ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
         assert all(hint.startswith(prefix) for hint, prefix in zip(hints, prefixes))
         for tree in (False, True):
@@ -479,7 +495,7 @@ def test_waterfall_sidebar_remembers_selection(client, chrome_page):
     page.call("Input.insertText", {"text": "keep my draft"})
     page.eval("document.querySelector('.resize-side').focus()")
     e2e._press(page, "Home", 36)
-    positions = """[...$('list-view').closest('.side-head').querySelectorAll('h2, button')].map(node => {
+    positions = """[...$('list-view').closest('.side-head').querySelectorAll('h2, .side-tools button')].map(node => {
         const box = node.getBoundingClientRect(); return [box.left, box.top];
     })"""
     expected = page.eval(positions)
@@ -546,6 +562,19 @@ def test_empty_narrow_sidebar_switches_by_keyboard_and_adds_projects_in_both_vie
         assert page.eval("view.tree") is tree
         assert page.eval("document.querySelector('#sessions .proj.here .name').textContent") == folder.name
     assert not page.exceptions
+
+
+def test_sidebar_search_accessible_name_matches_the_search_icon(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    root = page.call("DOM.getDocument")["root"]["nodeId"]
+    button = page.call("DOM.querySelector", {"nodeId": root, "selector": "#quick"})["nodeId"]
+    for language in ("ru", "en", "zh"):
+        page.eval(f"freehandLanguage('{language}')")
+        label = page.eval("freehandI18n.tr('Search')")
+        tree = page.call("Accessibility.getPartialAXTree", {"nodeId": button, "fetchRelatives": False})
+        name = tree["nodes"][0]["name"]["value"]
+        assert name == label and name
 
 
 def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chrome_page):
@@ -753,6 +782,74 @@ def test_the_composer_keeps_to_the_column_of_the_text_at_every_width(client, chr
         height = chrome_page.eval("parseFloat(getComputedStyle(log.querySelector('.say h2')).fontSize)")
         assert abs(height - 1.2 * size) < 0.1
     assert not chrome_page.exceptions
+
+
+def new_icon_contrast(page):
+    page.wait_for("!$('new').getAnimations({subtree: true}).some(a => a instanceof CSSTransition)")
+    return page.eval("""(() => {
+      const button = $('new'), key = button.querySelector('svg.i');
+      if (!key.checkVisibility()) throw Error('Missing New conversation icon');
+      // Composite the translucent hover/press background over the sidebar before measuring the text.
+      const ctx = document.createElement('canvas').getContext('2d');
+      function paint(color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, c => c / 255)
+          .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+        return .2126 * r + .7152 * g + .0722 * b;
+      }
+      paint(getComputedStyle($('side')).backgroundColor);
+      const bg = paint(getComputedStyle(button).backgroundColor), fg = paint(getComputedStyle(key).color);
+      return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
+    })()""")
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_new_icon_contrast_on_hover_press_and_selection(client, chrome_page, theme):
+    page = chrome_page
+    session.save_setting("web_theme", theme)
+    page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform: 'win32'}"})
+    start(page, client, wb.create(client))
+    page.wait_for(f"document.documentElement.dataset.theme === '{theme}'")
+    assert page.eval("!$('new').hasAttribute('aria-current')")
+    assert new_icon_contrast(page) >= 4.5
+    assert page.eval("getComputedStyle($('new').querySelector('svg.i')).color === "
+                     "getComputedStyle($('quick').querySelector('svg.i')).color")
+    x, y = page.eval("(() => {const r = $('new').getBoundingClientRect(); return [r.x + 12, r.y + 12]})()")
+    pointer(page, x, y, "mouseMoved")
+    page.wait_for("$('new').matches(':hover')")
+    assert new_icon_contrast(page) >= 4.5
+    pointer(page, x, y, "mousePressed")
+    try:
+        assert page.eval("$('new').matches(':active')")
+        assert new_icon_contrast(page) >= 4.5
+    finally:
+        pointer(page, x, y, "mouseReleased")
+    page.wait_for("$('new').getAttribute('aria-current') === 'page'")
+    pointer(page, 4, 4, "mouseMoved")
+    page.wait_for("!$('new').matches(':hover')")
+    assert new_icon_contrast(page) >= 4.5
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_new_icon_contrast_during_keyboard_press_with_system_theme(client, chrome_page, scheme):
+    page = chrome_page
+    session.save_setting("web_theme", "system")
+    page.call("Emulation.setEmulatedMedia", {"features": [
+        {"name": "prefers-color-scheme", "value": scheme}, {"name": "prefers-reduced-motion", "value": "reduce"},
+    ]})
+    start(page, client, wb.create(client))
+    page.wait_for("!document.documentElement.hasAttribute('data-theme')")
+    page.eval("$('new').focus()")
+    space = {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32}
+    page.call("Input.dispatchKeyEvent", {"type": "keyDown", **space})
+    try:
+        assert page.eval("$('new').matches(':active:not(:hover):not([aria-current])')")
+        assert new_icon_contrast(page) >= 4.5
+    finally:
+        page.call("Input.dispatchKeyEvent", {"type": "keyUp", **space})
+    page.wait_for("$('new').getAttribute('aria-current') === 'page'")
+    assert new_icon_contrast(page) >= 4.5
 
 
 def test_grey_words_can_be_read_on_every_surface_of_both_themes():

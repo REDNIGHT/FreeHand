@@ -84,9 +84,32 @@ def test_a_refresh_waiting_for_one_project_follows_the_next_choice_too(page, tmp
     assert page.eval("view.cwd") == target
 
 
-@pytest.mark.parametrize("stage", ["creating", "sending", "accepted"])
-def test_first_attachment_survives_reload_until_the_message_is_accepted(page, tmp_path, stage):
+def test_editing_a_reloaded_image_draft_does_not_store_a_second_copy_of_the_pixels(page):
+    def attach(name, count):
+        page.eval("document.createElement('canvas').toBlob(blob => "
+                  f"attach([new File([blob], '{name}.png', {{type:'image/png'}})]))")
+        page.wait_for(f"view.images.length === {count} && !pendingAttachments().length")
+        assert page.eval("saveDrafts(); freehandStorage.flush()")
+
+    attach('first', 1)
+    key = page.eval("draftKey()")
+    page.eval("window.beforeReload = true")
+    page.call("Page.reload")
+    page.wait_for("!window.beforeReload && document.querySelector('#thumbs img')?.naturalWidth > 0")
+    attach('second', 2)
+    saved = json.loads(workbench_state.read()['freehand.draftImages'])[key]
+    assert [image['name'] for image in saved] == ['first.png', 'second.png']
+    assert all(image['data'] and 'url' not in image for image in saved)
+    assert page.eval("view.images.every(image => Boolean(image.url))")
+
+
+@pytest.mark.parametrize("stage, existing", [
+    ("creating", False), ("sending", False), ("accepted", False), ("sending", True), ("accepted", True),
+])
+def test_attachment_survives_reload_until_the_message_is_accepted(page, tmp_path, stage, existing):
     session.set_trust(tmp_path, True)
+    if existing:
+        page.eval(f"openSession('{timeline.long_session(1)}')")
     hold = "path === '/api/sessions' && body" if stage == "creating" else "false"
     page.eval(HOLD % hold)
     page.eval("window.delayed = api; api = (path, body) => path.endsWith('/message') "
@@ -114,6 +137,53 @@ def test_first_attachment_survives_reload_until_the_message_is_accepted(page, tm
     files = page.eval("view.files.map(f => [f.name, f.text])")
     assert files == ([] if stage == "accepted" else [["doc.txt", "notes"]])
     assert page.eval("view.images.map(i => i.name)") == ([] if stage == "accepted" else ["shot.png"])
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_a_text_message_survives_reload_until_it_is_accepted(page, tmp_path, existing, accepted):
+    session.set_trust(tmp_path, True)
+    if existing:
+        page.eval(f"openSession('{timeline.long_session(1)}')")
+    page.eval(HOLD % "false")
+    page.eval("window.delayed = api; api = (path, body) => path.endsWith('/message') "
+              "? new Promise(go => window.accept = () => go({result:'sent'})) : delayed(path, body)")
+    page.eval("input.value = 'unsent'; grow(); void send()")
+    page.wait_for("Boolean(window.accept)")
+    assert page.eval("input.value") == ""
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    if accepted:
+        page.eval("accept()")
+        page.wait_for("!view.sending")
+        assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.call("Page.reload")
+    page.wait_for("!window.delayed && typeof view !== 'undefined' && view.overview && view.stream?.readyState === 1")
+    assert page.eval("input.value") == ("" if accepted else "unsent")
+
+
+@pytest.mark.parametrize("arrival", ["turn", "queue", "older-twin"])
+def test_a_message_the_chat_already_shows_is_not_offered_again_after_a_reload(page, tmp_path, arrival):
+    session.set_trust(tmp_path, True)
+    page.eval(f"openSession('{timeline.long_session(1)}')")
+    twin = {"id": "old", "text": "delivered", "mode": "queue"}
+    if arrival == "older-twin":                        # the same words, queued before, are another message
+        page.eval(f"setState({{...view.state, queued_messages: [{json.dumps(twin)}]}})")
+        page.wait_for("view.waiting.length === 1")
+    page.eval("window.realApi = api; api = (path, body) => path.endsWith('/message') "
+              "? new Promise(() => { window.posted = true; }) : realApi(path, body)")
+    page.eval("input.value = 'delivered'; grow(); void send()")
+    page.wait_for("Boolean(window.posted)")
+    if arrival == "turn":
+        page.eval("showEvent({type: 'user', text: 'delivered', images: 0, n: 1})")
+    else:
+        entry = {**twin, "id": "new"} if arrival == "queue" else twin
+        page.eval(f"showEvent({{type: 'queue_changed', state: {{...view.state, queued_messages: "
+                  f"[{json.dumps(entry)}]}}}})")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.call("Page.reload")
+    page.wait_for("!window.realApi && typeof view !== 'undefined' && view.overview && view.stream?.readyState === 1 "
+                  "&& draftReady")
+    assert page.eval("input.value") == ("delivered" if arrival == "older-twin" else "")
 
 
 @pytest.mark.parametrize("first, replace", [("first", False), ("first", True), ("", False)])
@@ -633,6 +703,59 @@ def test_known_project_can_send_a_child_before_the_reused_overview_returns(page,
     assert page.eval("[view.overview.cwd, input.value]") == [folder, 'Child message']
     page.eval("openFolder(view.cwd)")
     assert page.eval("[view.newParent, input.value]") == [None, 'Project draft']
+
+
+@pytest.mark.parametrize("stage", ["preview", "confirmation", "result"])
+def test_undo_stays_with_the_chat_that_requested_it(page, stage):
+    first, other = timeline.long_session(1), timeline.long_session(1)
+    page.eval(f"openSession('{first}')")
+    page.eval("""
+        window.originalApi = api;
+        window.posts = [];
+        const original = view.state;
+        api = async (path, body, signal) => {
+          if (path.endsWith('/changes') && !window.preview) {
+            return new Promise(resolve => window.preview = () => resolve({
+              files: [{status: 'A', path: 'first.txt'}], label: 'First change'
+            }));
+          }
+          if (path.endsWith('/undo')) {
+            posts.push(path);
+            return new Promise(resolve => window.result = () => resolve({state: original, files: [{}]}));
+          }
+          return originalApi(path, body, signal);
+        };
+        window.pendingUndo = undo().then(() => window.finishedUndo = true);
+        void 0;
+    """)
+    if stage != "preview":
+        page.eval("preview()")
+        page.wait_for("dialog.open && dialog.textContent.includes('first.txt')")
+    confirm = "dialog.querySelector('.row button:last-child').click()"
+    if stage == "result":
+        page.eval(confirm)
+        page.wait_for("Boolean(window.result)")
+    page.eval(f"openSession('{other}')")
+    page.eval({"preview": "preview()", "confirmation": confirm, "result": "result()"}[stage])
+    page.wait_for("window.finishedUndo || dialog.open || Boolean(window.result)")
+    assert not page.eval("dialog.open")
+    assert page.eval("posts") == ([f"/api/sessions/{first}/undo"] if stage == "result" else [])
+    assert page.eval("pendingUndo")
+    assert page.eval("view.state.id") == other
+
+
+def test_late_effort_response_does_not_replace_the_active_turn_in_another_chat(page):
+    first, second = timeline.long_session(1), timeline.long_session(1)
+    page.eval(f"openSession('{first}')")
+    page.eval("window.realApi = api; api = async (path, body) => { "
+              "const reply = await realApi(path, body); "
+              "if (path.endsWith('/config')) await new Promise(resolve => window.finish = resolve); "
+              "return reply; }; window.change = setEffort('low'); void 0")
+    page.wait_for("Boolean(window.finish)")
+    page.eval(f"openSession('{second}')")
+    page.eval("setState({...view.state, busy: true, reasoning_effort: 'high'}); "
+              "finish(); change")
+    assert page.eval("[view.state.id, effortNow(), $('send').title]") == [second, 'high', 'Stop (Esc)']
 
 
 def test_a_slow_command_list_cannot_replace_the_next_sessions_commands(page):

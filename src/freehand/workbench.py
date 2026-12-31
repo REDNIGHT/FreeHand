@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -229,16 +230,16 @@ def worktree_folder(cwd: Path, raw: str) -> Path:
     return target
 
 
-def in_related_worktree(cwd: Path, path: Path) -> bool:
+def related_worktree_root(cwd: Path, path: Path) -> Path | None:
     """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
     try:
         for row in registered_worktrees(cwd):
             root = Path(row["path"]).resolve()
             if root in path.parents and same_repository(cwd, root):
-                return True
+                return root
     except (WorkbenchError, OSError, ValueError, RuntimeError):
-        return False
-    return False
+        return None
+    return None
 
 
 def outside_repository(folder: Path) -> bool:
@@ -436,8 +437,12 @@ def validate_advanced(values: dict) -> None:
             endpoint(value)
         elif key == "gateway":
             require(isinstance(value, dict)
-                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base"},
-                    "Gateway uses api_base, api_key_env, accounts and optional anthropic_api_base.")
+                    and set(value) <= {"api_base", "api_key_env", "accounts", "anthropic_api_base", "model_providers"},
+                    "Gateway uses api_base, api_key_env, accounts, anthropic_api_base and model_providers.")
+            try:
+                session.validate_model_providers(value.get("model_providers", {}))
+            except session.SettingsError as exc:
+                raise WorkbenchError(str(exc)) from None
             endpoint(value.get("api_base"))
             if "anthropic_api_base" in value:
                 endpoint(value["anthropic_api_base"])
@@ -474,8 +479,12 @@ def validate_advanced(values: dict) -> None:
                 validate_advanced(options)
         elif key in ("request_extra", "shell_environment_policy"):
             require(isinstance(value, dict), f"{key} must be a JSON object.")
-        elif key in ("bash_timeout_s", "retry_budget_s"):
+        elif key == "bash_timeout_s":
             require(type(value) in (int, float) and 1 <= value <= 86400, f"{key} must be 1–86400 seconds.")
+        elif key == "retry_budget_s":
+            # A wait cap, not a timeout: 0 and fractional seconds are meaningful, with no upper bound.
+            require(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                    f"{key} must be 0 or more seconds.")
         elif key in ("request_max_retries", "stream_max_retries"):
             require(type(value) is int and 0 <= value <= 100, f"{key} must be 0–100 retries.")
         elif key == "stream_idle_timeout_ms":
@@ -889,7 +898,8 @@ class Workbench:
         if action == "git-commit":
             revision = data.get("commit", "")
             require(isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{4,64}", revision), "Invalid commit ID.")
-            patch = read_git(git_root(cwd), "show", "--no-ext-diff", "--no-textconv", "--no-color", revision, "--")
+            patch = read_git(git_root(cwd), "-c", "core.quotePath=false", "show", "--no-ext-diff", "--no-textconv",
+                             "--no-color", revision, "--")
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000}
         if action == "git-diff":
             root = git_root(cwd)
@@ -907,8 +917,9 @@ class Workbench:
                 except UnicodeError:
                     patch = "Binary file. Open the file preview instead."
             else:
-                patch = read_git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                                 "--ignore-submodules=dirty", *(["--cached"] if staged else []), "--", path)
+                patch = read_git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
+                                 "--no-color", "--ignore-submodules=dirty", *(["--cached"] if staged else []),
+                                 "--", path)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()

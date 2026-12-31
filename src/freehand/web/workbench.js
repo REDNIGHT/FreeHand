@@ -31,7 +31,12 @@
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
-  const commitDrafts = new Map();
+  const commitDrafts = new Map(Object.entries(recall("freehand.commitDrafts", {})));
+  function setCommitDraft(root, text) {
+    if (text) commitDrafts.set(root, text);
+    else commitDrafts.delete(root);
+    keep("freehand.commitDrafts", Object.fromEntries(commitDrafts));
+  }
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
@@ -917,9 +922,12 @@
     return freehandPanels.refresh();
   }
 
-  function worktreeAction(sid, data, action, extra) {
+  async function worktreeAction(sid, data, action, extra) {
     const folder = sid ? {} : { folder: data.cwd };
-    return post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
+    const result = await post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
+    // A failed commit or a newer edit made while Git or Hg was working must keep its draft.
+    if (action === "commit" && commitDrafts.get(data.root) === extra.message) setCommitDraft(data.root, "");
+    return result;
   }
 
   function projectRemotes(body, data, current, refresh) {
@@ -1089,16 +1097,13 @@
       content.append(list, patch);
       const message = field(tr("Commit message"));
       message.input.value = commitDrafts.get(data.root) || "";
-      message.input.oninput = () => commitDrafts.set(data.root, message.input.value);
+      message.input.oninput = () => setCommitDraft(data.root, message.input.value);
       content.append(message.wrap, panelAction("git", tr("Commit tracked changes…"), async () => {
         if (!await confirmDialog(tr("Commit to Mercurial?"),
           tr("Includes all tracked changes and added files. Unknown files stay untracked."), tr("Commit"))) return;
         const said = message.input.value;
-        commitDrafts.delete(data.root);
-        try {
-          await op("commit", { message: said });
-          if (message.input.value === said) message.input.value = "";
-        } catch (err) { commitDrafts.set(data.root, said); throw err; }
+        await op("commit", { message: said });
+        if (message.input.value === said) message.input.value = "";
       }));
     });
     tab("History", tr("History"), () => {
@@ -1331,17 +1336,21 @@
             : "This folder is empty.", "lede empty"));
         }
       };
+      let folderRequest = 0;
       const load = async () => {
+        const id = ++folderRequest;
         const data = await request("files", { root, path: folder }, sid);
-        if (!active(body)) return;
-        folder = data.folder;
-        filesAt.set(key, { folder, root, order, mode });
-        items = data.items;
+        if (id !== folderRequest || !active(body)) return;
+        let listing = data.items;
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
+          if (id !== folderRequest || !active(body)) return;
           const paths = new Set(changes.files.map((f) => pathKey(joinPath(data.root, f.path))));
-          items = items.filter((f) => f.directory || paths.has(pathKey(f.path)));
+          listing = listing.filter((f) => f.directory || paths.has(pathKey(f.path)));
         }
+        folder = data.folder;
+        filesAt.set(key, { folder, root, order, mode });
+        items = listing;
         // the folder as the steps from the top one, each a way back up
         const steps = [];
         const relative = pathKey(folder).startsWith(pathKey(data.root)) ? pathKey(folder).slice(data.root.length) : "";
@@ -1499,6 +1508,18 @@
               untracked: file.index === "?" ? "1" : "0" }, sid);
             if (id !== version || !active(detail) || data.cwd !== view.state?.cwd) return;
             updatePatch(patch, diff);
+            patch.onclick = (event) => {
+              const num = event.target.closest(".d-num");
+              if (!num || Number(num.dataset.line) <= 0) return;
+              const quote = num.parentElement.querySelector(".d-text")?.textContent || "";
+              feedback(file.path, num.dataset.line, quote);
+            };
+            patch.onkeydown = (event) => {
+              if (event.target.matches(".d-num") && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                event.target.click();
+              }
+            };
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             if (same && detail.contains(patch)) return;
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree")),
@@ -1547,7 +1568,7 @@
           message.wrap.firstElementChild.classList.add("sr");
           message.input.placeholder = tr("Commit message");
           message.input.value = commitDrafts.get(data.root) || "";
-          message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
+          message.input.addEventListener("input", () => setCommitDraft(data.root, message.input.value));
           const selectedPaths = (action) => {
             if (!chosen.size) throw new Error("Select files first.");
             const paths = [];
@@ -1571,11 +1592,8 @@
             if (!await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
               + "Only the index is committed.", "Commit")) return;
             const said = message.input.value;
-            commitDrafts.delete(data.root);
-            try {
-              await op("commit", { message: said });
-              if (message.input.value === said) message.input.value = "";
-            } catch (err) { commitDrafts.set(data.root, said); throw err; }
+            await op("commit", { message: said });
+            if (message.input.value === said) message.input.value = "";
           });
           const line = row(message.wrap, commit);
           line.classList.add("git-commit");

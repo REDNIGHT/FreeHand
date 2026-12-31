@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from browser_ui import review_screenshots
+from freehand import workbench_state
 from test_no_project import record
 import test_web_e2e as e2e
 from test_web_workbench import start
@@ -68,4 +69,26 @@ def test_full_quit_in_about(client, chrome_page, platform):
         assert page.eval("window.quitRequested")
     else:
         assert not page.eval(f"!!{button}")
+    assert not page.exceptions
+
+
+def test_commit_draft_survives_reload(client, chrome_page):
+    page = chrome_page
+    sid = wb.create(client)
+    wb.git(client.hub.cwd, 'init', '-b', 'main')
+    (client.hub.cwd / 'change.txt').write_text('demo')
+    start(page, client, sid)
+    for first in (True, False):
+        page.eval("freehandWorkbench.open('git')")
+        field = "document.querySelector('.git-message input')"
+        page.wait_for(f'!!{field}')
+        if first:
+            page.eval(f"{field}.value = 'Draft commit'; {field}.dispatchEvent(new Event('input'))")
+            assert page.eval('window.freehandStorage.flush()') is True
+            stored = json.loads(workbench_state.read()['freehand.commitDrafts'])
+            assert 'Draft commit' in stored.values()
+            page.eval('window.previousPage = true; location.reload()')
+            page.wait_for('!window.previousPage && !!window.freehandWorkbench && !!view.state')
+        else:
+            assert page.eval(f'{field}.value') == 'Draft commit'
     assert not page.exceptions
