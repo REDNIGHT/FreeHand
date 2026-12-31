@@ -1331,6 +1331,56 @@ def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
     assert len(board.fake.requests) == 1 and not page.exceptions
 
 
+@pytest.mark.parametrize('blocking', [False, True])
+def test_queued_question_only_answers_a_blocking_tool(board, chrome_page, blocking):
+    from fakes import call
+    from test_web_user_input import Finish
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '确认排序方案')
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{sid}' && !!view.state?.waterfall_stage")
+    finish = Finish('排序方案已整理。')
+    question = dict(title='按什么排序？', options=['价格', '时间'])
+    board.fake.script[:] = [[call('request_user_input', 1, questions=[question], wait=blocking)],
+                            finish, [say('已收到回答。')]]
+    submit = '.question-actions .btn'
+    locked = "[...document.querySelectorAll('.question-actions button')].every(b => b.disabled)"
+    try:
+        c.send('先确认默认的排序规则。')
+        page.wait_for("!!document.querySelector('.answer-choice')")
+        click(page, '.answer-choice')
+        page.wait_for("document.querySelector('.answer-choice input').checked")
+        if not blocking:
+            assert page.eval(locked)
+            assert '随时可以回答' not in page.eval("$('questions').innerText")
+        board.queue(sid)
+        page.wait_for('view.state.waterfall_locked')
+        if blocking:
+            assert not page.eval(f"document.querySelector('{submit}').disabled")
+            review_screenshots(page, 'flow-question-blocking')
+            click(page, submit)
+            page.wait_for("$('questions').hidden")
+        finish.after_edit(page)
+        if not blocking:
+            assert page.eval(locked) and len(board.fake.requests) == 2
+            review_screenshots(page, 'flow-question-queued')
+            board.post('move', id=sid, stage='prep')
+            page.wait_for(f"!view.state.waterfall_locked && !document.querySelector('{submit}').disabled")
+            assert page.eval("document.querySelector('.answer-choice input').checked")
+            click(page, submit)
+            page.wait_for("$('questions').hidden && document.body.innerText.includes('已收到回答。')")
+        assert len(board.fake.requests) == (2 if blocking else 3) and not page.exceptions
+    finally:
+        finish.release.set()
+        if c.busy:
+            c.interrupt()
+
+
 def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
     from freehand import task_panel
     from test_web_task_panel import open_task_panel

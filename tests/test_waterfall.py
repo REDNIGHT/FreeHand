@@ -1243,6 +1243,43 @@ def test_task_panel_turn_respects_queue_until_paused(board, action):
     assert len(board.fake.requests) == 1 and board.task(sid) == queued
 
 
+@pytest.mark.parametrize('answers', [None, ['价格']])
+def test_deferred_answers_and_skips_respect_flow_send_lock(board, answers):
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.questions({'questions': [{'title': '按什么排序？'}]}, lambda: None)
+    question, = c.questions.snapshot()
+    board.queue(sid)
+    url = f'/api/sessions/{sid}/answer'
+    reply = dict(id=question['id'], answers=answers)
+    assert board.client.request(url, reply)[0] == 409
+    assert c.questions.snapshot() == [question] and not board.fake.requests
+    board.post('move', id=sid, stage='prep')
+    assert board.client.request(url, reply)[0] == 200
+    wait_until(lambda: not c.busy)
+    assert not c.questions.snapshot() and len(board.fake.requests) == 1
+
+
+def test_queued_merge_conflict_rolls_back_without_sending_handoff(board):
+    from test_merge_target import commit, status, submit
+    from test_workbench import git
+
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    board.queue(sid)
+    commit(c.cwd, 'feature change')
+    commit(board.client.hub.cwd, 'main change')
+    state = status(board.client, c)
+    if not state['target']:
+        assert submit(board.client, c, state, 'main')[0] == 200
+        state = status(board.client, c)
+    code, result = submit(board.client, c, state, incoming=True)
+    assert code == 200 and not result['merged'] and '暂停' in result['deliveryError']
+    assert not git(c.cwd, 'status', '--porcelain') and 'handoff' not in result
+    assert not board.fake.requests and not c.busy and board.task(sid)['stage'] == 'queued'
+
+
 def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, monkeypatch):
     from freehand import cli
     from test_task_panel import endpoint, seed
