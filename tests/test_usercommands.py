@@ -33,7 +33,9 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     skill = os.path.join("deploy", "SKILL.md")
     assert f"{skill} first" in usercommands.expand(project, "/deploy staging", project=True)
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
-    assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
+    init = usercommands.expand(project, "/init", project=False)
+    assert names["init"]["description"] == "为当前仓库编写或改进 AGENTS.md"
+    assert all(word in init for word in ("根目录", "静态检查", "具体命令", "代码布局", "已有 AGENTS.md", "不要从头重写"))
     assert usercommands.expand(project, "/review", project=False) == usercommands.builtin("review")
     assert usercommands.expand(project, "/improve-codebase-architecture", project=False) is None
     assert usercommands.expand(project, "/nothing here", project=False) is None

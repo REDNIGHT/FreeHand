@@ -6654,7 +6654,9 @@ function showPopup(items, pick, prefix = "") {
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(i === view.popupAt));
     if (item.label) button.title = item.key;
-    button.append(el("span", "k", item.label || item.key), el("span", "d", item.detail || ""));
+    const detail = prefix ? commandDetail(item.key, item.detail, item.run || item.kind === "builtin")
+      : el("span", "d", item.detail || "");
+    button.append(el("span", "k", item.label || item.key), detail);
     button.addEventListener("mousedown", (event) => { event.preventDefault(); pick(item); });
     popup.append(button);
   });
@@ -6699,7 +6701,7 @@ async function suggest() {
       if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
       const key = (network ? "//" : "/") + c.name;
       if (key.toLowerCase().startsWith(word) || (network && c.name.split("/").at(-1).startsWith(word.slice(2)))) {
-        items.push({key, detail: c.description, message: true});
+        items.push({key, detail: c.description, kind: c.kind, message: true});
       }
     }
     showPopup(items, (item) => {

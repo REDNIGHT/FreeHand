@@ -18,6 +18,38 @@ client = wb.client
 chrome_page = e2e.chrome_page
 
 
+def test_builtin_command_labels_follow_language_without_changing_input(client, chrome_page, isolated_home):
+    p = chrome_page
+    commands = isolated_home / 'commands'
+    commands.mkdir(exist_ok=True)
+    (commands / 'review.md').write_text('---\ndescription: Settings\n---\nCustom review', encoding='utf-8')
+    start(p, client, wb.create(client))
+    p.wait_for("view.commands.some(c => c.name === 'test')")
+    p.eval("input.focus(); setInput('/'); suggest()")
+    assert p.eval("view.popupItems.every((item, i) => !!$('popup').children[i].querySelector('.command-name')"
+                  " === Boolean(item.run || item.kind === 'builtin'))")
+    p.eval("setInput('/t'); suggest()")
+    web = Path(server.__file__).parent / 'web'
+    for lang in p.eval('[...freehandI18n.languages.keys()]'):
+        p.eval(f"freehandLanguage('{lang}')")
+        path = web / ('i18n.js' if lang == 'zh' else f'locale-{lang}.js')
+        labels = locales['catalog'](path) if lang != 'en' else {}
+        header = labels.get('Commands', 'Commands') + ' · ' + labels.get('Skills', 'Skills')
+        assert p.eval("$('popup').previousElementSibling.textContent") == header, lang
+        expected = labels.get('Testing', 'Testing') + ': 编写和补充自动化测试'
+        assert p.eval("$('popup').children[view.popupItems.findIndex(i => i.key === '/test')]"
+                      ".querySelector('.d').textContent") == expected, lang
+        assert p.eval('input.value') == '/t'
+        if lang in ('ja', 'zh', 'en'):
+            review_screenshots(p, f'command-labels-{lang}')
+    p.eval("freehandLanguage('zh')")
+    p.eval("setInput('/rev'); suggest()")
+    p.wait_for("$('popup').querySelector('.d.raw')?.textContent === 'Settings'")
+    p.eval("setInput('/tes'); suggest(); view.popupPick(view.popupItems[0])")
+    assert p.eval('input.value') == '/test '
+    assert not p.exceptions
+
+
 def test_switch_languages_without_reloading_or_translating_content(client, chrome_page):
     page = chrome_page
     sid = wb.create(client)

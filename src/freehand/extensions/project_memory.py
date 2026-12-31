@@ -64,7 +64,7 @@ def references(cwd: Path, controller, *, network: bool, project: Path | None = N
 
 def suggestions(cwd: Path, controller, prefix: str, *, project: Path | None = None) -> dict:
     items = references(cwd, controller, network=prefix == '//', project=project)
-    return {'items': [{'name': item['name'], 'description': item['description']} for item in items]}
+    return {'items': [{key: item[key] for key in ('name', 'description', 'kind')} for item in items]}
 
 
 def resolve_references(c, text: str) -> list[dict]:
