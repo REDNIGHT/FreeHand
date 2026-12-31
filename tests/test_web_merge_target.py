@@ -868,3 +868,44 @@ def test_remote_row_opens_remotes_and_describes_only_the_push_repository(client,
     click(page, '.mainline-remote')
     page.wait_for("freehandPanels.gitTab() === 'Remotes' && !document.querySelector('.targets-menu')")
     assert not page.exceptions
+
+
+def test_remote_buttons_render_before_status_and_update_in_place(client, chrome_page, tmp_path):
+    root, page = client.hub.cwd, chrome_page
+    targets.repo(root, tmp_path / 'test.git')
+    c = client.hub.controller(wb.create(client))
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    commit(root, 'local')
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
+      const raw = window.fetch;
+      const badge = new Promise(resolve => window.resumeCheckout = resolve);
+      const info = new Promise(resolve => window.resumeInfo = resolve);
+      window.reads = 0;
+      window.fetch = async (url, options) => {
+        if (String(url).includes('picker=targets')) await badge;
+        if (String(url).endsWith('/merge-target') && JSON.parse(options.body).action === 'push-info') {
+          window.controls = [...document.querySelectorAll('.mainline-remotes .merge-actions button:disabled')];
+          window.reads++;
+          await info;
+        }
+        return raw(url, options);
+      };
+    """})
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.merge-target')?.textContent === '无主线'")
+    click(page, '.merge-target')
+    buttons = "[...document.querySelectorAll('.mainline-remotes .merge-actions button:disabled')]"
+    assert page.eval(buttons + '.map(b => b.textContent)') == ['推送', '拉取']
+    assert page.eval('reads') == 0
+    page.eval('resumeCheckout()')
+    page.wait_for('reads === 1 && !!document.querySelector(\'.targets-menu[aria-busy=false]\')')
+    assert page.eval('controls.length') == 2
+    assert page.eval(buttons + '.every(b => !b.onclick && !b.dataset.count)')
+    review_screenshots(page, 'remote-loading')
+    page.eval('resumeInfo()')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled[data-count=\"1\"]')")
+    assert page.eval('controls.every(b => b.isConnected && !b.disabled) && reads === 1')
+    assert page.eval('controls.map(b => b.textContent)') == ['main → origin/main', 'main ← origin/main']
+    review_screenshots(page, 'remote-loaded')
+    assert not page.exceptions
