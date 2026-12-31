@@ -36,9 +36,9 @@ def test_builtin_command_labels_follow_language_without_changing_input(client, c
         labels = locales['catalog'](path) if lang != 'en' else {}
         header = labels.get('Commands', 'Commands') + ' · ' + labels.get('Skills', 'Skills')
         assert p.eval("$('popup').previousElementSibling.textContent") == header, lang
-        expected = (labels['Testing'] + ': ' if lang != 'en' else '') + '编写和补充自动化测试'
+        expected = labels.get('Testing', 'Testing') + ': 编写和补充自动化测试'
         assert p.eval("$('popup').children[view.popupItems.findIndex(i => i.key === '/test')]"
-                      ".querySelector('.d').innerText") == expected, lang
+                      ".querySelector('.d').textContent") == expected, lang
         assert p.eval('input.value') == '/t'
         if lang in ('ja', 'zh', 'en'):
             review_screenshots(p, f'command-labels-{lang}')

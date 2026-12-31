@@ -22,11 +22,7 @@ const commandNames = {
 function commandDetail(key, description, builtin) {
   const detail = el("span", "d");
   const name = builtin && commandNames[key];
-  if (name) {
-    const caption = el("span", "command-caption");
-    caption.append(el("strong", "command-name", name), ": ");
-    detail.append(caption);
-  }
+  if (name) detail.append(el("strong", "command-name", name), ": ");
   if (!builtin) detail.classList.add("raw");
   detail.append(description);
   return detail;
