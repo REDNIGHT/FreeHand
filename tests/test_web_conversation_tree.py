@@ -673,6 +673,14 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         e2e.stop(httpd, model)
 
 
+def check_project_dividers(page):
+    assert page.eval("""[...$('sessions').querySelectorAll('.proj-head')].every(head => {
+      const side = $('sessions'), bar = head.closest('.project-bar'), rect = bar.getBoundingClientRect();
+      return rect.left === side.getBoundingClientRect().left && rect.width === side.clientWidth &&
+        getComputedStyle(bar).boxShadow.includes('inset');
+    })""")
+
+
 def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, page):
     page.set_viewport(1280, 520)
     folders = [tmp_path / name for name in ('alpha', 'beta')]
@@ -693,11 +701,7 @@ def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, 
             window.first = heads()[0]; window.second = heads()[1];
             window.nextTop = offset(second); side.scrollTop = 180""")
         assert abs(page.eval('offset(first)')) < 1
-        assert page.eval("""heads().every(head => {
-          const bar = head.closest('.tree-project-bar'), rect = bar.getBoundingClientRect();
-          return rect.left === side.getBoundingClientRect().left && rect.width === side.clientWidth &&
-            getComputedStyle(bar).boxShadow.includes('inset');
-        })""")
+        check_project_dividers(page)
         assert page.eval("first.contains(document.elementFromPoint(65, edge() + 16))")
         hover(page, '#tree-groups .proj:first-child .proj-head')
         ui.click(page, '#tree-groups .proj:first-child .proj-head [data-menu]')
@@ -720,6 +724,46 @@ def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, 
         page.eval('side.scrollTop = 180')
         ui.key(page, 'ArrowLeft')
         assert page.eval("heads()[0].getAttribute('aria-expanded') === 'false' && Math.abs(offset(heads()[0])) < 1")
+        assert not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_list_project_headers_follow_visible_sections_and_stop_at_the_next_project(tmp_path, page):
+    page.set_viewport(1280, 390)
+    folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma')]
+    for index, folder in enumerate(folders):
+        folder.mkdir()
+        for n in range(8):
+            saved(folder, f'Chat {n}', 100 - index * 10 - n)
+    model = FakeResponses([])
+    httpd, hub = e2e.serve(folders[0], model.url, page, before=NO_POLL)
+    try:
+        page.eval("""window.side = $('sessions');
+            window.projects = () => [...$('project-list').querySelectorAll('.proj')];
+            window.head = i => projects()[i].querySelector('.proj-head');
+            window.topOf = node => node.getBoundingClientRect().top;
+            window.edge = () => document.querySelector('#projects .side-head').getBoundingClientRect().bottom;
+            window.scrollIntoProject = i => side.scrollTop += topOf(projects()[i]) - topOf(side);""")
+
+        def check_stack(count):
+            page.eval("side.scrollTop = 0; loadOverview().then(() => true)")
+            page.eval('scrollIntoProject(0)')
+            assert page.eval('edge() - topOf(side)') == count * 40
+            assert page.eval('Math.abs(topOf(head(0)) - edge()) < 1')
+            check_project_dividers(page)
+
+        check_stack(1)
+        loose = saved(None, 'Loose', 200)
+        check_stack(2)
+        hub.flag(loose.name, 'pinned', True)
+        check_stack(3)
+        page.eval('scrollIntoProject(1)')
+        assert page.eval('head(0).getBoundingClientRect().bottom <= edge() && Math.abs(topOf(head(1)) - edge()) < 1')
+        ui.click(page, '#project-list .proj:nth-child(2) .proj-head .name')
+        assert page.eval("!projects()[1].querySelector('.row') && Math.abs(topOf(head(1)) - edge()) < 1")
+        ui.key(page, 'Enter')
+        assert page.eval("!!projects()[1].querySelector('.row')")
         assert not model.requests and not page.exceptions
     finally:
         e2e.stop(httpd, model)

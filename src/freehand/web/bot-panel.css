@@ -43,13 +43,6 @@
 .bot-schedule-detail { display: block; padding: 0 12px 9px 34px; color: var(--muted); font-size: 12px;
   font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1320px) {
-  .drawer-tabs button { padding-left: 6px; padding-right: 6px; }
-}
-@media (max-width: 1000px) {
-  .drawer-tabs button { padding-left: 4px; padding-right: 4px; }
-}
 @media (max-width: 840px) {
-  .drawer-tabs button { padding-left: 3px; padding-right: 3px; font-size: 12px; }
   .drawer-tabs { padding: 2px 1px; }
 }

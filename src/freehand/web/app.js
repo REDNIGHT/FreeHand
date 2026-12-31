@@ -10,6 +10,13 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ICONS = {
+  minus: "M5 12h14",
+  changes: "M4 3h16v18H4zM8 8h8M12 5v6M8 16h8",
+  chart: "M4 4v16h16M8 16v-4M13 16V5M18 16V9",
+  day: "M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M10 14h4v3h-4z",
+  week: "M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14v3M12 14v3M16 14v3",
+  tasks: "M3 6l1.5 1.5L8 4M11 6h10M3 13l1.5 1.5L8 11M11 13h10M4 20h3M11 20h10",
+  save: "M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h9v8",
   filter: "M3 6h18M6 12h12M9 18h6",
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
@@ -99,6 +106,17 @@ const icon = (name) => {
   svg.append(path);
   return svg;
 };
+function setPanelIcon(button, glyph, label) {
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.replaceChildren(icon(glyph), el("span", "sr", label));
+}
+function panelButton(glyph, label, cls = "btn") {
+  const button = el("button", `panel-action ${cls}`);
+  button.type = "button";
+  setPanelIcon(button, glyph, label);
+  return button;
+}
 // Activity's trace, and the logo's colours it takes while something works: drawn twice over its width, mirrored,
 // and slid along by that much so the loop has no seam
 const activityGlyph = () => {
@@ -3213,6 +3231,12 @@ function refreshFile(tab) {
   tab.loading = true;
   previewFile(tab.sid, tab.path);
 }
+function panelMarkdown(node, source) {
+  node.innerHTML = markdown(source);
+  for (const mode of node.querySelectorAll("[data-md-view]")) {
+    setPanelIcon(mode, mode.dataset.mdView === "preview" ? "monitor" : "code", mode.textContent);
+  }
+}
 function previewIcon(name, label, action) {
   const button = el("button", "icon");
   button.type = "button";
@@ -3294,10 +3318,7 @@ function drawFilePreview() {
       previewFile(available[n].sid, available[n].path);
       $("drawer-tools").querySelector('[role="tab"][aria-selected="true"]')?.focus();
     });
-    const close = el("button", "icon", "×");
-    close.type = "button";
-    close.setAttribute("aria-label", `Close ${baseName(t.path)}`);
-    close.addEventListener("click", () => {
+    const close = previewIcon("close", `Close ${baseName(t.path)}`, () => {
       savePreviewScroll();
       fileTabs.splice(fileTabs.indexOf(t), 1);
       t.panel?.remove();
@@ -3359,14 +3380,12 @@ function drawFilePreview() {
       empty.append(type, el("h3", "", "Preview unavailable"), el("p", "preview-error", tab.error));
       const actions = el("div", "preview-fallback-actions");
       if (tab.info?.can_open || tab.info?.can_browse) {
-        const open = el("button", "btn", tab.info.can_browse ? "Open in browser" : "Open with default app");
-        open.type = "button";
+        const open = panelButton("external", tab.info.can_browse ? "Open in browser" : "Open with default app");
         open.addEventListener("click", () => fileAction(tab.sid, tab.path, tab.info.can_browse ? "browser" : "open"));
         actions.append(open);
       }
       if (tab.info) {
-        const download = el("button", "btn", "Download");
-        download.type = "button";
+        const download = panelButton("download", "Download");
         download.addEventListener("click", () => { void downloadFile(tab.sid, tab.path, tab.info.name); });
         actions.append(download);
       }
@@ -3401,15 +3420,14 @@ function drawFilePreview() {
       const md = /\.(md|markdown)$/i.test(tab.data.name);
       const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
       if (md && !tab.source) {
-        body.innerHTML = markdown(tab.data.text);
+        panelMarkdown(body, tab.data.text);
         bindMarkdown(body);
       } else body.innerHTML = codeBlock(tab.data.text, tab.data.name.split(".").pop());
       panel.append(el("p", "lede", `Read only · ${fileSize(tab.data.size)}`), body);
     }
   }
   if (tab.data?.kind === "html" || (tab.data?.kind === "text" && /\.(md|markdown)$/i.test(tab.data.name))) {
-    const mode = el("button", "preview-mode", tab.source ? "Rendered" : "Source");
-    mode.type = "button";
+    const mode = panelButton(tab.source ? "monitor" : "code", tab.source ? "Rendered" : "Source", "preview-mode");
     const language = tab.data.kind === "html" ? "HTML" : "Markdown";
     mode.setAttribute("aria-label", tab.source ? `Show rendered ${language}` : `Show ${language} source`);
     mode.addEventListener("click", () => {
@@ -4635,6 +4653,18 @@ async function loadProjectFromSidebar(project) {
   }
 }
 
+function projectBar(head) {
+  const bar = el("div", "project-bar");
+  bar.append(head);
+  return bar;
+}
+
+function keepProjectHeader(head) {
+  // Collapsing removes the space that held the header up. Leave it under the pointer for reopening.
+  const project = head.closest(".proj");
+  $("sessions").scrollTop += project.getBoundingClientRect().top - head.getBoundingClientRect().top;
+}
+
 function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
@@ -4687,7 +4717,10 @@ function projectHead(p, open, toggle = null, browse = false) {
   const fold = () => {
     if (browse) { browseSidebar("sessions", p); return; }
     if (toggle) return toggle();
-    if (open) view.folded.add(p.path); else view.folded.delete(p.path);
+    if (open) {
+      keepProjectHeader(head);
+      view.folded.add(p.path);
+    } else view.folded.delete(p.path);
     keep("folded", [...view.folded]);
     drawSessions();
   };
@@ -4925,7 +4958,7 @@ function drawSessionLists() {
   for (const p of shown) {
     const open = !p.unloaded && !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
-    box.append(projectHead(p, open));
+    box.append(projectBar(projectHead(p, open)));
     if (open) appendSessions(box, p);
     list.append(box);
   }
@@ -4942,9 +4975,9 @@ const SECTIONS = ["pinned", "conversations", "projects"];
 function stackHeads() {
   const shown = SECTIONS.filter((id) => !$(id).hidden);
   for (const id of SECTIONS) {
-    const head = $(id).querySelector(".side-head"), at = shown.indexOf(id);
-    head.style.setProperty("--above", String(Math.max(at, 0)));
-    head.style.setProperty("--below", String(Math.max(shown.length - 1 - at, 0)));
+    const section = $(id), at = shown.indexOf(id);
+    section.style.setProperty("--above", String(Math.max(at, 0)));
+    section.style.setProperty("--below", String(Math.max(shown.length - 1 - at, 0)));
   }
 }
 
@@ -4982,7 +5015,7 @@ function setupSection(id) {
     const where = stuck(id);
     if (where) {                                      // out of its place: bring its list into sight, unfolded
       if (box.classList.contains("folded")) fold(false);
-      const above = Number(head.style.getPropertyValue("--above") || 0);
+      const above = Number(box.style.getPropertyValue("--above") || 0);
       const offset = box.querySelector(".side-mark").getBoundingClientRect().bottom - root.getBoundingClientRect().top;
       root.scrollTo({ top: root.scrollTop + offset - above * head.offsetHeight, behavior: "smooth" });
     } else fold(!box.classList.contains("folded"));
@@ -7419,7 +7452,7 @@ const showChanges = guard(async (commit, to, background = false, current = null)
   catch (error) {
     if (load !== sessionLoad || request !== drawerRequest || view.drawer !== "changes") return;
     if (!background) {
-      const retry = el("button", "btn", "Try again");
+      const retry = panelButton("refresh", "Try again");
       retry.addEventListener("click", () => showChanges(commit, to));
       $("drawer-body").replaceChildren(el("p", "lede", error.message), retry);
     }
@@ -7481,13 +7514,13 @@ function drawChanges(preserve = true) {
       n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
       const tools = el("div", "d-tools");
       if (window.freehandWorkbench) {
-        const comment = el("button", "quiet review-feedback", "Comment / feedback");
+        const comment = panelButton("treeChat", "Comment / feedback", "quiet review-feedback");
         comment.addEventListener("click", () => window.freehandWorkbench.feedback(n.dataset.path));
         tools.append(comment);
       }
       // one file back as it was before your message; the others stay (undo puts back all of them)
       if (!commit && !(view.state && atWork(view.state))) {
-        const back = el("button", "quiet danger", "Revert this file…");
+        const back = panelButton("rewind", "Revert this file…", "quiet danger");
         back.addEventListener("click", () => guard(revertFile)(n.dataset.path, data));
         tools.append(back);
       }
@@ -7517,8 +7550,7 @@ function drawChanges(preserve = true) {
     const summary = el("div", "d-summary");
     summary.append(lede);
     if (!commit && !(view.state && atWork(view.state))) {
-      const button = el("button", "btn undo-these", "Undo these");
-      button.type = "button";
+      const button = panelButton("rewind", "Undo these", "btn undo-these");
       button.title = `Put every file back as it was ${since(data.label)}`;
       button.addEventListener("click", () => undo());
       summary.append(button);
@@ -7891,7 +7923,7 @@ const showContext = guard(async () => {
                el("td", "prev", item.preview + (item.images ? `  [${plural(item.images, "image")}]` : "")));
     table.append(row);
   });
-  const path = el("button", "btn", "Copy the file's path");
+  const path = panelButton("copy", "Copy the file's path");
   path.addEventListener("click", () => copy(data.path, "path copied"));
   openDrawer("context", "The model's context", [path], [lede, strip, legend, table]);
 });
@@ -8400,6 +8432,7 @@ for (const id of SECTIONS) setupSection(id);
 $("sessions").addEventListener("scroll", markStuck, { passive: true });
 new ResizeObserver(markStuck).observe($("sessions"));
 $("drawer-close").append(icon("close"));
+$("drawer-close").title = "Close";
 $("hide-side").append(icon("side"));
 $("settings").prepend(icon("gear"));
 const NEW_KEY = desktop ? `${MOD}N` : `⇧${MOD}O`;

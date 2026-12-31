@@ -21,9 +21,8 @@
   const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";
   const heading = (value) => el("strong", "", value);
   const hint = (value) => el("div", "wake-hint", value);
-  const button = (label, fn, style = "") => {
-    const node = el("button", `btn ${style}`, label);
-    node.type = "button";
+  const button = (glyph, label, fn, style = "") => {
+    const node = panelButton(glyph, label, `btn ${style}`);
     node.onclick = guard(async () => {
       node.disabled = true;
       try { await fn(); } finally { node.disabled = false; }
@@ -96,7 +95,7 @@
         if (plan) show(locked);
         else if (!locked) body.append(heading(tr("No wake scheduled")),
           hint(tr("Schedule a message to continue this conversation.")),
-          row(button(tr("Create schedule"), edit, "ink")));
+          row(button("plus", tr("Create schedule"), edit, "ink")));
         if (action !== "get") notices();
       } catch (e) {
         if (active() && token === seq) {
@@ -125,13 +124,13 @@
         s.auto ? tr("AI scheduling") : tr("One wake")].join(" · ")));
       const actions = row();
       if (!locked && !running) {
-        actions.append(button(tr("Wake now"), () => load("run"), "ink"));
+        actions.append(button("play", tr("Wake now"), () => load("run"), "ink"));
       }
       if (plan.due || (running && plan.state !== "paused")) {
-        actions.append(button(tr("Pause"), () => load("pause")));
+        actions.append(button("pause", tr("Pause"), () => load("pause")));
       }
-      if (!locked && !running) actions.append(button(tr("Edit"), edit),
-        button(tr("Delete"), () => {
+      if (!locked && !running) actions.append(button("pencil", tr("Edit"), edit),
+        button("trash", tr("Delete"), () => {
           if (confirm(tr("Delete this plan and history? The conversation stays."))) {
             return load("delete");
           }
@@ -178,9 +177,9 @@
       const auto = field("auto", tr("Let AI schedule the next wake"), "checkbox", s.auto ?? true);
       form.append(hint(tr(
         "The local service must be running. Tasks use this conversation’s permissions and folder.")));
-      const save = el("button", "btn ink", tr("Save and enable"));
+      const save = panelButton("save", tr("Save and enable"), "btn ink");
       save.type = "submit";
-      form.append(row(button(tr("Cancel"), () => load()), save));
+      form.append(row(button("close", tr("Cancel"), () => load()), save));
       function visibility() {
         for (const [f, show] of [[interval, kind.value === "delay"], [at, kind.value === "once"]]) {
           f.parentElement.hidden = f.disabled = !show;

@@ -10,10 +10,8 @@
     r.append(...nodes);
     return r;
   };
-  const button = (label, fn, cls = "", glyph = "") => {
-    const b = el("button", `btn ${cls}`, label);
-    b.type = "button";
-    if (glyph) b.prepend(icon(glyph));
+  const button = (glyph, label, fn, cls = "") => {
+    const b = panelButton(glyph, label, `btn ${cls}`);
     b.onclick = guard(async () => {
       b.dataset.pending = "";
       b.disabled = true;
@@ -62,7 +60,8 @@
     add("difficulty", tr("Difficulty"), scale);
     add("summary", tr("Status note"));
     add("user_note", tr("Your note"), null, "textarea");
-    const submit = el("button", "btn ink", tr("Save"));
+    const submit = panelButton("save", tr("Save"), "btn ink");
+    submit.type = "submit";
     form.onsubmit = guard(async e => {
       e.preventDefault();
       const patch = {};
@@ -75,7 +74,7 @@
       try { await save(patch); } finally { form.inert = false; }
     });
     form.cancel = () => { onCancel?.(); form.remove(); };
-    form.append(row(button(tr("Cancel"), () => form.cancel()), submit));
+    form.append(row(button("close", tr("Cancel"), () => form.cancel()), submit));
     form.tpInitial = snapshot(form);
     return form;
   }
@@ -253,28 +252,28 @@
       const target = {id: t.id, version, filename: archiveName || data.filenames[t.id]};
       const edit = item => save("edit", {...target, item});
       if (archiveName) {
-        actions.append(button(tr("Reopen"), () => save("reopen", target, node)));
+        actions.append(button("rewind", tr("Reopen"), () => save("reopen", target, node)));
       } else {
-        actions.append(button(tr("Edit"), () => {
+        actions.append(button("pencil", tr("Edit"), () => {
           if (!node.querySelector("form")) node.append(editor(t, edit, () => {
             if (!matches(t)) { node.remove(); syncSummary(); }
           }));
         }));
         if (t.status === "cancelled") {
-          actions.append(button(tr("Restore"), () => edit({status: "todo"})));
+          actions.append(button("rewind", tr("Restore"), () => edit({status: "todo"})));
         } else {
           const label = {todo: tr("Run"), blocked: tr("Handle blocker"),
             pending_confirmation: tr("Handle"), pending_review: tr("Continue development")
           }[t.status] || tr("Continue");
-          actions.append(button(label, () => send(t, version, label), "tp-send tp-run", "play"));
+          actions.append(button("play", label, () => send(t, version, label), "tp-send tp-run"));
           if (t.status === "pending_review") {
-            actions.append(button(tr("Accept"), async () => {
+            actions.append(button("check", tr("Accept"), async () => {
               if (await confirmDialog(tr("Accept task"), `${t.title}\n`
                 + tr("Mark completed without sending a message?"),
                 tr("Confirm accept"), {rawText: true}) && live() && node.isConnected) {
                 await edit({status: "completed"});
               }
-            }, "tp-accept", "check"));
+            }, "tp-accept"));
           }
         }
       }
@@ -369,16 +368,16 @@
       const location = el("span", "tp-location", ".tasks/");
       location.title = `${tr("Checkout")} · ${baseName(cwd)}\n${joinPath(cwd, ".tasks/")}`;
       const storage = row(el("span", "", tr("Task data")), location,
-        button(tr("Open"), () => request("open")));
+        button("folderOpen", tr("Open"), () => request("open")));
       const folder = field(tr("Sources"), directories.join(";"));
       folder.placeholder = tr("Relative paths separated by ;");
-      const discover = button(tr("Organize with AI"), () => send(), "tp-send ink");
+      const discover = button("skill", tr("Organize with AI"), () => send(), "tp-send ink");
       const sync = () => {
         folder.value = directories.join(";");
         folder.title = directories.join("\n") || folder.placeholder;
         discover.toggleAttribute("data-empty", !directories.length);
-        discover.title = directories.length ? tr("Only add new tasks")
-          : tr("Choose a source folder first");
+        const detail = directories.length ? tr("Only add new tasks") : tr("Choose a source folder first");
+        discover.title = `${tr("Organize with AI")} · ${detail}`;
         busy();
       };
       const bind = async (directory, picked) => {
@@ -392,7 +391,7 @@
           sync();
         }
       };
-      const choose = button(tr("Choose"), async () => {
+      const choose = button("folder", tr("Choose"), async () => {
         const typed = folder.value.trim();
         if (desktop?.pickFolder) {
           const picked = await desktop.pickFolder();
@@ -409,7 +408,7 @@
       });
       const top = el("div", "tp-folders");
       top.append(storage, row(el("span", "", tr("Sources")), folder, choose));
-      body.replaceChildren(top, row(discover, button(tr("Refresh"), refresh, "tp-refresh", "refresh")));
+      body.replaceChildren(top, row(discover, button("refresh", tr("Refresh"), refresh, "tp-refresh")));
       sync();
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();
