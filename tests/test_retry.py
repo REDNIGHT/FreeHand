@@ -47,11 +47,12 @@ def test_server_failure_is_not_a_rejection_of_pending_edits(runner, status):
     script([{"output": [say("ok")]}, failure, {"output": [say("done")]}])
     agent.submit("first")
     edit = agent.provider.user([{"type": "input_text", "text": "my edit"}])
-    (agent.h / "transcript.json").write_text(json.dumps({"items": [edit]}))
+    orphan = agent.provider.tool_result("orphan", "no matching call")
+    (agent.h / "transcript.json").write_text(json.dumps({"items": [edit, orphan]}))
     assert agent.submit("next")[0] == "error"
-    assert edit in transcript(agent.h) and meta(agent.h)["transcript_edit_pending"]
+    assert transcript(agent.h)[:2] == [edit, orphan] and meta(agent.h)["transcript_edit_pending"]
     assert agent.submit("again")[0] == "replied"
-    assert edit in sends[-1] and "transcript_edit_tail" not in meta(agent.h)
+    assert sends[-1][:2] == [edit, orphan] and "transcript_edit_tail" not in meta(agent.h)
 
 
 def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_result(runner):
@@ -72,6 +73,32 @@ def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_resu
     assert sends[-1][:len(sends[1])] == sends[1]
     assert [i.get("output") for i in sends[-1] if i.get("call_id")] == [None, "completed exactly once"]
     assert agent.meta["tool_calls"] == 1
+
+
+@pytest.mark.parametrize('premature', [False, True], ids=['orphan', 'pending-tool'])
+def test_api_rejection_keeps_real_tool_results_and_rewind_boundaries(runner, premature):
+    mod, agent, _, _, sends, script = runner
+    calls = [call('bash', 1, command='edit'), call('bash', 2, command='next')]
+    script([{'output': calls}, mod._providers.HTTPStatusError(400, 'invalid tool output'), {'output': [say('done')]}])
+    extra = agent.provider.tool_result('call_bash_2' if premature else 'lost', 'premature')
+
+    def edit(args, k):
+        if k == 1:
+            items = transcript(agent.h) if premature else []
+            (agent.h / 'transcript.json').write_text(json.dumps({'items': items + [extra]}))
+        return f'real {k}'
+
+    agent.tool_bash = edit
+    assert agent.submit('first') == ('replied', 'done')
+    assert len(sends) == 3 and extra in sends[1] and extra not in sends[2]
+    assert [it['output'] for it in sends[2] if it.get('type') == 'function_call_output'] == ['real 1', 'real 2']
+    assert agent.meta['tool_calls'] == 2
+    cut = next(i for i, it in enumerate(agent.items) if it.get('type') == 'function_call_output')
+    with pytest.raises(ValueError):
+        agent.rewind_to(cut)
+    assert agent.items == transcript(agent.h)
+    agent.rewind_to(cut + 2)
+    assert agent.items == transcript(agent.h) and len(agent.items) == cut + 2
 
 
 def test_unpaired_recovery_copy_is_not_promoted_or_sent(runner):

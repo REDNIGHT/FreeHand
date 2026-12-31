@@ -12,7 +12,7 @@
 
 | 编号 | 本地功能 | 来源分支 | 内核关系 | 上游 |
 |---|---|---|---|---|
-| F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：#623、#562、#685；轮中保存不替代双向配对 |
+| F001 | Responses 历史修复、安全回退与接口拒绝恢复 | `fix/tool-pair-integrity` | 内核 | 部分：#623、#562、#685；编辑由接口校验 |
 | F002 | 最近三轮分页、超长轮次分段与跨页操作折叠 | `feature/session-performance`、`fix/paged-turns` | 应用层 | 部分：整轮分页，最多 32 轮 |
 | F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引、尾部缓存及全日志计数 |
 | F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
@@ -90,7 +90,7 @@
 
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
-| F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py`、`runtime/imagefiles.py` | 配对、拒绝反馈、恢复增量及附件快照 |
+| F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py`、`runtime/imagefiles.py` | 历史配对、恢复增量及附件快照 |
 | F001 轮中保存 | `runtime/agent.py` | 执行前保存整批调用，每个结果返回后再保存；活动调用与已接受的恢复前缀分开 |
 | F002 图片 | `extensions/history.py`、`control.py`、`web/app.js` | 按模型轮号和路径留存实际请求的回复图；与用户附件编号、文件预览和本地 SVG 分开 |
 | F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |

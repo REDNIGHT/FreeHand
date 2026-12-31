@@ -502,7 +502,7 @@ def test_a_rewound_message_stays_removed_when_an_earlier_context_edit_is_rejecte
         agent = app.agent
         assert agent.submit("first") == ("replied", "ok")
         path = d / "transcript.json"
-        invalid = {"type": "invalid_edit", "call_id": "orphan"}
+        invalid = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
         path.write_text(json.dumps({"items": [*json.loads(path.read_text())["items"], invalid]}))
         agent.add_user_context("kept")
         assert agent.submit("rewound")[0] == "error"

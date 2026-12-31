@@ -1051,14 +1051,6 @@ class Agent:
     def valid_pairs(self, items: list[dict[str, Any]]) -> bool:
         return self.provider.name != _providers.RESPONSES or not any(self.provider.unmatched(items))
 
-    def valid_edit_pairs(self, items: list[dict[str, Any]], mid_batch: bool) -> bool:
-        if not mid_batch or self.provider.name != _providers.RESPONSES:
-            return self.valid_pairs(items)
-        # Only the still-running calls may lack results. An edit must not supply an answer on their behalf.
-        missing, invalid = self.provider.unmatched(items)
-        live, _ = self.provider.unmatched(self.items)
-        return not invalid and [items[i] for i in sorted(missing)] == [self.items[i] for i in sorted(live)]
-
     def archive_unpaired(self, items: list[dict[str, Any]], action: str) -> None:
         path = self.state_dir / f"transcript.unpaired.{uuid.uuid4().hex}.json"
         write_json(path, {"items": items})
@@ -1067,17 +1059,11 @@ class Agent:
         self.journal("tool_pair_warning", notice=notice)
         self.observe("tool_pair_warning", notice=notice)
 
-    def _reject_unpaired_edit(self, items: list[dict[str, Any]], *, offline: bool = False) -> None:
-        self.archive_unpaired(items, "Rejected offline context edit" if offline else "Rejected context edit")
-        # A tool can write the file successfully even when the edit fails. Notify after the batch's real results.
-        self.notes.append("[harness] The transcript.json edit was rejected locally: unmatched tool calls or results. "
-                          "The previous context was kept. Keep or remove each function_call together with its "
-                          "function_call_output (same call_id, call first). Leave pending calls unchanged.")
-
     def repair_tool_pairs(self) -> int:
         """A legacy transcript may already be damaged, with no clean version to revert to."""
         invalid: set[int] = set()
-        if self.provider.name == _providers.RESPONSES:
+        # An edit awaiting API validation is not a damaged history, even after a restart or sync.
+        if self.provider.name == _providers.RESPONSES and not self.edited_pending:
             missing, invalid = self.provider.unmatched(self.items)
             if not missing and not invalid:
                 return 0
@@ -1160,22 +1146,12 @@ class Agent:
         # Checkpoints advance saved_len. Recovery still starts at the model's accepted input, even if a
         # second tool rewrites a prefix shortened by the first. Never persist this boundary across turns.
         start = self.saved_len if response_start is None else response_start
-        mid_batch = response_start is not None
-        recovery = self._edit_tail if mid_batch and self.edited_pending else self.items[start:]
+        tail = self._edit_tail if response_start is not None and self.edited_pending else self.items[start:]
         try:
             items = self._transcript_items(raw)
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
-            return
-        # A checkpoint can already contain the batch's calls. Deduplicate only the live copy, not recovery.
-        tail = [item for item in recovery if item not in items] if mid_batch else recovery
-        candidate = items + tail
-        if not self.valid_edit_pairs(candidate, mid_batch):
-            # Keep the in-flight calls AND their actual results; last_good predates their execution.
-            self._reject_unpaired_edit(items)
-            self.save_transcript(good=not mid_batch)
-            self.save_meta()
             return
         before, bytes_before = self.saved_len, self.saved_bytes
         old = self.items[:before]
@@ -1189,8 +1165,11 @@ class Agent:
             # Preserve that prefix, not the new edit on disk or the unsaved results in tail.
             if when == "mid-turn":
                 write_json(self.state_dir / "transcript.last_good.json", {"items": self.items[:start]})
-            self._edit_tail = recovery
-        self.items = self.items + extra if append_view else candidate
+            self._edit_tail = tail
+        # A checkpoint may already include this batch. Deduplicate only the live view, not recovery.
+        if response_start is not None:
+            tail = [item for item in tail if item not in items]
+        self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
         if not append_view:
             # What the file now holds, so that a second edit before the next save takes only the items added after it.
@@ -1234,9 +1213,18 @@ class Agent:
         self.sync()
         self.load_transcript_if_edited(when="between turns")
 
+    def can_rewind_to(self, cut: int) -> bool:
+        if self.valid_pairs(self.items[:cut]):
+            return True
+        if not self.edited_pending:
+            return False
+        # Removing only new user messages and harness notes leaves the provisional edit for the API to judge.
+        removed = [item for item in self.items[cut:] if item.get("role") != "developer"]
+        return (bool(removed) and removed == self._edit_tail[-len(removed):]
+                and all(item.get("role") == "user" for item in removed))
+
     def rewind_to(self, cut: int) -> None:
-        kept = self.items[:cut]
-        if not self.valid_pairs(kept):
+        if not self.can_rewind_to(cut):
             raise ValueError("Rewinding here would split a tool call from its result.")
         if self.edited_pending:
             # Rewinding a new message does not validate an earlier edit. Crossing back into the original
@@ -1248,7 +1236,7 @@ class Agent:
                     self.edited_pending = False
                     self._edit_tail.clear()
                     break
-        self.items = kept
+        self.items = self.items[:cut]
         self.context_est = None
         self.save_transcript()
 
@@ -2020,16 +2008,10 @@ class Agent:
             if saved_sha and self.transcript_sha != saved_sha and good.is_file():
                 accepted = _osutil.read_bytes(good)
                 if sha(accepted) == saved_sha:
-                    unpaired = not self.valid_pairs(self.items)
-                    if unpaired:
-                        self._reject_unpaired_edit(self.items, offline=True)
-                    # Valid edits stay on disk for the normal between-turn validation and rejection path.
+                    # Leave the edit on disk for the normal between-turn load and API validation.
                     self.items = self._transcript_items(accepted)
                     self.transcript_sha = saved_sha
                     self.saved_len, self.saved_bytes = len(self.items), len(accepted)
-                    if unpaired:
-                        self.save_transcript()
-                        self.save_meta()
             self.repair_tool_pairs()
         return resumed
 
@@ -2176,8 +2158,6 @@ class Agent:
             self.load_transcript_if_edited()
             if deadline and latest_deadline(self.items) != deadline:
                 return "error", "The edited transcript changed the Persistent deadline. Restore it to continue."
-            if self.provider.name == _providers.RESPONSES:
-                self.repair_tool_pairs()
             # Older histories and offline edits may still refer to local files. Freeze them before the first send.
             frozen = _images.capture(self)
             if frozen is not self.items:
@@ -2189,9 +2169,8 @@ class Agent:
                 message = self._append_user(text, images)
                 if rollback is not None:  # A message arrived while the forced summary was running.
                     rollback[0].append(message.copy())
+            # Once a message is shown as delivered, a failed request must be resumable even after a restart.
             if pending:
-                # A local pair check can already have rejected the edit. Persist before acknowledging delivery
-                # even then, since an authentication failure may end the turn without another transcript save.
                 self.save_transcript()
                 self.save_meta()
             for text, images in pending:

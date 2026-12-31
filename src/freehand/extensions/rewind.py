@@ -19,9 +19,9 @@ def cut_point(agent: Any, record: dict[str, Any] | None, text: str, nth: int) ->
     found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
     if record is not None:
         at = int(record.get("items") or 0)
-        if any(at <= i <= at + 2 for i in found) and agent.valid_pairs(items[:at]):
+        if any(at <= i <= at + 2 for i in found) and agent.can_rewind_to(at):
             return at
     if not found:
         return None
     cut = found[min(nth, len(found) - 1)]
-    return cut if agent.valid_pairs(items[:cut]) else None
+    return cut if agent.can_rewind_to(cut) else None

@@ -314,7 +314,7 @@ def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
     assert meta(h)["status"] == "done"
 
 
-def test_local_pair_rejection_keeps_queued_attachment_after_a_failed_request_and_restart(tmp_path):
+def test_sync_keeps_unverified_edit_and_queued_attachment_after_a_failed_request(tmp_path):
     from test_anthropic_images import PNG
 
     srv = FakeResponses([[say("ok")], [say("done")]])
@@ -324,6 +324,8 @@ def test_local_pair_rejection_keeps_queued_attachment_after_a_failed_request_and
         agent = mod.Agent(h)
         agent.start()
         agent.submit("first")
+        other = mod.Agent(h)
+        other.start()
         orphan = {"type": "function_call_output", "call_id": "lost", "output": "orphan"}
         (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), orphan]}))
         image = mod.image_part(PNG)
@@ -334,14 +336,13 @@ def test_local_pair_rejection_keeps_queued_attachment_after_a_failed_request_and
 
         agent.call_model = fail
         assert agent.submit("next")[0] == "error"
-        agent = mod.Agent(h)
-        agent.start()
-        assert agent.submit("again")[0] == "replied"
+        assert other.sync() and other.edited_pending
+        assert other.submit("again")[0] == "replied"
         sent = srv.requests[-1]["input"]
         users = [i["content"] for i in sent if i.get("role") == "user"]
         assert [u[0]["text"] for u in users] == ["first", "next", "queued", "again"]
-        assert users[2][1] == image and orphan not in sent
-        assert next((h / ".state").glob("transcript.unpaired.*.json")).is_file()
+        assert users[2][1] == image and orphan in sent
+        assert not list((h / ".state").glob("transcript.unpaired.*.json"))
     finally:
         srv.close()
 
@@ -374,7 +375,7 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
         agent = mod.Agent(h)
         agent.start()
         assert agent.submit("first") == ("replied", "ok")
-        invalid = {"type": "invalid_edit", "call_id": "orphan"}
+        invalid = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
         (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), invalid]}))
         from test_anthropic_images import PNG
         image = mod.image_part(PNG)
@@ -439,7 +440,7 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
         agent = load_runtime(h).Agent(h)
         agent.start()
         assert agent.submit("first") == ("replied", "ok")
-        invalid = {"type": "invalid_edit", "call_id": "orphan"}
+        invalid = {"type": "function_call_output", "call_id": "orphan", "output": "invalid edit"}
         (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), invalid]}))
         agent.add_user_context("kept")
         before = len(agent.items)
@@ -461,7 +462,6 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
 ])
 @pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
 def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume, batch):
-    # An orphaned result is rejected locally before a request. A balanced but invalid edit reaches the API.
     requests = []
     edit = "\n".join([
         "python3 - <<'PY'",
@@ -470,7 +470,7 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
         "" if batch == "append" else "t['items'] = t['items'][:1]",
-        "t['items'].append({'type': 'invalid_edit', 'call_id': 'orphan'})",
+        "t['items'].append({'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'})",
         "p.write_text(json.dumps(t))",
         "PY",
     ])
@@ -537,6 +537,8 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
             {**second[0], "id": "fc_bash_2"}, second[1]]
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert len([item for item in journal if item["kind"] == "transcript_revert"]) == 1
+    assert not any(item["kind"] == "tool_pair_warning" for item in journal)
+    assert not list((h / ".state").glob("transcript.unpaired.*.json"))
     assert "; retrying in " not in (h / "log" / "harness.log").read_text()
 
 
@@ -573,14 +575,11 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path, k
         assert first.submit("first") == ("replied", "ok")
         p = h / "transcript.json"
         t = json.loads(p.read_text())
-        # A real orphan must be archived before the request. Other invalid edits reach API validation.
         t["items"].append({"type": kind, "call_id": "orphan", "output": "invalid"})
         p.write_text(json.dumps(t))
         resumed = mod.Agent(h)
         resumed.start()
-        if kind == "function_call_output":
-            [archive] = (h / ".state").glob("transcript.unpaired.*.json")
-            assert json.loads(archive.read_text()) == t
+        assert transcript(h) == t["items"]
         status = resumed.submit("after offline edit")
     finally:
         server.shutdown()
@@ -588,12 +587,6 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path, k
 
     assert status == ("replied", "ok")
     assert "after offline edit" in str(requests[-1]["input"])
-    if kind == "function_call_output":
-        assert len(requests) == 2 and not seen_during_reject
-        assert not any(i.get("call_id") == "orphan" for i in requests[-1]["input"] + transcript(h))
-        assert not any(i.get("call_id") == "orphan" for i in json.loads(good.read_text())["items"])
-        assert meta(h)["transcript_edit_pending"] is False
-        return
     assert len(requests) == 3
     assert len(seen_during_reject) == 1
     assert seen_during_reject[0][0] is True
@@ -678,7 +671,6 @@ def test_accepted_offline_transcript_edit_updates_last_good(tmp_path):
 
     assert len(srv.requests) == 2
     assert any("offline" in json.dumps(item) for item in srv.requests[1]["input"])
-    assert not any("edit was rejected locally" in note for note in developer_texts(srv.requests[1]["input"]))
     assert any("offline" in json.dumps(item) for item in json.loads(good.read_text())["items"])
     assert meta(h)["transcript_edits"] == 1 and meta(h)["transcript_edit_pending"] is False
     assert len(calltrace.Reader(calltrace.trace_dir(h)).edits) == 1
@@ -1178,7 +1170,7 @@ def test_a_second_edit_after_shortening_history_keeps_the_unsaved_tool_call_and_
 
 @pytest.mark.parametrize('restart', [False, True])
 @pytest.mark.parametrize('missing', ['function_call', 'function_call_output'])
-def test_edit_cannot_split_a_tool_pair(tmp_path, missing, restart):
+def test_edited_tool_pair_is_sent_unchanged_if_api_accepts_it(tmp_path, missing, restart):
     srv = FakeResponses([[call('bash', 1, command='echo once')], [say('first')], [say('second')]])
     try:
         h = make_session(tmp_path, srv.url)
@@ -1190,13 +1182,12 @@ def test_edit_cannot_split_a_tool_pair(tmp_path, missing, restart):
         if restart:
             agent = load_runtime(h).Agent(h)
             agent.start()
-        agent.submit('second')
-        assert agent.items == transcript(h)
-        assert json.loads(next((h / '.state').glob('transcript.unpaired.*.json')).read_text())['items'] == edited
+        assert agent.submit('second') == ('replied', 'second')
+        assert agent.items == transcript(h) and not agent.edited_pending
+        assert not list((h / '.state').glob('transcript.unpaired.*.json'))
         sent = srv.requests[-1]['input']
-        assert [it['type'] for it in sent if it.get('call_id')] == ['function_call', 'function_call_output']
-        assert 'second' in str(sent) and agent.meta['bash_calls'] == 1
-        assert sum('edit was rejected locally' in note for note in developer_texts(sent)) == 1
+        assert [it['type'] for it in sent if it.get('call_id')] == [it['type'] for it in edited if it.get('call_id')]
+        assert len(srv.requests) == 3 and 'second' in str(sent) and agent.meta['bash_calls'] == 1
     finally:
         srv.close()
 
@@ -1216,41 +1207,6 @@ def test_orphan_already_on_disk_is_archived_before_resume(tmp_path):
         assert len(srv.requests) == 1 and 'keep' in str(srv.requests[0]['input'])
         assert not any(it.get('call_id') for it in srv.requests[0]['input'] + transcript(h))
         assert 'recoverable' in next((h / '.state').glob('transcript.unpaired.*.json')).read_text()
-    finally:
-        srv.close()
-
-
-def test_rejecting_mid_turn_orphan_keeps_the_executed_pair_and_rewind_is_safe(tmp_path):
-    srv = FakeResponses([[call('bash', 1, command='echo once')], [say('done')]])
-    try:
-        h = make_session(tmp_path, srv.url)
-        mod = load_runtime(h)
-        agent = mod.Agent(h)
-        calls = []
-
-        def edit(args, k):
-            calls.append(k)
-            orphan = {'type': 'function_call_output', 'call_id': 'lost', 'output': 'recoverable'}
-            (h / 'transcript.json').write_text(json.dumps({'items': [orphan]}))
-            return 'actual result'
-
-        agent.tool_bash = edit
-        assert agent.run() == 0
-        assert calls == [1] and len(srv.requests) == 2
-        sent = srv.requests[1]['input']
-        assert [it.get('output') for it in sent if it.get('call_id')] == [None, 'actual result']
-        feedback = [note for note in developer_texts(sent) if 'edit was rejected locally' in note]
-        assert len(feedback) == 1 and 'previous context was kept' in feedback[0]
-        assert 'call_id' in feedback[0] and 'function_call_output' in feedback[0]
-        assert 'transcript.unpaired.' not in str(sent) and 'recoverable' not in str(sent)
-        cut = next(i for i, it in enumerate(agent.items) if it.get('type') == 'function_call_output')
-        with pytest.raises(ValueError):
-            agent.rewind_to(cut)
-        assert agent.items == transcript(h)
-        agent.rewind_to(cut + 1)
-        assert agent.items == transcript(h) and len(agent.items) == cut + 1
-        for status in (500, 502, 503):
-            assert not mod.ModelError(status, 'No tool call found for function call output').rejects_transcript_edit()
     finally:
         srv.close()
 
@@ -1295,29 +1251,5 @@ def test_pending_edit_keeps_completed_and_interrupted_tools_in_recovery_tail(tmp
             assert results[1]['output'] == mod.NO_RESULT
         good = json.loads((h / '.state/transcript.last_good.json').read_text())['items']
         assert good == srv.requests[0]['input'] and len(srv.requests) == 1
-    finally:
-        srv.close()
-
-
-def test_mid_batch_edit_cannot_answer_a_still_pending_tool(tmp_path):
-    srv = FakeResponses([[call('bash', 1, command='first'), call('bash', 2, command='next')], [say('done')]])
-    try:
-        h = make_session(tmp_path, srv.url)
-        mod = load_runtime(h)
-        agent = mod.Agent(h)
-
-        def edit(args, k):
-            if k == 1:
-                changed = transcript(h) + [agent.provider.tool_result('call_bash_2', 'premature')]
-                (h / 'transcript.json').write_text(json.dumps({'items': changed}))
-            return f'real {k}'
-
-        agent.tool_bash = edit
-        assert agent.run() == 0
-        sent = srv.requests[-1]['input']
-        assert [i['output'] for i in sent if i.get('type') == 'function_call_output'] == ['real 1', 'real 2']
-        assert 'premature' in next((h / '.state').glob('transcript.unpaired.*.json')).read_text()
-        last_result = max(i for i, item in enumerate(sent) if item.get('type') == 'function_call_output')
-        assert any('edit was rejected locally' in note for note in developer_texts(sent[last_result + 1:]))
     finally:
         srv.close()
