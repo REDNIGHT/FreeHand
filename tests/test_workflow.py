@@ -1690,6 +1690,54 @@ def test_create_flow_task_requires_bound_branch(board):
     assert board.task(board.create())['stage'] == 'prep'
 
 
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_unresolved_merge_blocks_start_until_resolved(board):
+    from test_vcs_review import git_conflict, hg_conflict
+    from test_workbench import git
+
+    sid = board.create()
+    board.queue(sid)
+    original = board.task(sid)
+    root = board.client.hub.cwd
+    is_git = board.state()['vcs'] == 'git'
+    if is_git:
+        git_conflict(root)
+    else:
+        hg_conflict(root)
+    error = board.post('start', status=409)['error']
+    assert '合并冲突' in error and board.state()['problem'] == error
+    assert board.state()['held'] and board.task(sid) == original
+    assert board.config(sid)['read_only'] and not board.fake.requests
+
+    # A resolved but uncommitted merge is not a conflict.
+    if is_git:
+        (root / 'a.txt').write_text('resolved\n')
+        git(root, 'add', 'a.txt')
+    else:
+        (root / 'code').write_text('resolved\n')
+        vcs.hg(root, 'resolve', '--mark', 'code')
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(sid)['stage'] == 'done' and len(board.fake.requests) == 1
+
+
+def test_conflict_at_handoff_preserves_queue_and_stops_dispatch(board, delayed_idle):
+    from test_vcs_review import git_conflict
+
+    a, b, c = board.create(), board.create(), board.create()
+    for sid in (a, b, c):
+        board.queue(sid)
+    pending = [board.task(b), board.task(c)]
+    board.post('start')
+    wait_until(lambda: not board.client.hub.controller(a).busy)
+    git_conflict(board.client.hub.cwd)
+    delayed_idle()
+    state = board.state()
+    assert state['held'] and not state['active'] and '合并冲突' in state['problem']
+    assert board.task(a)['stage'] == 'done' and state['order'] == [b, c, a]
+    assert [board.task(b), board.task(c)] == pending and len(board.fake.requests) == 1
+
+
 def test_branch_change_between_tasks_holds_before_sending_next_message(board):
     from test_workbench import git
 

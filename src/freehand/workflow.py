@@ -10,7 +10,7 @@ import threading
 import time
 
 from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
-from freehand import project_access, session, tree_delete, vcs, workflow_checkout, workbench
+from freehand import conflicts, project_access, session, tree_delete, vcs, workflow_checkout, workbench
 from freehand.extensions import flow_handoff, flow_memory
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, require
@@ -572,6 +572,8 @@ class Workflow:
                 return
             try:
                 conversation_branch.check_send(c, flow=flow)
+                unresolved = hgflow.unresolved(c.cwd) if flow['vcs'] == 'hg' else conflicts.unresolved(c.cwd)
+                require(not unresolved, 'Unresolved merge conflicts. 请先解决当前工作树中的合并冲突，再继续工作流。', 409)
             except Exception as exc:
                 self.fail(path, fid, exc)
                 raise

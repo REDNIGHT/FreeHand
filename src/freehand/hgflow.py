@@ -109,6 +109,10 @@ def update(root: Path, node: str, *, timeout: int = 30, switching: bool = False)
               *flags, '--rev', node, timeout=timeout)
 
 
+def unresolved(root: Path) -> list[str]:
+    return [s[2:] for s in hg(root, 'resolve', '-l').splitlines() if s.startswith('U ')]
+
+
 def integrate(root: Path, node: str, base: str, *, target: dict | None = None) -> dict:
     ancestor = hg(root, 'log', '-r', f'ancestor(id("{node}"),id("{base}"))', '-T', '{node}')
     if ancestor == node:
@@ -123,9 +127,9 @@ def integrate(root: Path, node: str, base: str, *, target: dict | None = None) -
         return {'result': 'fast-forward'}
     hg(root, '--config', 'merge.checkignored=abort', '--config', 'merge.checkunknown=abort',
        'merge', '--rev', node, '--tool', 'internal:merge', allowed=(0, 1))
-    unresolved = [s[2:] for s in hg(root, 'resolve', '-l').splitlines() if s.startswith('U ')]
+    conflicts = unresolved(root)
     result = 'pending' if ancestor == base else 'diverged'
-    return {'result': 'conflict' if unresolved else result, 'unresolved': unresolved}
+    return {'result': 'conflict' if conflicts else result, 'unresolved': conflicts}
 
 
 def merge_ref(root: Path, data: dict) -> dict:
