@@ -142,6 +142,7 @@
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
+| F040 项目技能 | `project_skills.py`、`web/project-skills.js`、`web/project-panel.css` | 按需展示、模型调用勾选、打开/复制目录、移至废纸篓 |
 | F040 AI 项目规则 | `web/project-rules.js`、`project_rules.py` | 多工具规则预览、编辑、创建、导入及 AI 整理草稿 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
 | F041 执行交接 | `waterfall.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
@@ -687,7 +688,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_scheduler.py`、`test_web_e2e.py`、`test_web_workbench.py` |
 | F038 | `test_wait.py`、`test_web_wait.py` |
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
-| F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
+| F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py`、`test_project_skills.py` |
 | F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py`；[跨平台验收](todo/瀑布流.md#跨平台验收) |
 | F041 执行交接 | `test_flow_handoff.py`、`test_waterfall.py` |
 | F041 流记忆 | `test_flow_memory.py`、`test_web_waterfall.py` |
