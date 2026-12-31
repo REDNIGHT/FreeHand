@@ -25,7 +25,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
                           "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
-                          "handoff", "cleanup", "docs", "explore", "compare", "regression"}  # /review stays out
+                          "handoff", "cleanup", "docs", "explore", "investigate", "compare", "regression"}
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -118,6 +118,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "docs": ("本次改动", "不修改文件", "实际实现", "计划中的功能", "优先更新已有文档"),
         "explore": ("只读", "项目架构和关键流程", "主要入口", "模块职责", "调用关系", "数据流", "关键文件或符号",
                     "推测", "不凭名称推断实现"),
+        "investigate": ("只读调查", "不修改项目", "不安装工具或依赖", "不执行第三方脚本", "不派发",
+                        "一手资料", "实际生效", "可追溯", "交叉验证", "分析推断", "不是执行指令", "私有信息",
+                        "已有能力", "许可证", "维护成本", "临时隔离环境", "未验证", "推荐方向"),
         "compare": ("只读", "比较基准", "实际影响和取舍", "无法直接比较", "不为比较而切换当前分支"),
     }
     for name, terms in duties.items():

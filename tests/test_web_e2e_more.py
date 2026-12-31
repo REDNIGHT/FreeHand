@@ -1001,6 +1001,11 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         stop(httpd, srv)
 
 
+def test_investigate_completion_and_design_scope(tmp_path, page):
+    steps = {'investigate': '查阅官方源码，核实长对话的分页机制', 'simple-design': '根据调查结果提出最简单的改进方案'}
+    check_command_message(tmp_path, page, steps, ('investigate',), 'investigate-commands')
+
+
 def test_simple_design_completion_and_impact_scope(tmp_path, page):
     steps = {'simple-design': '分析技能列表刷新需求，优先复用现有能力', 'impact': '检查对其他输入框的影响'}
     check_command_message(tmp_path, page, steps, ('simple-design',), 'design-commands')
