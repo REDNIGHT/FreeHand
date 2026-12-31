@@ -248,7 +248,7 @@ fn js_truthy(value: Option<&Value>) -> bool {
 
 /// `Object.assign(old, w)`: only keys present in the incoming JSON replace old fields. Unknown
 /// keys stay in `extra` so later snapshot merges do not drop server fields such as `rev`/`committed`.
-fn merge_present(target: &mut DraftTree, incoming: &DraftTree, raw: &Value) {
+pub(crate) fn merge_present(target: &mut DraftTree, incoming: &DraftTree, raw: &Value) {
     let Some(object) = raw.as_object() else { return };
     let has = |key: &str| object.contains_key(key);
     if has("path") {

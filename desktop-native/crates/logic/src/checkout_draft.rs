@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 
 use crate::checkout::{
     BookmarkStatus, DraftTree, branch_status, directory_status, full_name, hg_bookmark_plan, hg_bookmark_status,
-    hg_key, matching_trees, pasted_branch_parts, split_name, suggested_branch, tree_name,
+    hg_key, matching_trees, merge_present, pasted_branch_parts, split_name, suggested_branch, tree_name,
+    typed_target,
 };
 use crate::merge::{MergeRef, duplicate_hg_bookmarks, hg_target_label, hg_target_title};
 use crate::util::short;
@@ -257,6 +258,98 @@ pub fn select_tree(state: &mut DraftFormState, tree_index: usize) {
     state.tree = Some(tree_index);
     state.plan_action = "use".into();
     state.active = None;
+}
+
+/// Draft initialization computed by `load(p)` once the worktree snapshot `data` is installed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftLoadState {
+    pub hg: bool,
+    pub names: Vec<String>,
+    pub main_branch: Option<String>,
+    pub edits: DraftEdits,
+    pub from_parent: bool,
+    /// `p.saved` handed to Hg `targets(p)` (`None` mirrors null/undefined).
+    pub saved: Option<String>,
+    /// Git `p.target` after load; `None` for Hg, whose target resolves through `targets(p)`.
+    pub git_target: Option<String>,
+    pub child_error: Option<String>,
+}
+
+/// `load(p)` selection rules after the snapshot arrives: collect Git head names and the main
+/// worktree branch, seed parent-derived edits and `fromParent` from `data.child.source`, remap the
+/// remembered target to an Hg branch key for a child, and choose the initial Git target
+/// (`saved === '' || names.includes(saved) ? saved : names.includes(p.main) ? p.main : ''`).
+pub fn initial_draft_load(data: &Value, recalled_saved: Option<&str>) -> DraftLoadState {
+    let hg = data.get("vcs").and_then(Value::as_str) == Some("hg");
+    let names: Vec<String> = data
+        .get("heads")
+        .and_then(Value::as_object)
+        .map(|heads| heads.keys().cloned().collect())
+        .unwrap_or_default();
+    let main_branch = data
+        .get("worktrees")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("main").and_then(Value::as_bool).unwrap_or(false))
+        })
+        .and_then(|row| row.get("branch").and_then(Value::as_str))
+        .map(str::to_string);
+    let child = data.get("child");
+    let child_error = child
+        .and_then(|value| value.get("error"))
+        .and_then(Value::as_str)
+        .filter(|message| !message.is_empty())
+        .map(str::to_string);
+    let child_source = child.and_then(|value| value.get("source")).filter(|source| source.is_object());
+    let (edits, from_parent, saved) = if let Some(child) = child.filter(|_| child_source.is_some()) {
+        let text = |key: &str| child.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let edits = DraftEdits {
+            directory: Some(text("directory")),
+            prefix: Some(String::new()),
+            branch: Some(text("branch")),
+            ..DraftEdits::default()
+        };
+        let saved = match child.get("target").and_then(Value::as_str) {
+            Some(target) if hg && !target.is_empty() => Some(hg_key("branch", target, "")),
+            Some(target) => Some(target.to_string()),
+            None => None,
+        };
+        (edits, true, saved)
+    } else {
+        (DraftEdits::default(), false, recalled_saved.map(str::to_string))
+    };
+    if hg {
+        return DraftLoadState {
+            hg,
+            names,
+            main_branch,
+            edits,
+            from_parent,
+            saved,
+            git_target: None,
+            child_error,
+        };
+    }
+    let git_target = match saved.as_deref() {
+        Some("") => String::new(),
+        Some(value) if names.iter().any(|name| name == value) => value.to_string(),
+        _ => main_branch
+            .as_deref()
+            .filter(|main| names.iter().any(|name| name == main))
+            .unwrap_or("")
+            .to_string(),
+    };
+    DraftLoadState {
+        hg,
+        names,
+        main_branch,
+        edits,
+        from_parent,
+        saved: None,
+        git_target: Some(git_target),
+        child_error,
+    }
 }
 
 /// `checkoutPlan` in `checkout-draft.js`: creation overrides the current plan, otherwise a manual
@@ -880,6 +973,18 @@ pub struct DraftDisplay {
     pub hint: String,
 }
 
+/// `draw` recomputes `p.target` via `typedTarget` whenever the target field carries an edit:
+/// returns `Some(Some(key))` for a resolved/empty target, `Some(None)` for an unmatched explicit
+/// `null`, and `None` when there is no target edit so the current target stays untouched.
+pub fn recompute_typed_target(
+    edits_target: Option<&str>,
+    names: &[String],
+    hg: bool,
+    hg_targets: &HgTargetMap,
+) -> Option<Option<String>> {
+    edits_target.map(|raw| typed_target(raw.trim(), names, hg, &hg_targets.typed_labels()))
+}
+
 /// `draw` field loop and hint text. `target` is the effective `p.target` (`None` is explicit
 /// `null`), `hg_target` is the resolved `p.hgTargets.get(target)`, and `bookmark_status` is the
 /// `showBookmark` result for Hg (whose resolved value wins over the raw bookmark edit).
@@ -1100,7 +1205,23 @@ impl HgTargetMap {
     pub fn target_refs(&self) -> Vec<(String, Value)> {
         self.entries
             .iter()
-            .map(|(key, target)| (key.clone(), self.submitted_ref(key)))
+            .map(|(key, _)| (key.clone(), self.submitted_ref(key)))
+            .collect()
+    }
+
+    /// `typedTarget` labels in map order: `(key, ref.bookmark || ref.branch)`, omitting entries
+    /// whose label is directly empty (`undefined` in JavaScript never equals typed text).
+    pub fn typed_labels(&self) -> Vec<(String, String)> {
+        self.entries
+            .iter()
+            .filter_map(|(key, target)| {
+                let label = if target.bookmark.is_empty() {
+                    &target.branch
+                } else {
+                    &target.bookmark
+                };
+                (!label.is_empty()).then(|| (key.clone(), label.clone()))
+            })
             .collect()
     }
 }
@@ -1315,6 +1436,42 @@ pub fn apply_hg_targets(state: &mut HgTargetsState, context: &HgTargetsContext<'
         },
     );
     state.target = HgTargetChoice::Value(saved.to_string());
+}
+
+/// `read(p, tree).then(...)` merge in `hg-draft.js`: seed `p.branches` from the first response
+/// (`p.branches ??= result.refs.branches`), attach that shared branches array to every response's
+/// `refs`, then `Object.assign(tree, result)`. Re-run `apply_hg_targets` afterwards with the
+/// cached branches, as the JavaScript `targets(p, tree)` call does.
+pub fn apply_hg_refs_result(tree: &mut DraftTree, branches: &mut Option<Vec<Value>>, result: &Value) {
+    if result.as_object().is_none() {
+        return;
+    }
+    let mut merged = result.clone();
+    if let Some(refs) = merged.get_mut("refs").and_then(Value::as_object_mut) {
+        if branches.is_none() {
+            *branches = refs.get("branches").and_then(Value::as_array).cloned();
+        }
+        if let Some(cached) = branches.as_ref() {
+            refs.insert("branches".into(), Value::Array(cached.clone()));
+        }
+    }
+    let incoming = DraftTree::from_json(&merged);
+    merge_present(tree, &incoming, &merged);
+}
+
+/// `loadMainlines(p)` response merge in `hg-draft.js`: remember `data.mainRoot` as `p.mainPath`
+/// and add every row to the target map with the row itself as `{path, identity}` source.
+pub fn apply_hg_mainlines_result(state: &mut HgTargetsState, result: &Value) {
+    state.main_path = result
+        .get("mainRoot")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if let Some(rows) = result.get("refs").and_then(Value::as_array) {
+        for row in rows {
+            add_hg_target(&mut state.entries, row, None);
+        }
+    }
 }
 
 impl HgTargetsState {
@@ -2876,5 +3033,285 @@ mod tests {
         let mut facts = ready_facts(&state.target);
         facts.target_ref_loaded = state.target_ref_loaded();
         assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
+    }
+
+    #[test]
+    fn recompute_typed_target_uses_trimmed_edits_and_truthy_hg_labels() {
+        let names = vec!["main".to_string(), "dev".to_string()];
+        let mut map = HgTargetMap::default();
+        add_hg_target(&mut map, &json!({"branch": "main", "node": "n1"}), None);
+        add_hg_target(
+            &mut map,
+            &json!({"branch": "feat", "bookmark": "mark", "node": "n2", "path": "/a"}),
+            None,
+        );
+        add_hg_target(
+            &mut map,
+            &json!({"branch": "dup", "bookmark": "same", "node": "n3", "path": "/b"}),
+            None,
+        );
+        add_hg_target(
+            &mut map,
+            &json!({"branch": "dup2", "bookmark": "same", "node": "n4", "path": "/c"}),
+            None,
+        );
+        let placeholder = hg_key("bookmark", "", "/p");
+        map.set(
+            placeholder,
+            HgTarget {
+                branch: String::new(),
+                bookmark: String::new(),
+                path: Some("/p".into()),
+                reference: None,
+            },
+        );
+        let main_key = hg_key("branch", "main", "");
+        let mark_key = hg_key("bookmark", "mark", "/a");
+        assert_eq!(
+            map.typed_labels(),
+            vec![
+                (main_key.clone(), "main".to_string()),
+                (mark_key.clone(), "mark".to_string()),
+                (hg_key("bookmark", "same", "/b"), "same".to_string()),
+                (hg_key("bookmark", "same", "/c"), "same".to_string()),
+            ]
+        );
+        assert_eq!(recompute_typed_target(None, &names, false, &map), None);
+        assert_eq!(
+            recompute_typed_target(Some(" dev "), &names, false, &map),
+            Some(Some("dev".into()))
+        );
+        assert_eq!(recompute_typed_target(Some("nope"), &names, false, &map), Some(None));
+        assert_eq!(recompute_typed_target(Some(""), &names, false, &map), Some(Some(String::new())));
+        assert_eq!(recompute_typed_target(Some(" mark "), &names, true, &map), Some(Some(mark_key)));
+        assert_eq!(recompute_typed_target(Some("main"), &names, true, &map), Some(Some(main_key)));
+        assert_eq!(recompute_typed_target(Some("same"), &names, true, &map), Some(None));
+        assert_eq!(recompute_typed_target(Some("  "), &names, true, &map), Some(Some(String::new())));
+    }
+
+    #[test]
+    fn apply_hg_refs_result_caches_branches_and_merges_tree_fields() {
+        let mut tree = tree("/root", "old", Some("id-root"));
+        tree.error = Some("keep error".into());
+        tree.failed = Some("old failure".into());
+        let mut branches: Option<Vec<Value>> = None;
+        let first = json!({
+            "branch": "feat",
+            "bookmark": "mark",
+            "node": "n1",
+            "parent_branch": "default",
+            "committed": 1_700_000_000_i64,
+            "rev": 3,
+            "merging": false,
+            "new_branch": true,
+            "refs": {
+                "bookmarks": [{"bookmark": "mark", "branch": "feat", "node": "n1", "rev": 3}],
+                "branches": [{"branch": "default", "closed": false, "current": false, "node": "n0", "rev": 1}]
+            }
+        });
+        apply_hg_refs_result(&mut tree, &mut branches, &first);
+        let cached = branches.clone().expect("branches cached from first response");
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0]["branch"], "default");
+        assert_eq!(tree.path, "/root");
+        assert_eq!(tree.identity.as_deref(), Some("id-root"));
+        assert_eq!(tree.branch, "feat");
+        assert_eq!(tree.bookmark, "mark");
+        assert_eq!(tree.node, "n1");
+        assert_eq!(tree.error.as_deref(), Some("keep error"));
+        assert_eq!(tree.failed.as_deref(), Some("old failure"));
+        assert_eq!(tree.extra.get("rev"), Some(&json!(3)));
+        assert_eq!(tree.extra.get("new_branch"), Some(&json!(true)));
+        assert_eq!(tree.extra.get("parent_branch"), Some(&json!("default")));
+        let refs = tree.refs.as_ref().expect("refs installed");
+        assert_eq!(refs["branches"], json!(cached));
+        assert_eq!(refs["bookmarks"].as_array().map(Vec::len), Some(1));
+
+        let second = json!({
+            "branch": "feat",
+            "bookmark": "",
+            "node": "n2",
+            "rev": 4,
+            "merging": false,
+            "new_branch": false,
+            "refs": {"bookmarks": [{"bookmark": "other", "branch": "feat", "node": "n2"}]}
+        });
+        apply_hg_refs_result(&mut tree, &mut branches, &second);
+        assert_eq!(branches.as_ref(), Some(&cached));
+        let refs = tree.refs.as_ref().expect("refs updated");
+        assert_eq!(refs["branches"], json!(cached));
+        assert_eq!(refs["bookmarks"][0]["bookmark"], "other");
+        assert_eq!(tree.bookmark, "");
+        assert_eq!(tree.node, "n2");
+        assert_eq!(tree.extra.get("rev"), Some(&json!(4)));
+        assert_eq!(tree.extra.get("new_branch"), Some(&json!(false)));
+        assert_eq!(tree.error.as_deref(), Some("keep error"));
+
+        apply_hg_refs_result(&mut tree, &mut branches, &json!(["not", "an", "object"]));
+        assert_eq!(tree.branch, "feat");
+        assert_eq!(tree.node, "n2");
+    }
+
+    #[test]
+    fn apply_hg_mainlines_result_sets_main_path_and_replaces_rows_in_order() {
+        let root = {
+            let mut value = tree("/root", "default", Some("id-root"));
+            value.main = true;
+            value.refs = Some(json!({"bookmarks": []}));
+            value
+        };
+        let worktrees = vec![root.clone()];
+        let mut state = reset_hg_targets(&root, &worktrees);
+        let first = json!({
+            "mainRoot": "/main",
+            "refs": [
+                {"path": "/main", "identity": "id-main", "branch": "default", "bookmark": "m1", "node": "n1"},
+                {"path": "/other", "identity": "id-other", "branch": "", "bookmark": "m2", "node": "n2"}
+            ]
+        });
+        apply_hg_mainlines_result(&mut state, &first);
+        assert_eq!(state.main_path, "/main");
+        let first_key = hg_key("bookmark", "m1", "/main");
+        let second_key = hg_key("bookmark", "m2", "/other");
+        let keys: Vec<&str> = state.entries.entries().iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, vec![first_key.as_str(), second_key.as_str()]);
+        let first_target = state.entries.get(&first_key).unwrap();
+        assert_eq!(first_target.branch, "default");
+        let first_ref = first_target.reference.as_ref().unwrap();
+        assert_eq!(first_ref.path.as_deref(), Some("/main"));
+        assert_eq!(first_ref.identity.as_deref(), Some("id-main"));
+        assert_eq!(first_ref.node, Some(json!("n1")));
+
+        let replacement = json!({
+            "mainRoot": "/main-next",
+            "refs": [
+                {"path": "/main", "identity": "id-main", "branch": "default", "bookmark": "m1", "node": "n9"},
+                {"path": "/new", "identity": "id-new", "branch": "b3", "bookmark": "", "node": "n3"}
+            ]
+        });
+        apply_hg_mainlines_result(&mut state, &replacement);
+        assert_eq!(state.main_path, "/main-next");
+        let third_key = hg_key("branch", "b3", "");
+        let keys: Vec<&str> = state.entries.entries().iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, vec![first_key.as_str(), second_key.as_str(), third_key.as_str()]);
+        assert_eq!(
+            state.entries.get(&first_key).unwrap().reference.as_ref().unwrap().node,
+            Some(json!("n9"))
+        );
+        let third_ref = state.entries.get(&third_key).unwrap().reference.as_ref().unwrap();
+        assert_eq!(third_ref.path.as_deref(), Some("/new"));
+        assert_eq!(third_ref.identity.as_deref(), Some("id-new"));
+    }
+
+    #[test]
+    fn initial_draft_load_derives_child_edits_saved_and_git_target_fallback() {
+        let git_data = json!({
+            "vcs": "git",
+            "heads": {"main": {}, "dev": {}},
+            "worktrees": [
+                {"path": "/w", "branch": "feat"},
+                {"path": "/main", "branch": "main", "main": true}
+            ],
+            "child": {
+                "source": {"path": "/main", "identity": "id-main", "branch": "main"},
+                "directory": "main-01",
+                "branch": "main-01",
+                "target": "dev"
+            }
+        });
+        let child = initial_draft_load(&git_data, Some("old-target"));
+        assert!(!child.hg);
+        assert_eq!(child.names.len(), 2);
+        assert!(child.names.iter().any(|name| name == "main"));
+        assert_eq!(child.main_branch.as_deref(), Some("main"));
+        assert_eq!(
+            child.edits,
+            DraftEdits {
+                directory: Some("main-01".into()),
+                prefix: Some(String::new()),
+                branch: Some("main-01".into()),
+                ..DraftEdits::default()
+            }
+        );
+        assert!(child.from_parent);
+        assert_eq!(child.saved, None);
+        assert_eq!(child.git_target.as_deref(), Some("dev"));
+        assert_eq!(child.child_error, None);
+
+        let simple = json!({
+            "vcs": "git",
+            "heads": {"main": {}, "dev": {}},
+            "worktrees": [{"path": "/main", "branch": "main", "main": true}]
+        });
+        let fallback = initial_draft_load(&simple, Some("gone"));
+        assert_eq!(fallback.edits, DraftEdits::default());
+        assert!(!fallback.from_parent);
+        assert_eq!(fallback.git_target.as_deref(), Some("main"));
+        assert_eq!(
+            initial_draft_load(&simple, Some("dev")).git_target.as_deref(),
+            Some("dev")
+        );
+        assert_eq!(
+            initial_draft_load(&simple, Some("")).git_target.as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            initial_draft_load(&simple, None).git_target.as_deref(),
+            Some("main")
+        );
+        let no_main = json!({
+            "vcs": "git",
+            "heads": {"dev": {}},
+            "worktrees": [{"path": "/w", "branch": "other"}]
+        });
+        assert_eq!(initial_draft_load(&no_main, None).git_target.as_deref(), Some(""));
+
+        let hg_data = json!({
+            "vcs": "hg",
+            "worktrees": [{"path": "/main", "branch": "default", "main": true}],
+            "child": {
+                "error": "Parent folder not found.",
+                "source": {"path": "/main", "identity": "id-main", "branch": "default"},
+                "directory": "main-01",
+                "branch": "default-01",
+                "target": "kid"
+            }
+        });
+        let hg_child = initial_draft_load(&hg_data, Some("old"));
+        assert!(hg_child.hg);
+        assert!(hg_child.from_parent);
+        let kid_key = hg_key("branch", "kid", "");
+        assert_eq!(hg_child.saved.as_deref(), Some(kid_key.as_str()));
+        assert_eq!(hg_child.git_target, None);
+        assert_eq!(hg_child.child_error.as_deref(), Some("Parent folder not found."));
+        assert_eq!(
+            hg_child.edits,
+            DraftEdits {
+                directory: Some("main-01".into()),
+                prefix: Some(String::new()),
+                branch: Some("default-01".into()),
+                ..DraftEdits::default()
+            }
+        );
+
+        let empty_target = json!({
+            "vcs": "hg",
+            "child": {
+                "source": {"path": "/main", "identity": "id-main", "branch": "default"},
+                "directory": "d",
+                "branch": "b",
+                "target": ""
+            }
+        });
+        let empty = initial_draft_load(&empty_target, Some("saved-key"));
+        assert_eq!(empty.saved.as_deref(), Some(""));
+        assert!(empty.from_parent);
+
+        let error_only = json!({"vcs": "hg", "child": {"error": "Parent folder not found."}});
+        let error = initial_draft_load(&error_only, Some("saved-key"));
+        assert_eq!(error.saved.as_deref(), Some("saved-key"));
+        assert_eq!(error.edits, DraftEdits::default());
+        assert!(!error.from_parent);
+        assert_eq!(error.child_error.as_deref(), Some("Parent folder not found."));
     }
 }
