@@ -1383,8 +1383,6 @@ class Renderer:
                 self.reply(entry["summary"], mark_style="ok")
             if entry.get("partial"):
                 self.cut_note()
-        elif k == "tool_pair_warning":
-            self.notice(entry["notice"], "warn")
         elif k == "edit":
             data = {"when": "between turns" if entry["you"] else "", "before": entry["before"], "after": entry["after"],
                     "tokens_before": entry.get("tokens_before"), "tokens_after_est": entry.get("tokens_after_est"),

@@ -14,6 +14,15 @@ def append(d, *events):
             stream.write(json.dumps(event) + '\n')
 
 
+def test_history_ignores_old_tool_pair_warnings_but_keeps_compaction_notes(tmp_path):
+    (tmp_path / 'log').mkdir()
+    append(tmp_path, dict(kind='user', text='hello'), dict(kind='tool_pair_warning', notice='obsolete'),
+           dict(kind='compaction', tokens_before=5000, estimated_tokens_after=2000), dict(kind='assistant', text='ok'))
+    events = control.history(tmp_path)
+    assert [e['type'] for e in events] == ['user', 'compaction', 'assistant']
+    assert control.history_page(tmp_path)['history'] == events
+
+
 def test_history_windows_match_full_replay_and_extend_the_cached_index(client, tmp_path, monkeypatch):
     d = session.create(tmp_path, interactive=True)
     (d / 'log').mkdir(exist_ok=True)
