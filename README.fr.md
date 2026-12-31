@@ -396,7 +396,8 @@ conversations ordinaires ne s’exécutent pas dans un bac à sable. N’ouvrez 
 L’[application de bureau](desktop/README.md) fonctionne sous macOS, Linux x64 et Windows x64 (préversion).
 Pour la lancer depuis les sources, il faut aussi Node 22.12 ou plus récent et `freehand` dans le `PATH`.
 
-**[Windows natif](docs/windows.md) (préversion 0.2.1) :** installez Git for Windows et uv. Pour REDNIGHT,
+**[Windows natif](docs/windows.md) (préversion 0.2.1) :** nécessite Freehand 0.2.0 ou une version ultérieure.
+Installez Git for Windows et uv. Pour REDNIGHT,
 lancez `.\install.ps1` dans PowerShell à la racine de ce dépôt, puis `freehand doctor` pour vérifier Git Bash.
 `uv tool install --python 3.12 freehand-ai` installe la version Microsoft, **pas** celle de REDNIGHT.
 
