@@ -20,6 +20,9 @@ Cette édition communautaire de Microsoft Freehand n’est pas une version offic
 [Liste des fonctions (en chinois)](docs/local-features.md)
 
 > **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
+> Certaines captures proviennent de la
+> [branche de développement](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability).
+> Les boutons et leur disposition peuvent varier sur la branche par défaut.
 
 ![Arborescence, chronologie et schéma SVG en cas de défaut de cache](docs/assets/rednight/conversations-en.png)
 
@@ -295,6 +298,9 @@ pour le dépôt Git ou Mercurial local. Il n’est pas nécessaire de charger le
 
 ## 10 Flux de travail
 
+Dans la barre latérale, ce panneau s’appelle **Waterfall** sur la branche par défaut et **Workflow** sur la branche
+de développement.
+
 **Exécuter les tâches dans l’ordre par répertoire.**
 
 - **Amélioration** : Une colonne par flux affiche les phases de préparation, d’attente, d’exécution et de fin.
@@ -305,7 +311,7 @@ pour le dépôt Git ou Mercurial local. Il n’est pas nécessaire de charger le
 > **Exemple** : Dans la colonne `checks`, la mesure initiale est terminée et la simulation du retour arrière est
 > en cours. Les tests de charge et de bon fonctionnement attendent.
 
-![Trois files indépendantes](docs/assets/rednight/board-en.png)
+![Workflow : trois files distinctes pour trois répertoires de travail](docs/assets/rednight/board-en.png)
 
 <details>
 <summary>Autres vues : Notes partagées dans un flux</summary>
@@ -321,7 +327,7 @@ Dépliez une rubrique pour voir la capture correspondante.
 <details>
 <summary>Modes de conversation</summary>
 
-Choisissez le mode normal, la lecture seule ou le blocage de la saisie. La lecture seule réduit les erreurs de
+Choisissez le mode normal, la lecture seule ou le blocage de l’envoi. La lecture seule réduit les erreurs de
 manipulation sans isoler l’environnement.
 
 ![Modes de conversation](docs/assets/rednight/modes-en.png)
@@ -352,7 +358,10 @@ Choisissez `feature` dans les préfixes récents ou courants et ajoutez `image-c
 
 Recherchez les branches Git ou, dans Mercurial, les branches nommées et les signets ensemble.
 
-![Recherche de branches et de signets](docs/assets/rednight/picker-en.png)
+Dans la version de développement, vous pouvez activer **AI auto-commit** ici pour le répertoire de travail actuel.
+La fusion automatique nécessite une autorisation distincte.
+
+![À gauche, les branches Git ; à droite, les branches et signets Mercurial](docs/assets/rednight/picker-en.png)
 
 </details>
 
@@ -412,10 +421,11 @@ l’application et le service local. [Guide Windows](docs/windows.md)
 <details>
 <summary>Fiabilité et gestion des ressources</summary>
 
-- **Intégrité des appels d’outils.** Lors d’une modification ou d’un retour en arrière dans une conversation OpenAI
-  Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les modifications qui séparent
-  ces paires et sauvegarde les données endommagées au lieu de relancer les outils. Cela évite les erreurs HTTP 400
-  à répétition dues aux résultats sans appel correspondant.
+- **Appels d’outils et récupération.** Sur `local-dev`, lors d’une modification ou d’un retour en arrière dans une
+  conversation OpenAI Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les
+  modifications qui séparent les paires et sauvegarde les données endommagées pour limiter les erreurs HTTP 400
+  à répétition. La branche de développement utilise le moteur de Microsoft : l’API du modèle valide les modifications
+  sans rejet préalable en local.
 - **Index de l’historique.** L’index incrémental est réutilisé sur disque et libéré en mémoire après chaque
   requête. La sortie des outils se charge par blocs à l’ouverture, sans réduire le contexte du modèle.
 - **Annulation et stockage.** Revenez en arrière dans la conversation seule ou examinez les fichiers concernés.
