@@ -289,8 +289,8 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 
 F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/logic-review`、`/simplify`、
 `/refactor`、`/optimize`、`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、
-`/regression`、`/test-review`、`/tdd`、`/cleanup`、`/docs`、`/explore`、`/investigate`、`/compare`、`/architecture`
-作为内置消息命令，不自动列入新对话的技能列表。
+`/regression`、`/release-check`、`/test-review`、`/tdd`、`/cleanup`、`/docs`、`/explore`、`/investigate`、`/compare`、
+`/architecture` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；对话引用随正文排布，文件附件仍属于整条消息。
@@ -311,6 +311,8 @@ F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`
 `/regression` 对照改动前后的实际行为，按影响范围验证原有功能和下游入口，区分预期变化、新增回归、已有问题与未验证项。
 基准不足时不推断归属；不自动修复或切换用户工作区。
 `/acceptance` 依据已确认需求逐项核对交付证据，检查遗漏、偏差和额外改动，测试通过不等于验收通过。
+`/release-check` 默认只读核对候选版本、实际交付内容和目标渠道，按发布阶段区分阻塞问题、必需但未验证的事项和非阻塞建议。
+不自动构建、安装或发布，检查通过不代表获得发布授权。
 `/qa` 用隔离数据模拟用户操作，默认测试本次改动，重点探索组合操作和状态变化，核对反馈与实际结果并报告复现证据，不改代码。
 审核、验证、验收不主动改代码；这些约定由命令正文表达，不额外调度。
 `/debug` 依据复现和证据定位根因，区分只排查与修复。`/test` 按预期行为编写并运行自动化测试，尽可能验证回归用例修复前失败、修复后通过。

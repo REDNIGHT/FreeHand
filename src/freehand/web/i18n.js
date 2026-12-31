@@ -1507,6 +1507,7 @@
     "Quality assurance": "质量检查",
     "Refactoring": "重构",
     "Regression check": "回归检查",
+    "Release check": "发布检查",
     "Code review": "代码审查",
     "Simple design": "简约设计",
     "Code simplification": "代码简化",

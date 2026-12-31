@@ -1764,6 +1764,7 @@ export default {
   "Quality assurance": "Qualitätssicherung",
   "Refactoring": "Refactoring",
   "Regression check": "Regressionsprüfung",
+  "Release check": "Release-Prüfung",
   "Code review": "Codeprüfung",
   "Simple design": "Einfaches Design",
   "Code simplification": "Codevereinfachung",

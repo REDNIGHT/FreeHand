@@ -1037,6 +1037,11 @@ def test_regression_completion_and_separate_scopes(tmp_path, page):
     check_command_message(tmp_path, page, steps, ('regression',), 'regression-commands')
 
 
+def test_release_check_completion_and_acceptance_scope(tmp_path, page):
+    steps = {'release-check': '核对预览版安装包与更新渠道，不发布', 'acceptance': '按需求验收导出功能'}
+    check_command_message(tmp_path, page, steps, ('release-check',), 'release-check-commands')
+
+
 def test_tdd_completion_and_verification_scope(tmp_path, page):
     steps = {'tdd': '修复导出取消后重试出现重复记录的问题', 'verify': '核实导出相关回归测试的结果'}
     check_command_message(tmp_path, page, steps, ('tdd',), 'tdd-commands')

@@ -1733,6 +1733,7 @@ export default {
   "Quality assurance": "Контроль якості",
   "Refactoring": "Рефакторинг",
   "Regression check": "Перевірка регресій",
+  "Release check": "Перевірка релізу",
   "Code review": "Перевірка коду",
   "Simple design": "Просте проєктування",
   "Code simplification": "Спрощення коду",

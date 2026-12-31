@@ -25,7 +25,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
                           "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
-                          "handoff", "cleanup", "docs", "explore", "investigate", "compare", "regression"}
+                          "handoff", "cleanup", "docs", "explore", "investigate", "compare", "regression",
+                          "release-check"}
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -97,6 +98,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "regression": ("本次任务", "不修改实现、测试或配置", "不自动修复", "用户指定的基准", "未提交", "下游功能",
                        "可比的输入", "隔离工作副本", "不切换或回退", "跳过不能算通过", "削弱断言", "预期变化", "新增回归",
                        "已有问题", "偶发失败", "证据不足", "未验证", "复现方式"),
+        "release-check": ("只读检查", "不修改文件", "不自动合并、构建、打包、安装、推送、打标签、部署或发布",
+                          "发布规划", "候选版本", "实际发布", "提交", "版本号", "发布说明", "构建产物",
+                          "全新安装", "升级", "更新来源", "部分成功", "复用", "目标环境", "草稿",
+                          "阻塞问题", "未验证", "非阻塞建议", "不宣布具备发布条件", "不代表获得发布授权"),
         "acceptance": ("原始需求", "不修改代码或测试", "不从现有实现反推需求", "实际证据", "截图",
                        "需求遗漏", "实现偏差", "未经要求的额外改动", "测试通过不等于验收通过", "失败场景",
                        "实际交付版本", "独立验收", "复用可靠证据", "预期", "实际结果", "必需项未通过或未验证时，不宣布整体验收通过"),

@@ -1728,6 +1728,7 @@ export default {
   "Quality assurance": "Контроль качества",
   "Refactoring": "Рефакторинг",
   "Regression check": "Проверка регрессий",
+  "Release check": "Проверка релиза",
   "Code review": "Проверка кода",
   "Simple design": "Простое проектирование",
   "Code simplification": "Упрощение кода",

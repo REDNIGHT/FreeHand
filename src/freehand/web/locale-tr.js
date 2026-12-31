@@ -1724,6 +1724,7 @@ export default {
   "Quality assurance": "Kalite güvencesi",
   "Refactoring": "Yeniden düzenleme",
   "Regression check": "Regresyon kontrolü",
+  "Release check": "Sürüm kontrolü",
   "Code review": "Kod incelemesi",
   "Simple design": "Basit tasarım",
   "Code simplification": "Kodu sadeleştir",

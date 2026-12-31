@@ -1517,6 +1517,7 @@ export default {
   "Quality assurance": "品質檢查",
   "Refactoring": "重構",
   "Regression check": "回歸檢查",
+  "Release check": "發布檢查",
   "Code review": "程式碼審查",
   "Simple design": "簡約設計",
   "Code simplification": "簡化程式碼",
