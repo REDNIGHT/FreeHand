@@ -10,8 +10,9 @@ const commandNames = {
   "/compare": "Compare", "/debug": "Debugging", "/dispatch": "Task dispatch", "/docs": "Documentation",
   "/explore": "Project exploration", "/handoff": "Handoff", "/impact": "Impact analysis", "/init": "Initialization",
   "/logic-review": "Logic review", "/merge": "Merge", "/optimize": "Performance optimization", "/plan": "Plan",
-  "/qa": "Quality assurance", "/refactor": "Refactoring", "/review": "Code review", "/simple-design": "Simple design",
-  "/simplify": "Code simplification", "/tdd": "Test-driven development", "/test": "Testing",
+  "/qa": "Quality assurance", "/refactor": "Refactoring", "/regression": "Regression check", "/review": "Code review",
+  "/simple-design": "Simple design", "/simplify": "Code simplification", "/tdd": "Test-driven development",
+  "/test": "Testing", "/test-review": "Test review",
   "/trim": "Trim conversation", "/ui-polish": "UI polish", "/verify": "Verification",
   "/wait": "Wait", "/worktree": "Worktree",
 };
