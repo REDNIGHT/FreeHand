@@ -423,6 +423,53 @@ def test_pause_after_unsuccessful_turn_preserves_cause(board, monkeypatch, statu
     assert board.state()['held'] and board.task(sid)['stop'] == dict(reason=reason, detail='original reason')
 
 
+@pytest.mark.parametrize('outcome', ['replied', 'interrupted', 'error', None])
+def test_restart_defers_recovery_until_the_running_task_is_released(board, outcome):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    hub = board.client.hub
+    flow, c = hub.waterfall, hub.controller(a)
+    tree = flow.layout()
+    rows = flow.rows(tree, board.flow)
+    flow.change(tree, board.flow, rows, rows[0], 'running')
+    board.client.close()
+    with c.session_lock():
+        board.client = Client(Path(board.path))
+        assert board.state()['watching'] and not board.state()['active']
+        board.post('start', status=409)
+        if outcome:
+            c.emit(dict(type='turn_end', status=outcome, summary='原回合结果'))
+    wait_until(lambda: board.task(a)['stage'] != 'running', timeout=5)
+    state = board.state()
+    assert state['held'] and not state['active'] and not board.fake.requests
+    assert board.task(b)['stage'] == 'queued'
+    if outcome == 'replied':
+        assert board.task(a)['stage'] == 'done'
+    else:
+        reason = {'error': 'failed', 'interrupted': 'interrupted', None: 'restart'}[outcome]
+        assert board.task(a)['stage'] == 'stopped' and board.task(a)['stop']['reason'] == reason
+
+
+def test_short_external_lock_after_reply_preserves_execution_result(board, delayed_idle):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    board.post('edit', id=b, run='second task')
+    board.post('start')
+    c = board.client.hub.controller(a)
+    c.worker.join(5)
+    assert c.last_turn['status'] == 'replied'
+    with c.session_lock():
+        delayed_idle()
+        assert c.elsewhere and board.task(b)['stage'] == 'queued'
+    delayed_idle()  # The controller's external notification clears its in-memory last turn.
+    assert board.task(a)['stage'] == 'done'
+    delayed_idle()
+    assert board.task(b)['stage'] == 'done' and not board.state()['active']
+    assert len(board.fake.requests) == 2 and 'second task' in str(board.fake.requests[-1]['input'])
+
+
 def test_restart_does_not_reuse_a_previous_reply(board):
     hub = board.client.hub
     sid = board.create()

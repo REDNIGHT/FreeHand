@@ -87,8 +87,10 @@ def test_skip_unavailable_or_unrelated_previous_task(board, action):
     assert execution_context(board.fake.requests[-1]) == dict(done_count=0, queued_count=0)
 
 
-def test_failed_task_moved_to_done_is_not_a_handoff(board, monkeypatch):
-    a, failed, following = [board.create() for _ in range(3)]
+@pytest.mark.parametrize('retry', [False, True])
+def test_failed_task_moved_to_done_is_not_a_handoff(board, monkeypatch, retry):
+    a, following = board.create(), board.create()
+    failed = a if retry else board.create()
     run(board, a)
     controller = board.client.hub.controller(failed)
 
@@ -104,5 +106,8 @@ def test_failed_task_moved_to_done_is_not_a_handoff(board, monkeypatch):
     board.post('move', id=failed, stage='done')
     run(board, following)
     context = execution_context(board.fake.requests[-1])
-    assert context['done_count'] == 2 and context['previous']['id'] == a
+    if retry:
+        assert context == dict(done_count=1, queued_count=0)
+    else:
+        assert context['done_count'] == 2 and context['previous']['id'] == a
     assert 'private failure' not in str(context)

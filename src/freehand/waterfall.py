@@ -129,6 +129,14 @@ def stop_reason(status, detail):
     return dict(reason=reason, detail=detail)
 
 
+def recorded_stop(c, row):
+    # The marker may belong to a previous execution of the same conversation.
+    marker = workbench.read_json(c.dir / '.state' / 'workbench.json')
+    if row.get('started_at') and marker.get('time', 0) >= row['started_at']:
+        return stop_reason(marker.get('outcome'), marker.get('summary', ''))
+    return {'reason': 'restart'}
+
+
 def queue_reply(c, *, pending):
     # Keep this under the controller lock: the next dispatch can start as soon as the turn becomes idle.
     state = load_task(c.dir)
@@ -140,10 +148,9 @@ def queue_reply(c, *, pending):
     session._atomic_write_json(c.dir / FILE, state)
 
 
-def input_locked(c, board=None):
+def input_locked(c):
     if c.waterfall_stage == 'done' and c.workbench:
-        # Startup recovery can finish a task before the hub has published its waterfall.
-        active = (board or c.workbench.hub.waterfall).active
+        active = c.workbench.hub.waterfall.active
         return bool(active) and conversation_tree.task_flow(c.dir.name)['id'] in active
     if c.waterfall_stage == 'queued':
         return not conversation_tree.task_flow(c.dir.name)['held']
@@ -222,8 +229,6 @@ class Waterfall:
         self.pending = set()
         self.problems = {}  # A scheduling error must remain visible even if writing the tree failed.
         self.listeners = set()
-        if (auth.home() / 'conversation-tree.json').is_file():
-            self.recover()
 
     def close(self):
         with self.lock:
@@ -237,21 +242,23 @@ class Waterfall:
         return conversation_tree.layout(found, **changes)
 
     def recover(self):
-        tree = self.layout(background=True)
-        for fid, node in tree.empty_nodes.items():
-            if 'flow' not in node:
+        if not (auth.home() / 'conversation-tree.json').is_file():
+            return
+        with self.lock:
+            tree = self.layout(background=True)
+            for fid, node in tree.empty_nodes.items():
+                if 'flow' in node:
+                    self.recover_running(tree, fid)
+
+    def recover_running(self, tree, fid):
+        rows = self.rows(tree, fid, archived=True)
+        for row in rows:
+            if row['stage'] != 'running':
                 continue
-            rows = self.rows(tree, fid, archived=True)
-            for row in rows:
-                if row['stage'] == 'running':
-                    c = self.hub.controller(row['id'])
-                    if not c.locked_elsewhere():
-                        # The workbench marker can still be the reply to a previous run of this task.
-                        marker = workbench.read_json(c.dir / '.state' / 'workbench.json')
-                        stop = {'reason': 'restart'}
-                        if row.get('started_at') and marker.get('time', 0) >= row['started_at']:
-                            stop = stop_reason(marker.get('outcome'), marker.get('summary', ''))
-                        self.finish(tree, fid, rows, row, stop, pause=True)
+            c = self.hub.controller(row['id'])
+            with c.lock:
+                if not waiting_for_idle(c):
+                    self.finish(tree, fid, rows, row, recorded_stop(c, row), pause=True)
 
     def rows(self, tree, fid, *, archived=False):
         flow = tree.empty_nodes[fid]['flow']
@@ -314,7 +321,8 @@ class Waterfall:
                 except WorkbenchError as exc:
                     flow.update(rows=[], problem=str(exc))
                 flow['watching'] = flow['active'] or any(
-                    r['stage'] == 'queued' and (flow['held'] or r.get('blocked') is False) for r in flow['rows'])
+                    r['stage'] == 'running' or (r['stage'] == 'queued' and (flow['held'] or r.get('blocked') is False))
+                    for r in flow['rows'])
                 if flow['problem'] and not flow['active']:
                     flow['held'] = True
                 for sid in tree.children.get(fid, []):
@@ -361,7 +369,7 @@ class Waterfall:
                 session._atomic_write_json(c.dir / FILE, state)
             c.waterfall_stage = state['stage'] if state else None
             self.sync_mode(c)
-            c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c, self)})
+            c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c)})
 
     def restore(self, source, target, state):
         metadata, config = source / 'session.json', source / 'config.json'
@@ -467,7 +475,7 @@ class Waterfall:
         rows.insert(pos, dict(row, stage=stage))
         node = tree.empty_nodes[fid]
         node['flow'] = self.update_flow(node['project'], fid, held=held, order=[r['id'] for r in rows],
-                                        last_execution=last_execution)
+                                        last_execution=last_execution, starting=sid if stage == 'running' else None)
 
     def create(self, path, fid, flow, data, *, session_options=None, run=RUN):
         root = Path(path)
@@ -518,6 +526,9 @@ class Waterfall:
         if not start and (flow['held'] or fid not in self.active):
             return
         visible = [r for r in rows if not tree.nodes[r['id']].get('archived')]
+        if start:
+            require(not any(r['stage'] == 'running' for r in visible),
+                    'Wait for the previous run to finish. 请等待上次执行结束后再启动。', 409)
         row = next((r for r in visible if r['stage'] == 'stopped'), None)
         if not row:
             row = next((r for r in visible if r['stage'] == 'queued'), None)
@@ -587,14 +598,19 @@ class Waterfall:
         with c.lock:
             if not pause and waiting_for_idle(c):
                 return None
-            result = c.last_turn or {}
-            if pause and c.busy and not result:
+            result = c.last_turn
+            interrupt = pause and c.busy and not result
+            if interrupt:
                 c.interrupt()
-                stop = {'reason': 'paused'}
-            else:
-                stop = stop_reason(result.get('status'), result.get('summary', ''))
         rows = self.rows(tree, fid, archived=True)
-        self.finish(tree, fid, rows, task_row(rows, sid), stop, pause=pause)
+        row = task_row(rows, sid)
+        if interrupt:
+            stop = {'reason': 'paused'}
+        elif result:
+            stop = stop_reason(result.get('status'), result.get('summary', ''))
+        else:
+            stop = recorded_stop(c, row)
+        self.finish(tree, fid, rows, row, stop, pause=pause)
         return rows
 
     def settle_before_removal(self, sid):
@@ -614,7 +630,11 @@ class Waterfall:
                     with c.lock:
                         self.sync_mode(c)
                 changed = False
-                if fid in self.active and self.active[fid] in (None, c.dir.name):
+                if fid not in self.active and c.waterfall_stage == 'running' and not c.closed:
+                    # Startup deferred this task while another process held its session.
+                    self.recover_running(self.layout(background=True), fid)
+                    changed = True
+                elif fid in self.active and self.active[fid] in (None, c.dir.name):
                     tree = self.layout(background=True)
                     sid = self.active[fid]
                     rows = self.settle(tree, fid, sid) if sid else self.rows(tree, fid, archived=True)
