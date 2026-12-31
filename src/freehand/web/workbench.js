@@ -31,7 +31,12 @@
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
-  const commitDrafts = new Map();
+  const commitDrafts = new Map(Object.entries(recall("freehand.commitDrafts", {})));
+  function setCommitDraft(root, text) {
+    if (text) commitDrafts.set(root, text);
+    else commitDrafts.delete(root);
+    keep("freehand.commitDrafts", Object.fromEntries(commitDrafts));
+  }
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
@@ -1094,16 +1099,16 @@
       content.append(list, patch);
       const message = field(tr("Commit message"));
       message.input.value = commitDrafts.get(data.root) || "";
-      message.input.oninput = () => commitDrafts.set(data.root, message.input.value);
+      message.input.oninput = () => setCommitDraft(data.root, message.input.value);
       content.append(message.wrap, button(tr("Commit tracked changes…"), async () => {
         if (!await confirmDialog(tr("Commit to Mercurial?"),
           tr("Includes all tracked changes and added files. Unknown files stay untracked."), tr("Commit"))) return;
         const said = message.input.value;
-        commitDrafts.delete(data.root);
+        setCommitDraft(data.root, "");
         try {
           await op("commit", { message: said });
           if (message.input.value === said) message.input.value = "";
-        } catch (err) { commitDrafts.set(data.root, said); throw err; }
+        } catch (err) { setCommitDraft(data.root, said); throw err; }
       }));
     });
     tab("History", tr("History"), () => {
@@ -1550,7 +1555,7 @@
           message.wrap.firstElementChild.classList.add("sr");
           message.input.placeholder = tr("Commit message");
           message.input.value = commitDrafts.get(data.root) || "";
-          message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
+          message.input.addEventListener("input", () => setCommitDraft(data.root, message.input.value));
           const selectedPaths = (action) => {
             if (!chosen.size) throw new Error("Select files first.");
             const paths = [];
@@ -1574,11 +1579,11 @@
             if (!await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
               + "Only the index is committed.", "Commit")) return;
             const said = message.input.value;
-            commitDrafts.delete(data.root);
+            setCommitDraft(data.root, "");
             try {
               await op("commit", { message: said });
               if (message.input.value === said) message.input.value = "";
-            } catch (err) { commitDrafts.set(data.root, said); throw err; }
+            } catch (err) { setCommitDraft(data.root, said); throw err; }
           });
           const line = row(message.wrap, commit);
           line.classList.add("git-commit");
