@@ -1026,6 +1026,49 @@ def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, 
     review_screenshots(page, 'waterfall-manager')
 
 
+def test_pinned_manager_requeues_starts_and_pauses_on_open_board(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager, first, second = (board.create() for _ in range(3))
+    for sid, title in zip((manager, first, second), ('任务管理', '复查注册流程', '补充接口测试')):
+        session.set_title(hub.controller(sid).dir, title)
+    board.post('pin', id=manager)
+    board.queue(second)
+    show(board, page)
+    click(page, '.wf-dot.pinned')
+    page.wait_for(f"view.session === '{manager}' && !$('input').disabled")
+    managing, running, release = threading.Event(), threading.Event(), threading.Event()
+
+    def hold(event, reply):
+        event.set()
+        release.wait(30)
+        return [say(reply)]
+
+    def command(op, **data):
+        hub.workbench.post('flow', dict(session=manager, op=op, **data))
+
+    board.fake.script[:] = [lambda _: hold(managing, '已调整排队顺序，启动后暂停了本流。'),
+                            lambda _: hold(running, '检查完成')]
+    try:
+        page.eval("setInput('把注册流程移到结束区，再改为检查手机号注册并排到队首。启动后暂停本流。'); $('send').click()")
+        assert managing.wait(10)
+        command('move', target=first, stage='done')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.done[data-id="{first}"]`)')
+        command('queue', target=first, front=True, run='检查手机号注册')
+        page.wait_for(f"[...document.querySelectorAll('.wf-dot.queued')].at(-1)?.dataset.id === '{first}'")
+        command('start')
+        assert running.wait(10)
+        page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{first}'")
+        command('pause')
+        page.wait_for("!!document.querySelector('.wf-dot.stopped') && !!document.querySelector('.wf-control.held')")
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    assert page.eval(f"view.session === '{manager}'")
+    assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
+    assert not page.exceptions
+    review_screenshots(page, 'waterfall-manager-paused')
+
+
 def test_drag_order_and_restore_archive(board, chrome_page):
     from test_web_conversation_tree import drag
 
