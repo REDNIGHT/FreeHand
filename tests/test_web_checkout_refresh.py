@@ -416,11 +416,11 @@ def test_git_branch_actions_disambiguate_tags_and_load_push_target_on_click(proj
     monkeypatch.setattr(gitflow, 'pull_request', lambda *_: None)
     watch(page, project, create(project), 'Branches')
     page.eval('''window.refreshed = false;
-        addEventListener('freehand-checkout-refreshed', () => window.refreshed = true, {once:true});
-        [...document.querySelectorAll('.git-content .wb-row')]
-        .find(row => row.querySelector('code').textContent === 'topic').querySelector('button:last-child').click()''')
-    page.wait_for('dialog.open')
-    page.eval("dialog.querySelector('.danger').click()")
+        addEventListener('freehand-checkout-refreshed', () => window.refreshed = true, {once:true})''')
+    hover_branch(page, 'topic')
+    click(page, '[data-branch=topic] .ref-merge')
+    assert 'Merge topic into main?' in page.eval('dialog.innerText')
+    click(page, 'dialog .danger')
     page.wait_for('window.refreshed && reads.length === 1')
     assert git(root, 'log', '-1', '--format=%s').strip() == 'on branch only'
     assert page.eval("reads[0].includes('tab=Branches')")
