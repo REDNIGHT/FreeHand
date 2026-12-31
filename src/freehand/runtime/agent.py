@@ -1067,6 +1067,13 @@ class Agent:
         self.journal("tool_pair_warning", notice=notice)
         self.observe("tool_pair_warning", notice=notice)
 
+    def _reject_unpaired_edit(self, items: list[dict[str, Any]], *, offline: bool = False) -> None:
+        self.archive_unpaired(items, "Rejected offline context edit" if offline else "Rejected context edit")
+        # A tool can write the file successfully even when the edit fails. Notify after the batch's real results.
+        self.notes.append("[harness] The transcript.json edit was rejected locally: unmatched tool calls or results. "
+                          "The previous context was kept. Keep or remove each function_call together with its "
+                          "function_call_output (same call_id, call first). Leave pending calls unchanged.")
+
     def repair_tool_pairs(self) -> int:
         """A legacy transcript may already be damaged, with no clean version to revert to."""
         invalid: set[int] = set()
@@ -1153,7 +1160,8 @@ class Agent:
         # Checkpoints advance saved_len. Recovery still starts at the model's accepted input, even if a
         # second tool rewrites a prefix shortened by the first. Never persist this boundary across turns.
         start = self.saved_len if response_start is None else response_start
-        tail = self._edit_tail if response_start is not None and self.edited_pending else self.items[start:]
+        mid_batch = response_start is not None
+        recovery = self._edit_tail if mid_batch and self.edited_pending else self.items[start:]
         try:
             items = self._transcript_items(raw)
         except Exception as exc:  # noqa: BLE001
@@ -1161,12 +1169,12 @@ class Agent:
             self.transcript_sha = sha(raw)
             return
         # A checkpoint can already contain the batch's calls. Deduplicate only the live copy, not recovery.
-        keep = [item for item in tail if item not in items] if response_start is not None else tail
-        candidate = items + keep
-        if not self.valid_edit_pairs(candidate, response_start is not None):
+        tail = [item for item in recovery if item not in items] if mid_batch else recovery
+        candidate = items + tail
+        if not self.valid_edit_pairs(candidate, mid_batch):
             # Keep the in-flight calls AND their actual results; last_good predates their execution.
-            self.archive_unpaired(items, "Rejected context edit")
-            self.save_transcript(good=response_start is None)
+            self._reject_unpaired_edit(items)
+            self.save_transcript(good=not mid_batch)
             self.save_meta()
             return
         before, bytes_before = self.saved_len, self.saved_bytes
@@ -1181,8 +1189,7 @@ class Agent:
             # Preserve that prefix, not the new edit on disk or the unsaved results in tail.
             if when == "mid-turn":
                 write_json(self.state_dir / "transcript.last_good.json", {"items": self.items[:start]})
-            self._edit_tail = tail
-        tail = keep
+            self._edit_tail = recovery
         self.items = self.items + extra if append_view else candidate
         self.transcript_sha = sha(raw)
         if not append_view:
@@ -2015,7 +2022,7 @@ class Agent:
                 if sha(accepted) == saved_sha:
                     unpaired = not self.valid_pairs(self.items)
                     if unpaired:
-                        self.archive_unpaired(self.items, "Rejected offline context edit")
+                        self._reject_unpaired_edit(self.items, offline=True)
                     # Valid edits stay on disk for the normal between-turn validation and rejection path.
                     self.items = self._transcript_items(accepted)
                     self.transcript_sha = saved_sha

@@ -678,6 +678,7 @@ def test_accepted_offline_transcript_edit_updates_last_good(tmp_path):
 
     assert len(srv.requests) == 2
     assert any("offline" in json.dumps(item) for item in srv.requests[1]["input"])
+    assert not any("edit was rejected locally" in note for note in developer_texts(srv.requests[1]["input"]))
     assert any("offline" in json.dumps(item) for item in json.loads(good.read_text())["items"])
     assert meta(h)["transcript_edits"] == 1 and meta(h)["transcript_edit_pending"] is False
     assert len(calltrace.Reader(calltrace.trace_dir(h)).edits) == 1
@@ -1195,6 +1196,7 @@ def test_edit_cannot_split_a_tool_pair(tmp_path, missing, restart):
         sent = srv.requests[-1]['input']
         assert [it['type'] for it in sent if it.get('call_id')] == ['function_call', 'function_call_output']
         assert 'second' in str(sent) and agent.meta['bash_calls'] == 1
+        assert sum('edit was rejected locally' in note for note in developer_texts(sent)) == 1
     finally:
         srv.close()
 
@@ -1237,6 +1239,10 @@ def test_rejecting_mid_turn_orphan_keeps_the_executed_pair_and_rewind_is_safe(tm
         assert calls == [1] and len(srv.requests) == 2
         sent = srv.requests[1]['input']
         assert [it.get('output') for it in sent if it.get('call_id')] == [None, 'actual result']
+        feedback = [note for note in developer_texts(sent) if 'edit was rejected locally' in note]
+        assert len(feedback) == 1 and 'previous context was kept' in feedback[0]
+        assert 'call_id' in feedback[0] and 'function_call_output' in feedback[0]
+        assert 'transcript.unpaired.' not in str(sent) and 'recoverable' not in str(sent)
         cut = next(i for i, it in enumerate(agent.items) if it.get('type') == 'function_call_output')
         with pytest.raises(ValueError):
             agent.rewind_to(cut)
@@ -1311,5 +1317,7 @@ def test_mid_batch_edit_cannot_answer_a_still_pending_tool(tmp_path):
         sent = srv.requests[-1]['input']
         assert [i['output'] for i in sent if i.get('type') == 'function_call_output'] == ['real 1', 'real 2']
         assert 'premature' in next((h / '.state').glob('transcript.unpaired.*.json')).read_text()
+        last_result = max(i for i, item in enumerate(sent) if item.get('type') == 'function_call_output')
+        assert any('edit was rejected locally' in note for note in developer_texts(sent[last_result + 1:]))
     finally:
         srv.close()
