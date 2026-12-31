@@ -16,6 +16,8 @@ pub mod gitops;
 pub mod history;
 pub mod markdown;
 pub mod merge;
+pub mod project_skills;
+pub mod remote_rows;
 pub mod model;
 pub mod models;
 pub mod quotes;

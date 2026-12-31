@@ -280,9 +280,119 @@ pub fn trim_payload(text: &str, plan: Option<&Value>) -> Value {
     }
 }
 
+/// Static English captions for built-in slash commands (`command-chips.js::commandNames`).
+/// The display layer translates these keys with the UI catalog.
+pub const COMMAND_NAMES: &[(&str, &str)] = &[
+    ("/new", "New conversation"),
+    ("/model", "Model"),
+    ("/effort", "Reasoning"),
+    ("/diff", "Changes"),
+    ("/undo", "Undo"),
+    ("/rewind", "Rewind"),
+    ("/context", "Context"),
+    ("/rename", "Rename"),
+    ("/export", "Export"),
+    ("/copy", "Copy"),
+    ("/pin", "Pin"),
+    ("/archive", "Archive"),
+    ("/mcp", "MCP"),
+    ("/skills", "Skills"),
+    ("/add-dir", "Add a folder"),
+    ("/remove-dir", "Remove folder"),
+    ("/login", "Sign in"),
+    ("/settings", "Settings"),
+    ("/help", "Help"),
+    ("/acceptance", "Acceptance testing"),
+    ("/architecture", "Architecture"),
+    ("/cleanup", "Cleanup"),
+    ("/commit", "Commit"),
+    ("/compare", "Compare"),
+    ("/debug", "Debugging"),
+    ("/dispatch", "Task dispatch"),
+    ("/docs", "Documentation"),
+    ("/explore", "Project exploration"),
+    ("/handoff", "Handoff"),
+    ("/impact", "Impact analysis"),
+    ("/init", "Initialization"),
+    ("/investigate", "Technical investigation"),
+    ("/logic-review", "Logic review"),
+    ("/merge", "Merge"),
+    ("/optimize", "Performance optimization"),
+    ("/plan", "Plan"),
+    ("/qa", "Quality assurance"),
+    ("/refactor", "Refactoring"),
+    ("/regression", "Regression check"),
+    ("/release-check", "Release check"),
+    ("/review", "Code review"),
+    ("/simple-design", "Simple design"),
+    ("/simplify", "Code simplification"),
+    ("/tdd", "Test-driven development"),
+    ("/test", "Testing"),
+    ("/test-review", "Test review"),
+    ("/trim", "Trim conversation"),
+    ("/ui-polish", "UI polish"),
+    ("/verify", "Verification"),
+    ("/wait", "Wait"),
+    ("/worktree", "Worktree"),
+];
+
+pub fn command_name(key: &str) -> Option<&'static str> {
+    COMMAND_NAMES
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, label)| *label)
+}
+
+/// Pure view model for `command-chips.js::commandDetail`: built-in commands with a known caption
+/// prepend that caption plus `": "`; non-built-ins mark the detail as `raw`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandDetail {
+    pub command_name: Option<&'static str>,
+    pub description: String,
+    pub raw: bool,
+}
+
+pub fn command_detail(key: &str, description: &str, builtin: bool) -> CommandDetail {
+    CommandDetail {
+        command_name: if builtin { command_name(key) } else { None },
+        description: description.to_string(),
+        raw: !builtin,
+    }
+}
+
+/// `commandMenuHeader(menu, prefix, refresh)` label, or `None` when there is no prefix.
+pub fn command_menu_header(prefix: &str, empty: bool) -> Option<&'static str> {
+    if prefix.is_empty() {
+        None
+    } else if empty {
+        Some("No matches")
+    } else if prefix == "//" {
+        Some("Network skills")
+    } else {
+        Some("Commands · Skills")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_names_detail_and_menu_header() {
+        assert_eq!(command_name("/test-review"), Some("Test review"));
+        assert_eq!(command_name("/nope"), None);
+        let detail = command_detail("/regression", "Check regressions", true);
+        assert_eq!(detail.command_name, Some("Regression check"));
+        assert_eq!(detail.description, "Check regressions");
+        assert!(!detail.raw);
+        let skill = command_detail("/pdf", "Read PDFs", false);
+        assert_eq!(skill.command_name, None);
+        assert!(skill.raw);
+        assert_eq!(command_menu_header("", false), None);
+        assert_eq!(command_menu_header("/", true), Some("No matches"));
+        assert_eq!(command_menu_header("//", false), Some("Network skills"));
+        assert_eq!(command_menu_header("/", false), Some("Commands · Skills"));
+    }
 
     #[test]
     fn prose_masks_code_without_moving_offsets() {

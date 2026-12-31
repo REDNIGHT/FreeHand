@@ -1404,6 +1404,7 @@ impl HgTarget {
             branch: self.branch.clone(),
             bookmark: self.bookmark.clone(),
             node: node.to_string(),
+            ..Default::default()
         }
     }
 }
@@ -2695,6 +2696,7 @@ mod tests {
                     branch: "feat".into(),
                     bookmark: "mark".into(),
                     node: "n1".into(),
+                    ..Default::default()
                 },
             ),
             (
@@ -2704,6 +2706,7 @@ mod tests {
                     branch: "feat".into(),
                     bookmark: "mark".into(),
                     node: "n2".into(),
+                    ..Default::default()
                 },
             ),
             (
@@ -2713,6 +2716,7 @@ mod tests {
                     branch: "other".into(),
                     bookmark: "other-mark".into(),
                     node: "n0".into(),
+                    ..Default::default()
                 },
             ),
         ];
@@ -2900,6 +2904,7 @@ mod tests {
             branch: "default".into(),
             bookmark: "mark".into(),
             node: "n".into(),
+            ..Default::default()
         };
         let status = BookmarkStatus {
             value: " bm ".into(),
