@@ -3,7 +3,8 @@
 
 [Cómo ejecutar esta versión](#cómo-ejecutar-esta-versión) ·
 [Código fuente](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
-[Microsoft Freehand](https://github.com/microsoft/FreeHand)
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand · Edición REDNIGHT
 
