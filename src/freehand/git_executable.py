@@ -1,4 +1,4 @@
-"""Use a capable Git for worktrees and commit statistics without changing the service's PATH."""
+"""Select Git by command capability without changing the service's PATH."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -12,6 +12,9 @@ import tempfile
 
 WORKTREE_LIST = ('worktree', 'list', '--porcelain', '-z')
 FILTERED_LOG = ('log', '--since-as-filter=@1', '--branches', '--')
+MAINLINE_FETCH = ('fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap=')
+# An empty wildcard match succeeds even in an unborn bare repository. Never probe against a user's remote.
+FETCH_PROBE = (*MAINLINE_FETCH, '--dry-run', '--', '.', 'refs/heads/*:refs/remotes/probe/*')
 MACOS = sys.platform == 'darwin'
 SYSTEM_GIT = '/usr/bin/git'
 LOCAL_GITS = ('/opt/homebrew/bin/git', '/usr/local/bin/git')
@@ -25,6 +28,8 @@ def git_command(prefix: Sequence[str], *args: str) -> list[str]:
             argv[0] = _capable_git(path, WORKTREE_LIST)
         elif args[:1] == ('log',) and any(arg.startswith('--since-as-filter=') for arg in args):
             argv[0] = _capable_git(path, FILTERED_LOG)
+        elif args[:len(MAINLINE_FETCH)] == MAINLINE_FETCH:
+            argv[0] = _capable_git(path, FETCH_PROBE)
     return argv
 
 
@@ -41,7 +46,7 @@ def _probe(cwd: str, binary: str, *args: str) -> tuple[int, bytes]:
 
 @lru_cache(maxsize=8)
 def _capable_git(path: str, probe: tuple[str, ...]) -> str:
-    # Finder can expose only Apple's Git. Respect custom binaries and never retry a user's worktree operation.
+    # Finder can expose only Apple's Git. Respect custom binaries and never retry a user's operation.
     if which('git', path=path) != SYSTEM_GIT:
         return 'git'
     candidates = [g for g in LOCAL_GITS if os.path.isfile(g) and os.access(g, os.X_OK)]
@@ -53,7 +58,7 @@ def _capable_git(path: str, probe: tuple[str, ...]) -> str:
         with tempfile.TemporaryDirectory() as cwd:
             if _probe(cwd, SYSTEM_GIT, 'init', '--bare', '--template=')[0] != 0:
                 return 'git'
-            # Apple Git rejects an unknown log argument with 128, but worktree options with 129.
+            # Apple Git rejects an unknown log argument with 128, but worktree and fetch options with 129.
             unsupported = 128 if probe == FILTERED_LOG else 129
             if _probe(cwd, SYSTEM_GIT, *probe)[0] != unsupported:
                 return 'git'
@@ -61,7 +66,7 @@ def _capable_git(path: str, probe: tuple[str, ...]) -> str:
                 status, data = _probe(cwd, binary, *probe)
                 if status != 0:
                     continue
-                if probe == FILTERED_LOG or (data.startswith(b'worktree ') and data.endswith(b'\0\0')):
+                if probe != WORKTREE_LIST or (data.startswith(b'worktree ') and data.endswith(b'\0\0')):
                     return binary
     except OSError:
         pass  # Preserve Git's own diagnostic if a probe cannot run.

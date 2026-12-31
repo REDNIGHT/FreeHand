@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target, remote_choices
+from freehand.git_executable import MAINLINE_FETCH, git_command
 from freehand.vcs import hg
 from freehand.workbench import GIT, WorkbenchError, git, read_git, require, run
 
@@ -142,20 +143,24 @@ def _counts(root: Path, node: str, tip: str) -> tuple[int, int]:
 
 
 def _remote_tip(root: Path, url: str, ref: str, update: str | None) -> str:
-    fetch = [*NETWORK, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap=', '--']
+    def fetch(refspec: str) -> None:
+        run(root, git_command(NETWORK, *MAINLINE_FETCH, '--', url, refspec), timeout=120)
+
     try:
         if update:
             # The confirmation fetch both rechecks the remote tip and updates just its tracking ref.
             tracking = f'refs/remotes/{update}'
-            run(root, [*fetch, url, f'{ref}:{tracking}'], timeout=120)
+            fetch(f'{ref}:{tracking}')
             return read_git(root, 'rev-parse', '--verify', tracking, names=[]).strip()
         result = run(root, [*NETWORK, 'ls-remote', '--heads', '--', url, ref])
         tip = result.split()[0] if result else ''
         if tip and not gitflow._try(root, 'rev-parse', '--verify', f'{tip}^{{commit}}'):
             # The preview only needs ancestry. Leave refs and the checkout unchanged on cancellation.
-            run(root, [*fetch, url, ref], timeout=120)
+            fetch(ref)
         return tip
-    except WorkbenchError:
+    except WorkbenchError as exc:
+        if exc.code == 'git_fetch_options':
+            raise
         raise WorkbenchError('Cannot check the remote. 无法检查远端。', 409) from None
 
 

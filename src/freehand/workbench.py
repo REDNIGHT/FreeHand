@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
                       workbench_state)
-from freehand.git_executable import WORKTREE_LIST, git_command
+from freehand.git_executable import MAINLINE_FETCH, WORKTREE_LIST, git_command
 from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
@@ -105,6 +105,11 @@ def run(cwd: Path, args: list[str] | str, timeout: int = 20, *, literal: bool = 
         name = args[0] if isinstance(args, list) else "the editor"
         raise WorkbenchError(f"Could not start {name}. Is it installed?", 409) from None
     # Git reports unsupported options as usage errors (129), even when stderr is localized.
+    if result.returncode == 129 and set(MAINLINE_FETCH).issubset(args):
+        raise WorkbenchError("Git does not support the required fetch options (--no-write-fetch-head, --refmap=). "
+                             "Upgrade Git or check Freehand's PATH, then restart Freehand. "
+                             "Git 不支持所需的拉取参数。请升级 Git 或检查 Freehand 的 PATH，然后重启 Freehand。",
+                             409, code="git_fetch_options")
     if result.returncode == 129 and args == git_command(GIT, *WORKTREE_LIST):
         executable = shutil.which(args[0]) or args[0]
         try:

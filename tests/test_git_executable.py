@@ -7,9 +7,9 @@ import shutil
 
 import pytest
 
-from freehand import git_executable as selection, gitflow, vcs, workbench
+from freehand import git_executable as selection, gitflow, mainline_push, vcs, workbench
 from test_gitflow import client as git_client, repo, switch
-from test_workbench import create, get
+from test_workbench import create, get, git
 
 
 client = git_client
@@ -73,6 +73,49 @@ def test_commit_stats_select_git_independently_of_worktree_support(client, tmp_p
     assert selection.git_command(vcs.GIT, 'log', '--format=%ct')[0] == 'git'
     assert selection.git_command(vcs.GIT, *selection.WORKTREE_LIST)[0] == 'git'
     assert shutil.which('git') == system
+
+
+OLD_FETCH = 'case "$*" in *--no-write-fetch-head*) exit 129 ;; esac'
+
+
+def test_mainline_fetch_selects_a_capable_git_without_changing_preview_state(tmp_path, monkeypatch):
+    remote, root = tmp_path / 'remote', tmp_path / 'checkout'
+    remote.mkdir()
+    repo(remote)
+    git(tmp_path, 'clone', str(remote), str(root))
+    before = git(root, 'show-ref', '--head')
+    fetch_head = root / '.git' / 'FETCH_HEAD'
+    fetch_head.write_text('previous fetch')
+    (remote / 'a.txt').write_text('new work')
+    git(remote, 'commit', '-am', 'remote update')
+    tip = git(remote, 'rev-parse', 'HEAD').strip()
+    system = wrapper(tmp_path / 'Apple Git', OLD_FETCH)
+    local = wrapper(tmp_path / 'local git', '')
+    graphical_path(monkeypatch, system, wrapper(tmp_path / 'old', OLD_FETCH), local)
+    ref = 'refs/heads/main'
+    assert mainline_push._remote_tip(root, str(remote), ref, None) == tip
+    assert git(root, 'rev-parse', '--verify', f'{tip}^{{commit}}').strip() == tip
+    assert git(root, 'show-ref', '--head') == before
+    assert fetch_head.read_text() == 'previous fetch'
+    assert (root / 'a.txt').read_text() == 'one\n' and not git(root, 'status', '--porcelain')
+    assert mainline_push._remote_tip(root, str(remote), ref, 'origin/main') == tip
+    assert git(root, 'rev-parse', 'origin/main').strip() == tip
+    assert fetch_head.read_text() == 'previous fetch'
+    assert selection.git_command(vcs.GIT, 'fetch', 'origin')[0] == 'git'
+    assert shutil.which('git') == system
+
+
+def test_unsupported_mainline_fetch_reports_options_without_the_remote(tmp_path, monkeypatch):
+    repo(tmp_path)
+    system = wrapper(tmp_path / 'Apple Git', OLD_FETCH)
+    graphical_path(monkeypatch, system)
+    remote = str(tmp_path / 'private-remote')
+    with pytest.raises(workbench.WorkbenchError, match='Cannot check the remote') as missing:
+        mainline_push._remote_tip(tmp_path, remote, 'refs/heads/main', None)
+    assert remote not in str(missing.value)
+    with pytest.raises(workbench.WorkbenchError, match='--no-write-fetch-head') as exc:
+        mainline_push._remote_tip(tmp_path, remote, 'refs/heads/main', 'origin/main')
+    assert exc.value.status == 409 and remote not in str(exc.value)
 
 
 def test_no_compatible_git_retains_strict_error(tmp_path, monkeypatch):
