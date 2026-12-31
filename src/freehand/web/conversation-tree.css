@@ -11,13 +11,12 @@
   .resize-side::after { left: 0; }
 }
 #sessions .side-head { margin-inline: 12px; }
-#conversation-tree > .side-head::before { content: ""; position: absolute; inset: 0 -12px auto;
-  height: 1px; background: var(--hair); pointer-events: none; }
 #pinned-list, #conversation-list, #project-list { padding-inline: 12px; }
 #project-list > .proj { margin-inline: -12px; }
 :is(#tree-groups, #project-list) > .proj { padding-inline: 12px; }
 /* The project bounds the sticky bar. Its opaque backing stays behind the button's hover and drag highlights. */
-.tree-project-bar { position: sticky; top: var(--side-heading-height); z-index: 1; background: var(--side); }
+.tree-project-bar { position: sticky; top: var(--side-heading-height); z-index: 1; background: var(--side);
+  margin-inline: -12px; padding-inline: 12px; box-shadow: inset 0 1px var(--hair); }
 #tree-groups > .proj:nth-child(even), #tree-groups > .proj:nth-child(even) > .tree-project-bar {
   background: var(--side-band); }
 #tree-groups .tree-row { scroll-margin-top: calc(var(--side-heading-height) + var(--project-heading-height)); }
