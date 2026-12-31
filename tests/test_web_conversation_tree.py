@@ -710,7 +710,7 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
             page.eval(f"{head}.focus()")
             assert page.eval("""(() => {
               const head = document.activeElement, tools = [...head.querySelectorAll('.tools button')];
-              return head.offsetHeight === 34 && getComputedStyle(head.querySelector('.name')).fontSize === '14px'
+              return head.offsetHeight === 34 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
                 && head.querySelector('.fold-mark').getBoundingClientRect().width === 20 && tools.length >= 2
                 && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 34 &&
                     b.querySelector('svg').getBoundingClientRect().width === 20);

@@ -252,7 +252,7 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 .proj { margin-bottom: 6px; }
 .proj-head { position: relative; display: flex; align-items: center; gap: 5px; padding: 0 8px 0 5px;
              min-height: 34px; border-radius: 8px; cursor: pointer;
-             font-size: var(--text-l); font-weight: 500; color: var(--muted); }
+             font-size: 18px; font-weight: 500; color: var(--muted); }
 .proj-head:hover { background: var(--hover); color: var(--ink); }
 .proj.here .proj-head { color: var(--ink); }
 .proj-head > .fold-mark { flex: none; width: 20px; height: 20px; color: var(--muted); }
