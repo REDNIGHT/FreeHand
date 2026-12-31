@@ -170,18 +170,14 @@ pub fn directory_status(
     ("new", "")
 }
 
-/// Valid branch name (Git rules; Mercurial names use the generic identifier subset).
+/// Valid branch name: Mercurial reuses the bookmark/validName identifier rules, while Git matches
+/// `branchStatus`'s regexes and JavaScript UTF-16 `length <= 200` limit.
 pub fn valid_branch_name(reference: &str, hg: bool) -> bool {
-    if reference.is_empty() || reference.len() > 200 {
-        return false;
-    }
     if hg {
-        return reference
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '/'))
-            && !reference.starts_with('/')
-            && !reference.ends_with('/')
-            && !reference.contains("//");
+        return valid_hg_bookmark_name(reference);
+    }
+    if reference.is_empty() || reference.encode_utf16().count() > 200 {
+        return false;
     }
     if reference.starts_with('-')
         || reference == "HEAD"
@@ -189,11 +185,12 @@ pub fn valid_branch_name(reference: &str, hg: bool) -> bool {
         || reference.contains("..")
         || reference.contains("@{")
         || reference.contains("//")
+        || reference.split('/').any(|part| part.starts_with('.'))
+        || reference.contains(".lock/")
+        || reference.ends_with(".lock")
         || reference.ends_with('.')
         || reference.ends_with('/')
         || reference.starts_with('/')
-        || reference.contains(".lock")
-        || reference.split('/').any(|part| part.starts_with('.') || part.ends_with('.'))
     {
         return false;
     }
@@ -974,6 +971,22 @@ mod tests {
         assert_eq!(branch_status("tip", &[], &[], true, true, &[]).0, "invalid");
         assert_eq!(branch_status("feat name", &[], &[], true, true, &[]).0, "new");
         assert_eq!(branch_status(&"a".repeat(81), &[], &[], true, true, &[]).0, "invalid");
+        assert!(valid_branch_name("a./b", false));
+        assert!(valid_branch_name("foo.locker", false));
+        assert!(!valid_branch_name("foo.lock/bar", false));
+        assert!(!valid_branch_name("foo.lock", false));
+        assert!(!valid_branch_name("a/.hidden", false));
+        assert!(!valid_branch_name(&"a".repeat(201), false));
+        assert!(valid_branch_name(&"a".repeat(200), false));
+        assert!(valid_branch_name(&"界".repeat(200), false));
+        assert!(!valid_branch_name(&"界".repeat(201), false));
+        assert!(valid_branch_name(&"😀".repeat(100), false));
+        assert!(!valid_branch_name(&"😀".repeat(101), false));
+        assert!(valid_branch_name("feat name", true));
+        assert!(!valid_branch_name("123", true));
+        assert!(!valid_branch_name("tip", true));
+        assert!(valid_branch_name("feat/a", true));
+        assert!(!valid_branch_name(".dot", true));
     }
 
     #[test]

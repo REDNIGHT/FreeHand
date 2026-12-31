@@ -1043,6 +1043,22 @@ impl HgTargetMap {
             .map(|(key, target)| (key.clone(), target.display_ref()))
             .collect()
     }
+
+    /// `p.hgTargets.get(key)?.ref || ''` used as the submitted `target` in `freehandNewSession`.
+    pub fn submitted_ref(&self, key: &str) -> Value {
+        self.get(key)
+            .and_then(|target| target.reference.as_ref())
+            .map(HgTargetRef::to_value)
+            .unwrap_or_else(|| Value::String(String::new()))
+    }
+
+    /// Ordered `(key, ref || '')` pairs for `NewSessionReady::hg_targets`.
+    pub fn target_refs(&self) -> Vec<(String, Value)> {
+        self.entries
+            .iter()
+            .map(|(key, target)| (key.clone(), self.submitted_ref(key)))
+            .collect()
+    }
 }
 
 /// Explicit `{path, identity}` source passed to `addTarget` (a loaded tree or `child.source`).
@@ -1340,11 +1356,18 @@ pub struct TreeChoice {
     pub path: String,
     pub chosen: bool,
     pub disabled: bool,
+    pub main: bool,
+    pub branch_label: String,
+    pub bookmark: Option<String>,
+    pub info: String,
+    pub info_running: bool,
+    pub info_title: Option<String>,
 }
 
 /// Pure part of `drawTrees`: prefix-group priority sort (stable), query substring filter against
-/// path / short path / branch / bookmark, disable rule, and chosen-row marking.
-/// `query` is expected to be already trimmed and lower-cased, as `drawPanel` prepares it.
+/// path / short path / branch / bookmark, disable rule, chosen-row marking and row display text.
+/// `query` is expected to be already trimmed and lower-cased, as `drawPanel` prepares it;
+/// `occupancy` is the snapshot's path-to-users map and `invalid_snapshot` is its truthiness flag.
 pub fn tree_choices(
     rows: &[DraftTree],
     worktree_base: &str,
@@ -1353,6 +1376,8 @@ pub fn tree_choices(
     fields_directory: &str,
     query: &str,
     home: Option<&str>,
+    occupancy: Option<&Value>,
+    invalid_snapshot: bool,
 ) -> Vec<TreeChoice> {
     let group = fields_prefix.trim();
     let mut order: Vec<usize> = (0..rows.len()).collect();
@@ -1362,6 +1387,11 @@ pub fn tree_choices(
         order.sort_by_key(|&index| !priority(index));
     }
     let selected = full_name(fields_prefix, fields_directory) == tree_name(&tree.path, worktree_base);
+    let missing = if invalid_snapshot {
+        "Unreadable worktree snapshot. Click refresh."
+    } else {
+        "Not refreshed"
+    };
     order
         .into_iter()
         .filter_map(|index| {
@@ -1377,12 +1407,49 @@ pub fn tree_choices(
             if !haystack.contains(query) {
                 return None;
             }
+            let users = occupancy
+                .and_then(|map| map.get(row.path.as_str()))
+                .and_then(|entry| entry.get("users"))
+                .and_then(Value::as_array);
+            let info_running = users.is_some_and(|list| {
+                list.iter()
+                    .any(|user| user.get("running").and_then(Value::as_bool).unwrap_or(false))
+            });
+            let usage = users.map(|list| {
+                format!(
+                    "{} chats · {}",
+                    list.len(),
+                    if info_running { "Running" } else { "Idle" }
+                )
+            });
+            let mut tags: Vec<&str> = Vec::new();
+            if row.main {
+                tags.push("Main");
+            }
+            tags.push(usage.as_deref().unwrap_or(missing));
+            let info_title = users.map(|list| {
+                list.iter()
+                    .map(|user| user.get("title").and_then(Value::as_str).unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            let branch_label = if row.branch.is_empty() {
+                row.node.chars().take(10).collect()
+            } else {
+                row.branch.clone()
+            };
             let chosen = selected && row.path == tree.path && row.identity == tree.identity;
             Some(TreeChoice {
                 index,
                 path: row.path.clone(),
                 chosen,
                 disabled: row.disabled(),
+                main: row.main,
+                branch_label,
+                bookmark: (!row.bookmark.is_empty()).then(|| row.bookmark.clone()),
+                info: tags.join(" · "),
+                info_running,
+                info_title,
             })
         })
         .collect()
@@ -1501,7 +1568,7 @@ mod tests {
             },
         ];
         let current = rows[0].clone();
-        let all = tree_choices(&rows, "/w/.worktrees", &current, "feat", "a", "", None);
+        let all = tree_choices(&rows, "/w/.worktrees", &current, "feat", "a", "", None, None, false);
         assert_eq!(all.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), vec![
             "/w/.worktrees/feat/a",
             "/w/.worktrees/feat/pending",
@@ -1514,14 +1581,84 @@ mod tests {
         assert!(all[3].disabled == false);
         assert!(!all[3].chosen);
 
-        let matched = tree_choices(&rows, "/w/.worktrees", &current, "feat", "a", "mark", None);
+        let matched = tree_choices(&rows, "/w/.worktrees", &current, "feat", "a", "mark", None, None, false);
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].path, "/w/.worktrees/other");
-        let home = tree_choices(&rows, "/w/.worktrees", &current, "", "", "~/.worktrees/other", Some("/w"));
+        let home = tree_choices(
+            &rows,
+            "/w/.worktrees",
+            &current,
+            "",
+            "",
+            "~/.worktrees/other",
+            Some("/w"),
+            None,
+            false,
+        );
         assert_eq!(home.len(), 1);
         assert_eq!(home[0].index, 1);
-        let none_selected = tree_choices(&rows, "/w/.worktrees", &current, "feat", "missing", "", None);
+        let none_selected = tree_choices(&rows, "/w/.worktrees", &current, "feat", "missing", "", None, None, false);
         assert!(none_selected.iter().all(|c| !c.chosen));
+    }
+
+    #[test]
+    fn tree_choices_render_occupancy_tags_branch_fallback_and_snapshot_missing_state() {
+        let mut busy = tree("/w/.worktrees/feat/busy", "feat/busy", Some("id-busy"));
+        busy.main = true;
+        busy.node = "0123456789abcdef".into();
+        busy.bookmark = "mark".into();
+        let mut idle = tree("/w/.worktrees/idle", "", Some("id-idle"));
+        idle.node = "fedcba9876543210".into();
+        let missing = tree("/w/.worktrees/missing", "m", Some("id-missing"));
+        let rows = vec![busy.clone(), idle.clone(), missing];
+        let occupancy = json!({
+            "/w/.worktrees/feat/busy": {
+                "users": [
+                    {"title": "Chat A", "running": true, "updated": 1.0},
+                    {"title": "Chat B", "running": false, "updated": 2.0}
+                ]
+            },
+            "/w/.worktrees/idle": {"users": []}
+        });
+        let choices = tree_choices(
+            &rows,
+            "/w/.worktrees",
+            &busy,
+            "",
+            "feat/busy",
+            "",
+            None,
+            Some(&occupancy),
+            false,
+        );
+        assert_eq!(choices.len(), 3);
+        assert!(choices[0].main);
+        assert_eq!(choices[0].branch_label, "feat/busy");
+        assert_eq!(choices[0].bookmark.as_deref(), Some("mark"));
+        assert_eq!(choices[0].info, "Main · 2 chats · Running");
+        assert!(choices[0].info_running);
+        assert_eq!(choices[0].info_title.as_deref(), Some("Chat A\nChat B"));
+        assert_eq!(choices[1].branch_label, "fedcba9876");
+        assert_eq!(choices[1].bookmark, None);
+        assert_eq!(choices[1].info, "0 chats · Idle");
+        assert!(!choices[1].info_running);
+        assert_eq!(choices[1].info_title.as_deref(), Some(""));
+        assert_eq!(choices[2].info, "Not refreshed");
+        assert_eq!(choices[2].info_title, None);
+
+        let invalid = tree_choices(
+            &rows,
+            "/w/.worktrees",
+            &busy,
+            "",
+            "feat/busy",
+            "",
+            None,
+            Some(&occupancy),
+            true,
+        );
+        assert_eq!(invalid[0].info, "Main · 2 chats · Running");
+        assert_eq!(invalid[2].info, "Unreadable worktree snapshot. Click refresh.");
     }
 
     #[test]
@@ -2395,6 +2532,29 @@ mod tests {
         assert_eq!(refs.len(), 4);
         assert_eq!(refs[0].0, branch_key);
         assert_eq!(refs[2].1.bookmark, "b2");
+        let submitted = map.target_refs();
+        assert_eq!(submitted.len(), 4);
+        assert_eq!(
+            submitted[0].1,
+            json!({"kind": "branch", "name": "default", "node": "n9", "path": "/w", "identity": "idw"})
+        );
+        assert_eq!(
+            map.submitted_ref(&child_key),
+            json!({"kind": "branch", "name": "kid", "node": null, "path": "/src"})
+        );
+        assert_eq!(map.submitted_ref("missing"), json!(""));
+        let placeholder_key = hg_key("bookmark", "saved", "/p");
+        map.set(
+            placeholder_key.clone(),
+            HgTarget {
+                branch: String::new(),
+                bookmark: "saved".into(),
+                path: Some("/p".into()),
+                reference: None,
+            },
+        );
+        assert_eq!(map.submitted_ref(&placeholder_key), json!(""));
+        assert_eq!(map.target_refs().last().unwrap().1, json!(""));
     }
 
     #[test]
