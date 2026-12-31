@@ -8,6 +8,7 @@ import pytest
 
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
 from freehand import session, ui
+from freehand.extensions import context_limits
 from test_runtime import serve
 
 
@@ -144,7 +145,7 @@ def test_global_percent_is_resolved_once_in_session_file(tmp_path):
     assert session.read_settings()["compaction"]["threshold_percent"] == 65
     cfg.update(context_window=None, reasoning_effort="high",
                model_options={"gpt-6.3-astra": {"reasoning_effort": "low"}})
-    session.fill_missing_window(cfg)
+    context_limits.fill_missing_window(cfg, session.context_window)
     assert cfg["context_window"] == 1_000_000 and cfg["reasoning_effort"] == "high"
     assert cfg["compaction"]["threshold_tokens"] == 650_000
 
@@ -154,9 +155,19 @@ def test_global_percent_is_resolved_once_in_session_file(tmp_path):
 def test_window_lookup_preserves_explicit_limits_and_auto_mode(window, expected, fixed):
     cfg = {"model": "gpt-6.3-astra", "context_window": window,
            "compaction": {"enabled": True, "threshold_tokens": fixed}}
-    session.fill_missing_window(cfg)
+    context_limits.fill_missing_window(cfg, session.context_window)
     assert cfg["context_window"] == expected
     assert cfg["compaction"] == {"enabled": True, "threshold_tokens": fixed} and "compaction_percent" not in cfg
+
+
+def test_window_override_takes_priority_without_reading_the_catalog():
+    cfg = {"model": "a", "model_options": {"a": {"context_window": 200000}},
+           "model_defaults": {"context_window": 300000}}
+    cfg.update(context_limits.set_window(cfg, 100000, pytest.fail))
+    assert cfg["context_window"] == 100000
+    assert context_limits.resolve(cfg, "b", pytest.fail) == 300000
+    cfg.update(context_limits.set_window(cfg, None, pytest.fail))
+    assert cfg["context_window"] == 200000
 
 
 @pytest.mark.parametrize("reason", ["context_window_exceeded", "context_length_exceeded",
