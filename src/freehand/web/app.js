@@ -56,9 +56,10 @@ const ICONS = {
   bookmark: "M6 3h12v18l-6-4-6 4z",
   cloud: "M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 10.12 4.5 4.5 0 0 1 18 19Z",
   toMain: "M3 7h18m-4.5-4.5L21 7l-4.5 4.5", fromMain: "M21 17H3m4.5 4.5L3 17l4.5-4.5",
-  switchRef: "M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4",
-  gitmerge: "M6 7v10M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
-    + "M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 7c0 7-12 3-12 10",
+  switchRef: "M2 6a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0ZM2 18a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0Z"
+    + "M6.4 6C12 6 13 18 19 18h2m-4-4 4 4-4 4M6.4 18c2 0 3.6-1.5 5-3.8M14.5 9C16 7 17 6 19 6h2m-4-4 4 4-4 4",
+  gitmerge: "M2.8 19a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0ZM16.8 19a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0 -4.4 0Z"
+    + "M5 16.8C5 12 12 13 12 7V3m-4 4 4-4 4 4M19 16.8C19 12 12 13 12 7",
   gitbranch: "M6.5 3.5v10.5M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
     + "M17.5 8.5a8.5 8.5 0 0 1-8.6 8.4",
   gear: "M10.2 5.3L10.6 2.9h2.8l.4 2.4L15.5 6l1.9-1.4 2 2L18 8.5l.7 1.7 2.4.4v2.8l-2.4.4-.7 1.7 1.4 1.9-2 2L15.5 18"
@@ -6670,7 +6671,9 @@ function showPopup(items, pick, prefix = "") {
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(i === view.popupAt));
     if (item.label) button.title = item.key;
-    button.append(el("span", "k", item.label || item.key), el("span", "d", item.detail || ""));
+    const detail = prefix ? commandDetail(item.key, item.detail, item.run || item.kind === "builtin")
+      : el("span", "d", item.detail || "");
+    button.append(el("span", "k", item.label || item.key), detail);
     button.addEventListener("mousedown", (event) => { event.preventDefault(); pick(item); });
     popup.append(button);
   });
@@ -6715,7 +6718,7 @@ async function suggest() {
       if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
       const key = (network ? "//" : "/") + c.name;
       if (key.toLowerCase().startsWith(word) || (network && c.name.split("/").at(-1).startsWith(word.slice(2)))) {
-        items.push({key, detail: c.description, message: true});
+        items.push({key, detail: c.description, kind: c.kind, message: true});
       }
     }
     showPopup(items, (item) => {

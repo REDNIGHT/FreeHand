@@ -433,3 +433,31 @@ def test_hg_remote_pull_confirmation_keeps_active_bookmark(client, repo, chrome_
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 35)
     assert (repo / 'code').read_text() == 'new'
     assert hgflow.current(repo)['bookmark'] == 'stable' and not page.exceptions
+
+
+def test_share_private_remote_in_composer_and_panel(client, repo, task, tmp_path, chrome_page):
+    from freehand import conversation_branch, hgremote, session
+    c, sent = task
+    remote = tmp_path / 'share-remote'
+    targets.hg(repo, 'init', str(remote))
+    session.set_trust(remote, True)
+    session.set_trust(c.cwd, True)
+    hgremote.edit(c.cwd, 'private', str(remote), True)
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('git', {tab: 'Remotes'})")
+    page.wait_for("document.querySelector('.remote-alias')?.textContent === 'private'", 30)
+    assert page.eval("document.querySelector('.remote-address').textContent") == str(remote)
+    page.eval("document.querySelector('.remote-copy').focus()")
+    review_screenshots(page, 'hg-private-path')
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .mainline-remote')?.textContent "
+                  "=== 'private · share-remote'", 35)
+    assert str(remote) in page.eval("document.querySelector('.mainline-pull').title")
+    review_screenshots(page, 'hg-private-target')
+    click(page, '.mainline-push')
+    page.wait_for('dialog.open', 35)
+    assert str(remote) in page.eval('dialog.textContent')
+    click(page, 'dialog[open] .btn:not(.ink)')
+    assert not sent and not page.exceptions

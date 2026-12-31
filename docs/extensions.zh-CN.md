@@ -168,7 +168,8 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 - F028 `remote_choices.py` 共用右侧远端页与底栏的目标解析，`web/remote-rows.js` 和同名 CSS 负责列表交互。
   Git 完整选择写入分支的 `remote`、`merge` 和 `pushRemote`。无上游且多远端时只选其一，用分支级
   `freehandRemote` 暂存方向，避免 Git 隐式继承另一方向；两者选完后恢复原生配置。
-  Hg 远端取主仓 `[paths]`，分支选择存放在 Share 登记旁的 `.remotes.json`，由同一写锁保护。
+  Hg 项目页仅管理主仓地址；对话页、底栏和实际推拉用 `hgremote.remote_root` 解析路径来源。
+  可信 Share 自有 `[paths]` 优先，否则无独立路径时沿用主仓。分支选择按来源目录分开存入 `.remotes.json`，共用主仓写锁。
   升级检查仅打开远端页才读完整地址，切换后复核分支与地址，推拉分离、单方向和原有 Hg 预览均可用。
 - F028 右侧分支页复用底栏的会话主线状态。F030 首发和已有对话均允许同一目标，合并操作仍拒绝自合并。
   `hg_merge_target.py` 优先按 `hgRef` 解析；`hg branches` 给出各命名分支本地修订号最大的未关闭头，

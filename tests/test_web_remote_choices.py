@@ -49,7 +49,7 @@ def test_git_hover_choose_split_copy_and_restore(project, chrome_page):
     page.wait_for("!!document.querySelector('[data-name=fork][data-selected=push]')")
     check_idle_rows(page)
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.mainline-push')")
+    page.wait_for("!!document.querySelector('.mainline-push:enabled')")
     assert not page.eval("!!document.querySelector('.mainline-pull')")
     key(page, 'Escape')
     hover(page, 'fork')
@@ -80,7 +80,7 @@ def test_git_hover_choose_split_copy_and_restore(project, chrome_page):
     review_screenshots(page, 'remote-split-hover')
     check_idle_rows(page)
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.mainline-pull')")
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled')")
     assert page.eval("document.querySelector('.mainline-pull').textContent") == 'main ← origin/main'
     assert page.eval("document.querySelector('.mainline-push').textContent") == 'main → fork/main'
     key(page, 'Escape')

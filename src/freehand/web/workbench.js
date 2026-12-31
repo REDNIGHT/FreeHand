@@ -549,9 +549,9 @@
     return { field, search };
   }
 
-  function checkoutActions(kind, title, create, clean) {
+  function checkoutActions(kind, title, create, clean, label = "New") {
     const add = iconButton("plus", title, create, `${kind}-new`);
-    add.append(el("span", "", "New"));
+    add.append(el("span", "", label));
     const cleanup = iconButton("skill", "AI Cleanup", clean, `${kind}-cleanup`);
     cleanup.append(el("span", "", "AI Cleanup"));
     return [add, cleanup];
@@ -932,7 +932,7 @@
     }
     const preview = (entry, path) => {
       const detail = el("div", "remote-preview");
-      const target = { name: path.name, url: path.url, mainPaths: true };
+      const target = { name: path.name, url: path.url };
       const check = async (incoming) => {
         const action = incoming ? "incoming" : "outgoing";
         const label = incoming ? tr("Incoming") : tr("Outgoing");
@@ -1032,7 +1032,7 @@
       const name = await askText(tr("New bookmark"), tr("Bookmark name"), "",
         { action: tr("Create") });
       if (name && stillHere(cwd)) await ok("bookmark-create", { name, node });
-    }, () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft)));
+    }, () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft), "New bookmark"));
     const views = new Map();
     const select = (name, same) => {
       for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
@@ -1132,12 +1132,12 @@
           }, "ref-remove"));
         }
       }
-      const setBranchName = button("Set branch name…", async () => {
+      const newBranch = tr("New branch");
+      const setBranchName = iconButton("plus", newBranch, async () => {
         const { cwd, branch, node, new_branch: pending, merging } = data;
         if (merging) return toast(tr("Finish the merge first."));
-        const title = tr("Set branch name");
         const prompt = tr("The name is used for the next commit. Your files stay in place.");
-        const name = await askText(title, prompt, "", { action: tr("Set") });
+        const name = await askText(newBranch, prompt, "", { action: tr("Set") });
         if (!name || !stillHere(cwd)) return;
         const args = { name, node };
         if (pending) {
@@ -1149,6 +1149,7 @@
         }
         await ok("branch-create", args);
       }, "hg-set-branch");
+      setBranchName.append(el("span", "", newBranch));
       const named = row(el("span", "git-sync", tr("Named branches")), setBranchName);
       named.classList.add("hg-named-heading");
       pane.append(named);

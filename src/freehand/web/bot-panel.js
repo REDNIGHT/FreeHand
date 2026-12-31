@@ -130,7 +130,7 @@
       if (request !== id || !area.isConnected || area.selectionStart !== caret) return;
       if (!refreshed && caret === end && choices.some(s => prefix + s.name.toLowerCase() === word)) return;
       menu.replaceChildren();
-      for (const { name, description } of choices) {
+      for (const { name, description, kind } of choices) {
         const value = prefix + name;
         const bySkill = prefix === "//" && name.split("/").at(-1).startsWith(word.slice(2));
         if (!value.toLowerCase().startsWith(word) && !bySkill) continue;
@@ -139,7 +139,7 @@
         item.tabIndex = -1;
         item.id = `bot-option-${name}`;
         item.setAttribute("role", "option");
-        item.append(el("span", "k", value), el("span", "d", description));
+        item.append(el("span", "k", value), commandDetail(value, description, kind === "builtin"));
         item.addEventListener("mousedown", e => e.preventDefault());
         item.addEventListener("click", () => {
           area.setRangeText(value + (end === text.length ? " " : ""), start, end, "end");
