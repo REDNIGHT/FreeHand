@@ -204,7 +204,7 @@ def test_board_and_details(board, chrome_page):
         const fill = getComputedStyle(run, '::before').backgroundColor;
         return fill !== 'rgba(0, 0, 0, 0)' && getComputedStyle(run.querySelector('.wf-label')).backgroundColor !== fill;
     })()""")
-    for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(29, 29, 34)')]:
+    for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(25, 25, 29)')]:
         page.eval(f"applyTheme('{theme}')")
         assert page.eval("getComputedStyle(document.querySelector('.wf-column [data-stage=prep]'), "
                          "'::before').backgroundColor") == expected

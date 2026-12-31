@@ -693,6 +693,11 @@ def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, 
             window.first = heads()[0]; window.second = heads()[1];
             window.nextTop = offset(second); side.scrollTop = 180""")
         assert abs(page.eval('offset(first)')) < 1
+        assert page.eval("""heads().every(head => {
+          const bar = head.closest('.tree-project-bar'), rect = bar.getBoundingClientRect();
+          return rect.left === side.getBoundingClientRect().left && rect.width === side.clientWidth &&
+            getComputedStyle(bar).boxShadow.includes('inset');
+        })""")
         assert page.eval("first.contains(document.elementFromPoint(65, edge() + 16))")
         hover(page, '#tree-groups .proj:first-child .proj-head')
         ui.click(page, '#tree-groups .proj:first-child .proj-head [data-menu]')
@@ -735,7 +740,7 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
             page.wait_for(f"document.querySelectorAll('{groups}').length === 4")
             clear = 'rgba(0, 0, 0, 0)'
             light = 'rgb(255, 255, 255)' if mode == 'tree' else clear
-            for theme, expected in [('light', light), ('dark', 'rgb(29, 29, 34)')]:
+            for theme, expected in [('light', light), ('dark', 'rgb(25, 25, 29)')]:
                 page.eval(f"applyTheme('{theme}')")
                 colors = page.eval(f"[...document.querySelectorAll('{groups}')]"
                                    ".map(group => getComputedStyle(group).backgroundColor)")
