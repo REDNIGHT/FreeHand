@@ -745,6 +745,11 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
                 colors = page.eval(f"[...document.querySelectorAll('{groups}')]"
                                    ".map(group => getComputedStyle(group).backgroundColor)")
                 assert colors == [clear, expected, clear, expected]
+                active = 'rgb(0, 0, 0)' if theme == 'light' else 'rgb(255, 255, 255)'
+                dim = 'rgb(110, 110, 119)' if theme == 'light' else 'rgb(132, 132, 143)'
+                page.wait_for("[...document.querySelectorAll('.session-views button')].every(b => "
+                              "getComputedStyle(b.querySelector('svg')).stroke === "
+                              f"(b.id === '{mode}-view' ? '{active}' : '{dim}'))")
             assert page.eval("$('sessions').scrollWidth === $('sessions').clientWidth")
             assert page.eval("""[...document.querySelectorAll(GROUPS)].every(group => {
               const side = $('side'), left = side.getBoundingClientRect().left;
