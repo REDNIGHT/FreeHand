@@ -815,8 +815,10 @@ const nearBottom = () => view.stuck !== false;
 const syncLatest = () => {
   const b = $("latest");
   if (b) {
-    b.hidden = (nearBottom() && fromBottom() < 140) || !view.session;
-    b.textContent = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
+    const hidden = (nearBottom() && fromBottom() < 140) || !view.session;
+    if (b.hidden !== hidden) b.hidden = hidden;
+    const label = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
+    if (b._written !== label) { b._written = label; b.textContent = label; }
   }
 };
 let panelReading = null;
@@ -835,8 +837,11 @@ function followScroll() {
   // The opening composer can shrink, clamping the initial bottom offset while older messages load.
   if (log.timelinePage?.restoring && delta < 0 && fromBottom() < 2) { rememberReading(null); return; }
   interruptTimeline();
-  if (delta < 0 && fromBottom() > 0) view.stuck = false;
-  else if (fromBottom() < 2) { view.stuck = true; view.unseenContent = false; }
+  if (delta < 0 && fromBottom() > 0) {
+    view.stuck = false;
+    // A delta can already be buffered when the compositor's scroll reaches the page.
+    if (view.text && view.text.drawn < view.text.raw.length) view.unseenContent = true;
+  } else if (fromBottom() < 2) { view.stuck = true; view.unseenContent = false; }
   rememberReading();
   syncLatest();
   log.timelinePage?.scroll?.(delta);
@@ -883,11 +888,11 @@ function scheduleRender() {
 }
 
 // Smooth live bursts, but never make a person wait for text that was already there when they arrived.
-const PACE = { min: 45, catchup: 1.5 };              // characters a second; seconds per burst
+const PACE = { min: 45, catchup: 1.5, stream: 0.12 };  // characters a second; seconds per burst or steady stream
 let pacer = 0, pacedAt = 0;
 
 function paced(node, draw, end) {
-  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, rate: 0, closed: false };
+  const p = { node, draw, end, raw: "", received: 0, shown: 0, drawn: 0, due: 0, budget: 0, rate: 0, closed: false };
   view.paced.add(p);
   return p;
 }
@@ -951,8 +956,12 @@ function paceFrame(now) {
     }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
-      // Keep the burst's speed until caught up. Slowing as the gap shrinks leaves a long tail.
-      p.rate = Math.max(p.rate, PACE.min, behind / PACE.catchup);
+      // A single burst still flows in slowly. On successive frames match the incoming rate once a short
+      // backlog builds, so the last flush doesn't have to show most of an otherwise steady stream.
+      const incoming = p.raw.length - p.received;
+      const streamRate = p.rate && dt > 0 ? Math.min(incoming * 1000 / dt, behind / PACE.stream) : 0;
+      p.received = p.raw.length;
+      p.rate = Math.max(p.rate, PACE.min, behind / PACE.catchup, streamRate);
       p.budget += p.rate * dt / 1000;
       const step = Math.floor(p.budget);
       p.budget -= step;
@@ -1482,10 +1491,13 @@ function settle(change) {
   const kept = [...log.children].slice(-12).filter((n) => !n.matches(".you"));
   const before = new Map(kept.map((n) => [n, n.getBoundingClientRect().top]));
   change();
+  const bottom = log.getBoundingClientRect().bottom;
   for (const [node, top] of before) {
     if (node.parentNode !== log) continue;            // folded away into the turn's line
-    const dy = top - node.getBoundingClientRect().top;
+    const rect = node.getBoundingClientRect(), dy = top - rect.top;
     if (Math.abs(dy) < 1) continue;
+    // Sliding a newly flushed answer down past the viewport creates scrollable overflow for the whole animation.
+    if (dy > 0 && top + rect.height > bottom && node.matches(".say.final")) continue;
     // the turn's line goes from the foot of the turn to its head: it fades in there, instead of sliding up past the
     // answer; what stays in sight moves to its place
     if (node.matches(".turn")) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
@@ -2330,8 +2342,9 @@ function show(ev) {
       log.timelinePage.replayed?.push({ type: ev.type, merge: ev.merge, at: ev.at });
     } else log.timelinePage.replayed = null;  // Other live events can change the tail independently of the journal.
   }
-  // A wheel or scrollbar can move the viewport before its scroll event reaches us.
-  if (!view.replaying) followScroll();
+  // Continuing text only buffers data. The frame that actually draws it checks for a wheel or scrollbar move.
+  const continuing = ev.type === "text" && view.text && !view.text.closed;
+  if (!view.replaying && !continuing) followScroll();
   if (ev.type === "user") {
     if (!view.replaying && !ev.queued && ev.n < firstVisibleTurn(log.timelinePage?.total || 0)) return;
     // History and a live echo can name the same message; identical text in another turn is still a new one.
@@ -2342,7 +2355,7 @@ function show(ev) {
       view.userMessages.add(key);
     }
   }
-  if (!view.replaying && !nearBottom() && (ev.delta || ev.text || ev.type.startsWith("tool_"))
+  if (!view.replaying && !view.unseenContent && !nearBottom() && (ev.delta || ev.text || ev.type.startsWith("tool_"))
       && ["text", "assistant", "user", "tool_start", "tool_end", "tool_output", "reasoning"].includes(ev.type)) {
     view.unseenContent = true;
     syncLatest();
@@ -2525,7 +2538,7 @@ function showEvent(ev) {
         if (!view.replaying && !ev.buffered) freshly(node);
       }
       feed(view.text, ev.delta, ev.buffered);
-      working("Writing");
+      if (view.phase !== "Writing") working("Writing");
       break;
     case "assistant":
       view.phase = "Thinking";
@@ -2675,7 +2688,6 @@ function showEvent(ev) {
       view.callNodes = new Set();
       const cut = ev.status === "interrupted" && view.text && !view.replaying ? view.text.node : null;
       closeBlocks();
-      if (!view.replaying) catchUpReplies();
       if (cut) {                                      // what it had written stays in the conversation, for it too
         cut.classList.add("cut");
         cut.after(el("div", "note", ev.kept ? "Stopped mid-reply: the model has what it wrote so far."
@@ -2692,7 +2704,12 @@ function showEvent(ev) {
         });
       }
       if (!view.replaying) syncOutbox();
-      settle(foldTurn);
+      // Measure the old positions before flushing the last text. Folding and the flush then share one layout.
+      settle(() => {
+        if (!view.replaying) catchUpReplies();
+        foldTurn();
+      });
+      if (!view.replaying) view.pacedChanged = false;  // foldTurn already restored the reading position.
       view.phase = "Thinking";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {

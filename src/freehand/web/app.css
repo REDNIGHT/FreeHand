@@ -149,12 +149,6 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .desktop.mac #head, .desktop.mac #drawer > header { -webkit-app-region: drag; }
 .desktop.mac #head button, .desktop.mac #head h1, .desktop.mac #drawer > header button {
   -webkit-app-region: no-drag; }
-/* what opens over the page is clicked, not dragged by. The window's drag regions are worked out from the page
-   under a dialog or a menu, and win over it: Settings' close button, over the header in a window 800 points tall,
-   moved the window instead of closing. While one is open, the edges are not drag regions at all. */
-.desktop.mac dialog, .desktop.mac .pop, .desktop.mac #toasts, .desktop.mac #scrim { -webkit-app-region: no-drag; }
-.desktop.mac:has(dialog[open]) :is(#head, #drawer > header, .drag),
-.desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
 /* on Windows there is no title bar or menu bar either: the window's three buttons sit over the top right corner,
    above the conversation and the drawer, the sidebar runs to the top, and the strip beside them is what the window
    is dragged by. Its height follows the window's buttons, which do not grow with the page's zoom. */
@@ -165,8 +159,16 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .desktop.win main, .desktop.win #drawer { grid-row: 2; }
 .desktop.win .window-drag { display: block; position: fixed; inset: 0 0 auto; height: var(--title-bar);
                             pointer-events: none; -webkit-app-region: drag; }
-.desktop.win:has(dialog[open]) .window-drag, .desktop.win:has(body > .pop) .window-drag {
-  -webkit-app-region: no-drag; }
+/* what opens over the page is clicked, not dragged by. The window's drag regions are worked out from the page
+   under a dialog or a menu, and win over it: Settings' close button, over the header in a window 800 points tall,
+   moved the window instead of closing. While one is open, the edges are not drag regions at all. */
+.desktop.mac dialog, .desktop.mac .pop, .desktop.mac #toasts, .desktop.mac #scrim { -webkit-app-region: no-drag; }
+/* Keep :has() on the container itself. Descendant selectors here would restyle long transcripts on every delta. */
+.desktop:has(> body > dialog[open], > body > .pop, > body > #app > main > #chat-body > #picture[open]) {
+  --window-overlay: open; }
+@container style(--window-overlay: open) {
+  .desktop.mac :is(#head, #drawer > header, .drag), .desktop.win .window-drag { -webkit-app-region: no-drag; }
+}
 .brand { display: flex; align-items: center; margin: 0 -4px -6px 0; z-index: 3; }
 .logo { display: flex; flex: 1; align-items: center; min-width: 0; margin-right: 4px; line-height: 0; }
 .logo img { flex: none; width: 94px; max-width: 100%; height: auto; }
@@ -336,7 +338,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
                            color: var(--faint); border: 1px solid var(--hair); border-radius: 5px; padding: 0 5px; }
 .head-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
 #menu { display: none; }
-#chat-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: 1; min-height: 0; }
+#chat-body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0;
+  flex: var(--chat-flex, 1); margin-top: var(--welcome-margin, 0); }
 #log { grid-area: 1 / 1; overflow-y: auto; padding: 20px 32px 32px; min-height: 0; }
 #log > *, #dock > * { max-width: var(--conversation-width, 1080px); margin-left: auto; margin-right: auto; }
 .history-edge { height: 1px; position: relative; overflow-anchor: none; }
@@ -384,8 +387,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .welcome .where .i { width: 16px; height: 16px; color: var(--soft); }
 .welcome .where .i:last-child { width: 13px; height: 13px; transform: rotate(90deg); color: var(--faint); }
 #log:has(> .welcome) { padding-bottom: 24px; }
-main:has(#log > .welcome):not(:has(#picture[open])) #chat-body { flex: 0 1 auto; margin-top: auto; }
-main:has(#log > .welcome):not(:has(#picture[open])) #dock { margin-bottom: auto; }
+main:has(> #chat-body > #log > .welcome):not(:has(> #chat-body > #picture[open])) {
+  --chat-flex: 0 1 auto; --welcome-margin: auto; }
 /* a new person's first page: the services in two columns, each with its brand, a line above and one below */
 .setup { margin: 8px auto 0; max-width: 520px; text-align: left; color: var(--ink); }
 .setup .setup-lede { margin: 0 0 20px; text-align: center; font-size: 14px; color: var(--muted); }
@@ -671,7 +674,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* ---- the composer ---- */
-#dock { position: relative; padding: 0 32px 18px; background: var(--bg); }
+#dock { position: relative; padding: 0 32px 18px; background: var(--bg); margin-bottom: var(--welcome-margin, 0); }
 #dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 22px; max-width: none;
                 background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
 /* something went wrong: as wide as its words and tinted, so it is not one more outlined box the width of the input */
@@ -726,11 +729,13 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
               background: var(--logo) center / contain no-repeat; }
 .model-logo.mono { background: currentColor; -webkit-mask: var(--logo) center / contain no-repeat;
                    mask: var(--logo) center / contain no-repeat; }
-#thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
 /* Keep a long attachment strip from consuming the whole preview on a short window. */
-main:has(#picture[open]) #thumbs { max-height: min(160px, 24dvh); overflow: auto; }
+main:has(> #chat-body > #picture[open]) { --preview-thumbs-limit: min(160px, 24dvh); --preview-overflow: auto; }
+#thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px;
+  max-height: var(--preview-thumbs-limit, none); overflow: var(--preview-overflow, visible); }
 /* Keep the input reachable when images wrap, with room for the floating remove buttons and focus rings. */
-#thumbs:has(.image-thumb) { max-height: 40vh; overflow-y: auto; margin: -4px -6px 0 -4px; padding: 6px 6px 8px 4px; }
+#thumbs:has(.image-thumb) { max-height: var(--preview-thumbs-limit, 40vh); overflow-y: auto;
+  margin: -4px -6px 0 -4px; padding: 6px 6px 8px 4px; }
 #thumbs .image-thumb { position: relative; flex: none; align-self: center; max-width: min(226px, 100%); margin: 0; }
 #thumbs .image-preview { display: grid; place-items: center; width: 100%; min-width: 36px; min-height: 36px;
                         padding: 2px; border: 1px solid var(--hair); border-radius: var(--radius-m);
@@ -1330,7 +1335,9 @@ body.resizing { cursor: col-resize; user-select: none; }
   .resize-handle { display: none; }
   #drawer, #side { position: fixed; }
   /* The overlaid drawer would hide both the preview and the composer; restore it when the preview closes. */
-  #app:has(#picture[open]) #drawer, #app.drawer:not(.nav):has(#picture[open]) #scrim { display: none; }
+  #app:has(> main > #chat-body > #picture[open]) { --preview-overlay: none; }
+  #drawer { display: var(--preview-overlay, flex); }
+  #app.drawer:not(.nav) #scrim { display: var(--preview-overlay, block); }
   #drawer > header { flex-wrap: wrap; gap: 6px; }
   #drawer h2 { min-width: 90px; }
   .palette-option small { max-width: 36%; }

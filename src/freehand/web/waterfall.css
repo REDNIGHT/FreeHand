@@ -200,8 +200,9 @@ textarea.wf-message { width: 100%; min-height: 220px; resize: vertical; font: in
 .wf-heading { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
 .wf-save { color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
 
-main:not(:has(#log > .welcome)) .wf-composer { display: none; }
-.wf-composer { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 12px; }
+main:has(> #chat-body > #log > .welcome) { --wf-composer-display: block; }
+.wf-composer { display: var(--wf-composer-display, none); margin-top: 8px; padding: 8px 12px;
+  border: 1px solid var(--hair); border-radius: 12px; }
 .wf-composer:focus-within { border-color: var(--muted); }
 .wf-composer .wf-heading { font-size: 12px; color: var(--muted); }
 .wf-composer textarea { display: block; width: 100%; margin-top: 4px; padding: 0; resize: none;

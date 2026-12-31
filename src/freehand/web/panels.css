@@ -107,7 +107,7 @@ dialog.stacked { z-index: 2; }
 }
 
 /* A document is the panel, not a card nested below a path and a second toolbar. */
-#app:has(#drawer.document-preview) { --drawer-width: 48vw; }
+#app:has(> #drawer.document-preview) { --drawer-width: 48vw; }
 #drawer.document-preview > header { padding: 0 8px; gap: 6px; min-height: 46px; flex-wrap: nowrap; }
 #drawer.document-preview #drawer-title, #drawer.document-preview > .drawer-tabs { display: none; }
 #drawer.document-preview #drawer-tools { flex: 1; min-width: 0; overflow: hidden; }

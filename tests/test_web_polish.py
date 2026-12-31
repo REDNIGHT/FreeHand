@@ -577,6 +577,10 @@ def test_the_window_edges_are_not_drag_regions_under_an_open_dialog_or_menu(page
     assert page.eval(region) == "no-drag"
     page.eval("closeMenus()")
     assert page.eval(region) == "drag"
+    page.eval("picture.show()")
+    assert page.eval(region) == "no-drag"
+    page.eval("picture.close()")
+    assert page.eval(region) == "drag"
 
 
 def test_a_working_conversation_is_seen_in_a_folded_project_and_its_dot_never_covers_a_title(page):
