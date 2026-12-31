@@ -2503,7 +2503,7 @@ function showEvent(ev) {
         view.state.workflow_locked = ev.locked;
         drawStopping(); drawInputMode();
         if (view.drawer) window.freehandPanels.drawTabs(view.drawer);
-        if (!ev.stage) loadCommands();
+        if (!ev.stage) workflowPermissionsChanged();
         if (!ev.stage && document.querySelector('.wf-task')) closeDrawer();
         else window.freehandWorkflow.refreshTask();
       }
@@ -2701,7 +2701,7 @@ function showEvent(ev) {
     case "worktree":
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
-      if (ev.type === "flags" && ev.state.workflow_stage) loadCommands();
+      if (ev.type === "flags" && ev.state.workflow_stage) workflowPermissionsChanged();
       break;
     case "interrupt":
       closeBlocks();
@@ -4316,6 +4316,11 @@ function drawInputMode() {
   if (checkout) checkout.disabled = inFlow;
   if (inFlow && (view.menuFrom === button || checkout?.contains(view.menuFrom))) closeMenus();
   button.disabled = inFlow || atWork(view.state) || view.sending || view.savingMode;
+}
+
+function workflowPermissionsChanged() {
+  loadCommands();
+  document.querySelector(".wake-panel")?.dispatchEvent(new Event("input-mode"));
 }
 
 function applyInputMode(state) {
@@ -6874,8 +6879,8 @@ function runCommand(text) {
   const found = COMMANDS.find((c) => c[0] === name);
   if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
-  if (name.toLowerCase() === "/wait" && view.state?.workflow_stage) {
-    notice(freehandI18n.tr("Only pinned conversations can use /wait in a workflow."));
+  if (view.state?.workflow_stage && !view.state.workflow_pinned && /^\/(wait|dispatch|worktree)$/i.test(name)) {
+    notice(freehandI18n.tr("Only pinned conversations can use $1 in a workflow.", name));
     return "unknown";
   }
   if (name.slice(1).includes("/") || name === "/") return "message";

@@ -257,6 +257,61 @@ def test_only_flow_pins_can_wait_but_any_task_can_be_a_target(board):
     assert not sender.wait_message and not board.fake.requests
 
 
+@pytest.mark.parametrize('text', ['/DISPATCH run', '/worktree -s next', '先 /review 再 /dispatch run',
+                                  '检查后 /worktree next'])
+def test_workflow_task_rejects_builtin_delegation_before_sending(board, text):
+    sid = board.create()
+    board.post('move', id=sid, stage='done')
+    code, error = board.client.request(f'/api/sessions/{sid}/message', dict(text=text))
+    assert code == 409 and '置顶' in error['error']
+    assert not board.fake.requests and not board.client.hub.controller(sid).busy
+
+
+def test_workflow_task_cannot_open_a_dispatch_from_a_writable_turn(board, monkeypatch):
+    sid = board.create()
+    board.post('move', id=sid, stage='done')
+    c = board.client.hub.controller(sid)
+    monkeypatch.setattr(c, 'busy', True)
+    monkeypatch.setattr(c, 'checkout_turn', object())
+    code, error = board.client.request('/api/workbench/dispatch', dict(session=sid, op='start'))
+    assert code == 409 and '置顶' in error['error'] and not c.dispatches
+
+
+def test_workflow_restriction_only_applies_to_builtin_commands(board, isolated_home):
+    sid = board.create()
+    folder = isolated_home / 'commands'
+    folder.mkdir(exist_ok=True)
+    (folder / 'dispatch.md').write_text('Personal: $ARGUMENTS')
+    result = board.client.request(f'/api/sessions/{sid}/message', dict(text='/dispatch show `/worktree`'))
+    assert result == (200, {'result': 'started'})
+    wait_until(lambda: not board.client.hub.controller(sid).busy)
+    assert 'Personal: show `/worktree`' in str(board.fake.requests[0]['input'])
+
+
+def test_workflow_unpin_pauses_schedule_and_blocks_manual_and_automatic_wakes(board):
+    scheduler = board.client.hub.scheduler
+    sid = board.create()
+    data = dict(session=sid, prompt='检查', kind='delay', interval=300, confirm='conversation')
+    board.client.hub.flag(sid, 'pinned', True)
+    with pytest.raises(ValueError, match='置顶'):
+        scheduler.api('save', data)
+    board.post('pin', id=sid)
+    plan = scheduler.api('save', data)['plan']
+    board.post('unpin', id=sid)
+    paused = scheduler.store.get(sid)
+    assert paused['state'] == 'paused' and not paused['due'] and paused['spec'] == plan['spec']
+    for action in ('run', 'save'):
+        with pytest.raises(ValueError, match='置顶'):
+            scheduler.api(action, dict(data, revision=paused['revision']))
+    board.post('pin', id=sid)
+    assert scheduler.store.get(sid)['state'] == 'paused'
+    board.post('unpin', id=sid)
+    # A plan saved before the restriction still has to pass the dispatch-time check.
+    scheduler.store.change(sid, 'run', scheduler.store.get(sid)['revision'])
+    scheduler.tick()
+    assert scheduler.store.get(sid)['state'] == 'paused' and not board.fake.requests
+
+
 def test_archiving_and_deleting_clear_flow_pins(board):
     archived, deleted = board.create(), board.create()
     for sid in (archived, deleted):
@@ -1417,7 +1472,9 @@ def test_busy_done_cannot_be_hidden_to_start_a_second_writable_turn(board, monke
     monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
     scheduler = board.client.hub.scheduler
     spec = dict(session=done, prompt='检查', kind='delay', interval=300, confirm='conversation')
-    scheduler.api('save', spec)
+    # Simulate an existing schedule on a task created before the workflow restriction.
+    scheduler.store.change(done, 'save', None, dict(spec, execution='conversation', auto=False, skip=True,
+                                                    agreement=''))
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(15) and [say('manual')]
     try:

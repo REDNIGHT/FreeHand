@@ -6,17 +6,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from freehand import session, workbench
+from freehand import session, workbench, workflow
 from freehand.control_events import ControlError
 
 COMMAND = {"name": "wait", "kind": "builtin", "description": "等待引用的对话全部空闲后执行"}
 CHECK_SECONDS = 5
-
-
-def allowed(c):
-    if c is None or not c.workflow_stage:
-        return True
-    return c.workflow_stage == "prep" and bool(session._header(c.dir).get("flow_pinned_at"))
 
 
 @dataclass
@@ -69,7 +63,7 @@ class Waits:
         with self.lock, c.lock:
             c._check_open()
             c.check_input()
-            if not allowed(c):
+            if workflow.is_unpinned_task(c.dir):
                 raise ControlError("工作流内仅置顶对话可使用 /wait。")
             if not targets:
                 raise ControlError("请添加要等待的对话引用。")

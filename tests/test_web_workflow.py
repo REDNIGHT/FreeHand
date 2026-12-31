@@ -998,22 +998,32 @@ def test_pinned_management_area(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
-def test_wait_command_follows_workflow_pin_without_reopening(board, chrome_page):
+def test_workflow_pin_controls_commands_and_scheduling_without_reopening(board, chrome_page):
     page, sid = chrome_page, board.create()
     session.set_title(board.client.hub.controller(sid).dir, '管理搜索任务')
     show(board, page)
     click(page, '.wf-dot.prep')
     page.wait_for(f"view.session === '{sid}' && view.commands.some(c => c.name === 'review')")
-    has_wait = "view.commands.some(c => c.name === 'wait' && c.kind === 'builtin')"
-    assert not page.eval(has_wait)
+    commands = "view.commands.filter(c => ['wait', 'dispatch', 'worktree'].includes(c.name)).length"
+    assert page.eval(commands) == 0
+    page.eval('freehandPanels.openPanel("scheduler")')
+    page.wait_for("document.querySelector('.wake-panel')?.innerText.includes('置顶')")
+    assert not page.eval("!!document.querySelector('.wake-panel button.ink')")
     board.post('pin', id=sid)
-    page.wait_for(has_wait)
+    page.wait_for(f"{commands} === 3 && !!document.querySelector('.wake-panel button.ink')")
+    click(page, '.wake-panel button.ink')
+    page.eval("document.querySelector('.wake-form textarea').value = '检查结果'")
     page.eval("setInput('/wait 检查结果'); grow()")
     board.post('unpin', id=sid)
-    page.wait_for(f"!{has_wait} && view.commands.some(c => c.name === 'review')")
-    click(page, '#send')
-    page.wait_for("$('notice').innerText.includes('置顶')")
+    page.wait_for(f"{commands} === 0 && view.commands.some(c => c.name === 'review')")
+    assert page.eval("document.querySelector('.wake-form button[type=submit]').disabled")
+    assert page.eval("document.querySelector('.wake-form textarea').value") == '检查结果'
     assert page.eval("input.value") == '/wait 检查结果'
+    for command in ('/wait 检查结果', '/dispatch 分工', '/worktree 分支'):
+        page.eval(f"setInput('{command}'); grow()")
+        click(page, '#send')
+        page.wait_for(f"$('notice').innerText.includes('{command.split()[0]}') && $('notice').innerText.includes('置顶')")
+        assert page.eval('input.value') == command
     assert not board.fake.requests and not page.exceptions
 
 

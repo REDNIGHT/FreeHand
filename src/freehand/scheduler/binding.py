@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from freehand import session
+from freehand import session, workflow
 from freehand.runtime import auth
 
 from .storage import check_sid, require
@@ -34,6 +34,7 @@ def binding(d):
     project_path = session.project_path(info)
     require(info.get('id') == sid and info.get('interactive') and not info.get('archived') and info.get('cwd')
             and project_path, '请打开一个未归档的项目对话')
+    require(not workflow.is_unpinned_task(d, info), '工作流内仅置顶对话可使用定时任务。')
     project = Path(project_path)
     root = Path(info['cwd'])
     home = auth.home().resolve()
