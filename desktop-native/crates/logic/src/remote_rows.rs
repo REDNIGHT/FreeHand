@@ -1,7 +1,7 @@
 //! Pure row/action behavior of `web/remote-rows.js`: per-branch remote selection and
 //! project-level remote editing/removal.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 pub const REMOVE_WARNING: &str = "This affects all branches and worktrees using this remote.";
 pub const COPY_LINK_TITLE: &str = "Copy link address";
@@ -737,6 +737,163 @@ pub fn remote_configure_check(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitRemoteSavePlan {
+    pub branch: String,
+    /// `git` arguments after the executable, in execution order (`config --local ...`).
+    pub commands: Vec<Vec<String>>,
+}
+
+/// `remote_choices._save_git`: save the selected push/pull remotes on a Git branch.
+/// `has_merge` mirrors `git config --get branch.<branch>.merge`; `has_pending_local` mirrors the local
+/// `branch.<branch>.freehandRemote` key. An incomplete selection stores one pending direction instead of
+/// changing the upstream; a complete selection pins push and pull, fills merge only when absent, and
+/// removes a pending key after both directions are configured.
+pub fn git_remote_save_plan(
+    branch: &str,
+    push: &str,
+    pull: &str,
+    has_merge: bool,
+    has_pending_local: bool,
+) -> Result<GitRemoteSavePlan, RemoteConfigureError> {
+    if !valid_git_branch(branch) {
+        return Err(RemoteConfigureError {
+            message: STALE,
+            status: 409,
+        });
+    }
+    let key = |suffix: &str| format!("branch.{branch}.{suffix}");
+    let arg = |value: &str| value.to_string();
+    let mut commands = Vec::new();
+    if push.is_empty() || pull.is_empty() {
+        let value = if !push.is_empty() {
+            format!("push {push}")
+        } else {
+            format!("pull {pull}")
+        };
+        commands.push(vec![
+            arg("config"),
+            arg("--local"),
+            key("freehandRemote"),
+            value,
+        ]);
+    } else {
+        commands.push(vec![
+            arg("config"),
+            arg("--local"),
+            key("pushRemote"),
+            arg(push),
+        ]);
+        if !has_merge {
+            commands.push(vec![
+                arg("config"),
+                arg("--local"),
+                key("merge"),
+                format!("refs/heads/{branch}"),
+            ]);
+        }
+        commands.push(vec![
+            arg("config"),
+            arg("--local"),
+            key("remote"),
+            arg(pull),
+        ]);
+        if has_pending_local {
+            commands.push(vec![
+                arg("config"),
+                arg("--local"),
+                arg("--unset"),
+                key("freehandRemote"),
+            ]);
+        }
+    }
+    Ok(GitRemoteSavePlan {
+        branch: branch.to_string(),
+        commands,
+    })
+}
+
+/// `remote_choices.configure` Hg branch: replace one branch's `{push, pull}` entry in the remotes
+/// settings object (`.remotes.json`), preserving every other branch. Non-object input behaves like
+/// `workbench.read_json`'s `{}` fallback.
+pub fn hg_remote_settings_update(existing: &Value, branch: &str, push: &str, pull: &str) -> Value {
+    let mut prefs = existing.as_object().cloned().unwrap_or_default();
+    prefs.insert(
+        branch.to_string(),
+        json!({"push": push, "pull": pull}),
+    );
+    Value::Object(prefs)
+}
+
+pub const MANAGE_REMOTES_IN_PROJECT: &str =
+    "Manage remote addresses in Project → Remotes. 请在项目的远程仓库分页管理地址。";
+pub const SELECT_TRUSTED_PROJECT: &str =
+    "Select a trusted project first. 请先选择受信任的项目。";
+pub const CHOOSE_PROJECT_REPOSITORY: &str = "Choose the project repository.";
+pub const SELECT_CONVERSATION_FIRST: &str = "Select a conversation first.";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteScopeError {
+    pub message: &'static str,
+    pub status: u16,
+}
+
+/// `Workbench.post` guard for the `git` route: with a session, address actions are rejected and
+/// everything else continues into the session context; without a session, only trusted project
+/// folder actions are allowed (`worktree-add/remove`, address actions, and the Hg Share worktree
+/// actions), and Hg add/remove must explicitly target the main repository (`mainPaths is True`).
+/// `vcs` is the detected project VCS (or empty for none), `trusted` is `session.trust(cwd) is True`,
+/// and `expected_cwd_matches` compares the request's `expected_cwd` with the resolved project folder.
+pub fn git_remote_scope_check(
+    vcs: &str,
+    trusted: bool,
+    expected_cwd_matches: bool,
+    data: &Value,
+) -> Result<(), RemoteScopeError> {
+    let action = data.get("action").and_then(Value::as_str).unwrap_or("");
+    let address = matches!(action, "remote-add" | "remote-edit" | "remote-remove");
+    let has_session = crate::checkout::js_truthy(data.get("session"));
+    if has_session {
+        return if address {
+            Err(RemoteScopeError {
+                message: MANAGE_REMOTES_IN_PROJECT,
+                status: 409,
+            })
+        } else {
+            Ok(())
+        };
+    }
+    if !(trusted && expected_cwd_matches) {
+        return Err(RemoteScopeError {
+            message: SELECT_TRUSTED_PROJECT,
+            status: 403,
+        });
+    }
+    let hg = vcs == "hg";
+    if hg
+        && matches!(action, "remote-add" | "remote-remove")
+        && data.get("mainPaths") != Some(&Value::Bool(true))
+    {
+        return Err(RemoteScopeError {
+            message: CHOOSE_PROJECT_REPOSITORY,
+            status: 409,
+        });
+    }
+    let hg_tree = hg
+        && matches!(
+            action,
+            "worktree-register" | "worktree-forget" | "worktree-hide" | "worktree-dismiss"
+        );
+    if matches!(action, "worktree-add" | "worktree-remove") || address || hg_tree {
+        Ok(())
+    } else {
+        Err(RemoteScopeError {
+            message: SELECT_CONVERSATION_FIRST,
+            status: 409,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1267,5 +1424,155 @@ mod tests {
         ] {
             assert!(!valid_hg_destination(invalid), "expected invalid: {invalid:?}");
         }
+    }
+
+    #[test]
+    fn git_remote_save_plan_matches_partial_and_complete_config_writes() {
+        let invalid = git_remote_save_plan("-bad", "origin", "origin", false, false).unwrap_err();
+        assert_eq!((invalid.message, invalid.status), (STALE, 409));
+        let neither = git_remote_save_plan("feat", "", "", false, false).unwrap();
+        assert_eq!(
+            neither.commands,
+            vec![vec!["config", "--local", "branch.feat.freehandRemote", "pull "]]
+        );
+
+        let plan = git_remote_save_plan("feat", "origin", "", false, true).unwrap();
+        assert_eq!(plan.branch, "feat");
+        assert_eq!(
+            plan.commands,
+            vec![vec![
+                "config",
+                "--local",
+                "branch.feat.freehandRemote",
+                "push origin"
+            ]]
+        );
+
+        let plan = git_remote_save_plan("feat/x", "", "upstream", true, false).unwrap();
+        assert_eq!(
+            plan.commands,
+            vec![vec![
+                "config",
+                "--local",
+                "branch.feat/x.freehandRemote",
+                "pull upstream"
+            ]]
+        );
+
+        let plan = git_remote_save_plan("feat", "origin", "upstream", false, true).unwrap();
+        assert_eq!(
+            plan.commands,
+            vec![
+                vec!["config", "--local", "branch.feat.pushRemote", "origin"],
+                vec!["config", "--local", "branch.feat.merge", "refs/heads/feat"],
+                vec!["config", "--local", "branch.feat.remote", "upstream"],
+                vec!["config", "--local", "--unset", "branch.feat.freehandRemote"],
+            ]
+        );
+
+        let plan = git_remote_save_plan("feat", "origin", "upstream", true, false).unwrap();
+        assert_eq!(
+            plan.commands,
+            vec![
+                vec!["config", "--local", "branch.feat.pushRemote", "origin"],
+                vec!["config", "--local", "branch.feat.remote", "upstream"],
+            ]
+        );
+    }
+
+    #[test]
+    fn hg_remote_settings_update_replaces_one_branch_and_keeps_the_rest() {
+        let existing = json!({
+            "default": {"push": "default-push", "pull": "default"},
+            "other": {"push": "a", "pull": "b"},
+            "meta": {"version": 1}
+        });
+        let updated = hg_remote_settings_update(&existing, "feature", "up", "down");
+        assert_eq!(
+            updated["feature"],
+            json!({"push": "up", "pull": "down"})
+        );
+        assert_eq!(updated["default"], existing["default"]);
+        assert_eq!(updated["other"], existing["other"]);
+        assert_eq!(updated["meta"], existing["meta"]);
+        let replaced = hg_remote_settings_update(
+            &json!({"feature": {"push": "old", "pull": "old", "extra": true}}),
+            "feature",
+            "only-push",
+            "",
+        );
+        assert_eq!(replaced["feature"], json!({"push": "only-push", "pull": ""}));
+        assert_eq!(
+            hg_remote_settings_update(&json!([]), "default", "d", "d"),
+            json!({"default": {"push": "d", "pull": "d"}})
+        );
+    }
+
+    #[test]
+    fn git_remote_scope_check_separates_session_and_trusted_project_actions() {
+        let err = |result: Result<(), RemoteScopeError>| {
+            let e = result.unwrap_err();
+            (e.message, e.status)
+        };
+        let session_add = json!({"session": "sid", "action": "remote-add", "name": "origin"});
+        assert_eq!(
+            err(git_remote_scope_check("git", true, true, &session_add)),
+            (MANAGE_REMOTES_IN_PROJECT, 409)
+        );
+        let session_select = json!({"session": "sid", "action": "remote-select"});
+        assert!(git_remote_scope_check("git", false, false, &session_select).is_ok());
+        let session_remove = json!({"session": "sid", "action": "remote-remove"});
+        assert_eq!(
+            err(git_remote_scope_check("git", true, true, &session_remove)),
+            (MANAGE_REMOTES_IN_PROJECT, 409)
+        );
+
+        let project_add = json!({"action": "remote-add", "mainPaths": true});
+        assert_eq!(
+            err(git_remote_scope_check("git", false, true, &project_add)),
+            (SELECT_TRUSTED_PROJECT, 403)
+        );
+        assert_eq!(
+            err(git_remote_scope_check("git", true, false, &project_add)),
+            (SELECT_TRUSTED_PROJECT, 403)
+        );
+        assert!(git_remote_scope_check("git", true, true, &project_add).is_ok());
+        let edit = json!({"action": "remote-edit"});
+        assert!(git_remote_scope_check("git", true, true, &edit).is_ok());
+        let worktree = json!({"action": "worktree-add"});
+        assert!(git_remote_scope_check("git", true, true, &worktree).is_ok());
+        let branch_new = json!({"action": "branch-new"});
+        assert_eq!(
+            err(git_remote_scope_check("git", true, true, &branch_new)),
+            (SELECT_CONVERSATION_FIRST, 409)
+        );
+        let hg_register = json!({"action": "worktree-register"});
+        assert!(git_remote_scope_check("hg", true, true, &hg_register).is_ok());
+        assert_eq!(
+            err(git_remote_scope_check("git", true, true, &hg_register)),
+            (SELECT_CONVERSATION_FIRST, 409)
+        );
+        let hg_add = json!({"action": "remote-add"});
+        assert_eq!(
+            err(git_remote_scope_check("hg", true, true, &hg_add)),
+            (CHOOSE_PROJECT_REPOSITORY, 409)
+        );
+        let mut hg_add_false = hg_add.clone();
+        hg_add_false["mainPaths"] = json!(false);
+        assert_eq!(
+            err(git_remote_scope_check("hg", true, true, &hg_add_false)),
+            (CHOOSE_PROJECT_REPOSITORY, 409)
+        );
+        let hg_add_true = json!({"action": "remote-add", "mainPaths": true});
+        assert!(git_remote_scope_check("hg", true, true, &hg_add_true).is_ok());
+        let hg_remove = json!({"action": "remote-remove"});
+        assert_eq!(
+            err(git_remote_scope_check("hg", true, true, &hg_remove)),
+            (CHOOSE_PROJECT_REPOSITORY, 409)
+        );
+        let hg_edit = json!({"action": "remote-edit"});
+        assert!(git_remote_scope_check("hg", true, true, &hg_edit).is_ok());
+        let session_empty = json!({"session": "", "action": "remote-add", "mainPaths": true});
+        assert!(git_remote_scope_check("hg", true, true, &session_empty).is_ok());
     }
 }
