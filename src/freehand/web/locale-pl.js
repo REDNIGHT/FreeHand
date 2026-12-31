@@ -1014,6 +1014,9 @@ export default {
   "Progress updates": "Informacje o postępach",
   "Project": "Projekt",
   "Project name": "Nazwa projektu",
+  "Flow memory": "Pamięć przepływu",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Po włączeniu AI otrzymuje te notatki w każdej turze tego przepływu.",
   "Project memory": "Pamięć projektu",
   "Type / for commands and skills, // for network skills":
     "Wpisz / dla poleceń i umiejętności, // dla umiejętności online",

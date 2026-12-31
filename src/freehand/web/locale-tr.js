@@ -1003,6 +1003,9 @@ export default {
   "Progress updates": "İlerleme güncellemeleri",
   "Project": "Proje",
   "Project name": "Proje adı",
+  "Flow memory": "Akış belleği",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Etkinleştirildiğinde yapay zekâ bu notları bu akışın her turunda alır.",
   "Project memory": "Proje belleği",
   "Type / for commands and skills, // for network skills": "Komutlar ve beceriler için /, ağ becerileri için // yazın",
   "When enabled, AI receives these notes each turn in this project.":

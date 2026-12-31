@@ -36,7 +36,7 @@ def test_git_menus_only_read_local_choices(client, monkeypatch):
     assert get(client, 'checkout-picker', sid, cwd=root, picker='other')[0] == 400
     assert get(client, 'checkout-picker', sid, cwd=target, picker='current')[0] == 409
     assert get(client, 'checkout-picker', sid, cwd=root, picker='current') == (
-        200, {'cwd': str(root), 'branch': 'working', 'assigned_branch': 'main'})
+        200, {'cwd': str(root), 'branch': 'working', 'assigned_branch': 'main', 'aiCommit': False})
     assert len(requests) == 1 and requests[0][-2:] == ['branch', '--show-current']
     for picker in ('trees', 'branches'):
         requests.clear()

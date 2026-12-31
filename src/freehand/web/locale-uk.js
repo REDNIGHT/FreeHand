@@ -1012,6 +1012,9 @@ export default {
   "Progress updates": "Повідомлення про перебіг виконання",
   "Project": "Проєкт",
   "Project name": "Назва проєкту",
+  "Flow memory": "Пам’ять потоку",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Якщо ввімкнено, ШІ отримує ці нотатки на кожному кроці в цьому потоці.",
   "Project memory": "Пам’ять проєкту",
   "Type / for commands and skills, // for network skills": "Введіть / для команд і навичок, // для мережевих навичок",
   "When enabled, AI receives these notes each turn in this project.":

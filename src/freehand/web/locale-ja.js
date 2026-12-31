@@ -919,6 +919,9 @@ export default {
   "Progress updates": "進捗通知",
   "Project": "プロジェクト",
   "Project name": "プロジェクト名",
+  "Flow memory": "フローのメモリ",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "有効にすると、このフローの全会話で毎ターン、保存したメモが AI に送信されます。",
   "Project memory": "プロジェクトのメモリ",
   "Type / for commands and skills, // for network skills": "/ でコマンドとスキル、// でネットワークスキルを参照",
   "When enabled, AI receives these notes each turn in this project.": "有効にすると、このプロジェクトの全会話で毎ターン、保存したメモが AI に送信されます。",

@@ -886,6 +886,9 @@ export default {
   "Progress updates": "進度彙報",
   "Project": "專案",
   "Project name": "專案名稱",
+  "Flow memory": "流程記憶",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "開啟後，本流程所有對話每輪都會向 AI 提供已儲存的記憶。",
   "Project memory": "專案記憶",
   "Type / for commands and skills, // for network skills": "輸入 / 引用指令和技能，// 引用網路技能",
   "When enabled, AI receives these notes each turn in this project.": "開啟後，本專案所有對話每輪都會向 AI 提供已儲存的記憶。",

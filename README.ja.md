@@ -350,7 +350,8 @@ uv run --frozen freehand web
 [デスクトップ版](desktop/README.md)は macOS、Linux x64、Windows x64（プレビュー）に対応しています。
 ソースから起動するには Node 22.12 以降と、端末から実行できる `freehand` も必要です。
 
-**[ネイティブ Windows](docs/windows.md)（0.2.1 プレビュー）：** Git for Windows と uv をインストールします。
+**[ネイティブ Windows](docs/windows.md)（0.2.1 プレビュー）：** Freehand 0.2.0 以降が必要です。
+Git for Windows と uv をインストールします。
 REDNIGHT 版を使うには、このリポジトリのルートで PowerShell から `.\install.ps1` を実行し、
 `freehand doctor` で Git Bash を確認してください。`uv tool install --python 3.12 freehand-ai` でインストールされるのは
 Microsoft 公式版で、**REDNIGHT 版ではありません**。

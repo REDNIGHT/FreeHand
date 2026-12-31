@@ -66,7 +66,7 @@ def turn_target(page, n):
     # A previous click can have closed this same bar's preview without leaving the bar.
     hover(page, '#input')
     hover(page, marker)
-    row = f'.timeline-row[aria-label^="Turn {n + 1}:"]'
+    row = f'.timeline-entry:has(.timeline-bookmark[data-start="{n}"]) .timeline-row'
     page.wait_for(f"!document.querySelector('.timeline-preview').hidden && !!document.querySelector('{row}')")
     return row
 

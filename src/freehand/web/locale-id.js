@@ -1006,6 +1006,9 @@ export default {
   "Progress updates": "Pembaruan progres",
   "Project": "Proyek",
   "Project name": "Nama proyek",
+  "Flow memory": "Memori alur",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Jika aktif, AI menerima catatan ini di setiap giliran dalam alur ini.",
   "Project memory": "Memori proyek",
   "Type / for commands and skills, // for network skills":
     "Ketik / untuk perintah dan keahlian, // untuk keahlian daring",
