@@ -1022,6 +1022,11 @@ def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     check_command_message(tmp_path, page, steps, complete, 'quality-commands')
 
 
+def test_test_review_completion_and_separate_scopes(tmp_path, page):
+    steps = {'test-review': '检查导出测试能否发现重复记录', 'test': '补充缺失的回归用例', 'verify': '运行导出测试'}
+    check_command_message(tmp_path, page, steps, steps, 'test-review-commands')
+
+
 def test_tdd_completion_and_verification_scope(tmp_path, page):
     steps = {'tdd': '修复导出取消后重试出现重复记录的问题', 'verify': '核实导出相关回归测试的结果'}
     check_command_message(tmp_path, page, steps, ('tdd',), 'tdd-commands')
@@ -1149,10 +1154,11 @@ def check_command_message(tmp_path, page, steps, complete, group):
         page.eval("freehandLanguage('zh')")
         page.wait_for(f"view.commands.some(c => c.name === '{next(iter(steps))}' && c.kind === 'builtin')")
         remaining = text
+        # Avoid completing /login, /archive or /test instead of the longer command.
+        prefixes = {'logic-review': 'logic', 'architecture': 'archit', 'test-review': 'test-r'}
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            # Avoid selecting the page's /login or /archive instead of a message.
-            prefix = {'logic-review': 'logic', 'architecture': 'archit'}.get(name, name[:4])
+            prefix = prefixes.get(name, name[:4])
             _type(page, before + '/' + prefix)
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
             review_screenshots(page, f'{group if name == "acceptance" else name}-menu')

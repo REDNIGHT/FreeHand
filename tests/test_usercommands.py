@@ -24,8 +24,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
-                          "verify", "acceptance", "qa", "debug", "test", "tdd", "impact", "commit", "handoff",
-                          "cleanup", "docs", "explore", "compare"}  # /review stays out
+                          "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
+                          "handoff", "cleanup", "docs", "explore", "compare"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -97,6 +97,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                   "吞掉异常", "只要求排查时不修改代码", "验证原始问题"),
         "tdd": ("一次只推进一个行为", "红灯", "失败原因符合预期", "不刻意制造失败", "绿灯", "最小有效实现",
                 "削弱断言", "重构", "公开接口", "独立", "外部边界", "保护测试", "隔离环境", "未验证"),
+        "test-review": ("只读审核", "本次任务", "不修改代码、测试或配置", "不安装工具", "默认不执行测试",
+                        "弱断言", "独立依据", "副作用", "红灯记录", "间接测试", "行为覆盖", "过度模拟", "执行顺序",
+                        "静态推演", "明确授权", "隔离环境", "漏检场景", "最小改进建议", "未验证"),
         "test": ("预期行为", "自动化测试", "异常路径", "重试", "并发", "实际结果", "独立、稳定", "修复前失败、修复后通过",
                  "削弱断言", "过度模拟", "覆盖率"),
         "impact": ("只读", "直接和间接影响", "调用路径", "共享模块", "持久化格式", "跨平台", "并发",
