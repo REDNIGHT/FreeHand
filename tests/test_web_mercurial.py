@@ -167,7 +167,8 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
             lines.every(r => r.querySelector('code').title.includes('0:') && !r.innerText.includes('0:') &&
                 r.scrollWidth <= r.clientWidth) &&
             heading.getBoundingClientRect().bottom <= lines[2].getBoundingClientRect().top &&
-            heading.querySelector('button').textContent === 'New branch';
+            heading.querySelector('button').ariaLabel === 'New branch' &&
+            heading.querySelector('svg').checkVisibility();
     })()""")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))""") == [
@@ -204,13 +205,13 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab: 'Branches'})")
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('default')")
-    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.innerText)") == [
-        '新建书签', 'AI清理', '刷新']
+    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.ariaLabel)") == [
+        '新建书签', 'AI清理', '刷新本地分支']
     assert page.eval("document.querySelector('.branch-new').title") == '新建书签'
-    assert page.eval("document.querySelector('.hg-set-branch').textContent") == '新建分支'
+    assert page.eval("document.querySelector('.hg-set-branch').ariaLabel") == '新建分支'
     assert page.eval("""['.branch-new', '.hg-set-branch'].every(selector => {
       const b = document.querySelector(selector);
-      return b.ariaLabel === b.innerText && b.querySelector('path').getAttribute('d') === ICONS.plus;
+      return b.ariaLabel === b.title && !b.innerText && b.querySelector('path').getAttribute('d') === ICONS.plus;
     })""")
     assert page.eval('''(() => {
       const nodes = [...document.querySelectorAll('.branch-tools input, .branch-tools button')];
@@ -224,7 +225,7 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     page.eval("document.querySelector('.workbench').style.width = '300px'")
     assert page.eval("""['.branch-tools', '.hg-named-heading'].every(selector => {
       const row = document.querySelector(selector);
-      const add = row.querySelector('.branch-new span, .hg-set-branch span');
+      const add = row.querySelector('.branch-new, .hg-set-branch');
       return row.scrollWidth <= row.clientWidth && add.offsetWidth > 0;
     })""")
     review_screenshots(page, 'hg-branches-compact')
@@ -295,7 +296,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
-        assert page.eval("document.querySelector('.hg-discover span').checkVisibility()") == (width > 300)
+        assert page.eval("!document.querySelector('.hg-discover').innerText")
         assert page.eval("""(() => {
             const bar = document.querySelector('.worktree-tools');
             return bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('button')].every(b =>
@@ -626,7 +627,7 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
     (repo / 'code').write_text('local work')
     start(page, client, create(client))
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
-    page.wait_for("document.querySelector('.hg-set-branch')?.textContent === '新建分支'")
+    page.wait_for("document.querySelector('.hg-set-branch')?.ariaLabel === '新建分支'")
     before = hgflow.current(repo)
     for confirm in (False, True):
         click(page, '.hg-set-branch')

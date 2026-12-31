@@ -25,6 +25,8 @@ def test_git_tabs_and_original_actions(client, chrome_page):
     page.eval("freehandWorkbench.open('git')")
     assert page.eval("[...document.querySelectorAll('.wb-tabs button')].map(b => b.dataset.name)") == [
         'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
+    assert page.eval("""[...document.querySelectorAll('.drawer-tabs button, .git-tabs button')].every(b =>
+        b.title && b.title === b.ariaLabel && b.querySelector('svg.i')?.checkVisibility() && b.offsetWidth <= 28)""")
     page.eval("document.querySelector('.wb-tabs [data-name=History]').click()")
     page.wait_for("!!document.querySelector('.commit-row')")
     assert 'saved' in page.eval("document.querySelector('.git-content').textContent")

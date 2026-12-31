@@ -34,7 +34,7 @@ window.freehandCommitStats = (body, latest, reload) => {
     keep('freehand.excludeMergeCommits', exclude.checked);
     draw();
   };
-  const day = button('', '', tr('Day')), week = button('', '', tr('Week'));
+  const day = panelButton('day', tr('Day'), 'icon'), week = panelButton('week', tr('Week'), 'icon');
   units.append(day, week);
   day.onclick = () => show('day', 0);
   week.onclick = () => show('week', 0);

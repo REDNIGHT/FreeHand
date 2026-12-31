@@ -216,14 +216,15 @@
     function memoryEditor(box, title, area, warning) {
       skillMenu(box, area);
       const header = el("div", "bot-memory-row");
-      const organize = el("button", "quiet bot-organize", tr("Organize with AI"));
-      organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.");
+      const organize = panelButton("skill", tr("Organize with AI"), "quiet bot-organize");
+      const hint = tr("Ask this conversation to organize memory. The request and reply stay in chat.");
+      organize.title = hint;
       header.append(title, organize);
       box.prepend(header);
       const footer = el("div", "bot-memory-row");
       const size = el("span", "bot-hint");
-      const cancel = el("button", "quiet bot-cancel", tr("Cancel"));
-      const apply = el("button", "btn ink bot-apply", tr("Apply"));
+      const cancel = panelButton("close", tr("Cancel"), "quiet bot-cancel");
+      const apply = panelButton("check", tr("Apply"), "btn ink bot-apply");
       footer.append(size, cancel, apply);
       box.append(footer);
       let original = null;
@@ -241,7 +242,7 @@
       }
       organize.onclick = async () => {
         organize.disabled = area.readOnly = true;
-        organize.textContent = tr("Organizing in chat…");
+        setPanelIcon(organize, "hourglass", tr("Organizing in chat…"));
         try {
           await Promise.all([save(pending.get(`${sid}:memory`)), save(pending.get(`${sid}:duty`))]);
           if (!live() || !box.isConnected || pending.has(`${sid}:memory`) || pending.has(`${sid}:duty`)) return;
@@ -255,7 +256,8 @@
         finally {
           area.readOnly = false;
           syncInput();
-          organize.textContent = tr("Organize with AI");
+          setPanelIcon(organize, "skill", tr("Organize with AI"));
+          organize.title = hint;
         }
       };
       cancel.onclick = () => {

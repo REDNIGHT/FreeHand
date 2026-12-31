@@ -89,7 +89,7 @@ window.freehandProject = (() => {
       body.append(box);
     }
     const heading = el('div', 'project-heading');
-    const edit = button('btn', '', tr('Edit'));
+    const edit = panelButton('pencil', tr('Edit'));
     const list = el('div', 'project-scripts');
     heading.append(el('h3', '', tr('Project scripts')), edit);
     const draw = () => {
@@ -112,7 +112,7 @@ window.freehandProject = (() => {
   }
   function additionalFolders(body, paths, current) {
     const heading = el('div', 'project-heading');
-    const edit = button('btn', '', tr('Edit'));
+    const edit = panelButton('pencil', tr('Edit'));
     const list = el('div', 'project-folders');
     heading.append(el('h3', '', tr('Additional folders')), edit);
     const draw = directories => {
@@ -146,13 +146,15 @@ window.freehandProject = (() => {
       } finally { form.inert = false; }
     };
     form.onsubmit = guard(event => { event.preventDefault(); return save(); });
-    const choose = button('btn', '', tr('Choose'));
+    const choose = panelButton('folderOpen', tr('Choose'));
     choose.onclick = guard(async () => {
       const picked = desktop?.pickFolder ? await desktop.pickFolder()
         : await askText(tr('Add source folder'), fieldInput.placeholder);
       if (picked) await save(picked);
     });
-    form.append(fieldInput, choose, el('button', 'btn', tr('Save')));
+    const submit = panelButton('save', tr('Save'));
+    submit.type = 'submit';
+    form.append(fieldInput, choose, submit);
     body.append(form, el('p', 'lede', tr('Shared by all worktrees. Separate relative paths with semicolons.')));
   }
   function branches(body, data, reload, branchFilter) {
