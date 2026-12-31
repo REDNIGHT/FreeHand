@@ -227,7 +227,12 @@ pub fn branch_status(
     if hg && !fresh && hg_bookmarks.iter().any(|b| b == reference) {
         return ("conflict", "Name already in use.");
     }
-    if valid_branch_name(reference, hg) {
+    let valid = if hg {
+        valid_hg_bookmark_name(reference)
+    } else {
+        valid_branch_name(reference, false)
+    };
+    if valid {
         ("new", "")
     } else {
         ("invalid", "Invalid branch name.")
@@ -965,6 +970,10 @@ mod tests {
         assert_eq!(branch_status("locked", &names, &["locked".into()], false, true, &[]).0, "conflict");
         assert_eq!(branch_status("bm", &[], &[], true, false, &["bm".into()]).0, "conflict");
         assert_eq!(branch_status("bm", &[], &[], true, true, &["bm".into()]).0, "new");
+        assert_eq!(branch_status("123", &[], &[], true, true, &[]).0, "invalid");
+        assert_eq!(branch_status("tip", &[], &[], true, true, &[]).0, "invalid");
+        assert_eq!(branch_status("feat name", &[], &[], true, true, &[]).0, "new");
+        assert_eq!(branch_status(&"a".repeat(81), &[], &[], true, true, &[]).0, "invalid");
     }
 
     #[test]

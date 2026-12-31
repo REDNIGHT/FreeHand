@@ -4,9 +4,10 @@
 use serde_json::{Map, Value, json};
 
 use crate::checkout::{
-    DraftTree, full_name, hg_bookmark_plan, matching_trees, pasted_branch_parts, split_name,
+    BookmarkStatus, DraftTree, full_name, hg_bookmark_plan, matching_trees, pasted_branch_parts, split_name,
     suggested_branch, tree_name,
 };
+use crate::merge::{MergeRef, duplicate_hg_bookmarks, hg_target_label, hg_target_title};
 use crate::util::short;
 
 /// Default field values shown by `draw` before any user edit overrides them.
@@ -484,6 +485,225 @@ pub fn branch_choices(
             Some(BranchChoice { name, label, title, current })
         })
         .collect()
+}
+
+/// Row kind in the checkout draft mainline chooser (`targets` in `checkout-draft.js`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetRowKind {
+    Heading,
+    Option,
+    NoMainline,
+    Loading,
+}
+
+/// One row of `targets`: Hg branch/bookmark groups keep map insertion order and only emit a group
+/// heading when at least one row in that group matches; Git options keep `names` order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetRow {
+    pub kind: TargetRowKind,
+    pub id: String,
+    pub label: String,
+    pub title: String,
+    pub folder: Option<String>,
+    pub pressed: bool,
+}
+
+/// Pure row model for `targets(p, list, query)`. `query` is expected to be already trimmed and
+/// lower-cased, as `drawPanel` prepares it. `target` is `p.target`: `None` is explicit `null`.
+pub fn target_choices(
+    hg: bool,
+    names: &[String],
+    hg_targets: &[(String, MergeRef)],
+    main_path: &str,
+    worktree_base: &str,
+    target: Option<&str>,
+    query: &str,
+    loading_marks: bool,
+) -> Vec<TargetRow> {
+    let pressed = |id: &str| target == Some(id);
+    let mut rows = Vec::new();
+    if hg {
+        if query.is_empty() {
+            rows.push(TargetRow {
+                kind: TargetRowKind::NoMainline,
+                id: String::new(),
+                label: "No mainline".into(),
+                title: "No mainline".into(),
+                folder: None,
+                pressed: pressed(""),
+            });
+        }
+        let refs: Vec<MergeRef> = hg_targets.iter().map(|(_, reference)| reference.clone()).collect();
+        let duplicates = duplicate_hg_bookmarks(&refs);
+        for marks in [false, true] {
+            let mut heading = true;
+            for (id, reference) in hg_targets {
+                if (!reference.bookmark.is_empty()) != marks {
+                    continue;
+                }
+                let name = if reference.bookmark.is_empty() {
+                    reference.branch.as_str()
+                } else {
+                    reference.bookmark.as_str()
+                };
+                if !name.to_lowercase().contains(query) {
+                    continue;
+                }
+                if heading {
+                    let text = if marks { "Bookmarks" } else { "Branches" };
+                    rows.push(TargetRow {
+                        kind: TargetRowKind::Heading,
+                        id: String::new(),
+                        label: text.into(),
+                        title: String::new(),
+                        folder: None,
+                        pressed: false,
+                    });
+                    heading = false;
+                }
+                let label = hg_target_label(reference, main_path, worktree_base, &duplicates, |text, _| {
+                    text.to_string()
+                });
+                let title = if marks {
+                    hg_target_title(reference)
+                } else {
+                    name.to_string()
+                };
+                rows.push(TargetRow {
+                    kind: TargetRowKind::Option,
+                    id: id.clone(),
+                    label: label.name,
+                    title,
+                    folder: label.folder,
+                    pressed: pressed(id),
+                });
+            }
+        }
+        if loading_marks {
+            rows.push(TargetRow {
+                kind: TargetRowKind::Loading,
+                id: String::new(),
+                label: "Loading…".into(),
+                title: String::new(),
+                folder: None,
+                pressed: false,
+            });
+        }
+        return rows;
+    }
+    for name in names {
+        if name.to_lowercase().contains(query) {
+            rows.push(TargetRow {
+                kind: TargetRowKind::Option,
+                id: name.clone(),
+                label: name.clone(),
+                title: name.clone(),
+                folder: None,
+                pressed: pressed(name),
+            });
+        }
+    }
+    if query.is_empty() {
+        rows.push(TargetRow {
+            kind: TargetRowKind::NoMainline,
+            id: String::new(),
+            label: "No mainline".into(),
+            title: "No mainline".into(),
+            folder: None,
+            pressed: pressed(""),
+        });
+    }
+    rows
+}
+
+/// Row kind in the Hg bookmark chooser (`bookmarks` in `hg-draft.js`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkRowKind {
+    Existing,
+    New,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkRow {
+    pub kind: BookmarkRowKind,
+    pub name: String,
+    pub label: String,
+    pub caption: Option<String>,
+    pub pressed: bool,
+}
+
+/// Pure row model for `hg-draft.js::bookmarks`: filter available bookmarks, append "No bookmark"
+/// for an empty query, and show a "New bookmark" hint only when no rows matched and the status is
+/// `"new"`.
+pub fn bookmark_choices(status: &BookmarkStatus, query: &str) -> Vec<BookmarkRow> {
+    let trimmed = status.value.trim();
+    let mut rows: Vec<BookmarkRow> = status
+        .available
+        .iter()
+        .filter(|name| name.to_lowercase().contains(query))
+        .map(|name| BookmarkRow {
+            kind: BookmarkRowKind::Existing,
+            name: name.clone(),
+            label: if name.is_empty() { "No bookmark".into() } else { name.clone() },
+            caption: None,
+            pressed: trimmed == name,
+        })
+        .collect();
+    if query.is_empty() {
+        rows.push(BookmarkRow {
+            kind: BookmarkRowKind::Existing,
+            name: String::new(),
+            label: "No bookmark".into(),
+            caption: None,
+            pressed: trimmed.is_empty(),
+        });
+    }
+    if rows.is_empty() && status.state == "new" {
+        rows.push(BookmarkRow {
+            kind: BookmarkRowKind::New,
+            name: trimmed.to_string(),
+            label: trimmed.to_string(),
+            caption: Some("New bookmark".into()),
+            pressed: false,
+        });
+    }
+    rows
+}
+
+/// Visibility and preprocessing decided by `drawPanel`: the active field's trimmed lower-cased
+/// value drives the chooser filter, and the worktree list is shown only when no field is active
+/// or the directory field is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelState {
+    pub query: String,
+    pub show_trees: bool,
+    pub heading: Option<String>,
+}
+
+pub fn panel_state(active: Option<DraftFieldKey>, fields: &DraftFields) -> PanelState {
+    let value = match active {
+        Some(DraftFieldKey::Target) => Some(&fields.target),
+        Some(DraftFieldKey::Bookmark) => Some(&fields.bookmark),
+        Some(DraftFieldKey::Branch) => Some(&fields.branch),
+        Some(DraftFieldKey::Prefix) => Some(&fields.prefix),
+        Some(DraftFieldKey::Directory) => Some(&fields.directory),
+        None => None,
+    };
+    let query = value.map(|text| text.trim().to_lowercase()).unwrap_or_default();
+    let show_trees = matches!(active, None | Some(DraftFieldKey::Directory));
+    let heading = if show_trees {
+        None
+    } else {
+        let label = match active {
+            Some(DraftFieldKey::Target) => "Mainline",
+            Some(DraftFieldKey::Bookmark) => "Bookmark",
+            Some(DraftFieldKey::Branch) => "Branch",
+            Some(DraftFieldKey::Prefix) => "Prefix",
+            Some(DraftFieldKey::Directory) | None => "",
+        };
+        Some(label.to_string())
+    };
+    PanelState { query, show_trees, heading }
 }
 
 /// One rendered row of the checkout draft worktree chooser (`drawTrees` in `checkout-draft.js`).
@@ -1027,5 +1247,180 @@ mod tests {
             filtered.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(),
             vec!["feat/a", "Feature/x"]
         );
+    }
+
+    #[test]
+    fn target_choices_group_hg_branches_bookmarks_and_filter_git_names() {
+        let hg_targets = vec![
+            (
+                "id-default".to_string(),
+                MergeRef {
+                    path: "/w".into(),
+                    branch: "default".into(),
+                    ..Default::default()
+                },
+            ),
+            (
+                "id-mark-a".to_string(),
+                MergeRef {
+                    path: "/w/.wt/a".into(),
+                    branch: "feat".into(),
+                    bookmark: "mark".into(),
+                    node: "n1".into(),
+                },
+            ),
+            (
+                "id-mark-b".to_string(),
+                MergeRef {
+                    path: "/w/.wt/b".into(),
+                    branch: "feat".into(),
+                    bookmark: "mark".into(),
+                    node: "n2".into(),
+                },
+            ),
+            (
+                "id-other".to_string(),
+                MergeRef {
+                    path: "/w".into(),
+                    branch: "other".into(),
+                    bookmark: "other-mark".into(),
+                    node: "n0".into(),
+                },
+            ),
+        ];
+        let all = target_choices(true, &[], &hg_targets, "/w", "/w/.wt", Some("id-mark-b"), "", false);
+        let shape: Vec<(TargetRowKind, &str, &str)> =
+            all.iter().map(|row| (row.kind, row.id.as_str(), row.label.as_str())).collect();
+        assert_eq!(
+            shape,
+            vec![
+                (TargetRowKind::NoMainline, "", "No mainline"),
+                (TargetRowKind::Heading, "", "Branches"),
+                (TargetRowKind::Option, "id-default", "default"),
+                (TargetRowKind::Heading, "", "Bookmarks"),
+                (TargetRowKind::Option, "id-mark-a", "mark"),
+                (TargetRowKind::Option, "id-mark-b", "mark"),
+                (TargetRowKind::Option, "id-other", "other-mark"),
+            ]
+        );
+        assert!(all[0].pressed == false);
+        assert!(all[5].pressed);
+        assert_eq!(all[4].folder.as_deref(), Some("a"));
+        assert_eq!(all[5].folder.as_deref(), Some("b"));
+        assert_eq!(all[6].folder, None);
+        assert_eq!(all[4].title, "Bookmark: mark\nBranch: feat\nWorktree: /w/.wt/a");
+        assert_eq!(all[2].title, "default");
+
+        let filtered = target_choices(true, &[], &hg_targets, "/w", "/w/.wt", None, "ma", true);
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|row| (row.kind, row.label.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (TargetRowKind::Heading, "Bookmarks"),
+                (TargetRowKind::Option, "mark"),
+                (TargetRowKind::Option, "mark"),
+                (TargetRowKind::Option, "other-mark"),
+                (TargetRowKind::Loading, "Loading…"),
+            ]
+        );
+        assert!(filtered[1..4].iter().all(|row| !row.pressed));
+        let only_branch = target_choices(true, &[], &hg_targets, "/w", "/w/.wt", Some(""), "def", false);
+        assert_eq!(only_branch.len(), 2);
+        assert_eq!(only_branch[0].kind, TargetRowKind::Heading);
+        assert_eq!(only_branch[0].label, "Branches");
+        assert_eq!(only_branch[1].label, "default");
+        assert!(only_branch[1].pressed == false);
+
+        let names = vec!["main".to_string(), "Feature/x".to_string(), "Feat".to_string()];
+        let git = target_choices(false, &names, &[], "", "", Some("Feature/x"), "fe", false);
+        assert_eq!(
+            git.iter().map(|row| row.label.as_str()).collect::<Vec<_>>(),
+            vec!["Feature/x", "Feat"]
+        );
+        assert!(git[0].pressed);
+        assert!(!git[1].pressed);
+        assert_eq!(git[0].id, "Feature/x");
+        let git_all = target_choices(false, &names, &[], "", "", Some(""), "", false);
+        assert_eq!(git_all.len(), 4);
+        assert_eq!(git_all[3].kind, TargetRowKind::NoMainline);
+        assert_eq!(git_all[3].label, "No mainline");
+        assert!(git_all[3].pressed);
+        let git_null = target_choices(false, &names, &[], "", "", None, "", false);
+        assert!(!git_null[3].pressed);
+    }
+
+    #[test]
+    fn bookmark_choices_filter_append_empty_and_hint_new_name() {
+        let status = BookmarkStatus {
+            value: "mark".into(),
+            available: vec!["alpha".into(), "Beta".into()],
+            state: "new",
+            reason: String::new(),
+        };
+        let all = bookmark_choices(&status, "");
+        assert_eq!(
+            all.iter().map(|row| row.label.as_str()).collect::<Vec<_>>(),
+            vec!["alpha", "Beta", "No bookmark"]
+        );
+        assert!(all.iter().all(|row| row.kind == BookmarkRowKind::Existing));
+        assert!(all.iter().all(|row| !row.pressed));
+        let filtered = bookmark_choices(&status, "be");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "Beta");
+        let empty = bookmark_choices(&status, "zzz");
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].kind, BookmarkRowKind::New);
+        assert_eq!(empty[0].name, "mark");
+        assert_eq!(empty[0].caption.as_deref(), Some("New bookmark"));
+        assert!(!empty[0].pressed);
+
+        let blank = BookmarkStatus {
+            value: "  ".into(),
+            available: vec!["alpha".into()],
+            state: "new",
+            reason: String::new(),
+        };
+        let no_mark = bookmark_choices(&blank, "");
+        assert_eq!(no_mark.len(), 2);
+        assert_eq!(no_mark[1].label, "No bookmark");
+        assert!(no_mark[1].pressed);
+        let blank_new = bookmark_choices(&blank, "alpha");
+        assert_eq!(blank_new.len(), 1);
+        assert_eq!(blank_new[0].kind, BookmarkRowKind::Existing);
+        assert_eq!(blank_new[0].name, "alpha");
+    }
+
+    #[test]
+    fn panel_state_preprocesses_active_field_query_and_visibility() {
+        let fields = DraftFields {
+            prefix: " Feat ".into(),
+            directory: " Dir ".into(),
+            branch: " Feature/X ".into(),
+            bookmark: " Bm ".into(),
+            target: " Main ".into(),
+        };
+        let none = panel_state(None, &fields);
+        assert_eq!(none.query, "");
+        assert!(none.show_trees);
+        assert_eq!(none.heading, None);
+        let directory = panel_state(Some(DraftFieldKey::Directory), &fields);
+        assert_eq!(directory.query, "dir");
+        assert!(directory.show_trees);
+        assert_eq!(directory.heading, None);
+        let prefix = panel_state(Some(DraftFieldKey::Prefix), &fields);
+        assert_eq!(prefix.query, "feat");
+        assert!(!prefix.show_trees);
+        assert_eq!(prefix.heading.as_deref(), Some("Prefix"));
+        let branch = panel_state(Some(DraftFieldKey::Branch), &fields);
+        assert_eq!(branch.query, "feature/x");
+        assert_eq!(branch.heading.as_deref(), Some("Branch"));
+        let bookmark = panel_state(Some(DraftFieldKey::Bookmark), &fields);
+        assert_eq!(bookmark.query, "bm");
+        assert_eq!(bookmark.heading.as_deref(), Some("Bookmark"));
+        let target = panel_state(Some(DraftFieldKey::Target), &fields);
+        assert_eq!(target.query, "main");
+        assert_eq!(target.heading.as_deref(), Some("Mainline"));
     }
 }
