@@ -3831,7 +3831,8 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function questionPage(q, index, draft) {
+
+function questionPage(q, index, draft, saved) {
   const body = el("fieldset", "question-body"), options = q.options || [];
   const custom = el("input", "custom-answer");
   body.append(el("legend", "sr raw", q.title));
@@ -3858,15 +3859,18 @@ function questionPage(q, index, draft) {
   other.append(pen, custom);
   body.append(other);
   custom.oninput = () => { for (const radio of radios) radio.checked = false; };
-  // An answer taken back before the model read it: the question opens again as it was answered.
-  const picked = draft && radios.find((radio) => radio.value === draft);
+  // A local edit keeps the exact text even if it matches an option. A withdrawn answer has only its value.
+  const picked = saved ? radios[saved.choice] : draft && radios.find((radio) => radio.value === draft);
   if (picked) picked.checked = true;
-  else if (draft) custom.value = draft;
+  else custom.value = saved?.text ?? draft ?? "";
   const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
-  return { body, read, title: q.title };
+  const snapshot = () => ({ choice: radios.findIndex((radio) => radio.checked), text: custom.value });
+  return { body, read, snapshot, title: q.title };
 }
 
-function questionForm() {
+// Keep only the values of unmounted cards in this tab, separate from persisted chat drafts.
+const questionDrafts = new Map();
+function questionForm(sid) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.autocomplete = "off";
   const groups = new Map();
@@ -3972,7 +3976,7 @@ function questionForm() {
     }
   };
   // The server lists blocking requests first. Keep the person's page, controls and order across SSE updates.
-  form.refreshQuestions = (requests) => {
+  form.refreshQuestions = (requests, drafts) => {
     for (const [id, group] of groups) {
       if (requests.some((r) => r.id === id)) continue;
       group.pages.forEach((p) => p.body.remove());
@@ -3981,9 +3985,10 @@ function questionForm() {
     for (const request of requests) {
       const id = request.id;
       if (!groups.has(id)) {
-        const group = { id, sending: false };
+        const saved = drafts?.get(id);
+        const group = { id, sending: false, edited: Boolean(saved) };
         group.pages = request.questions.map((q, i) => ({
-          ...questionPage(q, `${id}-${i}`, request.draft?.[i]), group,
+          ...questionPage(q, `${id}-${i}`, request.draft?.[i], saved?.[i]), group,
         }));
         bar.before(...group.pages.map((p) => p.body));
         groups.set(id, group);
@@ -4000,10 +4005,17 @@ function questionForm() {
     update();
     title.focus({ preventScroll: true });
   };
-  form.oninput = update;
+  form.oninput = () => { current.group.edited = true; update(); };
+  form.keepDrafts = () => {
+    const drafts = new Map();
+    for (const [id, group] of groups) {
+      if (group.edited) drafts.set(id, group.pages.map((p) => p.snapshot()));
+    }
+    if (drafts.size) questionDrafts.set(sid, drafts);
+  };
   form.drafted = () => [...groups.values()].filter((g) => g.sending || g.pages.some((p) => p.read())).map((g) => g.id);
   async function respond(values) {
-    const group = current.group, sid = view.session;
+    const group = current.group;
     if (group.sending) return;
     group.sending = true;
     update();
@@ -4027,13 +4039,17 @@ function questionForm() {
 
 function syncQuestions(state) {
   const box = $("questions"), requests = state?.questions || [];
+  // A null state means navigation, not that the questions were answered or expired.
+  if (!state) box.firstElementChild?.keepDrafts();
+  const drafts = questionDrafts.get(state?.id);
+  if (drafts) questionDrafts.delete(state.id);
   box.hidden = !requests.length;
   if (!requests.length) {
     if (box.firstElementChild) box.replaceChildren();
     return;
   }
-  if (!box.firstElementChild) box.append(questionForm());
-  box.firstElementChild.refreshQuestions(requests);
+  if (!box.firstElementChild) box.append(questionForm(state.id));
+  box.firstElementChild.refreshQuestions(requests, drafts);
 }
 
 function conversationHeading() {
