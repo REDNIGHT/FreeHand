@@ -1719,6 +1719,7 @@ export default {
   "Quality assurance": "Đảm bảo chất lượng",
   "Refactoring": "Tái cấu trúc",
   "Regression check": "Kiểm tra hồi quy",
+  "Release check": "Kiểm tra bản phát hành",
   "Code review": "Rà soát mã",
   "Simple design": "Thiết kế đơn giản",
   "Code simplification": "Đơn giản hóa mã",

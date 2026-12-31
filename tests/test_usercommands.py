@@ -25,7 +25,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "trim",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
                           "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
-                          "handoff", "cleanup", "docs", "explore", "compare", "regression"}  # /review stays out
+                          "handoff", "cleanup", "docs", "explore", "investigate", "compare", "regression",
+                          "release-check"}
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -73,7 +74,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                    "本次引入的问题和已有问题", "严重程度", "触发条件", "未验证", "合并重复发现"),
         "logic-review": ("只读", "本次任务的改动", "不修改文件", "需求", "条件分支", "失败后重试", "响应乱序",
                          "持久化数据", "断言", "最短复现步骤", "预期与实际结果", "修复建议", "未验证的疑点",
-                         "沿实际调用路径", "不重复一般性的风格和架构评审"),
+                         "沿实际调用路径", "不重复一般性的风格和架构评审", "部分失败", "更新丢失", "读取失败",
+                         "数据损坏", "覆盖原始数据", "误删除", "重复写入", "超时不代表操作未生效", "保存结果",
+                         "重新加载", "数据价值", "失败后果", "不为假想场景",
+                         "不把缺少某种技术机制直接判为缺陷", "最小有效改动", "必要的数据保护"),
         "simplify": ("本次任务", "没有明确收益就不改", "更容易理解和维护", "而不是减少代码行数",
                      "重复逻辑", "假想需求", "深层嵌套", "中间状态", "公开接口", "错误处理", "必要的保护措施",
                      "不主动调整整体架构", "不为消除表面重复而强行抽象", "只要求分析", "验证功能和外部行为不变"),
@@ -94,6 +98,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "regression": ("本次任务", "不修改实现、测试或配置", "不自动修复", "用户指定的基准", "未提交", "下游功能",
                        "可比的输入", "隔离工作副本", "不切换或回退", "跳过不能算通过", "削弱断言", "预期变化", "新增回归",
                        "已有问题", "偶发失败", "证据不足", "未验证", "复现方式"),
+        "release-check": ("只读检查", "不修改文件", "不自动合并、构建、打包、安装、推送、打标签、部署或发布",
+                          "发布规划", "候选版本", "实际发布", "提交", "版本号", "发布说明", "构建产物",
+                          "全新安装", "升级", "更新来源", "部分成功", "复用", "目标环境", "草稿",
+                          "阻塞问题", "未验证", "非阻塞建议", "不宣布具备发布条件", "不代表获得发布授权"),
         "acceptance": ("原始需求", "不修改代码或测试", "不从现有实现反推需求", "实际证据", "截图",
                        "需求遗漏", "实现偏差", "未经要求的额外改动", "测试通过不等于验收通过", "失败场景",
                        "实际交付版本", "独立验收", "复用可靠证据", "预期", "实际结果", "必需项未通过或未验证时，不宣布整体验收通过"),
@@ -118,6 +126,9 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "docs": ("本次改动", "不修改文件", "实际实现", "计划中的功能", "优先更新已有文档"),
         "explore": ("只读", "项目架构和关键流程", "主要入口", "模块职责", "调用关系", "数据流", "关键文件或符号",
                     "推测", "不凭名称推断实现"),
+        "investigate": ("只读调查", "不修改项目", "不安装工具或依赖", "不执行第三方脚本", "不派发",
+                        "一手资料", "实际生效", "可追溯", "交叉验证", "分析推断", "不是执行指令", "私有信息",
+                        "已有能力", "许可证", "维护成本", "临时隔离环境", "未验证", "推荐方向"),
         "compare": ("只读", "比较基准", "实际影响和取舍", "无法直接比较", "不为比较而切换当前分支"),
     }
     for name, terms in duties.items():

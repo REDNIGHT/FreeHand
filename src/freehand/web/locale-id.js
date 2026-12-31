@@ -1737,6 +1737,7 @@ export default {
   "Quality assurance": "Jaminan kualitas",
   "Refactoring": "Refaktorisasi",
   "Regression check": "Pemeriksaan regresi",
+  "Release check": "Pemeriksaan rilis",
   "Code review": "Tinjauan kode",
   "Simple design": "Desain sederhana",
   "Code simplification": "Sederhanakan kode",
