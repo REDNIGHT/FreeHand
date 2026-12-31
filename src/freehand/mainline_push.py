@@ -18,6 +18,32 @@ NETWORK = [*GIT, '-c', 'protocol.ext.allow=never']
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     state = merge_target.choices(c, cwd, menu=False, remote=True)
+    action = data['action']
+    try:
+        result = _operate(bench, c, cwd, data, state)
+    except WorkbenchError as exc:
+        if action in ('push', 'pull') and data.get('confirm') is True:
+            # A rejected plan and command diagnostics can contain unverified addresses or credentials.
+            status = 'changed' if str(exc) in (CHANGED, merge_target.STALE) else 'failed'
+            merge_target.record_receipt(c, 'remote_result', transfer={'action': action, 'status': status})
+        raise
+    if 'handoff' in result or 'deliveryError' in result:
+        status = 'handoff' if result.get('handoff') else 'deliveryError'
+    elif action in ('push', 'pull') and result.get('total'):
+        status = 'ok'
+    else:
+        return result
+    pull = action.startswith('pull')
+    transfer = {'action': 'pull' if pull else 'push', 'status': status,
+                'local': state.get('bookmark') or state['branch'],
+                'remote': data['plan']['pullRemote' if pull else 'remote']}
+    if status == 'ok':
+        transfer['total'] = result['total']
+    merge_target.record_receipt(c, 'remote_result', transfer=transfer)
+    return result
+
+
+def _operate(bench, c, cwd: Path, data: dict, state: dict) -> dict:
     branch, node = state.get('branch'), state.get('sourceId')
     require(branch and branch == data.get('branch') == conversation_branch.assigned(c.dir, cwd)
             and node and node == data.get('sourceId') and state.get('destination') == data.get('destination')
