@@ -1565,6 +1565,7 @@ export default {
   "Handoff": "인수인계",
   "Impact analysis": "영향 분석",
   "Initialization": "초기화",
+  "Technical investigation": "기술 조사",
   "Logic review": "로직 검토",
   "Performance optimization": "성능 최적화",
   "Quality assurance": "품질 보증",

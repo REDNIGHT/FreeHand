@@ -1718,6 +1718,7 @@ export default {
   "Handoff": "Devir teslim",
   "Impact analysis": "Etki analizi",
   "Initialization": "Başlatma",
+  "Technical investigation": "Teknik araştırma",
   "Logic review": "Mantık incelemesi",
   "Performance optimization": "Performans optimizasyonu",
   "Quality assurance": "Kalite güvencesi",

@@ -1722,6 +1722,7 @@ export default {
   "Handoff": "Передача дел",
   "Impact analysis": "Анализ влияния",
   "Initialization": "Инициализация",
+  "Technical investigation": "Техническое исследование",
   "Logic review": "Проверка логики",
   "Performance optimization": "Оптимизация производительности",
   "Quality assurance": "Контроль качества",

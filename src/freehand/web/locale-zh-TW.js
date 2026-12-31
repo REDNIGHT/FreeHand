@@ -1511,6 +1511,7 @@ export default {
   "Handoff": "任務交接",
   "Impact analysis": "影響分析",
   "Initialization": "初始化",
+  "Technical investigation": "技術調查",
   "Logic review": "邏輯審查",
   "Performance optimization": "效能最佳化",
   "Quality assurance": "品質檢查",

@@ -1713,6 +1713,7 @@ export default {
   "Handoff": "Bàn giao",
   "Impact analysis": "Phân tích tác động",
   "Initialization": "Khởi tạo",
+  "Technical investigation": "Điều tra kỹ thuật",
   "Logic review": "Rà soát logic",
   "Performance optimization": "Tối ưu hiệu năng",
   "Quality assurance": "Đảm bảo chất lượng",

@@ -1,11 +1,6 @@
 #log.in-flow .foot [data-action="branch"] { display: none; }
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
-#sessions:has(:is(#waterfall, #conversation-tree):not([hidden])) { margin-inline: -12px; padding-inline: 0; }
-#waterfall .side-head { margin-inline: 12px; }
-/* Keep the resize hit area off the scrollbar without moving the divider. */
-#side:has(:is(#waterfall, #conversation-tree):not([hidden])) .resize-side { right: -7px; }
-#side:has(:is(#waterfall, #conversation-tree):not([hidden])) .resize-side::after { left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
   margin-bottom: 11px; padding-block: 2px;
@@ -36,7 +31,6 @@
   --lane: 24px; --control: 26px; --play-size: 24px; --stage: 44px;
   --footer: calc(var(--control) + var(--lane));
   --play-center: calc(var(--control) - var(--play-size) / 2);
-  --wf-stage-fill: light-dark(#ffffff, #1e1e24);
   --wf-stage-rule: color-mix(in srgb, var(--muted) 30%, transparent);
   --wf-guide-inset: 6px; --wf-first-guide: calc(var(--wf-label-width) + var(--wf-guide-inset));
   --wf-cell-start: 11px; --wf-cell-end: 1px; --wf-dot-pad: 2px; --wf-dot-size: 22px;
@@ -78,8 +72,8 @@
 
 .wf-area { position: relative; min-height: var(--stage); }
 /* Phase names, not row parity: optional pins must never change the running highlight. */
-.wf-area:is([data-stage=prep], [data-stage=archive], [data-stage=versions]) { --wf-area-fill: var(--wf-stage-fill); }
-.wf-area[data-stage=running] { --wf-area-fill: color-mix(in srgb, var(--amber) 14%, var(--wf-stage-fill)); }
+.wf-area:is([data-stage=prep], [data-stage=archive], [data-stage=versions]) { --wf-area-fill: var(--side-band); }
+.wf-area[data-stage=running] { --wf-area-fill: color-mix(in srgb, var(--amber) 14%, var(--side-band)); }
 .wf-track > .wf-area { background: var(--wf-area-fill, var(--side)); }
 .wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); }
 .wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
@@ -150,7 +144,7 @@
 .wf-bottom { --rule-top: calc(var(--play-center) - .5px); position: relative; height: 100%; }
 /* The fill starts below the play rule unless an expanded archive or version view already ends bright. */
 .wf-bottom::after { content: ''; position: absolute;
-  inset: var(--play-center) 0 0 var(--wf-first-guide); background: var(--wf-stage-fill);
+  inset: var(--play-center) 0 0 var(--wf-first-guide); background: var(--side-band);
   z-index: -1; pointer-events: none; }
 .wf-area + .wf-footer .wf-bottom::after { inset-block: 0 auto; height: var(--play-center); }
 .wf-bottom::before { content: ''; position: absolute; inset: var(--rule-top) 0 auto var(--toggle);
