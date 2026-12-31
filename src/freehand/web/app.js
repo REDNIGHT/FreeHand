@@ -3817,6 +3817,9 @@ function drawStopping() {
   window.freehandBotPanel?.syncInput();
   const state = view.state;
   syncQuestions(state);
+  drawSendHint(state);
+}
+function drawSendHint(state) {
   $("hint").textContent = state?.workflow_stage === "queued" && state.workflow_locked
     ? (freehandI18n.tr("Queued, waiting for this flow"))
     : state?.workflow_stage === "done" && state.workflow_locked
@@ -6115,6 +6118,7 @@ function fileTip(name, count) {
 
 addEventListener("freehand-language", () => {
   if (view.overview) drawSessions();
+  if (view.state?.workflow_stage) drawSendHint(view.state);
   updateQueueCount();
   for (const time of log.querySelectorAll(".foot time[datetime], .you .acts time[datetime]")) {
     const date = new Date(time.dateTime);

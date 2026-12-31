@@ -169,6 +169,7 @@ def test_packaging_uses_validated_sources_and_smoke_tests_the_native_bundle_inst
     assert json.loads((ROOT / "desktop" / "package.json").read_text())["scripts"]["bundle:cli"] == (
         "node scripts/bundle-cli.js")
     bundle = (ROOT / "desktop" / "scripts" / "bundle-cli.js").read_text()
+    assert bundle.index('"scripts/web_locales.py", "check"') < bundle.index('"--with", "pyinstaller"')
     assert '["--version"], { FREEHAND_HOME: home }' in bundle and "mkdtempSync" in bundle
 
 

@@ -28,6 +28,8 @@ def demo(root, keys):
     ('i18n.js', '    "Only in Chinese": "仅中文",\n', 'missing'),
     ('workbench.js', 'tr("Hello $1", "内联翻译", name)', 'put translations in the source catalog'),
     ('workbench.js', 'tr("New caption")', 'unregistered UI key'),
+    ('workflow.js', "tr('Missing stage')", 'unregistered UI key'),
+    ('workflow.js', "tr('Hello $1', '内联翻译')", 'put translations in the source catalog'),
     ('task-panel.js', 'tr("Missing task")', 'unregistered UI key'),
     ('project-rules.js', "tr('Missing rule')", 'unregistered UI key'),
     ('scheduler.js', 'tr("Hello $1", "内联翻译")', 'put translations in the source catalog'),
@@ -47,6 +49,13 @@ def test_detect_unregistered_or_untranslated_label(tmp_path, file, change, reaso
         (web / file).write_text(change, encoding='utf-8')
     errors = list(locales['check'](web))
     assert any(reason in error for error in errors), errors
+
+
+def test_missing_language_file_is_not_silently_skipped(tmp_path):
+    web = demo(tmp_path, '  "Hello $1": "Hi $1",')
+    with (web / 'i18n.js').open('a', encoding='utf-8') as f:
+        f.write('const languages = new Map([["en", "English"], ["zh", "简体中文"], ["zh-TW", "繁體中文"]]);')
+    assert list(locales['check'](web)) == ['locale-zh-TW.js: missing language pack']
 
 
 def test_translate_missing_keys_without_overwriting_on_bad_input(tmp_path):
