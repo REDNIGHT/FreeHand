@@ -693,6 +693,11 @@ def test_tree_project_header_sticks_only_within_its_own_conversations(tmp_path, 
             window.first = heads()[0]; window.second = heads()[1];
             window.nextTop = offset(second); side.scrollTop = 180""")
         assert abs(page.eval('offset(first)')) < 1
+        assert page.eval("""heads().every(head => {
+          const bar = head.closest('.tree-project-bar'), rect = bar.getBoundingClientRect();
+          return rect.left === side.getBoundingClientRect().left && rect.width === side.clientWidth &&
+            getComputedStyle(bar).boxShadow.includes('inset');
+        })""")
         assert page.eval("first.contains(document.elementFromPoint(65, edge() + 16))")
         hover(page, '#tree-groups .proj:first-child .proj-head')
         ui.click(page, '#tree-groups .proj:first-child .proj-head [data-menu]')
