@@ -127,11 +127,7 @@ function initConversationTree() {
     if (folded.delete(projectKey(project))) save();
   }
   function toggle(id, row) {
-    // Collapsing removes the space that held the header up. Leave it under the pointer for reopening.
-    if (row.matches(".proj-head") && !folded.has(id)) {
-      const project = row.closest(".proj");
-      root.scrollTop += project.getBoundingClientRect().top - row.getBoundingClientRect().top;
-    }
+    if (row.matches(".proj-head") && !folded.has(id)) keepProjectHeader(row);
     if (folded.has(id)) folded.delete(id); else folded.add(id);
     save();
     drawSessions();
@@ -382,9 +378,7 @@ function initConversationTree() {
       if (!project.unloaded) bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
-      const bar = el("div", "tree-project-bar");
-      bar.append(head);
-      box.append(bar);
+      box.append(projectBar(head));
       if (project.path) dragSource(head, top);
       dropTarget(head, top);
       top.box = el("div", "tree-children");

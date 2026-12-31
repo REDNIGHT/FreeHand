@@ -4653,6 +4653,18 @@ async function loadProjectFromSidebar(project) {
   }
 }
 
+function projectBar(head) {
+  const bar = el("div", "project-bar");
+  bar.append(head);
+  return bar;
+}
+
+function keepProjectHeader(head) {
+  // Collapsing removes the space that held the header up. Leave it under the pointer for reopening.
+  const project = head.closest(".proj");
+  $("sessions").scrollTop += project.getBoundingClientRect().top - head.getBoundingClientRect().top;
+}
+
 function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
@@ -4705,7 +4717,10 @@ function projectHead(p, open, toggle = null, browse = false) {
   const fold = () => {
     if (browse) { browseSidebar("sessions", p); return; }
     if (toggle) return toggle();
-    if (open) view.folded.add(p.path); else view.folded.delete(p.path);
+    if (open) {
+      keepProjectHeader(head);
+      view.folded.add(p.path);
+    } else view.folded.delete(p.path);
     keep("folded", [...view.folded]);
     drawSessions();
   };
@@ -4943,7 +4958,7 @@ function drawSessionLists() {
   for (const p of shown) {
     const open = !p.unloaded && !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
-    box.append(projectHead(p, open));
+    box.append(projectBar(projectHead(p, open)));
     if (open) appendSessions(box, p);
     list.append(box);
   }
@@ -4960,9 +4975,9 @@ const SECTIONS = ["pinned", "conversations", "projects"];
 function stackHeads() {
   const shown = SECTIONS.filter((id) => !$(id).hidden);
   for (const id of SECTIONS) {
-    const head = $(id).querySelector(".side-head"), at = shown.indexOf(id);
-    head.style.setProperty("--above", String(Math.max(at, 0)));
-    head.style.setProperty("--below", String(Math.max(shown.length - 1 - at, 0)));
+    const section = $(id), at = shown.indexOf(id);
+    section.style.setProperty("--above", String(Math.max(at, 0)));
+    section.style.setProperty("--below", String(Math.max(shown.length - 1 - at, 0)));
   }
 }
 
@@ -5000,7 +5015,7 @@ function setupSection(id) {
     const where = stuck(id);
     if (where) {                                      // out of its place: bring its list into sight, unfolded
       if (box.classList.contains("folded")) fold(false);
-      const above = Number(head.style.getPropertyValue("--above") || 0);
+      const above = Number(box.style.getPropertyValue("--above") || 0);
       const offset = box.querySelector(".side-mark").getBoundingClientRect().bottom - root.getBoundingClientRect().top;
       root.scrollTo({ top: root.scrollTop + offset - above * head.offsetHeight, behavior: "smooth" });
     } else fold(!box.classList.contains("folded"));
