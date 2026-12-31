@@ -120,6 +120,190 @@ pub fn sort_rows(rows: &mut [SessionRow]) {
     });
 }
 
+/// Inputs to `app.js::projectHead`.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectHeadInput<'a> {
+    pub path: &'a str,
+    pub name: &'a str,
+    pub missing: bool,
+    pub unloaded: bool,
+    pub pending: bool,
+    pub archived: u64,
+    pub count: u64,
+    pub open: bool,
+    pub browse: bool,
+    pub has_toggle: bool,
+    pub home: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectLoadNode {
+    /// One text node for `Loading…`, or two spans `Unloaded` / `Load` when idle.
+    pub text_nodes: Vec<&'static str>,
+    pub disabled: bool,
+    pub title: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectHeadAction {
+    OpenMenu,
+    LoadProject,
+    OpenFolder(String),
+    RenameProject,
+    CopyPath { path: String, toast: &'static str },
+    ShowArchived,
+    UnloadProject,
+    RemoveProject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectHeadTool {
+    pub icon: &'static str,
+    pub label: String,
+    pub action: ProjectHeadAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectHeadMenuEntry {
+    pub label: String,
+    pub action: ProjectHeadAction,
+    pub enabled: bool,
+    /// The menu inserts a `-` separator before `Unload project`.
+    pub separator_before: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectHeadView {
+    pub title: String,
+    pub icon: &'static str,
+    pub icon_class: &'static str,
+    pub browse: bool,
+    pub current: bool,
+    pub meta: Option<String>,
+    /// `addFoldedDot` runs only when not browsing, folded and without an explicit toggle.
+    pub folded_dot: bool,
+    pub plus: Option<ProjectHeadTool>,
+    pub more: ProjectHeadTool,
+    pub menu: Vec<ProjectHeadMenuEntry>,
+    pub load: Option<ProjectLoadNode>,
+    pub menu_id: String,
+}
+
+/// `projectHead(p, open, toggle, browse)`: title, tools, menu entries and the unloaded load node.
+pub fn project_head(input: &ProjectHeadInput) -> ProjectHeadView {
+    let short = if input.path.is_empty() {
+        input.name.to_string()
+    } else {
+        crate::util::short(Some(input.path), input.home)
+    };
+    let title = if input.missing {
+        format!("{short} (this folder is gone)")
+    } else {
+        short
+    };
+    let plus = (!input.missing && !input.unloaded).then(|| ProjectHeadTool {
+        icon: "plus",
+        label: format!("New conversation in {}", input.name),
+        action: ProjectHeadAction::OpenFolder(input.path.to_string()),
+    });
+    let has_path = !input.path.is_empty();
+    let mut menu = Vec::new();
+    if input.unloaded {
+        menu.push(ProjectHeadMenuEntry {
+            label: "Load project".into(),
+            action: ProjectHeadAction::LoadProject,
+            enabled: !input.pending,
+            separator_before: false,
+        });
+    }
+    if !input.missing && !input.unloaded {
+        menu.push(ProjectHeadMenuEntry {
+            label: "New conversation here".into(),
+            action: ProjectHeadAction::OpenFolder(input.path.to_string()),
+            enabled: true,
+            separator_before: false,
+        });
+    }
+    if has_path && !input.missing {
+        menu.push(ProjectHeadMenuEntry {
+            label: "Rename…".into(),
+            action: ProjectHeadAction::RenameProject,
+            enabled: true,
+            separator_before: false,
+        });
+    }
+    if has_path {
+        menu.push(ProjectHeadMenuEntry {
+            label: "Copy its path".into(),
+            action: ProjectHeadAction::CopyPath {
+                path: input.path.to_string(),
+                toast: "path copied",
+            },
+            enabled: true,
+            separator_before: false,
+        });
+    }
+    if input.archived > 0 {
+        menu.push(ProjectHeadMenuEntry {
+            label: format!("Archived sessions ({})…", input.archived),
+            action: ProjectHeadAction::ShowArchived,
+            enabled: true,
+            separator_before: false,
+        });
+    }
+    if has_path && !input.unloaded {
+        menu.push(ProjectHeadMenuEntry {
+            label: "Unload project".into(),
+            action: ProjectHeadAction::UnloadProject,
+            enabled: true,
+            separator_before: true,
+        });
+    }
+    if has_path {
+        menu.push(ProjectHeadMenuEntry {
+            label: "Remove from the sidebar".into(),
+            action: ProjectHeadAction::RemoveProject,
+            enabled: true,
+            separator_before: false,
+        });
+    }
+    let meta = (input.browse && !input.unloaded)
+        .then(|| crate::util::plural(input.count as i64, "session"));
+    let load = input.unloaded.then(|| {
+        if input.pending {
+            ProjectLoadNode {
+                text_nodes: vec!["Loading…"],
+                disabled: true,
+                title: "Loading…",
+            }
+        } else {
+            ProjectLoadNode {
+                text_nodes: vec!["Unloaded", "Load"],
+                disabled: false,
+                title: "Load project",
+            }
+        }
+    });
+    ProjectHeadView {
+        title,
+        icon: if input.open && !input.unloaded { "folderOpen" } else { "folder" },
+        icon_class: "fold-mark",
+        browse: input.browse,
+        current: input.browse && input.open,
+        meta,
+        folded_dot: !input.browse && !input.open && !input.has_toggle,
+        plus,
+        more: ProjectHeadTool {
+            icon: "more",
+            label: "Project menu".into(),
+            action: ProjectHeadAction::OpenMenu,
+        },
+        menu,
+        load,
+        menu_id: format!("project:{}", input.path),
+    }
+}
+
 fn group_view(group: &ProjectGroup, search: &SidebarModel) -> SidebarGroup {
     let mut sessions: Vec<SessionRow> = search
         .filter(group.sessions.iter().filter(|row| !row.archived))
@@ -494,5 +678,134 @@ mod tests {
         let other: SessionState =
             serde_json::from_value(json!({"id": "s2", "busy": false})).unwrap();
         assert!(row_busy(&r, Some(&other)));
+    }
+
+    #[test]
+    fn project_head_title_tools_menu_and_load_nodes_match_app_js() {
+        let missing = project_head(&ProjectHeadInput {
+            path: "/Users/me/gone",
+            name: "gone",
+            missing: true,
+            unloaded: false,
+            pending: false,
+            archived: 0,
+            count: 0,
+            open: false,
+            browse: false,
+            has_toggle: false,
+            home: Some("/Users/me"),
+        });
+        assert_eq!(missing.title, "~/gone (this folder is gone)");
+        assert_eq!(missing.icon, "folder");
+        assert_eq!(missing.icon_class, "fold-mark");
+        assert!(missing.folded_dot);
+        assert!(missing.plus.is_none());
+        assert_eq!(missing.more.label, "Project menu");
+        assert_eq!(missing.menu_id, "project:/Users/me/gone");
+        let labels: Vec<_> = missing.menu.iter().map(|entry| entry.label.as_str()).collect();
+        assert_eq!(labels, vec!["Copy its path", "Unload project", "Remove from the sidebar"]);
+        assert!(missing.menu[1].separator_before);
+        assert_eq!(missing.menu[1].action, ProjectHeadAction::UnloadProject);
+        assert_eq!(
+            missing.menu[0].action,
+            ProjectHeadAction::CopyPath {
+                path: "/Users/me/gone".into(),
+                toast: "path copied",
+            }
+        );
+        assert!(missing.load.is_none());
+
+        let unloaded = ProjectHeadView {
+            ..project_head(&ProjectHeadInput {
+                path: "/w/p",
+                name: "p",
+                missing: false,
+                unloaded: true,
+                pending: false,
+                archived: 2,
+                count: 3,
+                open: true,
+                browse: true,
+                has_toggle: false,
+                home: None,
+            })
+        };
+        assert_eq!(unloaded.title, "/w/p");
+        assert_eq!(unloaded.icon, "folder");
+        assert!(unloaded.browse && unloaded.current);
+        assert_eq!(unloaded.meta, None);
+        assert!(!unloaded.folded_dot);
+        assert!(unloaded.plus.is_none());
+        let labels: Vec<_> = unloaded.menu.iter().map(|entry| entry.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Load project",
+                "Rename…",
+                "Copy its path",
+                "Archived sessions (2)…",
+                "Remove from the sidebar",
+            ]
+        );
+        let load = unloaded.load.as_ref().unwrap();
+        assert_eq!(load.text_nodes, vec!["Unloaded", "Load"]);
+        assert!(!load.disabled);
+        assert_eq!(load.title, "Load project");
+
+        let pending = project_head(&ProjectHeadInput {
+            path: "/w/p",
+            name: "p",
+            missing: false,
+            unloaded: true,
+            pending: true,
+            archived: 0,
+            count: 0,
+            open: false,
+            browse: false,
+            has_toggle: true,
+            home: None,
+        });
+        let load = pending.load.as_ref().unwrap();
+        assert_eq!(load.text_nodes, vec!["Loading…"]);
+        assert!(load.disabled);
+        assert_eq!(load.title, "Loading…");
+        assert!(!pending.menu[0].enabled);
+        assert_eq!(pending.menu[0].action, ProjectHeadAction::LoadProject);
+        assert!(!pending.folded_dot, "explicit toggle suppresses the folded dot");
+
+        let loaded = project_head(&ProjectHeadInput {
+            path: "/home/u/proj",
+            name: "proj",
+            missing: false,
+            unloaded: false,
+            pending: false,
+            archived: 0,
+            count: 1,
+            open: true,
+            browse: true,
+            has_toggle: false,
+            home: Some("/home/u"),
+        });
+        assert_eq!(loaded.title, "~/proj");
+        assert_eq!(loaded.icon, "folderOpen");
+        assert!(loaded.current);
+        assert_eq!(loaded.meta.as_deref(), Some("1 session"));
+        let plus = loaded.plus.as_ref().unwrap();
+        assert_eq!(plus.label, "New conversation in proj");
+        assert_eq!(plus.action, ProjectHeadAction::OpenFolder("/home/u/proj".into()));
+        let labels: Vec<_> = loaded.menu.iter().map(|entry| entry.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "New conversation here",
+                "Rename…",
+                "Copy its path",
+                "Unload project",
+                "Remove from the sidebar",
+            ]
+        );
+        let unload = loaded.menu.iter().find(|entry| entry.label == "Unload project").unwrap();
+        assert!(unload.separator_before);
+        assert!(loaded.load.is_none());
     }
 }

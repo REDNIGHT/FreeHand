@@ -202,7 +202,12 @@
     `ref(name,stamp,bookmark,current)`（code.file-name.raw、vcs-entry、current 时 ref-current check 与
     aria-current=true、bookmark/gitbranch 图标、vcs-caption 时间与 `Bookmark/Branch tip commit`
     tooltip、copy 按钮）；需在逻辑层补对应视图模型并覆盖 project-panel 调用。
-- [ ] **P1-4 远端与合并目标的剩余局部状态**
+- [ ] **P1-4 远端与合并目标的剩余局部状态**（本批补齐 `merge.rs` 纯模型：`remote_row_loading`（`Loading…`/禁用
+  Push/Pull/非 preview 调度）、`remote_plan_current` 双守卫、`remote_actions_key`/`RemoteActionsCache`
+  缓存与强制清空、`merge_footer`（主/反向按钮文案/count/`already included`/disabled/目标 destination、
+  `destination_path`、return/changes/conflict notes、`MergeAutoOption`）、`merge_actions_busy` 三态，
+  以及 `aiCheckoutOption` 通用 toggle/rollback/`merge_ai_save_ready`/`merge_ai_saved`；剩下述后端错误字段/
+  `private`/`expected` 与 `remote_rows.rs` 对接）
   - `merge-target.js::remoteRow`：初始状态渲染 `Loading…` 与 disabled Push/Pull（preview 模式不发起
     push-info，按钮保持 disabled）；`loadPlan` 仅在仍连接且 placeKey 未变时更新；`remoteActions` 以
     `JSON.stringify([branch, bookmark, sourceId, noMainline])` 缓存并在强制 load 时清空；
@@ -226,7 +231,10 @@
     `{id, name, config: unfinished.config, preset: config, key, default}`；`signInVersion` 版本守卫
     覆盖 Cancel/切换服务/交叉登录结果（`settings.signin.service` 缺省 chatgpt），consent 通过
     Promise 等待且不重复启动 poller，错误/状态用 reveal 滚动显示（display）。
-- [ ] **P2-3 其余需要跟进的纯状态/接口细节**
+- [ ] **P2-3 其余需要跟进的纯状态/接口细节**（本批补齐 `live.rs::question_note`（等待组
+  `Questions a–b · ` 前缀、`Waiting for answers a–b` / `Waiting for your answer (n / total)` /
+  忙碌与空闲状态文案）与 `sidebar.rs::project_head`（标题/缺失后缀、图标、browse current/meta、加号工具、
+  菜单项顺序与 `Load project` 禁用、`Loading…`/`Unloaded`/`Load` 节点与标题）；剩下列各项）
   - `app.js`：`setState` 仅在 `dispatches` 引用变化时 `dispatchPanel.sync`；
     `questionForm.update` 的等待组 note 计算（按 `pages.find(p=>p.group.wait)?.group` 取等待组，
     多个问题显示 `Waiting for answers a–b`，单个显示 `Waiting for your answer (n / total)`）；
