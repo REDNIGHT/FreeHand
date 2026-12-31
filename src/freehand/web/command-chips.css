@@ -30,4 +30,7 @@
 
 .quote-chip { color: var(--accent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 12%, transparent);
   cursor: help; padding: 1px 4px; overflow-wrap: anywhere; }
-#command-marks .quote-chip { pointer-events: auto; color: transparent; padding: 0; }
+#command-marks .quote-chip { pointer-events: auto; cursor: pointer; color: transparent; padding: 0; }
+#command-marks .quote-chip:hover { background: color-mix(in srgb, var(--accent) 23%, transparent); }
+.pop.draft-quote-detail { min-width: 0; max-width: min(440px, 100vw - 16px); padding: 10px 14px;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; line-height: 1.55; }

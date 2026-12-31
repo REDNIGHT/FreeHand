@@ -1138,7 +1138,7 @@ def test_text_quote_survives_queue_and_withdrawal(page, queued_session):
     assert not page.eval("$('outbox').textContent.includes('<q>')")
     ui.click(page, '#outbox .link')
     page.wait_for("!view.waiting.length && !!document.querySelector('#command-marks .quote-chip')")
-    assert page.eval("document.querySelector('#command-marks .quote-chip').title") == raw
+    assert page.eval("draftQuotes(input.value)[0].raw") == raw
     assert page.eval("input.value.endsWith('Explain this') && !input.value.includes('not a command')")
 
 

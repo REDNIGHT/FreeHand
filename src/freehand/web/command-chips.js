@@ -155,12 +155,30 @@ function messageText(cls, text, command) {
   return node;
 }
 
+function showDraftQuote(anchor, raw) {
+  if (toggleMenuClosed(anchor)) return;
+  closeMenus();
+  view.menuFrom = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const card = el("div", "pop draft-quote-detail raw", raw);
+  document.body.append(card);
+  const box = anchor.getBoundingClientRect();
+  const above = box.top >= innerHeight - box.bottom;
+  card.style.maxHeight = `${Math.min(320, (above ? box.top : innerHeight - box.bottom) - 16)}px`;
+  const left = Math.min(Math.max(8, box.left), innerWidth - card.offsetWidth - 8);
+  card.style.left = `${left}px`;
+  card.style.top = `${above ? box.top - card.offsetHeight - 8 : box.bottom + 8}px`;
+  growFrom(card, box, left, !above);
+  watchMenu(card, anchor);
+}
+
 // The textarea owns the selection, clipboard, IME and undo stack. Only paint backgrounds over its tokens.
 function drawCommandMarks() {
   if (/(?<!\S)\/\/[\w-]/.test(input.value) && !window.freehandNetSkills.commands) {
     window.freehandNetSkills.load().then(() => { if (window.freehandNetSkills.commands) drawCommandMarks(); });
   }
   const marks = $("command-marks"), tokens = draftTokens();
+  if (marks.contains(view.menuFrom)) closeMenus();
   marks.hidden = !tokens.length;
   marks.replaceChildren();
   if (!tokens.length) return;
@@ -171,16 +189,24 @@ function drawCommandMarks() {
   let offset = 0;
   for (const token of tokens) {
     const name = input.value.slice(token.start, token.end);
-    const mark = el("span", "command-chip " + token.kind, name);
+    const mark = el("span", "command-chip " + token.kind);
     if (token.raw) {
-      mark.title = token.raw;
       if (token.conversation) mark.dataset.conversation = token.conversation;
-      mark.onmousedown = event => {
-        event.preventDefault();
+      const label = el("span", "", name);
+      label.tabIndex = 0;
+      label.setAttribute("role", "button");
+      label.setAttribute("aria-expanded", "false");
+      label.onmousedown = event => event.preventDefault();
+      label.onclick = () => {
         input.focus({ preventScroll: true });
         input.setSelectionRange(token.end, token.end);
+        showDraftQuote(label, token.raw);
       };
-    }
+      label.onkeydown = event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); label.click(); }
+      };
+      mark.append(label);
+    } else mark.textContent = name;
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = token.raw ? freehandI18n.tr("Remove reference") : freehandI18n.tr("Remove $1", name);

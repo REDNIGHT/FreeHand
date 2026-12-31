@@ -56,7 +56,7 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         page.wait_for("!!document.querySelector('#command-marks .quote-chip')", timeout=3)
         assert page.eval("document.activeElement === input && input.value.startsWith('前面') && "
                          "input.value.endsWith('后面') && !document.querySelector('.quote-hint')")
-        assert page.eval("document.querySelector('.quote-chip').title") == text
+        assert page.eval("draftQuotes(input.value)[0].raw") == text
         e2e._type(page, '继续')
         assert page.eval("input.value.endsWith('继续后面') && log.scrollTop === originalTop && !view.stuck")
         select(page, '.selected-line', drag=True)
@@ -68,10 +68,68 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         page.eval("document.querySelector('#command-marks .quote-chip button').click()")
         assert page.eval('input.value') == '前面继续后面'
         page.eval("document.execCommand('undo')")
-        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == text
+        assert page.eval("draftQuotes(input.value)[0].raw") == text
         page.eval("document.execCommand('redo')")
         e2e._type(page, f'❝{text}❞')
         assert not page.eval("draftText().includes('<q>')")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_click_draft_quotes_for_details_without_changing_commands_or_draft(page, tmp_path):
+    httpd, _ = e2e.serve(tmp_path, '', page)
+    try:
+        page.eval("loadCommands().then(() => true)")
+        raw = '选中图片后按空格插入引用。\n框选区域时，保留原图坐标。'
+        image = '/project/design.png\n480 × 240 px\n框选区域 (像素，左上角为原点): x=20, y=30, width=80, height=60'
+        page.eval(f"""freehandLanguage('zh');
+          view.commands = [{{name:'plan', kind:'file'}}, {{name:'review', kind:'skill'}}];
+          setInput('/plan /review 请参考 ' + quoteValue({json.dumps(raw)}) + ' ' + quoteValue({json.dumps(image)})
+            + ' ' + conversationTag('notes', '界面交互设计和验收记录')); grow(); true""")
+        draft = page.eval('draftText()')
+        first = '#command-marks .quote-chip'
+        detail = "document.querySelector('.draft-quote-detail')?.textContent"
+        assert page.eval("[...$('command-marks').children].every(n => !n.title)")
+        assert page.eval("[...$('command-marks').querySelectorAll('.file,.skill')].length === 2 && "
+                         "!$('command-marks').querySelector('.file [aria-expanded],.skill [aria-expanded]')")
+        x, y = page.eval("""(() => { const r = $('command-marks').querySelector('.quote-chip').getBoundingClientRect();
+          return [r.x + r.width / 2, r.y + r.height / 2]; })()""")
+        page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+        assert not page.eval(detail)
+        click(page, first)
+        assert page.eval(detail) == raw
+        assert page.eval("input.selectionStart === draftQuotes(input.value)[0].end")
+        review_screenshots(page, 'draft-quote-detail')
+        click(page, first)
+        assert not page.eval(detail)
+        click(page, first)
+        click(page, first + ' + .quote-chip')
+        assert page.eval(detail) == image
+        page.eval("getSelection().selectAllChildren(document.querySelector('.draft-quote-detail'))")
+        assert page.eval('getSelection().toString()') == image
+        click(page, '#command-marks [data-conversation]')
+        assert page.eval(detail) == '界面交互设计和验收记录'
+        key(page, 'Escape')
+        assert not page.eval(detail) and page.eval('draftText()') == draft
+        assert page.eval('document.activeElement === input')
+        click(page, first)
+        click(page, '#input')
+        assert not page.eval(detail)
+        click(page, first)
+        click(page, first + ' button')
+        assert not page.eval(detail) and raw not in page.eval('draftText()')
+        page.set_viewport(390, 700)
+        page.eval("setInput(quoteValue('检查很长的记录。\\n'.repeat(50))); grow()")
+        timeline.next_paint(page)
+        click(page, first)
+        assert page.eval("""(() => {
+          const card = document.querySelector('.draft-quote-detail'), r = card.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+            && card.scrollHeight > card.clientHeight;
+        })()""")
+        e2e._type(page, '继续')
+        assert not page.eval(detail) and page.eval("draftText().endsWith('继续')")
         assert not page.exceptions
     finally:
         e2e.stop(httpd)
@@ -234,7 +292,7 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
         page.wait_for("!!document.querySelector('#command-marks .quote-chip') && "
                       "!!log.querySelector('.you .pics img')?.naturalWidth && "
                       "!!log.querySelector('.say img.md-img')?.naturalWidth")
-        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == str(stored)
+        assert page.eval("draftQuotes(input.value)[0].raw") == str(stored)
         e2e._press(page, 'Backspace', 8)
         select(page, '.you .pics')
         key(page, ' ')
@@ -251,14 +309,14 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
         _, second = image_edges(page, '.say img.md-img:last-of-type')
         drag_between(page, second, left)
         key(page, ' ')
-        assert page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())") == [
+        assert page.eval("draftQuotes(input.value).map(n => n.raw.trim())") == [
             str(diagram), '对照图', str(other)]
         page.eval("setInput('请参考'); grow()")
         select(page, '.say p')
         click(page, '.say img.md-img', button='right')
         page.wait_for("!!document.querySelector('.pop .add-quote')")
         click(page, '.pop .add-quote')
-        titles = page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())")
+        titles = page.eval("draftQuotes(input.value).map(n => n.raw.trim())")
         assert titles == ['设计稿', str(diagram), '对照图', str(other), '请确认']
         assert page.eval("input.value.includes('▧ design.svg') && !view.images.length")
         review_screenshots(page, 'image-quotes')
@@ -384,7 +442,10 @@ def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
         e2e._type(page, '解释一下')
         page.eval("keepDraft(); saveDrafts(); window.sid = view.session; clearSession(); true")
         page.eval("openSession(window.sid).then(()=>true)")
-        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == selected
+        page.wait_for("!!document.querySelector('#command-marks .file')")
+        click(page, '#command-marks .quote-chip')
+        assert page.eval("document.querySelector('.draft-quote-detail').textContent") == selected
+        key(page, 'Escape')
         key(page, 'Enter')
         page.wait_for("!view.state.busy && log.innerText.includes('received')")
         sent = srv.requests[-1]['input'][-1]['content'][0]['text']
@@ -413,7 +474,7 @@ def test_quote_keeps_literal_paths_and_distinct_tails_and_restores_failed_send(p
                   "api = (url,...a) => url.endsWith('/message') ? Promise.reject(Error('offline')) : realApi(url,...a);"
                   "send().then(()=>true)")
         assert page.eval("draftText() === sentText && !view.files.length")
-        labels = page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n=>n.title)")
+        labels = page.eval("draftQuotes(input.value).map(n => n.raw)")
         assert labels == [first, second]
         page.eval("show({type:'user',n:4,text:sentText});true")
         assert page.eval("log.querySelectorAll('.you .quote-chip').length === 2 && !log.querySelector('.sent-file')")
