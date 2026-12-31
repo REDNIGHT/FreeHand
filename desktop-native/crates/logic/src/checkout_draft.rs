@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::checkout::{
     BookmarkStatus, DraftTree, branch_status, directory_status, full_name, hg_bookmark_plan, hg_bookmark_status,
-    matching_trees, pasted_branch_parts, split_name, suggested_branch, tree_name,
+    hg_key, matching_trees, pasted_branch_parts, split_name, suggested_branch, tree_name,
 };
 use crate::merge::{MergeRef, duplicate_hg_bookmarks, hg_target_label, hg_target_title};
 use crate::util::short;
@@ -948,6 +948,389 @@ pub fn hg_controls(tree: &DraftTree) -> HgControls {
         None
     };
     HgControls { bookmark_disabled, message: Some(message.to_string()), retry }
+}
+
+/// Submitted `ref` object stored under an Hg target map entry (`addTarget` in `hg-draft.js`).
+/// Optional fields mirror JavaScript `undefined`: they are omitted when serialized.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HgTargetRef {
+    pub kind: String,
+    pub name: String,
+    pub node: Option<Value>,
+    pub path: Option<String>,
+    pub identity: Option<String>,
+}
+
+impl HgTargetRef {
+    pub fn to_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("kind".into(), json!(self.kind));
+        object.insert("name".into(), json!(self.name));
+        if let Some(node) = &self.node {
+            object.insert("node".into(), node.clone());
+        }
+        if let Some(path) = &self.path {
+            object.insert("path".into(), json!(path));
+        }
+        if let Some(identity) = &self.identity {
+            object.insert("identity".into(), json!(identity));
+        }
+        Value::Object(object)
+    }
+}
+
+/// One value of `p.hgTargets`: display fields plus the submitted `ref` payload. The placeholder
+/// inserted for a remembered private bookmark has `reference: None` and no branch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HgTarget {
+    pub branch: String,
+    pub bookmark: String,
+    pub path: Option<String>,
+    pub reference: Option<HgTargetRef>,
+}
+
+impl HgTarget {
+    /// Projection consumed by target row rendering (`target_choices`) and display lookup.
+    pub fn display_ref(&self) -> MergeRef {
+        let node = self
+            .reference
+            .as_ref()
+            .and_then(|reference| reference.node.as_ref())
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        MergeRef {
+            path: self.path.clone().unwrap_or_default(),
+            branch: self.branch.clone(),
+            bookmark: self.bookmark.clone(),
+            node: node.to_string(),
+        }
+    }
+}
+
+/// Insertion-ordered `Map` used for `p.hgTargets` (`Map.set` keeps an existing key's position).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HgTargetMap {
+    entries: Vec<(String, HgTarget)>,
+}
+
+impl HgTargetMap {
+    pub fn entries(&self) -> &[(String, HgTarget)] {
+        &self.entries
+    }
+
+    pub fn get(&self, key: &str) -> Option<&HgTarget> {
+        self.entries
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, target)| target)
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub fn set(&mut self, key: String, target: HgTarget) {
+        if let Some((_, slot)) = self.entries.iter_mut().find(|(candidate, _)| *candidate == key) {
+            *slot = target;
+        } else {
+            self.entries.push((key, target));
+        }
+    }
+
+    pub fn display_refs(&self) -> Vec<(String, MergeRef)> {
+        self.entries
+            .iter()
+            .map(|(key, target)| (key.clone(), target.display_ref()))
+            .collect()
+    }
+}
+
+/// Explicit `{path, identity}` source passed to `addTarget` (a loaded tree or `child.source`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HgTargetSource<'a> {
+    pub path: Option<&'a str>,
+    pub identity: Option<&'a str>,
+}
+
+/// `addTarget(p, row, source)` in `hg-draft.js`: branch rows use the branch key without a path;
+/// bookmark rows include the source path. Returns the map key used for the row.
+pub fn add_hg_target(map: &mut HgTargetMap, row: &Value, source: Option<HgTargetSource<'_>>) -> String {
+    let branch = row.get("branch").and_then(Value::as_str).unwrap_or("").to_string();
+    let bookmark = row.get("bookmark").and_then(Value::as_str).unwrap_or("").to_string();
+    let node = row.get("node").cloned();
+    let (path, identity) = match source {
+        Some(source) => (
+            source.path.map(str::to_string),
+            source.identity.map(str::to_string),
+        ),
+        None => (
+            row.get("path").and_then(Value::as_str).map(str::to_string),
+            row.get("identity").and_then(Value::as_str).map(str::to_string),
+        ),
+    };
+    let is_bookmark = !bookmark.is_empty();
+    let kind = if is_bookmark { "bookmark" } else { "branch" };
+    let name = if is_bookmark { bookmark.as_str() } else { branch.as_str() };
+    let bookmark_path = if is_bookmark { path.as_deref().unwrap_or("") } else { "" };
+    let key = hg_key(kind, name, bookmark_path);
+    let reference = HgTargetRef {
+        kind: kind.to_string(),
+        name: name.to_string(),
+        node,
+        path: path.clone(),
+        identity,
+    };
+    map.set(
+        key.clone(),
+        HgTarget {
+            branch,
+            bookmark,
+            path,
+            reference: Some(reference),
+        },
+    );
+    key
+}
+
+/// `p.target` in the Hg draft: `undefined` before the first root read completes, explicit
+/// `null` when typed text matches no single target, otherwise a target map key (possibly "").
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HgTargetChoice {
+    #[default]
+    Undefined,
+    Null,
+    Value(String),
+}
+
+impl HgTargetChoice {
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            HgTargetChoice::Value(key) => Some(key),
+            _ => None,
+        }
+    }
+}
+
+/// Hg target map state mutated by `targets(p, loaded)` in `hg-draft.js`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HgTargetsState {
+    pub entries: HgTargetMap,
+    pub main_tree_path: String,
+    pub main_tree_refs: bool,
+    pub main_path: String,
+    pub main: String,
+    pub target: HgTargetChoice,
+    pub saved_source: Option<String>,
+}
+
+/// `targets(p)` with no loaded tree: reset the map, choose the main tree (first registered main
+/// worktree or the current root), and clear `p.main` and `p.mainPath`.
+pub fn reset_hg_targets(root: &DraftTree, worktrees: &[DraftTree]) -> HgTargetsState {
+    let main_tree = worktrees
+        .iter()
+        .find(|tree| tree.main && !tree.unregistered)
+        .unwrap_or(root);
+    HgTargetsState {
+        entries: HgTargetMap::default(),
+        main_tree_path: main_tree.path.clone(),
+        main_tree_refs: main_tree.refs.is_some(),
+        main_path: main_tree.path.clone(),
+        main: String::new(),
+        target: HgTargetChoice::Undefined,
+        saved_source: None,
+    }
+}
+
+/// `p.data.child` fields read by `targets`: `target` and `source.{path,identity}`.
+#[derive(Debug, Clone, Copy)]
+pub struct HgChildTarget<'a> {
+    pub target: &'a str,
+    pub source_path: &'a str,
+    pub source_identity: Option<&'a str>,
+}
+
+/// Draft-level inputs to `targets(p, loaded)` that live outside the loaded tree itself.
+#[derive(Debug, Clone, Copy)]
+pub struct HgTargetsContext<'a> {
+    pub root: &'a DraftTree,
+    pub worktrees: &'a [DraftTree],
+    /// JavaScript truthiness of `p.data.main` (snapshot `main` path or false/absent).
+    pub data_main: bool,
+    /// `p.branches` rows from the root's full `hg-refs` read.
+    pub branches: &'a [Value],
+    pub child: Option<HgChildTarget<'a>>,
+    /// `p.saved` preference value; `None` mirrors JavaScript `null`.
+    pub saved: Option<&'a str>,
+}
+
+/// `targets(p, loaded)` in `hg-draft.js`: add branches/bookmarks for the loaded tree, record the
+/// project main key, and resolve the initial target (including the remembered private bookmark
+/// placeholder that lazily points `savedSource` at an unread Share).
+pub fn apply_hg_targets(state: &mut HgTargetsState, context: &HgTargetsContext<'_>, loaded: &DraftTree) {
+    let is_main_tree = loaded.path == state.main_tree_path;
+    let is_root = loaded.path == context.root.path;
+    if is_main_tree {
+        state.main_tree_refs = loaded.refs.is_some();
+    }
+    let source = HgTargetSource {
+        path: Some(loaded.path.as_str()),
+        identity: loaded.identity.as_deref(),
+    };
+    if is_main_tree || (is_root && !state.main_tree_refs) {
+        for branch in context.branches {
+            let closed = branch.get("closed").and_then(Value::as_bool).unwrap_or(false);
+            if !closed {
+                add_hg_target(&mut state.entries, branch, Some(source));
+            }
+        }
+        if let Some(child) = context.child.filter(|child| !child.target.is_empty()) {
+            let branch_key = hg_key("branch", child.target, "");
+            if !state.entries.contains(&branch_key) {
+                let row = json!({"branch": child.target, "node": Value::Null});
+                let child_source = HgTargetSource {
+                    path: Some(child.source_path),
+                    identity: child.source_identity,
+                };
+                add_hg_target(&mut state.entries, &row, Some(child_source));
+            }
+        }
+        state.main = hg_key("branch", &loaded.branch, "");
+    }
+    if is_root || (!loaded.unregistered && context.data_main) {
+        let bookmarks = loaded
+            .refs
+            .as_ref()
+            .and_then(|refs| refs.get("bookmarks"))
+            .and_then(Value::as_array);
+        if let Some(bookmarks) = bookmarks {
+            for bookmark in bookmarks {
+                add_hg_target(&mut state.entries, bookmark, Some(source));
+            }
+        }
+    }
+    if state.target != HgTargetChoice::Undefined || context.root.refs.is_none() {
+        return;
+    }
+    let saved = context.saved;
+    state.target = if saved.is_some_and(|value| state.entries.contains(value)) || saved == Some("") {
+        HgTargetChoice::Value(saved.unwrap_or("").to_string())
+    } else if state.entries.contains(&state.main) {
+        HgTargetChoice::Value(state.main.clone())
+    } else {
+        HgTargetChoice::Value(String::new())
+    };
+    let Some(saved) = saved.filter(|value| !value.is_empty() && !state.entries.contains(value)) else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(saved) else {
+        return;
+    };
+    let Some(parts) = parsed.as_array() else {
+        return;
+    };
+    if parts.first().and_then(Value::as_str) != Some("bookmark") {
+        return;
+    }
+    let Some(bookmark) = parts.get(1).and_then(Value::as_str) else {
+        return;
+    };
+    let Some(path) = parts.get(2).and_then(Value::as_str) else {
+        return;
+    };
+    let Some(source) = context
+        .worktrees
+        .iter()
+        .find(|tree| tree.path == path && !tree.unregistered && tree.refs.is_none())
+    else {
+        return;
+    };
+    state.saved_source = Some(source.path.clone());
+    state.entries.set(
+        saved.to_string(),
+        HgTarget {
+            branch: String::new(),
+            bookmark: bookmark.to_string(),
+            path: Some(source.path.clone()),
+            reference: None,
+        },
+    );
+    state.target = HgTargetChoice::Value(saved.to_string());
+}
+
+impl HgTargetsState {
+    /// JavaScript truthiness of `p.hgTargets.get(p.target)?.ref` for the current target.
+    pub fn target_ref_loaded(&self) -> bool {
+        self.target
+            .key()
+            .and_then(|key| self.entries.get(key))
+            .is_some_and(|target| target.reference.is_some())
+    }
+}
+
+/// Next action while running `ready(p, tree)` in `hg-draft.js`. Asynchronous awaits are returned
+/// as steps so the caller can resolve them and re-run the check with updated facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HgReadyStep {
+    AwaitMainlines,
+    ReadTree,
+    AwaitRoot,
+    ReadSavedSource,
+    Error(String),
+    Ready,
+}
+
+/// Facts read by `ready(p, tree)` after each awaited read completes.
+#[derive(Debug, Clone, Copy)]
+pub struct HgReadyFacts<'a> {
+    pub edits_target: Option<&'a str>,
+    /// `p.mainlineRead` has not settled yet.
+    pub mainlines_pending: bool,
+    pub tree_refs: bool,
+    pub tree_failed: Option<&'a str>,
+    /// The single `await read(p, tree)` attempt already ran.
+    pub tree_read_attempted: bool,
+    /// `p.root.reading` is still in flight.
+    pub root_reading: bool,
+    pub target: &'a HgTargetChoice,
+    pub target_ref_loaded: bool,
+    pub saved_source: Option<&'a str>,
+    /// The `await read(p, savedSource)` attempt already ran.
+    pub saved_source_attempted: bool,
+}
+
+/// Pure decision for `ready(p, tree)`: check order follows the async function exactly — mainline
+/// read, tree references read, tree failure, unresolved target after awaiting root, then the
+/// target reference (retrying its `savedSource` Share once).
+pub fn hg_ready_step(facts: &HgReadyFacts<'_>) -> HgReadyStep {
+    let has_target_edit = facts.edits_target.is_some_and(|value| !value.trim().is_empty());
+    if has_target_edit && facts.mainlines_pending {
+        return HgReadyStep::AwaitMainlines;
+    }
+    let failed = facts.tree_failed.filter(|message| !message.is_empty());
+    if !facts.tree_refs && failed.is_none() && !facts.tree_read_attempted {
+        return HgReadyStep::ReadTree;
+    }
+    if let Some(message) = failed {
+        return HgReadyStep::Error(message.to_string());
+    }
+    match facts.target {
+        HgTargetChoice::Undefined => {
+            if facts.root_reading {
+                return HgReadyStep::AwaitRoot;
+            }
+            return HgReadyStep::Error("Choose a mainline or “No mainline”.".into());
+        }
+        HgTargetChoice::Null => return HgReadyStep::Ready,
+        HgTargetChoice::Value(key) if key.is_empty() => return HgReadyStep::Ready,
+        HgTargetChoice::Value(_) => {}
+    }
+    if facts.target_ref_loaded {
+        return HgReadyStep::Ready;
+    }
+    if facts.saved_source.is_some_and(|source| !source.is_empty()) && !facts.saved_source_attempted {
+        return HgReadyStep::ReadSavedSource;
+    }
+    HgReadyStep::Error("Select the mainline again.".into())
 }
 
 /// One rendered row of the checkout draft worktree chooser (`drawTrees` in `checkout-draft.js`).
@@ -1929,5 +2312,315 @@ mod tests {
         let pending = hg_controls(&draft);
         assert_eq!(pending.message.as_deref(), Some("Loading branches and bookmarks…"));
         assert_eq!(pending.retry, None);
+    }
+
+    #[test]
+    fn add_hg_target_keys_branch_bookmark_sources_and_replaces_in_order() {
+        let mut map = HgTargetMap::default();
+        let branch_key = add_hg_target(
+            &mut map,
+            &json!({"branch": "default", "node": "n0"}),
+            Some(HgTargetSource {
+                path: Some("/w"),
+                identity: Some("idw"),
+            }),
+        );
+        assert_eq!(branch_key, hg_key("branch", "default", ""));
+        let branch = map.get(&branch_key).unwrap();
+        assert_eq!(branch.branch, "default");
+        assert_eq!(branch.bookmark, "");
+        assert_eq!(branch.path.as_deref(), Some("/w"));
+        let reference = branch.reference.as_ref().unwrap();
+        assert_eq!(reference.kind, "branch");
+        assert_eq!(reference.name, "default");
+        assert_eq!(
+            reference.to_value(),
+            json!({"kind": "branch", "name": "default", "node": "n0", "path": "/w", "identity": "idw"})
+        );
+
+        let bookmark_key = add_hg_target(
+            &mut map,
+            &json!({"bookmark": "mark", "branch": "feat", "node": "n1"}),
+            Some(HgTargetSource {
+                path: Some("/w"),
+                identity: Some("idw"),
+            }),
+        );
+        assert_eq!(bookmark_key, hg_key("bookmark", "mark", "/w"));
+        let bookmark_ref = map.get(&bookmark_key).unwrap().reference.as_ref().unwrap();
+        assert_eq!(bookmark_ref.kind, "bookmark");
+        assert_eq!(bookmark_ref.name, "mark");
+
+        let mainline_key = add_hg_target(
+            &mut map,
+            &json!({"branch": "other", "bookmark": "b2", "node": "n2", "path": "/m", "identity": "idm"}),
+            None,
+        );
+        assert_eq!(mainline_key, hg_key("bookmark", "b2", "/m"));
+        let mainline_ref = map.get(&mainline_key).unwrap().reference.as_ref().unwrap();
+        assert_eq!(mainline_ref.path.as_deref(), Some("/m"));
+        assert_eq!(mainline_ref.identity.as_deref(), Some("idm"));
+
+        let replaced = add_hg_target(
+            &mut map,
+            &json!({"branch": "default", "node": "n9"}),
+            Some(HgTargetSource {
+                path: Some("/w"),
+                identity: Some("idw"),
+            }),
+        );
+        assert_eq!(replaced, branch_key);
+        assert_eq!(map.entries().len(), 3);
+        assert_eq!(map.entries()[0].0, branch_key);
+        assert_eq!(
+            map.get(&branch_key).unwrap().reference.as_ref().unwrap().node,
+            Some(json!("n9"))
+        );
+
+        let child_key = add_hg_target(
+            &mut map,
+            &json!({"branch": "kid", "node": null, "path": "/row", "identity": "row-id"}),
+            Some(HgTargetSource {
+                path: Some("/src"),
+                identity: None,
+            }),
+        );
+        assert_eq!(child_key, hg_key("branch", "kid", ""));
+        let child_ref = map.get(&child_key).unwrap().reference.as_ref().unwrap();
+        assert_eq!(child_ref.node, Some(Value::Null));
+        assert_eq!(child_ref.path.as_deref(), Some("/src"));
+        assert_eq!(child_ref.identity, None);
+        assert_eq!(child_ref.to_value(), json!({"kind": "branch", "name": "kid", "node": null, "path": "/src"}));
+        let refs = map.display_refs();
+        assert_eq!(refs.len(), 4);
+        assert_eq!(refs[0].0, branch_key);
+        assert_eq!(refs[2].1.bookmark, "b2");
+    }
+
+    #[test]
+    fn apply_hg_targets_collects_branches_bookmarks_main_and_child() {
+        let root = tree("/w", "feat", Some("id-w"));
+        let worktrees = vec![
+            {
+                let mut main = tree("/m", "default", Some("id-m"));
+                main.main = true;
+                main.refs = Some(json!({"bookmarks": [{"bookmark": "main-mark", "branch": "default", "node": "n1"}]}));
+                main
+            },
+            root.clone(),
+        ];
+        let branches = vec![
+            json!({"branch": "default", "node": "n0", "closed": false}),
+            json!({"branch": "old", "node": "n-1", "closed": true}),
+        ];
+        let mut root_loaded = root.clone();
+        root_loaded.refs = Some(json!({"bookmarks": [{"bookmark": "root-mark", "branch": "feat", "node": "n2"}]}));
+        let mut state = reset_hg_targets(&root, &worktrees);
+        assert_eq!(state.main_tree_path, "/m");
+        assert_eq!(state.main_path, "/m");
+        assert_eq!(state.main, "");
+        assert_eq!(state.target, HgTargetChoice::Undefined);
+        let context = HgTargetsContext {
+            root: &root_loaded,
+            worktrees: &worktrees,
+            data_main: true,
+            branches: &branches,
+            child: Some(HgChildTarget {
+                target: "kid",
+                source_path: "/w",
+                source_identity: Some("id-w"),
+            }),
+            saved: None,
+        };
+        apply_hg_targets(&mut state, &context, &worktrees[0]);
+        let default_key = hg_key("branch", "default", "");
+        let main_mark = hg_key("bookmark", "main-mark", "/m");
+        let kid_key = hg_key("branch", "kid", "");
+        assert_eq!(state.main, default_key);
+        assert_eq!(state.target, HgTargetChoice::Value(default_key.clone()));
+        assert_eq!(state.entries.entries().len(), 3);
+        assert!(state.entries.contains(&default_key));
+        assert!(!state.entries.contains(&hg_key("branch", "old", "")));
+        assert!(state.entries.contains(&main_mark));
+        let kid = state.entries.get(&kid_key).unwrap();
+        assert_eq!(kid.reference.as_ref().unwrap().node, Some(Value::Null));
+        assert_eq!(kid.reference.as_ref().unwrap().identity.as_deref(), Some("id-w"));
+
+        apply_hg_targets(&mut state, &context, &root_loaded);
+        let root_mark = hg_key("bookmark", "root-mark", "/w");
+        assert!(state.entries.contains(&root_mark));
+        let keys: Vec<&str> = state.entries.entries().iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, vec![default_key.as_str(), kid_key.as_str(), main_mark.as_str(), root_mark.as_str()]);
+        assert_eq!(state.target, HgTargetChoice::Value(default_key));
+    }
+
+    #[test]
+    fn apply_hg_targets_resolves_saved_target_and_placeholder_source() {
+        let root = {
+            let mut tree = tree("/w", "default", Some("id-w"));
+            tree.main = true;
+            tree.refs = Some(json!({"bookmarks": []}));
+            tree
+        };
+        let other = tree("/other", "side", Some("id-o"));
+        let worktrees = vec![root.clone(), other.clone()];
+        let branches = vec![json!({"branch": "default", "node": "n0"})];
+        let saved_json = hg_key("bookmark", "private", "/other");
+        let context = HgTargetsContext {
+            root: &root,
+            worktrees: &worktrees,
+            data_main: true,
+            branches: &branches,
+            child: None,
+            saved: Some(&saved_json),
+        };
+        let mut state = reset_hg_targets(&root, &worktrees);
+        assert_eq!(state.main_path, "/w");
+        apply_hg_targets(&mut state, &context, &root);
+        let default_key = hg_key("branch", "default", "");
+        assert_eq!(state.main, default_key);
+        assert_eq!(state.target, HgTargetChoice::Value(saved_json.clone()));
+        assert_eq!(state.saved_source.as_deref(), Some("/other"));
+        let dummy = state.entries.get(&saved_json).unwrap();
+        assert_eq!(dummy.branch, "");
+        assert_eq!(dummy.bookmark, "private");
+        assert_eq!(dummy.path.as_deref(), Some("/other"));
+        assert!(dummy.reference.is_none());
+        let display = dummy.display_ref();
+        assert_eq!(display.bookmark, "private");
+        assert_eq!(display.path, "/other");
+
+        let mut other_loaded = other;
+        other_loaded.refs = Some(json!({"bookmarks": [{"bookmark": "private", "branch": "side", "node": "n2"}]}));
+        apply_hg_targets(&mut state, &context, &other_loaded);
+        let loaded = state.entries.get(&saved_json).unwrap();
+        let reference = loaded.reference.as_ref().unwrap();
+        assert_eq!(reference.name, "private");
+        assert_eq!(reference.path.as_deref(), Some("/other"));
+        assert_eq!(reference.identity.as_deref(), Some("id-o"));
+        assert_eq!(loaded.display_ref().branch, "side");
+        assert_eq!(loaded.display_ref().node, "n2");
+        assert_eq!(state.target, HgTargetChoice::Value(saved_json.clone()));
+
+        let empty_context = HgTargetsContext { saved: Some(""), ..context };
+        let mut empty = reset_hg_targets(&root, &worktrees);
+        apply_hg_targets(&mut empty, &empty_context, &root);
+        assert_eq!(empty.target, HgTargetChoice::Value(String::new()));
+        assert_eq!(empty.saved_source, None);
+
+        let missing_context = HgTargetsContext {
+            saved: Some(&hg_key("bookmark", "gone", "/missing")),
+            ..context
+        };
+        let mut missing = reset_hg_targets(&root, &worktrees);
+        apply_hg_targets(&mut missing, &missing_context, &root);
+        assert_eq!(missing.target, HgTargetChoice::Value(default_key));
+        assert_eq!(missing.saved_source, None);
+        assert!(!missing.entries.contains(&hg_key("bookmark", "gone", "/missing")));
+    }
+
+    #[test]
+    fn reset_hg_targets_ignores_unregistered_main_and_falls_back_to_root() {
+        let root = tree("/w", "feat", Some("id-w"));
+        let mut unregistered = tree("/missing", "default", Some("id-m"));
+        unregistered.main = true;
+        unregistered.unregistered = true;
+        let worktrees = vec![unregistered, root.clone()];
+        let state = reset_hg_targets(&root, &worktrees);
+        assert_eq!(state.main_tree_path, "/w");
+        assert_eq!(state.main_path, "/w");
+        assert!(state.entries.entries().is_empty());
+    }
+
+    fn ready_facts<'a>(target: &'a HgTargetChoice) -> HgReadyFacts<'a> {
+        HgReadyFacts {
+            edits_target: None,
+            mainlines_pending: false,
+            tree_refs: true,
+            tree_failed: None,
+            tree_read_attempted: false,
+            root_reading: false,
+            target,
+            target_ref_loaded: false,
+            saved_source: None,
+            saved_source_attempted: false,
+        }
+    }
+
+    #[test]
+    fn hg_ready_step_orders_mainline_tree_root_and_saved_source_checks() {
+        let none = HgTargetChoice::Value(String::new());
+        let mut facts = ready_facts(&none);
+        facts.edits_target = Some("  main  ");
+        facts.mainlines_pending = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::AwaitMainlines);
+        facts.mainlines_pending = false;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
+        facts.edits_target = Some("   ");
+        facts.mainlines_pending = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
+
+        facts.mainlines_pending = false;
+        facts.tree_refs = false;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::ReadTree);
+        facts.tree_read_attempted = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
+        facts.tree_failed = Some("read failed".into());
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Error("read failed".into()));
+
+        let undefined = HgTargetChoice::Undefined;
+        let mut facts = ready_facts(&undefined);
+        facts.tree_failed = Some("");
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Error("Choose a mainline or “No mainline”.".into()));
+        facts.root_reading = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::AwaitRoot);
+
+        let key = HgTargetChoice::Value("[\"bookmark\",\"private\",\"/other\"]".into());
+        let mut facts = ready_facts(&key);
+        facts.saved_source = Some("/other");
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::ReadSavedSource);
+        facts.saved_source_attempted = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Error("Select the mainline again.".into()));
+        facts.target_ref_loaded = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
+        facts.target_ref_loaded = false;
+        facts.saved_source = Some("");
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Error("Select the mainline again.".into()));
+
+        let null = HgTargetChoice::Null;
+        assert_eq!(hg_ready_step(&ready_facts(&null)), HgReadyStep::Ready);
+    }
+
+    #[test]
+    fn target_ref_loaded_tracks_placeholder_until_source_reads() {
+        let root = {
+            let mut tree = tree("/w", "default", Some("id-w"));
+            tree.main = true;
+            tree.refs = Some(json!({"bookmarks": []}));
+            tree
+        };
+        let other = tree("/other", "side", Some("id-o"));
+        let worktrees = vec![root.clone(), other.clone()];
+        let branches = vec![json!({"branch": "default", "node": "n0"})];
+        let saved = hg_key("bookmark", "private", "/other");
+        let context = HgTargetsContext {
+            root: &root,
+            worktrees: &worktrees,
+            data_main: true,
+            branches: &branches,
+            child: None,
+            saved: Some(&saved),
+        };
+        let mut state = reset_hg_targets(&root, &worktrees);
+        apply_hg_targets(&mut state, &context, &root);
+        assert_eq!(state.target, HgTargetChoice::Value(saved.clone()));
+        assert!(!state.target_ref_loaded());
+        let mut other_loaded = other;
+        other_loaded.refs = Some(json!({"bookmarks": [{"bookmark": "private", "branch": "side", "node": "n2"}]}));
+        apply_hg_targets(&mut state, &context, &other_loaded);
+        assert!(state.target_ref_loaded());
+        let mut facts = ready_facts(&state.target);
+        facts.target_ref_loaded = state.target_ref_loaded();
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
     }
 }
