@@ -31,6 +31,7 @@ from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 
 from freehand import gitpaths, safepath, session, vcs
+from freehand.git_executable import SNAPSHOT_ADD, git_command, unsupported_option
 from freehand.runtime import osutil
 
 # Apply to old trees as well as new snapshots, even if a project negates a gitignore pattern.
@@ -215,8 +216,9 @@ class _Store:
             self._ignore_case = ignores_case(self.workdir)
         case = ["-c", "core.ignorecase=true"] if self._ignore_case else []
         # Snapshot blobs must keep the original bytes, not Git for Windows' global checkout preferences.
-        return [*GIT, *case, "-c", "core.autocrlf=false", f"--git-dir={self.git_dir}",
-                f"--work-tree={self.workdir}", *IDENTITY, *args]
+        prefix = [*GIT, *case, "-c", "core.autocrlf=false", f"--git-dir={self.git_dir}",
+                  f"--work-tree={self.workdir}", *IDENTITY]
+        return git_command(prefix, *args)
 
     def _batches(self, command: list[str], paths: list[str]) -> list[list[str]]:
         try:
@@ -249,6 +251,8 @@ class _Store:
                     self._clear_stale_index_lock()
                 raise SnapshotTimeout(f"snapshot took longer than {TIMEOUT_S}s (too many files?)") from None
         if check and out.returncode != 0:
+            if out.returncode == 129 and args[-len(SNAPSHOT_ADD):] == SNAPSHOT_ADD:
+                raise SnapshotError(unsupported_option("git add --pathspec-from-file --pathspec-file-nul"))
             raise SnapshotError((out.stderr or out.stdout).strip()[:500])
         return out.stdout
 
@@ -323,7 +327,7 @@ class _Store:
             matches = (cached | set(others)) - omitted - big - set(unborn)
             include = [f":(literal){p.rstrip('/')}" for p in sorted(matches)]
         if include:
-            self._git(*options, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
+            self._git(*options, *SNAPSHOT_ADD, warm=warm or reuse,
                       stdin="\0".join([*include, *NO_HG, *excluded, ""]))
         if reuse:
             osutil.replace(prepared, index)
