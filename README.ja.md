@@ -2,7 +2,8 @@
 [한국어](README.ko.md) · [Français](README.fr.md) · [Español](README.es.md)
 
 [起動方法](#起動方法) · [ソースコード](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
-[Microsoft Freehand](https://github.com/microsoft/FreeHand)
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand · REDNIGHT 版
 
