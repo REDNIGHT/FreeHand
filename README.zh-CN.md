@@ -15,10 +15,11 @@
 [网络 Skill](#05-网络-skill) ·
 [任务面板](#07-任务面板) ·
 [Bot](#09-bot) ·
-[瀑布流](#10-瀑布流) ·
+[工作流](#10-工作流) ·
 [完整功能清单](docs/local-features.md)
 
 > **`local-dev` 是默认分支。** 直接克隆本仓库即可获取 REDNIGHT 定制版。
+> 部分截图来自[开发分支](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability)，默认版的按钮和布局可能不同。
 
 ![图片分发示例：左边是对话树，正文旁是时间轴，回复中直接显示 SVG 请求路径图](docs/assets/rednight/conversations-zh.png)
 
@@ -35,7 +36,7 @@
 | [07 任务面板](#07-任务面板) | 把需求整理成可以逐项验收的任务 |
 | [08 定时任务](#08-定时任务) | 让原对话在指定时间继续工作 |
 | [09 Bot](#09-bot) | 为当前对话设定长期职责和专属记忆 |
-| [10 瀑布流](#10-瀑布流) | 让同一工作树里的任务按顺序执行 |
+| [10 工作流](#10-工作流) | 让同一工作树里的任务按顺序执行 |
 
 [杂项](#杂项) ·
 对话模式 · 主动提问 · 分支前缀 ·
@@ -249,7 +250,9 @@
 
 ![Bot 的职责、记忆和下次唤醒时间](docs/assets/rednight/bot-zh.png)
 
-## 10 瀑布流
+## 10 工作流
+
+在默认版侧栏中，这个面板叫「瀑布流」；开发版改名为「工作流」。
 
 **让同一工作树里的任务按顺序执行。**
 
@@ -258,7 +261,7 @@
 
 > **示例**：看第三列 `checks`：基线记录已经结束，回滚演练正在执行，性能对比和冒烟测试还在排队。
 
-![三个工作树分别排队执行](docs/assets/rednight/board-zh.png)
+![工作流：三个工作树分别排队执行](docs/assets/rednight/board-zh.png)
 
 <details>
 <summary>更多操作：只在当前流中共享的记忆</summary>
@@ -274,7 +277,7 @@
 <details>
 <summary>对话模式</summary>
 
-为当前对话选择正常、只读或禁止输入。只读用于减少误写，不是沙箱。
+为当前对话选择正常、只读或禁止发送。只读用于减少误写，不是沙箱。
 
 ![对话模式](docs/assets/rednight/modes-zh.png)
 
@@ -303,7 +306,9 @@
 
 Git 搜索分支；Mercurial 同时搜索命名分支和版本书签。
 
-![分支与书签搜索](docs/assets/rednight/picker-zh.png)
+开发版可在这里为当前工作目录单独开启「AI 自动提交」。自动合并需要另行授权。
+
+![左侧搜索 Git 分支，右侧搜索 Mercurial 分支和书签](docs/assets/rednight/picker-zh.png)
 
 </details>
 
@@ -343,7 +348,8 @@ uv run --frozen freehand web
 [桌面版](desktop/README.md)支持 macOS、Linux x64 和 Windows x64（预览）。从源码运行还需 Node 22.12 或更高版本，
 并确保终端能找到 `freehand`。
 
-**[原生 Windows](docs/windows.md)（0.2.1 预览）：** 先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
+**[原生 Windows](docs/windows.md)（0.2.1 预览）：** 需要 Freehand 0.2.0 或更高版本。
+先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
 请在本仓库根目录用 PowerShell 运行 `.\install.ps1`，再用 `freehand doctor` 检查 Git Bash。
 `uv tool install --python 3.12 freehand-ai` 安装的是微软原版，**不含本仓库的定制功能**。
 
@@ -356,8 +362,9 @@ Windows 桌面版在系统托盘可用时，关闭窗口会隐藏到托盘。按
 <details>
 <summary>稳定性与资源管理</summary>
 
-- **工具调用配对保护。** 编辑上下文或回退时，双向检查 OpenAI Responses 的工具调用和结果。
-  拒绝会拆散配对的编辑，并备份异常记录，减少因孤立工具结果引起的持续 HTTP 400，不靠重跑工具修复历史。
+- **工具调用与恢复。** 默认分支 `local-dev` 在编辑或回退 OpenAI Responses 对话时检查工具调用和结果是否配对，
+  拒绝拆散配对的编辑，并备份异常记录，减少因孤立结果引起的重复 HTTP 400 错误。
+  开发版采用微软官方实现，由模型接口校验编辑，不再在本地提前拦截。
 - **历史索引。** 增量位置索引可从磁盘复用，请求结束后释放内存。工具输出在展开时分段读取，不需要缩短模型上下文。
 - **回退与空间管理。** 可以只回退对话，也可以先预览受影响的文件。快照排除超过 10 MiB 的文件和下载临时文件。
   `freehand gc --snapshots` 只预览可清理项，确认后加 `--yes` 才执行，不会按天数淘汰仍在用的检查点。[撤销与清理](docs/usage.md#undo)
