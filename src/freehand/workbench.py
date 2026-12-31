@@ -229,16 +229,16 @@ def worktree_folder(cwd: Path, raw: str) -> Path:
     return target
 
 
-def in_related_worktree(cwd: Path, path: Path) -> bool:
+def related_worktree_root(cwd: Path, path: Path) -> Path | None:
     """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
     try:
         for row in registered_worktrees(cwd):
             root = Path(row["path"]).resolve()
             if root in path.parents and same_repository(cwd, root):
-                return True
+                return root
     except (WorkbenchError, OSError, ValueError, RuntimeError):
-        return False
-    return False
+        return None
+    return None
 
 
 def outside_repository(folder: Path) -> bool:

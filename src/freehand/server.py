@@ -26,6 +26,8 @@ import re
 import secrets
 import select
 import socket
+import stat
+import string
 import subprocess
 import sys
 import tempfile
@@ -38,7 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, safepath, session,
+                      session_search,
                       snapshots, ui, usercommands, vcs, workbench)
 from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
@@ -147,28 +150,71 @@ def linked_file(c: Controller, raw: str, *, purpose: Literal["access", "menu", "
     raw = urllib.parse.unquote(raw)
     if raw.startswith(("//", "\\")) or any(ord(ch) < 32 for ch in raw):
         raise ApiError(400, "That is not a local file path.")
-    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
-    roots = {workdir, c.dir.resolve(), Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     try:
         path = session.local_path(raw)
         # Keep only explicitly named locations: an absolute path or a path under the current user's home.
         own_home = raw.startswith(("~/", "~" + os.sep))
         location = path if path.is_absolute() and (own_home or not raw.startswith("~")) else None
-        path = (path if path.is_absolute() else workdir / path).resolve()
-        if (not any(path == r or r in path.parents for r in roots)
-                and not workbench.in_related_worktree(workdir, path)):
-            # Never reveal a symlink target or return file metadata for an external menu.
-            if purpose != "reveal" or path != location:
-                extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
-                raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
-                               "and the session or temporary directories.", **extra)
-        if not path.is_file():
-            raise ApiError(404, "This file no longer exists, or is not a regular file.")
-        return path
+        return resolve_reply_file(c, path, purpose=purpose, location=location)
     except ValueError:
         raise ApiError(400, "That is not a local file path.") from None
     except (OSError, RuntimeError):
         raise ApiError(404, "This file could not be found or read.") from None
+
+
+def _checked_reply_file(root: Path, path: Path) -> Path | None:
+    # Recheck the canonical path from the authorized root, without following any further links.
+    try:
+        checked = safepath.check_within(root, path)
+        if checked != path:
+            return None
+        info = checked.lstat()
+    except (safepath.OutsideRoot, FileNotFoundError, NotADirectoryError):
+        return None
+    if stat.S_ISREG(info.st_mode) and not getattr(info, "st_reparse_tag", 0):
+        return checked
+    return None
+
+
+def resolve_reply_file(c: Controller, source: Path, *, purpose: Literal["access", "menu", "reveal"] = "access",
+                       location: Path | None = None) -> Path:
+    """Prefer the working directory, even when a reply image or document also exists in the session."""
+    workdir = Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()
+    folder = c.dir.resolve()
+    roots = {workdir, folder, Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
+    path = Path(os.path.realpath(workdir / source))
+    root = next((r for r in roots if path.is_relative_to(r)), None)
+    if root is None:
+        root = workbench.related_worktree_root(workdir, path)
+    if root is not None:
+        checked = _checked_reply_file(root, path)
+        if checked is not None:
+            return checked
+    if not source.anchor:
+        # Treat ../<this session>/ as a label, not as permission to walk up to the sessions directory.
+        parts = source.parts
+        if parts[:2] == ("..", folder.name):
+            parts = parts[2:]
+        if parts and all(part != ".." and not Path(part).anchor for part in parts):
+            candidate = Path(os.path.realpath(folder.joinpath(*parts)))
+            checked = _checked_reply_file(folder, candidate)
+            if checked is not None:
+                return checked
+    if root is None:
+        if purpose == "reveal" and location is not None and path == location:
+            # Verify every component of this exact local filename. Its parent is not an authorized root.
+            anchors = (f"{d}:\\" for d in string.ascii_uppercase) if os.name == "nt" else ("/",)
+            for anchor in anchors:
+                if location.anchor.upper() == anchor:
+                    exact = _checked_reply_file(Path(anchor), location)
+                    if exact is not None:
+                        return exact
+                    break
+        # Never reveal a symlink target or return file metadata for an external menu.
+        extra = {"location": file_location(path)} if purpose == "menu" and path == location else {}
+        raise ApiError(404, "This file is outside the session's working directory, its Git worktrees, "
+                       "and the session or temporary directories.", **extra)
+    raise ApiError(404, "This file no longer exists, or is not a regular file.")
 
 
 def linked_file_info(path: Path) -> dict[str, Any]:
