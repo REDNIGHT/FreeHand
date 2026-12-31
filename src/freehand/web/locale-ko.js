@@ -918,6 +918,9 @@ export default {
   "Progress updates": "진행 상황 업데이트",
   "Project": "프로젝트",
   "Project name": "프로젝트 이름",
+  "Flow memory": "흐름 메모리",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "활성화하면 이 흐름의 모든 대화에서 매 턴마다 AI에 저장된 메모가 전달됩니다.",
   "Project memory": "프로젝트 메모리",
   "Type / for commands and skills, // for network skills": "명령 및 스킬은 /, 네트워크 스킬은 // 입력",
   "When enabled, AI receives these notes each turn in this project.": "활성화하면 이 프로젝트의 모든 대화에서 매 턴마다 AI에 저장된 메모가 전달됩니다.",

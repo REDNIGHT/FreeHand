@@ -1003,6 +1003,9 @@ export default {
   "Progress updates": "Cập nhật tiến độ",
   "Project": "Dự án",
   "Project name": "Tên dự án",
+  "Flow memory": "Bộ nhớ luồng",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Khi bật, AI nhận các ghi chú này ở mỗi lượt trong luồng này.",
   "Project memory": "Bộ nhớ dự án",
   "Type / for commands and skills, // for network skills": "Nhập / cho lệnh và kỹ năng, // cho kỹ năng trực tuyến",
   "When enabled, AI receives these notes each turn in this project.":
