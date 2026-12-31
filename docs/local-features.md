@@ -26,7 +26,7 @@
 | F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
 | F012 | 对话树空节点、排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
 | F013 | 定时发送消息，继续已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
-| F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：按受影响路径预览、纯对话快速回退、#299 无头任务记录 |
+| F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 应用层 | 复用官方 `Agent.cut_items()` |
 | F015 | 侧栏顶部靠右：设置、搜索、活动、新建会话、收起侧栏；项目标题行：对话列表、对话树、瀑布流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 部分：跨进程快照与删除互斥 |
@@ -110,7 +110,7 @@
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler/<会话ID>.json`；计划、最近 15 条记录及待领通知 |
 | F014 无头 | `ui.py`、`runtime/agent.py` | 取得会话锁后才登记；回退记录读失败不覆盖、不登记新消息、不请求模型 |
-| F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
+| F014 | `extensions/rewind.py`、`control.py`、`ui.py`、`merge_target.py` | 回退、分叉和合并前同步；回退不拆散工具记录 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py`、`runtime/osutil.py` | `git-worktrees/`、`hg-shares/` |

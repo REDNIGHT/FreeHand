@@ -10,6 +10,7 @@ from email.utils import formatdate
 import pytest
 
 from fakes import call, load_runtime, make_session, meta, say, transcript
+from freehand.extensions import rewind
 
 
 @pytest.fixture()
@@ -95,10 +96,28 @@ def test_api_rejection_keeps_real_tool_results_and_rewind_boundaries(runner, pre
     assert agent.meta['tool_calls'] == 2
     cut = next(i for i, it in enumerate(agent.items) if it.get('type') == 'function_call_output')
     with pytest.raises(ValueError):
-        agent.rewind_to(cut)
+        rewind.apply(agent, cut)
     assert agent.items == transcript(agent.h)
-    agent.rewind_to(cut + 2)
+    rewind.apply(agent, cut + 2)
     assert agent.items == transcript(agent.h) and len(agent.items) == cut + 2
+
+
+def test_rewinding_past_a_pending_edit_replaces_the_old_recovery_point(runner):
+    mod, agent, _, _, _, script = runner
+    script([{"output": [say("one")]}, {"output": [say("two")]}, mod._providers.HTTPStatusError(401, "failed")])
+    assert agent.submit("keep")[0] == "replied"
+    kept = transcript(agent.h)
+    assert agent.submit("withdraw")[0] == "replied"
+    path = agent.h / "transcript.json"
+    path.write_text(json.dumps({"items": [*transcript(agent.h), {"type": "invalid_edit"}]}))
+    assert agent.submit("new")[0] == "error" and agent.edited_pending
+
+    rewind.apply(agent, len(kept))
+    agent.save_meta()
+    assert not meta(agent.h)["transcript_edit_pending"]
+    assert "transcript_edit_tail" not in meta(agent.h)
+    good = agent.state_dir / "transcript.last_good.json"
+    assert json.loads(good.read_text())["items"] == transcript(agent.h) == kept
 
 
 def test_unpaired_recovery_copy_is_not_promoted_or_sent(runner):

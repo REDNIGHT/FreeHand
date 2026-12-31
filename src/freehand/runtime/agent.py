@@ -1209,37 +1209,6 @@ class Agent:
         self.context_est = None
         return True
 
-    def prepare_rewind(self) -> None:
-        self.sync()
-        self.load_transcript_if_edited(when="between turns")
-
-    def can_rewind_to(self, cut: int) -> bool:
-        if self.valid_pairs(self.items[:cut]):
-            return True
-        if not self.edited_pending:
-            return False
-        # Removing only new user messages and harness notes leaves the provisional edit for the API to judge.
-        removed = [item for item in self.items[cut:] if item.get("role") != "developer"]
-        return (bool(removed) and removed == self._edit_tail[-len(removed):]
-                and all(item.get("role") == "user" for item in removed))
-
-    def rewind_to(self, cut: int) -> None:
-        if not self.can_rewind_to(cut):
-            raise ValueError("Rewinding here would split a tool call from its result.")
-        if self.edited_pending:
-            # Rewinding a new message does not validate an earlier edit. Crossing back into the original
-            # conversation, however, must invalidate the old recovery point or it would resurrect past turns.
-            for item in reversed(self.items[cut:]):
-                if self._edit_tail and self._edit_tail[-1] == item:
-                    self._edit_tail.pop()
-                elif item.get("role") == "user":
-                    self.edited_pending = False
-                    self._edit_tail.clear()
-                    break
-        self.items = self.items[:cut]
-        self.context_est = None
-        self.save_transcript()
-
     def save_meta(self) -> None:
         self.meta["elapsed_s"] = round(now() - self.meta["t0"], 1)
         write_json(self.state_dir / "meta.json", self.meta)
@@ -2045,6 +2014,13 @@ class Agent:
         if self.edited_pending:
             self._edit_tail.append(item)
         return item
+
+    def cut_items(self, cut: int) -> None:
+        """Drop the items from *cut* on, also from what a rejected edit would put back."""
+        for item in reversed(self.items[cut:]):
+            if self._edit_tail and self._edit_tail[-1] == item:
+                self._edit_tail.pop()
+        self.items = self.items[:cut]
 
     def add_user_context(self, text: str) -> None:
         """Interactive, between turns: something the person shares without asking for a turn (e.g. `!command`).

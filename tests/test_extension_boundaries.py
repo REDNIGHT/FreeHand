@@ -96,7 +96,7 @@ def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp
     client._edit_tail = [message, result]
     assert rewind.cut_point(client, None, 'next', 0) is None
     with pytest.raises(ValueError, match='split a tool call'):
-        client.rewind_to(1)
+        rewind.apply(client, 1)
     assert toolpairs.unmatched([result, call, result, result]) == (set(), {0, 3})
     assert toolpairs.unmatched([call, call, result]) == (set(), {1})
     client.items = [call, result, message]

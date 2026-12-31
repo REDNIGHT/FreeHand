@@ -2450,7 +2450,7 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        self.agent.prepare_rewind()
+        rewind.sync_transcript(self.agent)
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
@@ -2486,7 +2486,7 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.rewind_to(cut)
+            rewind.apply(self.agent, cut)
             self.agent.meta.pop("workspace", None)
             self.questions.clear()
             self.agent.journal("rewind", users=pick)

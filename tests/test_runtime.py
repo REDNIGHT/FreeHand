@@ -445,7 +445,8 @@ def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
         agent.add_user_context("kept")
         before = len(agent.items)
         assert agent.submit("rewound")[0] == "error"
-        agent.rewind_to(before)
+        agent.cut_items(before)
+        agent.save_transcript()
         agent.save_meta()
         assert agent.submit("again") == ("replied", "ok")
     finally:

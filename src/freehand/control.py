@@ -1543,7 +1543,7 @@ class Controller:
         record = self._local_record(records[n - offset]) if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
-        self.agent.prepare_rewind()
+        rewind.sync_transcript(self.agent)
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
         if talk and cut is None:
@@ -1560,7 +1560,7 @@ class Controller:
             raise ControlError("The files have not changed since this message.")
         if talk and cut is not None:
             with self.lock:
-                self.agent.rewind_to(cut)
+                rewind.apply(self.agent, cut)
                 self.agent.meta.pop("workspace", None)
                 self.questions.clear()
                 self.agent.meta.update(status="idle", finish_summary=None)
@@ -1620,7 +1620,7 @@ class Controller:
             raise ControlError("There is no such reply to branch from.")
         records = self.messages()
         offset = len(shown) - len(records)                 # records line up with the newest messages
-        self.agent.prepare_rewind()
+        rewind.sync_transcript(self.agent)
         items, kept = list(self.agent.items), records[:max(n + 1 - offset, 0)]
         if n + 1 < len(shown):                             # a reply before the last: cut before the next message
             nxt = n + 1
