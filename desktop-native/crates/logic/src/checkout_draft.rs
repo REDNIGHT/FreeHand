@@ -828,6 +828,12 @@ pub struct PanelState {
     pub heading: Option<String>,
 }
 
+/// Whether `drawPanel` enters the `targets` chooser, which invokes `mercurial.loadMainlines(p)`
+/// on every render (including while filtering by a non-empty target query).
+pub fn panel_requests_mainlines(active: Option<DraftFieldKey>, hg: bool) -> bool {
+    hg && active == Some(DraftFieldKey::Target)
+}
+
 pub fn panel_state(active: Option<DraftFieldKey>, fields: &DraftFields) -> PanelState {
     let value = match active {
         Some(DraftFieldKey::Target) => Some(&fields.target),
@@ -1462,8 +1468,7 @@ pub fn apply_hg_targets(state: &mut HgTargetsState, context: &HgTargetsContext<'
     };
     if is_main_tree || (is_root && !state.main_tree_refs) {
         for branch in context.branches {
-            let closed = branch.get("closed").and_then(Value::as_bool).unwrap_or(false);
-            if !closed {
+            if !crate::checkout::js_truthy(branch.get("closed")) {
                 add_hg_target(&mut state.entries, branch, Some(source));
             }
         }
@@ -3217,6 +3222,35 @@ mod tests {
         let keys: Vec<&str> = state.entries.entries().iter().map(|(key, _)| key.as_str()).collect();
         assert_eq!(keys, vec![default_key.as_str(), kid_key.as_str(), main_mark.as_str(), root_mark.as_str()]);
         assert_eq!(state.target, HgTargetChoice::Value(default_key));
+    }
+
+    #[test]
+    fn apply_hg_targets_uses_js_truthiness_for_closed_and_target_panel_loads_mainlines() {
+        let root = tree("/w", "feat", Some("id-w"));
+        let worktrees = vec![root.clone()];
+        let branches = vec![
+            json!({"branch": "closed-flag", "node": "n1", "closed": 1}),
+            json!({"branch": "open-flag", "node": "n2", "closed": 0}),
+            json!({"branch": "open-missing", "node": "n3"}),
+        ];
+        let mut state = reset_hg_targets(&root, &worktrees);
+        let context = HgTargetsContext {
+            root: &root,
+            worktrees: &worktrees,
+            data_main: false,
+            branches: &branches,
+            child: None,
+            saved: None,
+        };
+        apply_hg_targets(&mut state, &context, &root);
+        assert!(!state.entries.contains(&hg_key("branch", "closed-flag", "")));
+        assert!(state.entries.contains(&hg_key("branch", "open-flag", "")));
+        assert!(state.entries.contains(&hg_key("branch", "open-missing", "")));
+
+        assert!(panel_requests_mainlines(Some(DraftFieldKey::Target), true));
+        assert!(!panel_requests_mainlines(Some(DraftFieldKey::Target), false));
+        assert!(!panel_requests_mainlines(Some(DraftFieldKey::Directory), true));
+        assert!(!panel_requests_mainlines(None, true));
     }
 
     #[test]

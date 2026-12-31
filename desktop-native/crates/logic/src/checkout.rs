@@ -239,7 +239,7 @@ pub fn branch_status(
     }
 }
 
-fn js_truthy(value: Option<&Value>) -> bool {
+pub(crate) fn js_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
@@ -376,22 +376,58 @@ pub fn apply_snapshot(
         previous_here.cloned()
     };
     let recent = |tree: &DraftTree| -> f64 {
-        occupancy
+        let users = occupancy
             .get(&tree.path)
             .and_then(|o| o.get("users"))
-            .and_then(Value::as_array)
-            .map(|users| {
-                users
-                    .iter()
-                    .filter_map(|u| u.get("updated").and_then(Value::as_f64))
-                    .fold(0.0f64, f64::max)
-            })
-            .unwrap_or(0.0)
+            .and_then(Value::as_array);
+        let Some(users) = users else {
+            return 0.0;
+        };
+        let mut maximum = 0.0_f64;
+        for user in users {
+            let updated = match user.get("updated") {
+                None => f64::NAN,
+                Some(Value::Null) => 0.0,
+                Some(Value::Bool(flag)) => {
+                    if *flag {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
+                Some(Value::String(text)) => {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        0.0
+                    } else {
+                        trimmed.parse::<f64>().unwrap_or(f64::NAN)
+                    }
+                }
+                Some(_) => f64::NAN,
+            };
+            if updated.is_nan() {
+                return f64::NAN;
+            }
+            if updated > maximum {
+                maximum = updated;
+            }
+        }
+        maximum
     };
     rows.sort_by(|a, b| {
-        b.main
-            .cmp(&a.main)
-            .then_with(|| recent(b).partial_cmp(&recent(a)).unwrap_or(std::cmp::Ordering::Equal))
+        b.main.cmp(&a.main).then_with(|| {
+            let difference = recent(b) - recent(a);
+            if difference.is_nan() {
+                std::cmp::Ordering::Equal
+            } else if difference > 0.0 {
+                std::cmp::Ordering::Greater
+            } else if difference < 0.0 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
     });
     *existing = rows.clone();
     SnapshotApply { rows, root }
@@ -1025,6 +1061,42 @@ mod tests {
         assert_eq!(applied.root.as_ref().map(|r| r.path.as_str()), Some("/w"));
         let a = applied.rows.iter().find(|r| r.path == "/w/.wt/a").unwrap();
         assert_eq!(snapshot_tags(a, data.get("occupancy").and_then(|o| o.get("/w/.wt/a"))), "1 chats · Running");
+    }
+
+    #[test]
+    fn snapshot_occupancy_sort_coerces_values_and_stops_on_nan_like_js_math_max() {
+        let mut existing = vec![];
+        let data = json!({
+            "root": "/w",
+            "worktrees": [
+                {"path": "/w/.wt/a", "identity": "id-a"},
+                {"path": "/w/.wt/b", "identity": "id-b"}
+            ],
+            "occupancy": {
+                "/w/.wt/a": {"users": [{"updated": "10"}]},
+                "/w/.wt/b": {"users": [{"updated": 5}]}
+            }
+        });
+        let applied = apply_snapshot(&mut existing, None, &data, false);
+        let paths: Vec<&str> = applied.rows.iter().map(|row| row.path.as_str()).collect();
+        assert_eq!(paths, vec!["/w/.wt/a", "/w/.wt/b"]);
+
+        let mut existing = vec![];
+        let data = json!({
+            "root": "/w",
+            "worktrees": [
+                {"path": "/w/.wt/a", "identity": "id-a"},
+                {"path": "/w/.wt/b", "identity": "id-b"}
+            ],
+            "occupancy": {
+                "/w/.wt/a": {"users": [{"updated": 1}, {}]},
+                "/w/.wt/b": {"users": [{"updated": 5}]}
+            }
+        });
+        let applied = apply_snapshot(&mut existing, None, &data, false);
+        let paths: Vec<&str> = applied.rows.iter().map(|row| row.path.as_str()).collect();
+        // NaN comparisons are treated as equal, so the incoming order is stable.
+        assert_eq!(paths, vec!["/w/.wt/a", "/w/.wt/b"]);
     }
 
     #[test]
