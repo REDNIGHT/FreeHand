@@ -108,7 +108,7 @@
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，切换成功前保持连接，慢概览不阻塞消息 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler/<会话ID>.json`；计划、最近 15 条记录及待领通知 |
-| F014 无头 | `ui.py` | 回退记录不可读时明确报错，不覆盖该记录、不请求模型；官方内核可能已保存用户消息 |
+| F014 无头 | `ui.py` | 遵循官方逻辑：`messages.json` 缺失、JSON 解析失败或非列表时从本轮重新登记回退索引 |
 | F014 | `control.py`、`ui.py` | 按活动上下文定位；保留命令回填、工作树快照选择和分叉的对话树关系 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |

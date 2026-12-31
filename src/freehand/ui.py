@@ -3806,25 +3806,22 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
-class _HeadlessHistoryError(ValueError):
-    pass
-
-
-def _headless_record(snaps: Snapshots, path: Path, text: str, at: int) -> str | None:
-    """Read the rewind history under the session lock before recording a new turn."""
-    try:
-        records = json.loads(osutil.read_text(path))
-    except FileNotFoundError:
-        records = []
-    except (OSError, ValueError) as exc:
-        raise _HeadlessHistoryError(f"Cannot read messages.json: {exc}") from None
-    if not isinstance(records, list):
-        raise _HeadlessHistoryError("Cannot read messages.json: expected a list of messages.")
+def _headless_record(snaps: Snapshots, text: str) -> str | None:
+    """Checkpoint the files before a headless turn."""
     label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
-    commit = snaps.checkpoint(label)
-    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": time.time()})
-    session._atomic_write_json(path, records)
-    return commit
+    return snaps.checkpoint(label)
+
+
+def _headless_message(session_dir: Path, text: str, at: int, commit: str | None, when: float) -> None:
+    """The message record rewind reads. Only for a turn that started: a refused one would shift every later
+    message to the wrong checkpoint."""
+    try:
+        records = json.loads(osutil.read_text(session_dir / "messages.json"))
+    except (FileNotFoundError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    session._atomic_write_json(session_dir / "messages.json", records)
 
 
 def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
@@ -3874,19 +3871,13 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
 
-    history_error: _HeadlessHistoryError | None = None
-
     @contextlib.contextmanager
     def checkpoint(text: str, at: int):
-        nonlocal history_error
         # Only a turn that acquired the session lock owns a place in the rewind history.
         snaps = Snapshots(session_dir, workdir)
+        commit = _headless_record(snaps, text)
         try:
-            commit = _headless_record(snaps, session_dir / "messages.json", text, at)
-        except _HeadlessHistoryError as exc:
-            history_error = exc
-            raise
-        try:
+            _headless_message(session_dir, text, at, commit, time.time())
             yield
         finally:
             _headless_finish(snaps, commit)
@@ -3911,14 +3902,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
-            # Unlike run(), submit() turns checkpoint exceptions into a generic turn failure.
-            if history_error is not None:
-                raise history_error
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except SessionBusy as exc:
         return startup_error(str(exc), "session_busy")
-    except _HeadlessHistoryError as exc:
-        return startup_error(str(exc), "message_history")
     except KeyboardInterrupt:
         if not tidied:
             stopped()
