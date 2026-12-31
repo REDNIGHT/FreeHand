@@ -9,6 +9,7 @@ from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_git, read_json, require
 
 FILE = 'worktree.json'
+FLOW_CHECKOUT = 'Switch the entire flow from Flow info. 流内对话请在「流信息」中整体切换工作树。'
 
 
 def current(cwd: Path) -> str | None:
@@ -182,6 +183,7 @@ def change(bench, data: dict) -> dict:
     c, cwd = bench.context(data)
     with c.folder_lock, c.lock:
         c._check_open()
+        require(not c.waterfall_stage, FLOW_CHECKOUT, 409)
         c.idle()
         require(c.cwd == cwd and read_json(c.dir / 'session.json').get('cwd') == str(cwd),
                 'The working folder changed. Reopen this conversation.', 409)

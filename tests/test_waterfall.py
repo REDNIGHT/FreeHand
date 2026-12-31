@@ -423,6 +423,53 @@ def test_pause_after_unsuccessful_turn_preserves_cause(board, monkeypatch, statu
     assert board.state()['held'] and board.task(sid)['stop'] == dict(reason=reason, detail='original reason')
 
 
+@pytest.mark.parametrize('outcome', ['replied', 'interrupted', 'error', None])
+def test_restart_defers_recovery_until_the_running_task_is_released(board, outcome):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    hub = board.client.hub
+    flow, c = hub.waterfall, hub.controller(a)
+    tree = flow.layout()
+    rows = flow.rows(tree, board.flow)
+    flow.change(tree, board.flow, rows, rows[0], 'running')
+    board.client.close()
+    with c.session_lock():
+        board.client = Client(Path(board.path))
+        assert board.state()['watching'] and not board.state()['active']
+        board.post('start', status=409)
+        if outcome:
+            c.emit(dict(type='turn_end', status=outcome, summary='原回合结果'))
+    wait_until(lambda: board.task(a)['stage'] != 'running', timeout=5)
+    state = board.state()
+    assert state['held'] and not state['active'] and not board.fake.requests
+    assert board.task(b)['stage'] == 'queued'
+    if outcome == 'replied':
+        assert board.task(a)['stage'] == 'done'
+    else:
+        reason = {'error': 'failed', 'interrupted': 'interrupted', None: 'restart'}[outcome]
+        assert board.task(a)['stage'] == 'stopped' and board.task(a)['stop']['reason'] == reason
+
+
+def test_short_external_lock_after_reply_preserves_execution_result(board, delayed_idle):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    board.post('edit', id=b, run='second task')
+    board.post('start')
+    c = board.client.hub.controller(a)
+    c.worker.join(5)
+    assert c.last_turn['status'] == 'replied'
+    with c.session_lock():
+        delayed_idle()
+        assert c.elsewhere and board.task(b)['stage'] == 'queued'
+    delayed_idle()  # The controller's external notification clears its in-memory last turn.
+    assert board.task(a)['stage'] == 'done'
+    delayed_idle()
+    assert board.task(b)['stage'] == 'done' and not board.state()['active']
+    assert len(board.fake.requests) == 2 and 'second task' in str(board.fake.requests[-1]['input'])
+
+
 def test_restart_does_not_reuse_a_previous_reply(board):
     hub = board.client.hub
     sid = board.create()
@@ -1196,6 +1243,43 @@ def test_task_panel_turn_respects_queue_until_paused(board, action):
     assert len(board.fake.requests) == 1 and board.task(sid) == queued
 
 
+@pytest.mark.parametrize('answers', [None, ['价格']])
+def test_deferred_answers_and_skips_respect_flow_send_lock(board, answers):
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.questions({'questions': [{'title': '按什么排序？'}]}, lambda: None)
+    question, = c.questions.snapshot()
+    board.queue(sid)
+    url = f'/api/sessions/{sid}/answer'
+    reply = dict(id=question['id'], answers=answers)
+    assert board.client.request(url, reply)[0] == 409
+    assert c.questions.snapshot() == [question] and not board.fake.requests
+    board.post('move', id=sid, stage='prep')
+    assert board.client.request(url, reply)[0] == 200
+    wait_until(lambda: not c.busy)
+    assert not c.questions.snapshot() and len(board.fake.requests) == 1
+
+
+def test_queued_merge_conflict_rolls_back_without_sending_handoff(board):
+    from test_merge_target import commit, status, submit
+    from test_workbench import git
+
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    board.queue(sid)
+    commit(c.cwd, 'feature change')
+    commit(board.client.hub.cwd, 'main change')
+    state = status(board.client, c)
+    if not state['target']:
+        assert submit(board.client, c, state, 'main')[0] == 200
+        state = status(board.client, c)
+    code, result = submit(board.client, c, state, incoming=True)
+    assert code == 200 and not result['merged'] and '暂停' in result['deliveryError']
+    assert not git(c.cwd, 'status', '--porcelain') and 'handoff' not in result
+    assert not board.fake.requests and not c.busy and board.task(sid)['stage'] == 'queued'
+
+
 def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, monkeypatch):
     from freehand import cli
     from test_task_panel import endpoint, seed
@@ -1657,6 +1741,50 @@ def switch_target(board, target):
     rows = board.post('switch-options')['worktrees']
     row = next(w for w in rows if w['path'] == str(target))
     return dict(source=board.path, target=str(target), identity=row['identity'], node=row['node'], branch=row['branch'])
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_flow_switch_requires_withdrawing_wait_message(board, tmp_path):
+    from test_wait import with_references
+
+    other, sid = board.create(), board.create()
+    board.post('move', id=sid, stage='done')
+    c = board.client.hub.controller(sid)
+    dependency = board.client.hub.create(Path(board.path))
+    change = switch_target(board, tmp_path / 'next')
+    url = f'/api/sessions/{sid}/'
+    dependency.busy = True
+    try:
+        message = with_references('/wait use this checkout ', dependency)
+        assert board.client.request(url + 'message', message) == (200, {'result': 'queued'})
+        pending = c.wait_message
+        board.post('switch', status=409, **change)
+        assert c.wait_message is pending and board.state()['worktree'] == board.path
+        assert all(board.config(s)['workdir'] == board.path for s in (other, sid))
+        assert board.client.request(url + 'unqueue', {'queue_id': pending.entry['id']})[0] == 200
+    finally:
+        dependency.busy = False
+    board.post('switch', **change)
+    assert str(c.cwd) == change['target'] and not board.fake.requests
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_task_rejects_individual_checkout_or_branch_change(board, tmp_path):
+    from test_workbench import post
+
+    sid = board.create()
+    board.queue(sid)
+    target = switch_target(board, tmp_path / 'next')
+    before = board.state()
+    for route, data in [
+        ('switch-worktree', {'from': board.path, 'path': target['target']}),
+        ('git', dict(action='switch', branch='next')),
+        ('git', dict(action='use-current-branch', branch=before['branch'], assigned_branch=before['branch'])),
+        ('worktree-after-turn', dict(name='deferred', bookmark=False)),
+    ]:
+        status, error = post(board.client, route, sid, expected_cwd=board.path, **data)
+        assert status == 409 and '流信息' in error['error']
+    assert board.config(sid)['workdir'] == board.path and board.state() == before
 
 
 def test_switch_whole_flow(board, tmp_path):

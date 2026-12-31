@@ -3816,6 +3816,7 @@ function drawStopping() {
   window.freehandTaskPanel?.syncInput();
   window.freehandBotPanel?.syncInput();
   const state = view.state;
+  syncQuestions(state);
   $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
     ? (freehandI18n.tr("Queued, waiting for this flow"))
     : state?.waterfall_stage === "done" && state.waterfall_locked
@@ -3919,19 +3920,25 @@ function questionForm() {
     position.textContent = `${index + 1} / ${pages.length}`;
     prev.disabled = group.sending || index === 0;
     next.disabled = group.sending || index === pages.length - 1;
-    skip.disabled = group.sending;
+    // A blocking answer belongs to this turn. A late answer (including Skip) sends a new message.
+    const locked = !group.wait && view.state?.waterfall_stage && (atWork(view.state) || isSendLocked());
+    skip.disabled = group.sending || locked;
     skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
     sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
     advance.hidden = last;
     sendLabel.hidden = !last;
-    submit.disabled = group.sending || !(last ? group.pages.every((p) => p.read()) : current.read());
+    submit.disabled = group.sending || (last ? locked || !group.pages.every((p) => p.read()) : !current.read());
     // The person can be editing a different group from the one holding up the turn.
     const waiting = pages.find((p) => p.group.wait)?.group;
     if (group.wait) {
       note.textContent = separate && many ? `Waiting for answers ${range(group)}` : "Waiting for your answer.";
     } else {
       const prefix = separate && many ? [`Questions ${range(group)}`, " · "] : [];
-      if (!waiting) {
+      if (locked && !waiting) {
+        note.replaceChildren(...prefix, freehandI18n.tr(isSendLocked()
+          ? "Sending disabled. You can still edit your draft."
+          : "You can edit your draft. Send it after this turn finishes or stops."));
+      } else if (!waiting) {
         const status = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
         note.replaceChildren(...prefix, status);
       } else if (waiting.pages.length > 1) {
@@ -4042,7 +4049,6 @@ function setState(state, opening) {
   window.freehandCheckout?.sync(previous, state, opening);
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
-  syncQuestions(state);
   if (previous?.dispatches !== state?.dispatches) dispatchPanel.sync(state?.dispatches);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);

@@ -102,10 +102,7 @@ def operate(hub, parent, data):
         if op in CONTROLS:
             if op == 'resume':
                 require(flow['held'] or fid in board.problems, 'This flow is not paused.', 409)
-            try:
-                board.action('pause' if op == 'pause' else 'start', dict(path=project, flow=fid))
-            finally:
-                parent.emit({'type': 'waterfall_changed', 'project': project})
+            board.action('pause' if op == 'pause' else 'start', dict(path=project, flow=fid))
             return dict(flow=fid, active=fid in board.active, running=board.active.get(fid))
         if op == 'create':
             stage = 'prep'
@@ -131,8 +128,7 @@ def operate(hub, parent, data):
                     require(not child.stopping, 'Wait for the task to stop.', 409)
                     return dict(id=task, result=dispatch.send_message(child, data.get('text')))
             stage = move_task(board, tree, fid, rows, row, data)
-        board.notify(project)
-        parent.emit({'type': 'waterfall_changed', 'project': project})
+        board.notify(project, tree)
         return dict(id=task, stage=stage)
 
 

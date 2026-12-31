@@ -719,10 +719,11 @@ class Controller:
                 text = _CommandText(text, display)
         with self.lock:
             self._check_open()
-            if isinstance(text, Resume) or queue_id or self.waterfall_stage == "done":
-                self.check_input()
-            elif self.waterfall_stage:
+            # Only the scheduler starts the execution it just locked. Late answers and merge handoffs are new turns.
+            if self.waterfall_stage == "running" and flow_handoff is not None:
                 self._check_input_mode()
+            elif self.waterfall_stage or isinstance(text, Resume) or queue_id:
+                self.check_input()
             # A flow owns the queue: a follow-up must not start under the previous stage's mode.
             if self.waterfall_stage or isinstance(text, Resume):
                 self.idle()

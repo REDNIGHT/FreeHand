@@ -174,7 +174,8 @@ def flow_for_restore(info: dict) -> dict | None:
 
 
 def update_flow(project: str, fid: str, *, held: bool | None = None,
-                order: list[str] | None = None, last_execution: dict | None = None) -> tuple[dict, list[str]]:
+                order: list[str] | None = None, last_execution: dict | None = None,
+                starting: str | None = None) -> tuple[dict, list[str]]:
     # Scheduling does not change tree edges. Patch the latest layout under the same lock as tree edits.
     path = auth.home() / 'conversation-tree.json'
     with _lock, session._settings_lock():
@@ -191,6 +192,9 @@ def update_flow(project: str, fid: str, *, held: bool | None = None,
             flow['order'] = order
         if last_execution is not None:
             flow['last_execution'] = last_execution
+        elif starting and flow.get('last_execution', {}).get('id') == starting:
+            # A failed rerun must not resurrect this task's older reply when marked done manually.
+            del flow['last_execution']
         data['revision'] += 1
         session._atomic_write_json(path, data)
         return flow, data['children'].get(fid, [])

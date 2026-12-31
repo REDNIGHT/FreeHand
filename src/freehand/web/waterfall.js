@@ -33,7 +33,8 @@ window.freehandWaterfall = (() => {
   const refresh = button('icon', 'Refresh flows', icon('refresh'));
   refresh.onclick = guard(() => load(path, true));
   $('waterfall').querySelector('.side-tools').append(refresh);
-  const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, ...data});
+  const client = crypto.randomUUID();  // Local actions already refresh the board after the response.
+  const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, client, ...data});
   const select = id => {
     selected = {path, id};
     keep('freehand.waterfallSelected', selected);
@@ -212,10 +213,15 @@ window.freehandWaterfall = (() => {
     const after = stage === 'queued' && anchor ? !belowAnchor : belowAnchor;
     return change('move', {flow, id, stage, anchor, after});
   }
-  function tasksChanged({id, project}) {
+  function tasksChanged({id, project, client: sender}) {
     if (id === view.session) refreshTask();
-    if (project === path) return load(path);
+    if (project !== path || sender === client) return;
+    if (!id && lanes.some(f => f.watching)) return;  // The running board already has a stream.
+    return load(path);
   }
+  addEventListener('focus', guard(() => {
+    if (path) return load(path);
+  }));
   function conversationMenu(f, row, list) {
     const {id, stage} = row;
     const items = [[tr('Open', '打开'), () => open(id)]];

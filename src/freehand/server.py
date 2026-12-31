@@ -396,6 +396,7 @@ class Hub:
         self.workbench = workbench.Workbench(self)
         self.scheduler = Scheduler(self)
         self.waterfall = waterfall.Waterfall(self)
+        self.waterfall.recover()  # Controllers opened by recovery can already report an external release.
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
