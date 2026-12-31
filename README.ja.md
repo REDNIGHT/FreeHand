@@ -2,7 +2,8 @@
 [한국어](README.ko.md) · [Français](README.fr.md) · [Español](README.es.md)
 
 [起動方法](#起動方法) · [ソースコード](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
-[Microsoft Freehand](https://github.com/microsoft/FreeHand)
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand · REDNIGHT 版
 
@@ -349,7 +350,8 @@ uv run --frozen freehand web
 [デスクトップ版](desktop/README.md)は macOS、Linux x64、Windows x64（プレビュー）に対応しています。
 ソースから起動するには Node 22.12 以降と、端末から実行できる `freehand` も必要です。
 
-**[ネイティブ Windows](docs/windows.md)（0.2.1 プレビュー）：** Git for Windows と uv をインストールします。
+**[ネイティブ Windows](docs/windows.md)（0.2.1 プレビュー）：** Freehand 0.2.0 以降が必要です。
+Git for Windows と uv をインストールします。
 REDNIGHT 版を使うには、このリポジトリのルートで PowerShell から `.\install.ps1` を実行し、
 `freehand doctor` で Git Bash を確認してください。`uv tool install --python 3.12 freehand-ai` でインストールされるのは
 Microsoft 公式版で、**REDNIGHT 版ではありません**。

@@ -1,16 +1,19 @@
 """The task tab loads files only on demand; task actions keep unsaved input and run only after confirmation."""
 
 import json
+import threading
 
 from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say
-from freehand import session, task_panel
+from freehand import control, session, task_panel
 from test_task_panel import update_command
+from test_workspace_context import model as responses
 import test_web_workbench as web
 import test_workbench as wb
 
 client = web.client
 chrome_page = web.chrome_page
+model = responses
 
 
 def open_task_panel(p, sid, client):
@@ -94,6 +97,36 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         assert not p.exceptions
     finally:
         fake.close()
+
+
+def test_child_opened_before_first_journal_entry(client, chrome_page, monkeypatch, model):
+    page = chrome_page
+    ready = threading.Event()
+    turn = control.Controller.turn
+
+    def wait_for_open(*args):
+        ready.wait(10)
+        return turn(*args)
+
+    monkeypatch.setattr(control.Controller, 'turn', wait_for_open)
+    model.script[:] = [[say('已回复任务')]]
+    sid = web.create(client)
+    task_panel.Board(client.hub.cwd / '.tasks').add([{'title': '检查任务', 'status': 'blocked'}])
+    open_task_panel(page, sid, client)
+    page.eval("qp('.tp-refresh').click()")
+    page.wait_for("!!qp('.tp-run')")
+    page.eval("qp('.tp-run').click()")
+    page.wait_for("!!document.querySelector('.tp-child input')")
+    page.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.ink').click()")
+    try:
+        page.wait_for(f"view.session !== '{sid}' && view.state?.busy && view.stream?.readyState === 1")
+    finally:
+        ready.set()
+    page.wait_for("!view.state.busy && log.innerText.includes('已回复任务')")
+    review_screenshots(page, 'task-child')
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => n.innerText.includes('检查任务'))") == [True]
+    assert page.eval("document.querySelectorAll('.timeline-mark').length === 1 && !log.querySelector('.turn.live')")
+    assert len(model.requests) == 1 and not page.exceptions
 
 
 def test_git_versioned_tasks_switch_clears_list_until_refresh(client, chrome_page, tmp_path):

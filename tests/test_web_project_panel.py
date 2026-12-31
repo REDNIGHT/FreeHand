@@ -40,7 +40,10 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
         'project', 'projectTrees', 'projectBranches', 'projectRemotes', 'projectCommits']
-    assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').textContent") == '项目'
+    assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').ariaLabel") == '项目'
+    assert page.eval("""[...document.querySelectorAll('.drawer-tabs button, .project-panel .btn')].every(b =>
+        b.title && b.title === b.ariaLabel && b.querySelector('svg.i')?.checkVisibility() && b.offsetWidth <= 28
+        && b.querySelector('.sr')?.offsetWidth === 1)""")
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
     page.eval("document.querySelector('.script-row input').select()")
@@ -57,7 +60,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     click(page, '[data-panel=projectBranches]')
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/native')")
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
-    page.wait_for("document.querySelector('.project-panel .branch-tools .refresh')?.innerText === '刷新'")
+    page.wait_for("document.querySelector('.project-panel .branch-tools .refresh')?.ariaLabel === '刷新本地分支'")
     page.eval("document.querySelector('.project-refs .ref-copy').focus()")
     review_screenshots(page, 'project-branches')
     git(root, 'branch', 'feature/added')
@@ -495,6 +498,26 @@ def choose_rule(page, name):
         s.value = '{name}'; s.dispatchEvent(new Event('change')); }})()""")
 
 
+def test_project_rule_conflict_is_visible(client, chrome_page):
+    page, root = chrome_page, client.hub.cwd
+    target = root / 'AGENTS.md'
+    target.write_text('original')
+    (root / 'CLAUDE.md').write_text('source')
+    start(page, client, saved(root, '规则冲突', 1).name)
+    select(page)
+    expand_rules(page)
+    choose_rule(page, 'CLAUDE.md')
+    page.wait_for("!!document.querySelector('.rule-import')")
+    click(page, '.rule-import')
+    page.wait_for("!!document.querySelector('dialog[open] .danger')")
+    target.write_text('external edit')
+    click(page, 'dialog .danger')
+    page.wait_for("document.body.textContent.includes('AGENTS.md changed')")
+    review_screenshots(page, 'project-rule-conflict')
+    assert page.eval("document.body.innerText.includes('AGENTS.md changed') && !$('dock').checkVisibility()")
+    assert target.read_text() == 'external edit' and not page.exceptions
+
+
 def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
     root = client.hub.cwd
     git_repo(root)
@@ -510,6 +533,9 @@ def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
     expand_rules(page)
     choose_rule(page, 'CLAUDE.md')
     page.wait_for("!!document.querySelector('.rule-import')")
+    page.eval("document.querySelector('.project-agents').scrollIntoView({block: 'end'})")
+    assert page.eval("""[...document.querySelectorAll('.rule-tools button')].every(b =>
+        b.title && b.ariaLabel && b.querySelector('svg.i')?.checkVisibility() && b.offsetWidth <= 28)""")
     review_screenshots(page, 'rules-import')
     click(page, '.rule-import')
     assert '覆盖 AGENTS.md' in page.eval("document.querySelector('dialog h2').innerText")
@@ -520,6 +546,8 @@ def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
     click(page, 'dialog .danger')
     page.wait_for("document.querySelector('.rule-tools select').value === 'AGENTS.md'")
     assert target.read_bytes() == source.read_bytes() == raw
+    review_screenshots(page, 'project-organize')
+    assert page.eval("document.querySelector('.rule-ai').title") == 'AI 整理规则'
     choose_rule(page, 'CLAUDE.md')
     page.wait_for("!!document.querySelector('.rule-import')")
     click(page, '.rule-ai')

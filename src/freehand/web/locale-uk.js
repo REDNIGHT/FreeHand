@@ -1012,6 +1012,9 @@ export default {
   "Progress updates": "Повідомлення про перебіг виконання",
   "Project": "Проєкт",
   "Project name": "Назва проєкту",
+  "Flow memory": "Пам’ять потоку",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Якщо ввімкнено, ШІ отримує ці нотатки на кожному кроці в цьому потоці.",
   "Project memory": "Пам’ять проєкту",
   "Type / for commands and skills, // for network skills": "Введіть / для команд і навичок, // для мережевих навичок",
   "When enabled, AI receives these notes each turn in this project.":
@@ -1718,7 +1721,10 @@ export default {
   "Not a text file": "Це не текстовий файл",
   "Could not read this file": "Не вдалося прочитати цей файл",
   "This image could not be read back": "Не вдалося повторно прочитати це зображення",
-  "take back": "відкликати",
+  "Up next": "Далі",
+  "Show less": "Згорнути",
+  "Take back": "Відкликати",
+  "$1 more": "Ще $1",
   "Back to the question, before the model reads it": "Повернутися до запитання, поки модель його не прочитала",
   "Back into the input, before the model reads it": "Повернути в поле введення, поки модель не прочитала",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2292,6 +2298,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Відкрити заплановані завдання цієї розмови",
   "Opening the conversation timed out. Select it again to retry.":
     "Відкриття розмови вимкнено. виберіть його знову для відновлення.",
+  "Organize memory with AI": "Упорядкувати пам’ять за допомогою ШІ",
+  "Organize rules with AI": "Упорядкувати правила за допомогою ШІ",
   "Organize with AI": "Упорядкувати за допомогою ШІ",
   "Organizing in chat…": "Організуючи в чаті…",
   "Other conversations using this worktree": "Інші розмови, що використовують це Дерево",
@@ -2424,6 +2432,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Почати з гілки, закладки, номера перегляду або хеш-значки",
   "Status note": "Записка про стан",
   "Stopping": "Зупинення",
+  "Succeeded": "Успішно",
   "Switch back": "Повернутися",
   "Switch directly without registering. Confirm trust on first use.": "Перемикайте безпосередньо без реєстрації.",
   "Switch or delete the other conversations before removing this worktree.":

@@ -47,20 +47,22 @@ def test_server_failure_is_not_a_rejection_of_pending_edits(runner, status):
     script([{"output": [say("ok")]}, failure, {"output": [say("done")]}])
     agent.submit("first")
     edit = agent.provider.user([{"type": "input_text", "text": "my edit"}])
-    (agent.h / "transcript.json").write_text(json.dumps({"items": [edit]}))
+    orphan = agent.provider.tool_result("orphan", "no matching call")
+    (agent.h / "transcript.json").write_text(json.dumps({"items": [edit, orphan]}))
     assert agent.submit("next")[0] == "error"
-    assert edit in transcript(agent.h) and meta(agent.h)["transcript_edit_pending"]
+    assert transcript(agent.h)[:2] == [edit, orphan] and meta(agent.h)["transcript_edit_pending"]
     assert agent.submit("again")[0] == "replied"
-    assert edit in sends[-1] and "transcript_edit_tail" not in meta(agent.h)
+    assert sends[-1][:2] == [edit, orphan] and "transcript_edit_tail" not in meta(agent.h)
 
 
-def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_result(runner):
+def test_second_rejected_edit_recovers_the_saved_checkpoint_and_tool_result(runner):
     mod, agent, _, _, sends, script = runner
     path = agent.h / "transcript.json"
     edit = agent.provider.user([{"type": "input_text", "text": "accepted change"}])
     script([{"output": [say("ok")]}, {"output": [call("bash", 1, command="edit")]},
             mod._providers.HTTPStatusError(400, "invalid edit"), {"output": [say("done")]}])
     agent.submit("first")
+    checkpoint = json.loads((agent.state_dir / "transcript.last_good.json").read_text())["items"]
     path.write_text(json.dumps({"items": [edit]}))
 
     def edit_again(args, k):
@@ -69,24 +71,94 @@ def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_resu
 
     agent.tool_bash = edit_again
     assert agent.submit("next")[0] == "replied"
-    assert sends[-1][:len(sends[1])] == sends[1]
+    assert sends[1][0] == edit and sends[2][0] == {"type": "invalid_edit"}
+    assert sends[-1][:len(checkpoint)] == checkpoint
     assert [i.get("output") for i in sends[-1] if i.get("call_id")] == [None, "completed exactly once"]
     assert agent.meta["tool_calls"] == 1
 
 
-def test_unpaired_recovery_copy_is_not_promoted_or_sent(runner):
+@pytest.mark.parametrize("reject", [False, True])
+def test_two_tools_shortening_the_same_turn_only_roll_back_on_api_rejection(runner, reject):
     mod, agent, _, _, sends, script = runner
-    script([{"output": [say("ok")]}, mod._providers.HTTPStatusError(400, "invalid edit")])
+    calls = [call("bash", i, command="edit") for i in (1, 2)]
+    failure = [mod._providers.HTTPStatusError(400, "invalid edit")] if reject else []
+    script([{"output": [say("previous")]}, {"output": calls}, *failure, {"output": [say("done")]}])
+    assert agent.submit("first")[0] == "replied"
+
+    def shorten(args, k):
+        item = agent.provider.user([{"type": "input_text", "text": f"edit {k}"}])
+        (agent.h / "transcript.json").write_text(json.dumps({"items": [item]}))
+        return f"result {k}"
+
+    agent.tool_bash = shorten
+    assert agent.submit("next") == ("replied", "done")
+    assert len(sends) == 3 + int(reject) and agent.meta["tool_calls"] == 2
+    assert sends[2][0]["content"][0]["text"] == "edit 2"
+    if reject:
+        restored = sends[-1]
+        assert restored[:len(sends[1])] == sends[1]
+        assert [i for i in restored if i.get("type") == "function_call"] == calls
+        results = [i["output"] for i in restored if i.get("type") == "function_call_output"]
+        assert results == ["result 1", "result 2"]
+    else:
+        assert transcript(agent.h)[0] == sends[2][0]
+
+
+@pytest.mark.parametrize('premature', [False, True], ids=['orphan', 'pending-tool'])
+def test_api_rejection_keeps_real_tool_results(runner, premature):
+    mod, agent, _, _, sends, script = runner
+    calls = [call('bash', 1, command='edit'), call('bash', 2, command='next')]
+    script([{'output': calls}, mod._providers.HTTPStatusError(400, 'invalid tool output'), {'output': [say('done')]}])
+    extra = agent.provider.tool_result('call_bash_2' if premature else 'lost', 'premature')
+
+    def edit(args, k):
+        if k == 1:
+            items = transcript(agent.h) if premature else []
+            (agent.h / 'transcript.json').write_text(json.dumps({'items': items + [extra]}))
+        return f'real {k}'
+
+    agent.tool_bash = edit
+    assert agent.submit('first') == ('replied', 'done')
+    assert len(sends) == 3 and extra in sends[1] and extra not in sends[2]
+    assert [it['output'] for it in sends[2] if it.get('type') == 'function_call_output'] == ['real 1', 'real 2']
+    assert agent.meta['tool_calls'] == 2
+    assert agent.items == transcript(agent.h)
+
+
+def test_a_cut_leaves_the_pending_edit_for_the_api_to_accept(runner):
+    mod, agent, _, _, sends, script = runner
+    script([{"output": [say("one")]}, {"output": [say("two")]}, mod._providers.HTTPStatusError(401, "failed"),
+            {"output": [say("continued")]}])
+    assert agent.submit("keep")[0] == "replied"
+    kept = transcript(agent.h)
+    assert agent.submit("withdraw")[0] == "replied"
+    path = agent.h / "transcript.json"
+    path.write_text(json.dumps({"items": [*transcript(agent.h), {"type": "invalid_edit"}]}))
+    assert agent.submit("new")[0] == "error" and agent.edited_pending
+
+    agent.cut_items(len(kept))
+    agent.save_transcript()
+    agent.save_meta()
+    assert transcript(agent.h) == kept and meta(agent.h)["transcript_edit_pending"]
+    assert "transcript_edit_tail" not in meta(agent.h)
+    assert agent.submit("again") == ("replied", "continued")
+    messages = [i["content"][0]["text"] for i in sends[-1] if i.get("role") == "user"]
+    assert messages == ["keep", "again"] and not meta(agent.h)["transcript_edit_pending"]
+
+
+def test_api_rejection_of_the_recovery_copy_stops_after_one_restore(runner):
+    mod, agent, _, _, sends, script = runner
+    script([{"output": [say("ok")]}, mod._providers.HTTPStatusError(400, "invalid edit"),
+            mod._providers.HTTPStatusError(400, "No tool call found for function call output")])
     agent.submit("first")
     good = agent.state_dir / "transcript.last_good.json"
     orphan = {"type": "function_call_output", "call_id": "missing", "output": "result"}
     good.write_text(json.dumps({"items": [orphan]}))
     (agent.h / "transcript.json").write_text(json.dumps({"items": [{"type": "invalid_edit"}]}))
     status, message = agent.submit("next")
-    assert status == "error" and "unmatched" in message
-    assert len(sends) == 2 and orphan not in sends[-1] and orphan not in transcript(agent.h)
-    assert json.loads(good.read_text()) == {"items": [orphan]}
-    assert meta(agent.h)["transcript_edit_pending"]
+    assert status == "error" and "No tool call found" in message
+    assert len(sends) == 3 and orphan not in sends[1] and orphan in sends[2]
+    assert not meta(agent.h)["transcript_edit_pending"]
 
 
 def test_http_retries_end_without_spending_the_stream_budget(runner):
@@ -321,8 +393,15 @@ def test_retry_settings_validate_and_apply_to_new_sessions_only(tmp_path):
         config = json.loads((new / "config.json").read_text())
         assert {k: config[k] for k in values} == values
         assert (existing / "config.json").read_bytes() == before
+        # retry_budget_s caps accumulated waits, so 0 and fractional seconds are valid (schema minimum 0),
+        # unlike bash_timeout_s; a hand-written config with these values already works at runtime.
+        for budget in (0, 0.5):
+            assert client.request("/api/workbench/advanced", {"values": {"retry_budget_s": budget}})[0] == 200
+            assert session.read_settings()["retry_budget_s"] == budget
+        assert client.request("/api/workbench/advanced", {"values": {"retry_budget_s": None}})[0] == 200
         for key, value in [("request_max_retries", -1), ("stream_max_retries", 101),
                            ("request_max_retries", True), ("stream_idle_timeout_ms", 0),
+                           ("retry_budget_s", -1), ("retry_budget_s", True),
                            ("unbounded_connection_retries", "false")]:
             assert client.request("/api/workbench/advanced", {"values": {key: value}})[0] == 400
         assert {k: session.read_settings().get(k) for k in values} == values

@@ -264,7 +264,8 @@
   function drawAll(data = summary) {
     drawHeader(); drawBranch(data);
     const tab = document.querySelector('.drawer-tabs [data-panel="git"]');
-    if (tab) tab.textContent = data?.vcs === "hg" ? "Hg" : "Git";
+    const label = data?.vcs === "hg" ? "Hg" : "Git";
+    if (tab && tab.title !== label) setPanelIcon(tab, "git", label);
   }
 
   // ---- the Git action ----------------------------------------------------------------------------------------------
@@ -450,6 +451,12 @@
   const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, trustShare });
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
+  const tabIcons = {
+    project: "folder", projectTrees: "worktree", projectBranches: "gitbranch", projectRemotes: "cloud",
+    projectCommits: "chart", changes: "changes", files: "folderOpen", git: "git", preview: "globe",
+    sessionInfo: "treeChat", taskPanel: "tasks", scheduler: "waiting", bot: "treeBot",
+    flow: "waterfall", flowInfo: "treeFlow",
+  };
   const conversationTabs = () => [
     ["changes", "Changes"], ["files", "Files"], ["git", "Git"], ["preview", "Preview"],
     ...(view.session ? [["sessionInfo", "Conversation"]] : []),
@@ -487,7 +494,7 @@
     else $("inbox").removeAttribute("aria-current");
     tabs.replaceChildren(...available.map(([key, en]) => {
       const title = key === "git" && summary?.vcs === "hg" ? "Hg" : tr(en);
-      const b = button(key === active ? "on" : "", "", title);
+      const b = panelButton(tabIcons[key], title, key === active ? "on" : "");
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
       if (key !== "flowInfo") b.addEventListener("click", () => openPanel(key));
@@ -630,13 +637,13 @@
       const found = await get("terminals", { session: sid });
       if (!live(version, sid)) return;
       list = found.items;
-      if (!list.length) { await start(null, null, version); return; }
+      if (!list.length) { await start(null, null, sid); return; }
       if (!current || !list.some((t) => t.id === current.id)) choose(list[0]); else drawTermTabs();
     }
-    async function start(command, label, version = revision) {
-      if (!view.session) { return show(); }
-      const sid = view.session;
-      if (dock.hidden) { dock.hidden = false; layout(); }
+    async function start(command, label, sid = view.session) {
+      if (!sid) { return show(); }
+      const version = revision;
+      if (sid === view.session && dock.hidden) { dock.hidden = false; layout(); }
       let pending = command ? null : starting.get(sid);
       if (!pending) {
         pending = post("terminal", { action: "start", session: sid,

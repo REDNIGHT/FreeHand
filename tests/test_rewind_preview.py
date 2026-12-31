@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+from fakes import transcript
 from freehand import session
 from test_server import project as project_fixture
 
@@ -33,6 +34,22 @@ def preview(client, c, n=0):
     status, data = client.request(f'/api/sessions/{c.dir.name}/rewind-preview?n={n}')
     assert status == 200, data
     return data
+
+
+def test_branch_and_rewind_use_the_active_history_and_restore_the_displayed_command(project):
+    c = conversation(project)
+    first = {'role': 'user', 'content': 'first'}
+    c.agent.items = [first, {'role': 'user', 'content': 'expanded command'}]
+    c.agent.journal('user', text='first')
+    c.agent.journal('user', text='expanded command', display={'text': '/plan'})
+    c.agent.save_transcript()
+    # A disk edit is not part of the active conversation until the Agent loads it.
+    session._atomic_write_json(c.dir / 'transcript.json', {'items': [first]})
+    branch = c.branch(0)
+    assert session.info(branch)['tree_parent'] == c.dir.name
+    assert transcript(branch) == [first]
+    assert c.rewind(1, 'conversation')['text'] == '/plan'
+    assert transcript(c.dir) == [first]
 
 
 def test_preview_lists_owned_files_and_counts_without_changing_anything(project):

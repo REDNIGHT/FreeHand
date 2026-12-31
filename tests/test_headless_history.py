@@ -7,7 +7,7 @@ import json
 import pytest
 from rich.console import Console
 
-from fakes import FakeResponses, make_session, say
+from fakes import FakeResponses, make_session, say, transcript
 from freehand import export, ui
 
 
@@ -68,24 +68,26 @@ def test_a_resumed_headless_turn_gets_its_own_record(tmp_path):
 
 @pytest.mark.parametrize('damaged', ['[', '{}'])
 @pytest.mark.parametrize('follow_up', [False, True])
-def test_headless_refuses_to_replace_unreadable_message_records(tmp_path, damaged, follow_up):
-    srv = FakeResponses([[say('first')], [say('unexpected')]])
+def test_headless_restarts_a_malformed_rewind_index_without_losing_the_conversation(tmp_path, damaged, follow_up):
+    expected = ['first', 'next'] if follow_up else ['first']
+    srv = FakeResponses([[say('first answer')], [say('second answer')]])
     try:
         h = make_session(tmp_path, srv.url)
         (h / 'task.md').write_text('first', encoding='utf-8')
-        out = io.StringIO()
-        console = Console(file=out)
+        console = Console(file=io.StringIO())
         if follow_up:
             assert ui.run_headless(h, console=console)[0] == 0
+        before = transcript(h) if follow_up else []
         (h / 'messages.json').write_text(damaged, encoding='utf-8')
-        paths = [h / name for name in ('messages.json', 'snapshots.json', 'transcript.json')]
-        paths.append(h / 'log' / 'journal.jsonl')
-        before = [p.read_bytes() if p.exists() else None for p in paths]
         response = io.StringIO()
         rc, _ = ui.run_headless(h, console=console, json_out=response, message='next' if follow_up else None)
-        assert [p.read_bytes() if p.exists() else None for p in paths] == before
-        assert rc == 2 and 'messages.json' in out.getvalue()
-        assert json.loads(response.getvalue().splitlines()[-1])['status'] == 'error'
-        assert len(srv.requests) == int(follow_up)
+        assert rc == 0 and len(srv.requests) == len(expected)
+        result = json.loads(response.getvalue().splitlines()[-1])
+        assert result['status'] == ('replied' if follow_up else 'done')
+        record, = records(h)
+        assert record['text'] == expected[-1]
+        assert record['commit'] and record['items'] == len(before)
+        assert transcript(h)[:len(before)] == before
+        assert [e['text'] for e in journal(h) if e['kind'] == 'user'] == expected
     finally:
         srv.close()

@@ -1032,6 +1032,9 @@ export default {
   "Progress updates": "Aggiornamenti sullo stato di avanzamento",
   "Project": "Progetto",
   "Project name": "Nome progetto",
+  "Flow memory": "Memoria del flusso",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Se attiva, l’IA riceve queste note a ogni turno di questo flusso.",
   "Project memory": "Memoria del progetto",
   "Type / for commands and skills, // for network skills": "Digita / per comandi e abilità, // per abilità online",
   "When enabled, AI receives these notes each turn in this project.":
@@ -1755,7 +1758,10 @@ export default {
   "Not a text file": "Non è un file di testo",
   "Could not read this file": "Impossibile leggere questo file",
   "This image could not be read back": "Impossibile rileggere questa immagine",
-  "take back": "ritira",
+  "Up next": "In arrivo",
+  "Show less": "Mostra meno",
+  "Take back": "Ritira",
+  "$1 more": "Altri $1",
   "Back to the question, before the model reads it": "Torna alla domanda prima che il modello la legga",
   "Back into the input, before the model reads it": "Riporta nel campo di immissione prima che il modello lo legga",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2337,6 +2343,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Aprire le attività programmate di questa conversazione",
   "Opening the conversation timed out. Select it again to retry.":
     "Aprire la conversazione è scaduto. Selezionalo di nuovo per riprovare.",
+  "Organize memory with AI": "Organizza la memoria con l’IA",
+  "Organize rules with AI": "Organizza le regole con l’IA",
   "Organize with AI": "Organizza con IA",
   "Organizing in chat…": "Organizzarsi in chat…",
   "Other conversations using this worktree": "Altre conversazioni utilizzando questo albero di lavoro",
@@ -2469,6 +2477,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Inizia da un ramo, segnalibro, numero di revisione o hash",
   "Status note": "Nota di stato",
   "Stopping": "Arresto in corso",
+  "Succeeded": "Riuscito",
   "Switch back": "Torna indietro",
   "Switch directly without registering. Confirm trust on first use.": "Confirmare la fiducia al primo utilizzo.",
   "Switch or delete the other conversations before removing this worktree.":

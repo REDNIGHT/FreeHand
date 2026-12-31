@@ -3,7 +3,8 @@
 
 [Run this fork](#run-this-fork) ·
 [Source](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
-[Microsoft Freehand](https://github.com/microsoft/FreeHand)
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) ·
+[FreeHand Discord](https://discord.gg/FPwy4egNnw)
 
 # Freehand
 
@@ -390,7 +391,8 @@ not sandbox commands in ordinary conversations. Only open projects you trust.
 The [desktop app](desktop/README.md) runs on macOS, Linux x64 and Windows x64 (Preview).
 Running it from source requires Node 22.12 or later and `freehand` on your PATH.
 
-**[Native Windows](docs/windows.md) (Preview, 0.2.1):** Install Git for Windows and uv. For REDNIGHT, run
+**[Native Windows](docs/windows.md) (Preview, 0.2.1):** Requires Freehand 0.2.0 or later.
+Install Git for Windows and uv. For REDNIGHT, run
 `.\install.ps1` in PowerShell from the root of this checkout, then `freehand doctor` to check Git Bash.
 `uv tool install --python 3.12 freehand-ai` installs the Microsoft release, **not** this fork.
 

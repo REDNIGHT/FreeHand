@@ -1011,6 +1011,9 @@ export default {
   "Progress updates": "Сообщения о ходе работы",
   "Project": "Проект",
   "Project name": "Название проекта",
+  "Flow memory": "Память потока",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Если включено, ИИ получает эти заметки на каждом ходу в этом потоке.",
   "Project memory": "Память проекта",
   "Type / for commands and skills, // for network skills": "Введите / для команд и навыков, // для сетевых навыков",
   "When enabled, AI receives these notes each turn in this project.":
@@ -1713,7 +1716,10 @@ export default {
   "Not a text file": "Не текстовый файл",
   "Could not read this file": "Не удалось прочитать файл",
   "This image could not be read back": "Не удалось повторно прочитать изображение",
-  "take back": "отозвать",
+  "Up next": "Далее",
+  "Show less": "Свернуть",
+  "Take back": "Отозвать",
+  "$1 more": "Ещё $1",
   "Back to the question, before the model reads it": "Вернуться к вопросу, пока модель его не прочитала",
   "Back into the input, before the model reads it": "Вернуть в поле ввода, пока модель не прочитала сообщение",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2288,6 +2294,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Откройте запланированные задачи этого разговора",
   "Opening the conversation timed out. Select it again to retry.":
     "Открытие разговора отложенное. Выберите его снова для выхода.",
+  "Organize memory with AI": "Упорядочить память с помощью ИИ",
+  "Organize rules with AI": "Упорядочить правила с помощью ИИ",
   "Organize with AI": "Упорядочить с ИИ",
   "Organizing in chat…": "Организую в чате…",
   "Other conversations using this worktree": "Другие разговоры с использованием этого дерева",
@@ -2420,6 +2428,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Начать с раздела, закладки, номера пересмотра или хэша",
   "Status note": "Записка о состоянии",
   "Stopping": "Остановка",
+  "Succeeded": "Успешно",
   "Switch back": "Вернуться",
   "Switch directly without registering. Confirm trust on first use.": "Перейти непосредственно без регистрации.",
   "Switch or delete the other conversations before removing this worktree.":

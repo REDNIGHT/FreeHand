@@ -57,7 +57,9 @@ def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_
     page.eval("""(() => {
       const request = api;
       api = async (url, ...args) => {
-        if (url.endsWith('/merge-target')) await new Promise(resolve => window.finishMerge = resolve);
+        if (url.endsWith('/merge-target') && !window.finishMerge) {
+          await new Promise(resolve => window.finishMerge = resolve);
+        }
         return request(url, ...args);
       };
     })()""")
@@ -97,6 +99,12 @@ def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_
     page.wait_for("!$('send').disabled")
     if stale:
         page.wait_for("$('notice').textContent.includes('分支已变化')")
+        click(page, '.merge-target')
+        page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
+        click(page, '.merge-from-main')
+        page.wait_for("!!document.querySelector('.merge-success') && !$('send').disabled")
+        review_screenshots(page, 'merge-retried')
+        assert page.eval("$('notice').hidden")
     else:
         page.wait_for("!!document.querySelector('.merge-success')")
         review_screenshots(page, 'merge-send-restored')
@@ -774,6 +782,7 @@ def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path)
     review_screenshots(page, 'push-confirm')
     click(page, 'dialog[open] .btn:not(.ink)')
     assert wb.git(remote, 'rev-parse', 'main') == original
+    assert not history(client.hub.controller(sid).dir)
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.mainline-push:enabled')")
     click(page, '.mainline-push')
@@ -781,11 +790,98 @@ def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path)
     click(page, 'dialog[open] .ink')
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
     assert wb.git(remote, 'rev-parse', 'main') == wb.git(root, 'rev-parse', 'HEAD')
+    notes = "[...log.querySelectorAll('.remote-result.ok')].map(n => n.textContent)"
+    expected = ['推送成功：main → origin/main（2 个提交）']
+    page.wait_for(f"{notes}.length === 1")
+    assert page.eval(notes) == expected
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.mainline-push:enabled')")
     click(page, '.mainline-push')
     page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('已同步')")
     assert not page.eval('dialog.open') and not page.exceptions
+    assert [e['type'] for e in history(client.hub.controller(sid).dir)] == ['remote_result']
+    page.eval("keep('freehand.appearance', {...recall('freehand.appearance', {}), language:'zh'})")
+    page.wait_for('freehandStorage.flush()')
+    page.call('Page.reload')
+    page.wait_for("performance.getEntriesByType('navigation')[0].type === 'reload'")
+    page.wait_for(f"{notes}.length === 1")
+    assert page.eval(notes) == expected
+    review_screenshots(page, 'push-reopened')
+
+
+@pytest.mark.parametrize('action, outcome', [('push', 'ok'), ('pull', 'ok'), ('pull', 'handoff'), ('push', 'stale')])
+def test_remote_transfer_follows_original_chat(client, chrome_page, tmp_path, monkeypatch, action, outcome):
+    root, remote, page = client.hub.cwd, tmp_path / 'test.git', chrome_page
+    targets.repo(root, remote)
+    if action == 'pull':
+        wb.git(tmp_path, 'clone', str(remote), 'peer')
+        commit(tmp_path / 'peer', 'remote change')
+        wb.git(tmp_path / 'peer', 'push', 'origin', 'main')
+        wb.git(root, 'fetch', 'origin')
+    if action == 'push' or outcome == 'handoff':
+        commit(root, 'local change')
+    sid = wb.create(client)
+    other = saved(root, '另一个对话', 1).name
+    sent = []
+    monkeypatch.setattr(client.hub.controller(sid), 'send', lambda text, *, mode: sent.append(text) or 'queued')
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.eval("""(() => {
+      const request = api;
+      api = async (url, body, signal) => {
+        if (url.endsWith('/merge-target') && ['push', 'pull'].includes(body.action)) {
+          await new Promise(resolve => window.releaseTransfer = resolve);
+        }
+        return request(url, body, signal);
+      };
+    })()""")
+    click(page, '.merge-target')
+    page.wait_for(f"!!document.querySelector('.mainline-{action}:enabled')")
+    click(page, f'.mainline-{action}')
+    page.wait_for('dialog.open')
+    click(page, 'dialog[open] .ink')
+    page.wait_for('!!window.releaseTransfer')
+    label, route = ('推送', 'main → origin/main') if action == 'push' else ('拉取', 'main ← origin/main')
+    busy = f"document.querySelector('.merge-target:disabled[aria-busy=true]')?.textContent === '{label}中…'"
+    assert page.eval(busy)
+    for target in (other, sid, other):
+        page.eval(f"openSession('{target}')")
+        page.wait_for(f"view.session === '{target}' && !!document.querySelector('.merge-target[data-status=merged]')")
+        page.wait_for(busy if target == sid else "!!document.querySelector('.merge-target:enabled')")
+        if target == sid and outcome == 'ok':
+            review_screenshots(page, f'{action}-busy')
+    if outcome == 'stale':
+        commit(root, 'advanced after confirmation')
+    page.eval('releaseTransfer()')
+    page.wait_for(f"$('toasts').textContent.includes('{route}')")
+    assert page.eval(f"view.session === '{other}' && !dialog.open && !!document.querySelector('.merge-target:enabled')")
+    assert not page.eval("!!log.querySelector('.remote-result')")
+    message = page.eval("$('toasts').textContent")
+    if outcome == 'ok':
+        receipt = f'{label}成功：{route}（1 个提交）'
+        assert f'已{label} · {route}（1 个提交）' in message and not sent
+        review_screenshots(page, f'{action}-complete')
+        assert wb.git(root, 'rev-parse', 'HEAD') == wb.git(remote, 'rev-parse', 'main')
+    elif outcome == 'handoff':
+        receipt = f'拉取失败：{route} · 需要整合远端提交，已交给 AI 处理'
+        assert '已排队交给原对话的 AI 处理' in message and len(sent) == 1 and '拉取' in sent[0]
+        assert '已拉取' not in message
+    else:
+        receipt = '推送失败：分支或远端已变化，请重新确认。'
+        assert '分支已变化' in message and '已推送' not in message and not sent
+        assert wb.git(remote, 'show', 'main:a.txt') == 'one\n'
+    page.eval(f"openSession('{sid}')")
+    page.wait_for(f"view.session === '{sid}' && !!document.querySelector('.merge-target:enabled[data-status=merged]')")
+    page.wait_for("!!log.querySelector('.remote-result')")
+    assert page.eval("[...log.querySelectorAll('.remote-result')].map(n => n.textContent)") == [receipt]
+    assert page.eval("!!log.querySelector('.remote-result.ok')") == (outcome == 'ok')
+    review_screenshots(page, f'{action}-{outcome}-receipt')
+    click(page, '.merge-target')
+    page.wait_for(f"!!document.querySelector('.mainline-{action}:enabled')")
+    if outcome == 'ok':
+        assert page.eval("document.querySelector('.merge-actions [data-count]') === null")
+    assert not page.exceptions
 
 
 def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(client, chrome_page, tmp_path, monkeypatch):
@@ -833,6 +929,10 @@ def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(clien
     click(page, '.mainline-push')
     page.wait_for("!document.querySelector('.targets-menu') && !!document.querySelector('.merge-target:enabled')")
     assert len(sent) == 1 and sent[0][1] == 'queue' and '不要推送' in sent[0][0]
+    page.wait_for("log.querySelectorAll('.remote-result').length === 2")
+    assert page.eval("[...log.querySelectorAll('.remote-result')].map(n => n.textContent)") == [
+        '拉取成功：main ← origin/main（1 个提交）', '推送失败：main → origin/main · 需要整合远端提交，已交给 AI 处理']
+    review_screenshots(page, 'transfer-receipts')
     assert wb.git(remote, 'show', 'main:a.txt') == 'remote work'
     assert not page.eval('dialog.open') and not page.exceptions
 

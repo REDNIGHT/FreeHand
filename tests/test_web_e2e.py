@@ -1209,6 +1209,13 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch)
     def wait(label):
         page.wait_for(f"{panel}?.textContent.includes('{label}')")
 
+    def assert_buttons_right():
+        assert page.eval("""(() => {
+            const last = document.querySelector('.wake-panel .wake-row > button:last-child');
+            const right = node => node.getBoundingClientRect().right;
+            return last && Math.abs(right(last) - right(last.parentElement)) < 1;
+        })()""")
+
     try:
         page.eval("window.freehandLanguage('zh');freehandPanels.openPanel('files')")
         page.wait_for("document.querySelector('[data-panel=scheduler]')?.textContent === '定时任务'")
@@ -1224,6 +1231,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch)
         wait('创建定时任务')
         wait('当前对话暂无任务')
         assert not page.eval(f"{panel}.querySelector('[role=alert]').textContent")
+        assert_buttons_right()
         review_screenshots(page, 'scheduler-empty')
         click('创建定时任务')
         wait('按当前对话权限自动发送消息')
@@ -1232,6 +1240,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch)
         assert not page.eval(f'Boolean({fields}.write || {fields}.source)')
         page.eval(f"{fields}.prompt.value = '生成日报';{fields}.skip.click()")
         wait('等待空闲')
+        assert_buttons_right()
         review_screenshots(page, 'scheduler-form')
         assert not page.eval(f"Boolean({fields}.agreement || {panel}.querySelector('details'))")
         page.eval(f"{fields}.kind.value = 'once'; {fields}.kind.onchange()")
@@ -1256,6 +1265,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch)
         wait('已安排下次唤醒')
         wait('等待审核')
         assert '今日调用' not in page.eval(f'{panel}.textContent')
+        assert_buttons_right()
         review_screenshots(page, 'scheduler-wake')
         page.wait_for("$('log').textContent.includes('日报完成')")
         assert len(fake.requests) == 2 and page.eval('view.session') == sid
@@ -1286,6 +1296,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch)
         click('立即唤醒')
         page.wait_for("view.state.busy && Boolean(document.querySelector('[data-kind=tool].running'))")
         wait('运行中')
+        assert_buttons_right()
         review_screenshots(page, 'scheduler-running')
         page.eval("$('send').click()")
         page.wait_for('!view.state.busy')

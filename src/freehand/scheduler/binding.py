@@ -22,7 +22,8 @@ AGREEMENT_EN = (
 
 def directory(sid):
     check_sid(sid)
-    d = session.sessions_dir() / sid
+    # Resolve the configured home, not a redirected sessions directory or session.
+    d = auth.home().resolve() / 'sessions' / sid
     require(d.resolve() == d and d.is_dir() and not (d / session.TRASHED_AT).exists(), '会话不存在')
     return d
 

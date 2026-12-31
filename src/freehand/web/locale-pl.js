@@ -1014,6 +1014,9 @@ export default {
   "Progress updates": "Informacje o postępach",
   "Project": "Projekt",
   "Project name": "Nazwa projektu",
+  "Flow memory": "Pamięć przepływu",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Po włączeniu AI otrzymuje te notatki w każdej turze tego przepływu.",
   "Project memory": "Pamięć projektu",
   "Type / for commands and skills, // for network skills":
     "Wpisz / dla poleceń i umiejętności, // dla umiejętności online",
@@ -1725,7 +1728,10 @@ export default {
   "Not a text file": "To nie jest plik tekstowy",
   "Could not read this file": "Nie udało się odczytać tego pliku",
   "This image could not be read back": "Nie udało się ponownie odczytać tego obrazu",
-  "take back": "wycofaj",
+  "Up next": "Następne",
+  "Show less": "Pokaż mniej",
+  "Take back": "Wycofaj",
+  "$1 more": "Jeszcze $1",
   "Back to the question, before the model reads it": "Wróć do pytania, zanim model je odczyta",
   "Back into the input, before the model reads it": "Przywróć do pola wpisywania, zanim model odczyta wiadomość",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2296,6 +2302,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Otwórz zaplanowane zadania tej rozmowy",
   "Opening the conversation timed out. Select it again to retry.":
     "Wyprzedano czas otwarcia rozmowy. Wybierz ponownie, aby spróbować.",
+  "Organize memory with AI": "Uporządkuj pamięć z AI",
+  "Organize rules with AI": "Uporządkuj reguły z AI",
   "Organize with AI": "Uporządkuj z AI",
   "Organizing in chat…": "Organizuję się w czacie…",
   "Other conversations using this worktree": "Inne rozmowy z tym drzewem roboczym",
@@ -2427,6 +2435,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Rozpocznij od oddziału, zakładki, numeru wersji lub haszu",
   "Status note": "Uwaga o stanie",
   "Stopping": "Zatrzymywanie",
+  "Succeeded": "Powodzenie",
   "Switch back": "Przełącz z powrotem",
   "Switch directly without registering. Confirm trust on first use.":
     "Switch bezpośrednio bez rejestracji. potwierdź zaufanie w pierwszym użyciu.",

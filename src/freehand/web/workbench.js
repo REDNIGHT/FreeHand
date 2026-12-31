@@ -31,13 +31,17 @@
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
   // repository; it is let go once committed
-  const commitDrafts = new Map();
+  const commitDrafts = new Map(Object.entries(recall("freehand.commitDrafts", {})));
+  function setCommitDraft(root, text) {
+    if (text) commitDrafts.set(root, text);
+    else commitDrafts.delete(root);
+    keep("freehand.commitDrafts", Object.fromEntries(commitDrafts));
+  }
   const filesAt = new Map();                          // the Files list's folder and options, per conversation
   // pages of the settings window (the workbench draws them there) and the settings tab each is on
   const settingsTab = { workspaces: "workspaces", usage: "usage", trash: "trash",
     skills: "skills", appearance: "appearance", health: "about", compaction: "context", shortcuts: "shortcuts" };
-  const button = (text, run, cls = "") => {
-    const node = el("button", "btn " + cls, text);
+  const bindButton = (node, run) => {
     node.type = "button";
     node.addEventListener("click", guard(async () => {
       node.disabled = true;
@@ -45,6 +49,8 @@
     }));
     return node;
   };
+  const button = (text, run, cls = "") => bindButton(el("button", "btn " + cls, text), run);
+  const panelAction = (glyph, label, run, cls = "") => bindButton(panelButton(glyph, label, `btn ${cls}`), run);
   const text = (value, cls = "lede") => el("p", cls, value);
   // a settings page's pieces: a heading with tools beside it, a box, a box with its unit, a value read out
   const heading = (title, ...tools) => {
@@ -63,15 +69,10 @@
   };
   const iconButton = (glyph, title, run, cls = "") => {
     const node = el("button", `icon ${cls}`.trim());
-    node.type = "button";
     node.append(icon(glyph));
     node.title = title;
     node.setAttribute("aria-label", title);
-    node.addEventListener("click", guard(async () => {
-      node.disabled = true;
-      try { await run(); } finally { node.disabled = false; }
-    }));
-    return node;
+    return bindButton(node, run);
   };
   const unit = (node, word) => { const box = el("span", "unit"); box.append(node, word); return box; };
   const value = (words) => el("span", "value", words);
@@ -209,7 +210,7 @@
   const newSession = async () => { await ensureSession(); return Boolean(view.session); };
   const explainFolder = (body) => body.append(panelEmpty("folder", tr("No conversation yet"), tr(
     "A conversation's files, Git and preview show here. Starting one does not call a model."),
-      button(tr("Start a conversation"),
+      panelAction("treeChat", tr("Start a conversation"),
     async () => { if (await newSession()) open(selected); }, "ink")));
   function feedback(path, lines = "", line = "") {
     guard(async () => {
@@ -294,7 +295,7 @@
       await panels[key](body, sid, options);
     } catch (error) {
       if (active(body)) body.replaceChildren(text(error.message, "wb-error"),
-        button(tr("Try again"), () => open(key)));
+        panelAction("refresh", tr("Try again"), () => open(key)));
     }
   }
   // Spending through the period as one rising line: what was spent by each day, each session counted whole on the
@@ -540,6 +541,10 @@
     patch.scrollTop = scrollTop; patch.scrollLeft = scrollLeft;
   }
 
+  const checkoutIcons = {
+    Changes: "changes", History: "history", Branches: "gitbranch", Remotes: "cloud", Worktrees: "worktree",
+  };
+
   function checkoutSearch(placeholder) {
     const search = textBox("", "search", placeholder);
     search.className = "wb-filter";
@@ -549,11 +554,9 @@
     return { field, search };
   }
 
-  function checkoutActions(kind, title, create, clean, label = "New") {
+  function checkoutActions(kind, title, create, clean) {
     const add = iconButton("plus", title, create, `${kind}-new`);
-    add.append(el("span", "", label));
     const cleanup = iconButton("skill", "AI Cleanup", clean, `${kind}-cleanup`);
-    cleanup.append(el("span", "", "AI Cleanup"));
     return [add, cleanup];
   }
 
@@ -650,7 +653,6 @@
   function branchHeader(field, refresh, tools) {
     refresh.title = "Refresh local branches";
     refresh.setAttribute("aria-label", refresh.title);
-    refresh.replaceChildren(icon("refresh"), el("span", "", "Refresh"));
     const bar = tools || el("div", "branch-tools");
     bar.prepend(field);
     bar.append(refresh);
@@ -705,8 +707,7 @@
     const bar = el("div", "worktree-tools");
     const { field, search } = checkoutSearch(tr("Search worktrees"));
     bar.append(field);
-    const { collect, reload } = window.freehandWorktrees.controls(bar, data);
-    if (collect) collect.append(el("span", "", tr("Collect")));
+    const { reload } = window.freehandWorktrees.controls(bar, data);
     reload.classList.add("refresh");
     reload.setAttribute("aria-label", tr("Refresh"));
     const title = hg ? tr("New Hg Share…") : tr("New worktree");
@@ -719,7 +720,6 @@
     cleanup.disabled = !view.session;
     if (cleanup.disabled) cleanup.title = tr("Open a conversation to use AI Cleanup");
     reload.before(add, cleanup);
-    reload.append(el("span", "", tr("Refresh")));
     content.before(bar);
     const empty = text(tr("No worktrees match"), "worktree-no-match");
     function filter() {
@@ -831,7 +831,7 @@
           const { path, identity } = tree;
           if (!await confirmDialog(title, `${path}\n${note}`, label, { danger: deleting }) || !current(data)) return;
           remove.setAttribute("aria-busy", "true");
-          remove.textContent = tr("Removing…");
+          setPanelIcon(remove, "hourglass", tr("Removing…"));
           try {
             const result = await worktreeAction(sid, data, operation,
               { path, confirm: true, snapshot_identity: identity });
@@ -842,7 +842,7 @@
             freehandWorktrees.removed(data.projectKey, tree);
           } finally {
             remove.removeAttribute("aria-busy");
-            remove.replaceChildren(icon(deleting ? "trash" : "close"));
+            setPanelIcon(remove, deleting ? "trash" : "close", label);
           }
         }, data.vcs === "hg" ? "hg-remove danger" : "danger");
         return remove;
@@ -912,7 +912,6 @@
         } else if (tab !== "Worktrees" && !refresh.isConnected) {
           refresh.title = "Refresh";
           refresh.setAttribute("aria-label", refresh.title);
-          refresh.replaceChildren(icon("refresh"));
           $("drawer-tools").append(refresh);
         }
         if (same && next === signature) activity.refresh(body);
@@ -924,9 +923,12 @@
     return freehandPanels.refresh();
   }
 
-  function worktreeAction(sid, data, action, extra) {
+  async function worktreeAction(sid, data, action, extra) {
     const folder = sid ? {} : { folder: data.cwd };
-    return post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
+    const result = await post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
+    // A failed commit or a newer edit made while Git or Hg was working must keep its draft.
+    if (action === "commit" && commitDrafts.get(data.root) === extra.message) setCommitDraft(data.root, "");
+    return result;
   }
 
   function projectRemotes(body, data, current, refresh) {
@@ -949,7 +951,7 @@
       if (!sid) pane.append(text("Git uses its own credentials. Do not put passwords in remote URLs."));
       window.freehandRemoteRows({ pane, data, op, iconButton, danger });
       if (sid) return;
-      pane.append(button("Add remote…", async () => {
+      pane.append(panelAction("plus", "Add remote…", async () => {
         const name = await askText("Remote name", "For example: origin");
         if (!name) return;
         const url = await askText("Remote URL", "HTTPS or git@host:repository; no embedded passwords.");
@@ -975,19 +977,20 @@
           detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
         }
         if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown")));
-        if (found.total) detail.append(button(execute + "…", async () => {
+        if (found.total) detail.append(panelAction(incoming ? "pullArrow" : "pushArrow", execute + "…", async () => {
           if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
             await op(incoming ? "pull" : "push", { ...target, confirm: true, preview: found.preview });
           }
         }));
       };
-      const tools = row(button(tr("Incoming"), () => check(true)), button(tr("Outgoing"), () => check(false)));
+      const tools = row(panelAction("download", tr("Incoming"), () => check(true)),
+        panelAction("external", tr("Outgoing"), () => check(false)));
       tools.classList.add("remote-preview");
       entry.append(tools, detail);
     };
     window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview: sid ? preview : null });
     if (sid) return;
-    pane.append(button(tr("Add path…"), async () => {
+    pane.append(panelAction("plus", tr("Add path…"), async () => {
       const initial = data.remotePanel.items.length ? "" : "default";
       const name = await askText(tr("Path name"), "default / default-push", initial);
       if (!name) return;
@@ -1063,7 +1066,7 @@
       const name = await askText(tr("New bookmark"), tr("Bookmark name"), "",
         { action: tr("Create") });
       if (name && stillHere(cwd)) await ok("bookmark-create", { name, node });
-    }, () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft), "New bookmark"));
+    }, () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft)));
     const views = new Map();
     const select = (name, same) => {
       for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
@@ -1074,7 +1077,7 @@
     };
     const tab = (name, label, draw) => {
       views.set(name, draw);
-      const b = button(label, () => panel.select(name));
+      const b = panelAction(checkoutIcons[name], label, () => panel.select(name));
       b.dataset.name = name; tabs.append(b);
     };
     const renderFiles = (list) => {
@@ -1082,7 +1085,7 @@
       for (const f of data.files) {
         const name = button(`${f.status}  ${f.path}`, () => show({ path: f.path }), "file-name");
         const r = row(name);
-        if (f.status === "?") r.append(button(tr("Add"), () => op("add", { paths: [f.path] })));
+        if (f.status === "?") r.append(panelAction("plus", tr("Add"), () => op("add", { paths: [f.path] })));
         list.append(r);
       }
       if (data.merging) list.prepend(text(tr("Merge in progress. Resolve any conflicts before committing.")));
@@ -1095,16 +1098,13 @@
       content.append(list, patch);
       const message = field(tr("Commit message"));
       message.input.value = commitDrafts.get(data.root) || "";
-      message.input.oninput = () => commitDrafts.set(data.root, message.input.value);
-      content.append(message.wrap, button(tr("Commit tracked changes…"), async () => {
+      message.input.oninput = () => setCommitDraft(data.root, message.input.value);
+      content.append(message.wrap, panelAction("git", tr("Commit tracked changes…"), async () => {
         if (!await confirmDialog(tr("Commit to Mercurial?"),
           tr("Includes all tracked changes and added files. Unknown files stay untracked."), tr("Commit"))) return;
         const said = message.input.value;
-        commitDrafts.delete(data.root);
-        try {
-          await op("commit", { message: said });
-          if (message.input.value === said) message.input.value = "";
-        } catch (err) { commitDrafts.set(data.root, said); throw err; }
+        await op("commit", { message: said });
+        if (message.input.value === said) message.input.value = "";
       }));
     });
     tab("History", tr("History"), () => {
@@ -1183,7 +1183,6 @@
         }
         await ok("branch-create", args);
       }, "hg-set-branch");
-      createBranch.append(el("span", "", newBranch));
       const named = row(el("span", "git-sync", tr("Named branches")));
       if (!view.state?.waterfall_stage) named.append(createBranch);
       named.classList.add("hg-named-heading");
@@ -1331,7 +1330,8 @@
           name.addEventListener("contextmenu", (event) => { event.preventDefault(); rowMenu(name, item, f); });
           const more = el("button", "icon row-more");
           more.type = "button";
-          more.setAttribute("aria-label", `More for ${f.name}`);
+          more.title = `More for ${f.name}`;
+          more.setAttribute("aria-label", more.title);
           more.append(icon("more"));
           more.addEventListener("click", () => rowMenu(more, item, f));
           item.append(name, el("span", "sub", f.directory ? "" : size(f.bytes)), more);
@@ -1342,17 +1342,21 @@
             : "This folder is empty.", "lede empty"));
         }
       };
+      let folderRequest = 0;
       const load = async () => {
+        const id = ++folderRequest;
         const data = await request("files", { root, path: folder }, sid);
-        if (!active(body)) return;
-        folder = data.folder;
-        filesAt.set(key, { folder, root, order, mode });
-        items = data.items;
+        if (id !== folderRequest || !active(body)) return;
+        let listing = data.items;
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
+          if (id !== folderRequest || !active(body)) return;
           const paths = new Set(changes.files.map((f) => pathKey(joinPath(data.root, f.path))));
-          items = items.filter((f) => f.directory || paths.has(pathKey(f.path)));
+          listing = listing.filter((f) => f.directory || paths.has(pathKey(f.path)));
         }
+        folder = data.folder;
+        filesAt.set(key, { folder, root, order, mode });
+        items = listing;
         // the folder as the steps from the top one, each a way back up
         const steps = [];
         const relative = pathKey(folder).startsWith(pathKey(data.root)) ? pathKey(folder).slice(data.root.length) : "";
@@ -1510,12 +1514,24 @@
               untracked: file.index === "?" ? "1" : "0" }, sid);
             if (id !== version || !active(detail) || data.cwd !== view.state?.cwd) return;
             updatePatch(patch, diff);
+            patch.onclick = (event) => {
+              const num = event.target.closest(".d-num");
+              if (!num || Number(num.dataset.line) <= 0) return;
+              const quote = num.parentElement.querySelector(".d-text")?.textContent || "";
+              feedback(file.path, num.dataset.line, quote);
+            };
+            patch.onkeydown = (event) => {
+              if (event.target.matches(".d-num") && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                event.target.click();
+              }
+            };
             list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
             if (same && detail.contains(patch)) return;
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree")),
-              button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
-              button("Feedback", () => feedback(file.path)),
-              button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
+              panelAction("monitor", "Preview", () => previewFile(sid, data.root + "/" + file.path)),
+              panelAction("treeChat", "Feedback", () => feedback(file.path)),
+              panelAction("code", "Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
           };
           const renderList = () => {
             const top = list.scrollTop;
@@ -1544,7 +1560,9 @@
                 line.append(el("span", "git-unchecked", tr("not checked")));
               }
               line.dataset.path = f.path;
-              if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
+              if (f.index !== " " && f.index !== "?") {
+                line.append(panelAction("checkCircle", "Staged", () => show(f, true)));
+              }
               list.append(line);
             }
             if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit"),
@@ -1556,7 +1574,7 @@
           message.wrap.firstElementChild.classList.add("sr");
           message.input.placeholder = tr("Commit message");
           message.input.value = commitDrafts.get(data.root) || "";
-          message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
+          message.input.addEventListener("input", () => setCommitDraft(data.root, message.input.value));
           const selectedPaths = (action) => {
             if (!chosen.size) throw new Error("Select files first.");
             const paths = [];
@@ -1568,23 +1586,20 @@
             }
             return paths;
           };
-          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
-            button("Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
-            button("Discard unstaged…", async () => {
+          selection.append(panelAction("plus", "Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
+            panelAction("minus", "Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
+            panelAction("rewind", "Discard unstaged…", async () => {
               const paths = selectedPaths("discard");
               if (await danger("Discard unstaged changes?", paths.join("\n"), "Discard"))
                 await op("discard", { paths, confirm: true });
             }, "danger"));
           content.replaceChildren(list, selection, detail);
-          const commit = button("Commit staged", async () => {
+          const commit = panelAction("git", "Commit staged", async () => {
             if (!await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
               + "Only the index is committed.", "Commit")) return;
             const said = message.input.value;
-            commitDrafts.delete(data.root);
-            try {
-              await op("commit", { message: said });
-              if (message.input.value === said) message.input.value = "";
-            } catch (err) { commitDrafts.set(data.root, said); throw err; }
+            await op("commit", { message: said });
+            if (message.input.value === said) message.input.value = "";
           });
           const line = row(message.wrap, commit);
           line.classList.add("git-commit");
@@ -1667,7 +1682,7 @@
         },
       };
       for (const name of Object.keys(views)) {
-        const tab = button(name, () => panel.select(name));
+        const tab = panelAction(checkoutIcons[name], name, () => panel.select(name));
         tab.dataset.name = name; tabs.append(tab);
       }
       return (next, name, same, changed) => {
@@ -1729,8 +1744,8 @@
           connect(); if (frame.src) window.open(frame.src, "_blank", "noopener,noreferrer");
         }));
       form.addEventListener("submit", (event) => { event.preventDefault(); connect(); });
-      const terminal = button("Open a terminal", () => window.freehandPanels?.terminal.show());
-      const go = button("Open", connect, "ink");
+      const terminal = panelAction("terminal", "Open a terminal", () => window.freehandPanels?.terminal.show());
+      const go = panelAction("play", "Open", connect, "ink");
       stage.append(panelEmpty("globe", "Preview a local site", "Start your dev server in a "
         + "terminal, then type its address above. Only addresses on this computer open here.", terminal, go));
       fit();
@@ -1744,8 +1759,8 @@
       const pageSize = 50;
       let limit = pageSize;
       const cards = new Map(), list = el("div", "act-list"), tabs = el("div", "wb-tabs act-tabs");
-      const bar = el("div", "act-bar"), all = el("button", "btn act-all", tr("Mark all reviewed"));
-      const more = button(tr("More…"), () => {
+      const bar = el("div", "act-bar"), all = panelButton("checkCircle", tr("Mark all reviewed"), "btn act-all");
+      const more = panelAction("more", tr("More…"), () => {
         const matches = items.filter(tests[filter]);
         for (const s of matches.slice(limit, limit + pageSize)) {
           const card = make(s);
@@ -1756,7 +1771,6 @@
         limit += pageSize;
         more.hidden = matches.length <= limit;
       }, "act-more");
-      all.type = "button";
       bar.append(tabs, all);
       const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
       const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
@@ -1931,10 +1945,9 @@
         drawTabs();
         drawEmpty();
       };
-      for (const [key, en] of [["answers", "To answer"], ["running", "Running"], ["failed", "Failed"],
-        ["unread", "Needs review"], ["all", "All"]]) {
-        const tab = el("button", "btn", tr(en));
-        tab.type = "button";
+      for (const [key, en, glyph] of [["answers", "To answer", "questionCircle"], ["running", "Running", "running"],
+        ["failed", "Failed", "failed"], ["unread", "Needs review", "inbox"], ["all", "All", "overview"]]) {
+        const tab = panelButton(glyph, tr(en));
         tab.dataset.filter = key;
         tab.append(el("span", "count"));
         tab.addEventListener("click", () => {

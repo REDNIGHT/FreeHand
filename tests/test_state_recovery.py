@@ -98,6 +98,27 @@ def test_missing_counters_with_budget_keeps_history_without_spending(tmp_path):
         server.close()
 
 
+def test_loading_the_last_accepted_context_leaves_the_live_checkpoint_on_disk(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    runtime = load_runtime(h)
+    writer = runtime.Agent(h)
+    writer.start()
+    writer.items = [say("accepted")]
+    writer.save_transcript()
+    writer.save_meta()
+    with writer._session_lock():
+        # The transcript can reach disk just ahead of its counters.
+        writer.items.append(call("bash", 1, command="test"))
+        writer.save_transcript(good=False)
+        reader = runtime.Agent(h)
+        assert reader.start() and reader.items == [say("accepted")]
+        assert transcript(h) == writer.items
+        assert not reader.notes
+    resumed = runtime.Agent(h)
+    assert resumed.start() and resumed.items == [say("accepted")]
+    assert transcript(h) == writer.items
+
+
 @pytest.mark.parametrize("fallback", [False, True])
 def test_recovery_retries_transcript_reads_without_normalizing_bytes(tmp_path, monkeypatch, fallback):
     h = make_session(tmp_path, "http://127.0.0.1:1")

@@ -39,15 +39,35 @@ function mergeLabels(s) {
   return [current, main];
 }
 
+function checkoutReceipt(cls, title, from, arrow, to, detail = '') {
+  const note = el('div', `receipt ${cls}`);
+  const text = el('span', '', title.replace(/： $/, '：'));
+  if (from) text.append(el('code', '', from), ` ${arrow} `, el('code', '', to));
+  text.append(detail);
+  note.append(text);
+  return note;
+}
+
 function mergeSuccessNote(merge) {
   const [current, main] = mergeLabels(merge);
   const [from, to] = merge.incoming ? [main, current] : [current, main];
-  const title = freehandI18n.tr('Merge successful: ').replace(/： $/, '：');
-  const note = el('div', 'receipt ok merge-success');
-  const text = el('span', '', title);
-  text.append(el('code', '', from), ' → ', el('code', '', to));
-  note.append(text);
-  return note;
+  return checkoutReceipt('ok merge-success', freehandI18n.tr('Merge successful: '), from, '→', to);
+}
+
+function remoteResultNote({ action, status, local, remote, total }) {
+  const { tr } = freehandI18n;
+  const pull = action === 'pull', arrow = pull ? '←' : '→';
+  if (status === 'ok') {
+    const title = pull ? tr('Pull successful: ') : tr('Push successful: ');
+    const count = tr(total === 1 ? ' ($1 commit)' : ' ($1 commits)', total);
+    return checkoutReceipt('ok remote-result', title, local, arrow, remote, count);
+  }
+  const title = pull ? tr('Pull failed: ') : tr('Push failed: ');
+  let detail = tr('Check the working directory and remote.');
+  if (status === 'changed') detail = tr('Branch or remote changed. Review it again.');
+  if (status === 'handoff') detail = tr(' · Integration needed. Sent to AI.');
+  if (status === 'deliveryError') detail = tr(' · Integration needed. AI handoff failed.');
+  return checkoutReceipt('failed remote-result', title, local, arrow, remote, detail);
 }
 
 // A branch belongs to the store; a bookmark belongs to a particular working folder.
@@ -103,6 +123,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   }
   anchor.hidden = quick.hidden = true;
   bar.append(quick, anchor);
+  const remoteJobs = new Map();
+  let actionsBusy = false;
   let seq = 0, key = '', state, pending, summaryRead, showSummary;
   const name = () => state?.vcs === 'hg' ? tr('Mainline') : tr('Main branch');
   const none = () => tr('No mainline');
@@ -125,14 +147,22 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     state = s;
     key = placeKey();
     anchor.hidden = quick.hidden = !s?.branch;
+    const progress = remoteJobs.get(key);
+    anchor.disabled = actionsBusy || !!progress;
     panelButton.disabled = anchor.hidden || anchor.disabled;
+    anchor.setAttribute('aria-busy', String(!!progress));
     const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : fallback(s);
     const title = s?.vcs === 'hg' ? tr('Mainline') : tr('Mainline branch');
     panelLabel.textContent = s?.target ? `${title} · ${label}` : label;
     panelButton.title = s?.destination ? `${label} · ${s.destination.path}` : label;
     if (anchor.hidden) return;
-    chip(anchor, null, s.target || fallback(s), inclusionTitle(s), s.destination?.bookmark || s.targetBookmark);
-    if (s.target && s.aiMerge) anchor.lastChild.before(icon('star'));
+    if (progress) {
+      chip(anchor, null, tr(progress), `${tr(progress)} ${s.bookmark || s.branch}`);
+      anchor.lastChild.replaceWith(icon('refresh'));
+    } else {
+      chip(anchor, null, s.target || fallback(s), inclusionTitle(s), s.destination?.bookmark || s.targetBookmark);
+      if (s.target && s.aiMerge) anchor.lastChild.before(icon('star'));
+    }
     mark.replaceChildren(s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon());
     if (s.target && s.incoming) {
       const [current, main] = mergeLabels(s);
@@ -319,11 +349,16 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       b.setAttribute('aria-label', b.title);
     }
   }
-  function showHandoff(result) {
-    if (result.handoff) toast(result.handoff === 'queued'
-      ? tr('Merge failed. Queued for AI.') : tr('Merge failed. Sent to AI.'));
-    else if (result.deliveryError) toast(tr('Merge failed. AI handoff failed: ') + result.deliveryError);
-    else return false;
+  function showHandoff(result, source = '') {
+    let message;
+    if (result.handoff === 'queued') {
+      message = source ? tr('Queued for AI in the original conversation.') : tr('Merge failed. Queued for AI.');
+    } else if (result.handoff) {
+      message = source ? tr('Sent to AI in the original conversation.') : tr('Merge failed. Sent to AI.');
+    } else if (result.deliveryError) {
+      message = (source ? tr('AI handoff failed: ') : tr('Merge failed. AI handoff failed: ')) + result.deliveryError;
+    } else return false;
+    toast(source + message);
     return true;
   }
   function remoteRow(s, here) {
@@ -380,6 +415,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       const url = pull ? plan.pullUrl : plan.url;
       direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
       control.lastElementChild.before(icon('cloud'));
+      const route = control.textContent;
+      const source = `${label} · ${route} · `;
       const address = pull ? plan.pullAddress : plan.pushAddress;
       const title = `${label}: ${control.title}`;
       control.setAttribute('aria-label', title);
@@ -389,12 +426,15 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         const nodes = [...control.childNodes];
         control.disabled = true;
         control.textContent = tr('Checking connection…');
-        setActionsBusy(true);
+        remoteJobs.set(here, 'Checking connection…');
+        draw(state);
         try {
           const check = await request(`${action}-preview`, { plan, confirm: true });
-          if (here !== placeKey()) return;
-          if (showHandoff(check)) { closeMenus(); return; }
-          if (!row.isConnected) return;
+          if (showHandoff(check, source)) {
+            if (here === placeKey() && row.isConnected) closeMenus();
+            return;
+          }
+          if (here !== placeKey() || !row.isConnected) return;
           if (check.total === 0) {
             delete control.dataset.count;
             const status = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
@@ -411,25 +451,28 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           const notice = pull ? `\n${tr('On conflict, ask AI in this chat to take over.')}` : '';
           const message = detail + (url ? `\n${url}` : '') + notice;
           if (!await confirmDialog(pull ? tr('Pull?') : tr('Push?'), message, label) || here !== placeKey()) return;
+          remoteJobs.set(here, pull ? 'Pulling…' : 'Pushing…');
+          draw(state);
           const result = await request(action, { plan, confirm: true, preview: check.preview });
-          if (here !== placeKey()) return;
-          if (!showHandoff(result)) toast(pull ? tr('Pulled') : tr('Pushed'));
-          if (pull) refresh({ pr: false });
+          if (!showHandoff(result, source)) {
+            const count = tr(result.total === 1 ? ' ($1 commit)' : ' ($1 commits)', result.total);
+            toast(`${pull ? tr('Pulled') : tr('Pushed')} · ${route}${count}`, null, 'done');
+          }
+          if (here === placeKey()) refresh({ pr: false });
         } catch (err) {
           control.replaceChildren(...nodes);
           control.disabled = false;
-          throw err;
+          toast(source + err.message);
         } finally {
-          setActionsBusy(false);
+          remoteJobs.delete(here);
+          if (here === placeKey()) draw(state);
         }
       });
     }
   }
   function setActionsBusy(busy) {
-    // A refresh can change which actions are available while a request is in flight.
-    anchor.disabled = busy;
-    panelButton.disabled = busy || anchor.hidden;
-    quick.disabled = busy || !quick.onclick;
+    actionsBusy = busy;
+    draw(state);
   }
   function actionFor(s, here, action, target, destination) {
     return guard(async () => {
@@ -455,6 +498,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           return;
         }
         if (result.merged) {
+          if ($('notice').textContent.startsWith('Merge branches changed.')) notice('');
           if (action === 'merge-from-main' && state === s) draw({ ...s, incoming: false });
         } else if (!showHandoff(result)) toast(result.reason);
         if (result.retained) notice(tr('Worktree retained: ') + result.retained);

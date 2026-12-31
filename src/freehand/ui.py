@@ -47,10 +47,10 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, questions, session, style, tui, updates, usercommands)
 from freehand.commands import trim
-from freehand.extensions import rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+                                    image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -295,8 +295,14 @@ def plan_text(agent: Agent) -> str:
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
 
 
-# Shared by the terminal and web rewind previews.
-user_item_text = rewind.user_item_text
+def user_item_text(item: Any) -> str:
+    """The text of a message the person sent (any provider's format); "" for other items."""
+    if not isinstance(item, dict) or item.get("role") != "user":
+        return ""
+    content = item.get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
 
 
 def short_path(p: Path) -> str:
@@ -1005,8 +1011,6 @@ class Renderer:
         elif kind in ("compaction", "compaction_failed"):
             self.notice(compaction_note(data), "warn" if data.get("error") else "dim")
             self.spinner.start("thinking")
-        elif kind == "tool_pair_warning":
-            self.notice(data["notice"], "warn")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
@@ -1720,9 +1724,16 @@ class Interactive:
         """What ↑ brings back of a sent message: pasted text whole, an image file by its path (it attaches again);
         a clipboard image, which nothing can bring back, is left out."""
         text = self.expand_pastes(text)
-        for n, path in self.image_paths.items():
-            text = text.replace(f"[Image #{n}]", shlex.quote(path))
-        return re.sub(r"\[Image #\d+\] ?", "", text)
+        def image_history(match: re.Match[str]) -> str:
+            n = int(match[1])
+            if n in self.image_paths:
+                return shlex.quote(self.image_paths[n]) + match[2]
+            if n in self.images:
+                return ""
+            # Literal labels are ordinary text, not unrecoverable clipboard attachments.
+            return match[0]
+
+        return re.sub(r"\[Image #(\d+)\]( ?)", image_history, text)
 
     def paste_image(self, pasted: bool = False) -> str | None:
         """Ctrl-V, or (*pasted*) a paste that brought no text. Every way out says something: a key that seems to do
@@ -2421,7 +2432,13 @@ class Interactive:
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
         message is no longer in the transcript (a context edit took it out)."""
-        return rewind.cut_point(self.agent, record, text, nth)
+        items, snippet = self.agent.items, text.strip()[:200]
+        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
+        if record is not None:
+            at = int(record.get("items") or 0)
+            if any(at <= i <= at + 2 for i in found):
+                return at
+        return found[min(nth, len(found) - 1)] if found else None
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2442,7 +2459,6 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
@@ -2478,7 +2494,8 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.rewind_to(cut)
+            self.agent.cut_items(cut)
+            self.agent.save_transcript()
             self.agent.meta.pop("workspace", None)
             self.questions.clear()
             self.agent.journal("rewind", users=pick)
@@ -3568,14 +3585,9 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
 
     result = {}
     for model in models:
-        base = base_model(model)
-        rate = PRICING.get(base)
+        rate = PRICING.get(base_model(model))
         if not rate and isinstance(catalog, dict):
-            for key in (model, base, base.lower()):
-                entry = catalog.get(key)
-                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                    rate = entry["pricing"]
-                    break
+            rate = catalog_pricing(model, catalog)
         if rate:
             result[model] = [amount(rate.get(key)) for key in fields]
     return result
@@ -3794,25 +3806,22 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
-class _HeadlessHistoryError(ValueError):
-    pass
-
-
-def _headless_record(snaps: Snapshots, path: Path, text: str, at: int) -> str | None:
-    """Read the rewind history under the session lock before recording a new turn."""
-    try:
-        records = json.loads(osutil.read_text(path))
-    except FileNotFoundError:
-        records = []
-    except (OSError, ValueError) as exc:
-        raise _HeadlessHistoryError(f"Cannot read messages.json: {exc}") from None
-    if not isinstance(records, list):
-        raise _HeadlessHistoryError("Cannot read messages.json: expected a list of messages.")
+def _headless_record(snaps: Snapshots, text: str) -> str | None:
+    """Checkpoint the files before a headless turn."""
     label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
-    commit = snaps.checkpoint(label)
-    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": time.time()})
-    session._atomic_write_json(path, records)
-    return commit
+    return snaps.checkpoint(label)
+
+
+def _headless_message(session_dir: Path, text: str, at: int, commit: str | None, when: float) -> None:
+    """The message record rewind reads. Only for a turn that started: a refused one would shift every later
+    message to the wrong checkpoint."""
+    try:
+        records = json.loads(osutil.read_text(session_dir / "messages.json"))
+    except (FileNotFoundError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    session._atomic_write_json(session_dir / "messages.json", records)
 
 
 def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
@@ -3866,8 +3875,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     def checkpoint(text: str, at: int):
         # Only a turn that acquired the session lock owns a place in the rewind history.
         snaps = Snapshots(session_dir, workdir)
-        commit = _headless_record(snaps, session_dir / "messages.json", text, at)
+        commit = _headless_record(snaps, text)
         try:
+            _headless_message(session_dir, text, at, commit, time.time())
             yield
         finally:
             _headless_finish(snaps, commit)
@@ -3895,8 +3905,6 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except SessionBusy as exc:
         return startup_error(str(exc), "session_busy")
-    except _HeadlessHistoryError as exc:
-        return startup_error(str(exc), "message_history")
     except KeyboardInterrupt:
         if not tidied:
             stopped()

@@ -17,7 +17,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
     entry.title = label;
     entry.setAttribute('aria-label', label);
     entry.setAttribute('aria-haspopup', 'dialog');
-    entry.replaceChildren('＋', el('span', '', label));
+    entry.replaceChildren(host === $('composer-tools') ? '＋' : icon('plus'), el('span', '', label));
     entry.onclick = guard(() => open(page, label));
     host.prepend(entry);
   }

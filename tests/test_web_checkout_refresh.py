@@ -243,7 +243,7 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
           return read(url, ...args);
         };
         freehandWorkbench.open('git', {tab:'Branches'})''')
-    page.wait_for("document.querySelector('.branch-new:enabled')?.textContent === 'New'")
+    page.wait_for("document.querySelector('.branch-new:enabled')?.ariaLabel === 'New branch'")
     git(root, 'branch', 'second')
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     click(page, '.branch-tools .refresh:last-child')
@@ -301,8 +301,8 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('release/test')")
-    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.innerText)") == [
-        '新建', 'AI清理', '刷新']
+    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.ariaLabel)") == [
+        '新建分支', 'AI清理', '刷新本地分支']
     assert page.eval("document.querySelector('.branch-tools .refresh').title") == '刷新本地分支'
     assert page.eval('''(() => {
       const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');
@@ -416,11 +416,11 @@ def test_git_branch_actions_disambiguate_tags_and_load_push_target_on_click(proj
     monkeypatch.setattr(gitflow, 'pull_request', lambda *_: None)
     watch(page, project, create(project), 'Branches')
     page.eval('''window.refreshed = false;
-        addEventListener('freehand-checkout-refreshed', () => window.refreshed = true, {once:true});
-        [...document.querySelectorAll('.git-content .wb-row')]
-        .find(row => row.querySelector('code').textContent === 'topic').querySelector('button:last-child').click()''')
-    page.wait_for('dialog.open')
-    page.eval("dialog.querySelector('.danger').click()")
+        addEventListener('freehand-checkout-refreshed', () => window.refreshed = true, {once:true})''')
+    hover_branch(page, 'topic')
+    click(page, '[data-branch=topic] .ref-merge')
+    assert 'Merge topic into main?' in page.eval('dialog.innerText')
+    click(page, 'dialog .danger')
     page.wait_for('window.refreshed && reads.length === 1')
     assert git(root, 'log', '-1', '--format=%s').strip() == 'on branch only'
     assert page.eval("reads[0].includes('tab=Branches')")

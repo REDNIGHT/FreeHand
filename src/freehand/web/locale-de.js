@@ -1028,6 +1028,9 @@ export default {
   "Progress updates": "Fortschrittsmeldungen",
   "Project": "Projekt",
   "Project name": "Projektname",
+  "Flow memory": "Ablaufgedächtnis",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Wenn aktiviert, erhält die KI diese Notizen in jeder Runde dieses Ablaufs.",
   "Project memory": "Projektgedächtnis",
   "Type / for commands and skills, // for network skills": "/ für Befehle und Skills, // für Online-Skills",
   "When enabled, AI receives these notes each turn in this project.":
@@ -1750,7 +1753,10 @@ export default {
   "Not a text file": "Keine Textdatei",
   "Could not read this file": "Diese Datei konnte nicht gelesen werden",
   "This image could not be read back": "Dieses Bild konnte nicht wieder eingelesen werden",
-  "take back": "zurückholen",
+  "Up next": "Als Nächstes",
+  "Show less": "Weniger anzeigen",
+  "Take back": "Zurückholen",
+  "$1 more": "Weitere $1",
   "Back to the question, before the model reads it": "Zurück zur Frage, bevor das Modell sie liest",
   "Back into the input, before the model reads it": "Zurück ins Eingabefeld, bevor das Modell die Nachricht liest",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2333,6 +2339,8 @@ export default {
   "Open a conversation to use AI Cleanup": "Öffnen Sie ein Gespräch, um KI Cleanup zu verwenden",
   "Open this conversation's Scheduled tasks": "Öffnen Sie die geplanten Aufgaben dieser Konversation",
   "Opening the conversation timed out. Select it again to retry.": "Das Gespräch wird nicht mehr geöffnet.",
+  "Organize memory with AI": "Gedächtnis mit KI ordnen",
+  "Organize rules with AI": "Regeln mit KI ordnen",
   "Organize with AI": "Mit KI organisieren",
   "Organizing in chat…": "Wird im Chat organisiert…",
   "Other conversations using this worktree": "Andere Gespräche mit diesem Baum",
@@ -2469,6 +2477,7 @@ export default {
     "Start von einem Branch, Lesezeichen, Revisionsnummer oder Hash",
   "Status note": "Statusbewertung",
   "Stopping": "Wird gestoppt",
+  "Succeeded": "Erfolgreich",
   "Switch back": "Zurückwechseln",
   "Switch directly without registering. Confirm trust on first use.": "Überschalten Sie direkt ohne Registrierung.",
   "Switch or delete the other conversations before removing this worktree.":

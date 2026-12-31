@@ -22,6 +22,7 @@
 #checkout-bar:disabled .branch:has(.branch-warning) > :not(.checkout-icon) { opacity: .45; filter: grayscale(1); }
 #checkout-bar .chip.quick-merge:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 #checkout-bar .quick-merge:enabled .mainline-icon .i + .i { color: var(--accent); }
+#checkout-bar .merge-target[aria-busy=true] { color: var(--accent); opacity: 1; }
 #checkout-bar .chip.merge-target { padding-inline-start: 2px; min-width: 32px; }
 #checkout-bar:has(.merge-target:not([hidden])) + #read-only {
   margin-inline-start: calc(var(--menu-gap) - var(--tools-gap)); }
@@ -95,7 +96,7 @@
 .pop.checkout-menu .checkout-current .ref-refresh { width: 26px; height: 26px; padding: 4px; flex: none;
   margin-inline-start: auto; justify-content: center; color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
-  .ref-refresh:disabled .i { animation: worktree-spin 1s linear infinite; }
+  .merge-target[aria-busy=true] > .i, .ref-refresh:disabled .i { animation: worktree-spin 1s linear infinite; }
 }
 .branch-comparison { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; width: 100%;
   align-items: center; gap: 6px 10px; padding-bottom: 9px; border-bottom: 1px solid var(--hair); }
@@ -121,8 +122,9 @@
 .targets-menu .merge-footer, .branch-footer { border-top: 1px solid var(--hair); }
 #checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
   font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
-.merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
-.merge-success code { font-family: var(--mono); }
+.merge-success, .remote-result { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
+.merge-success code, .remote-result code { font-family: var(--mono); }
+.remote-result.failed::before { content: "✗"; color: var(--red); margin-right: -4px; }
 .ai-checkout-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
   color: var(--ink); font-size: 13px; white-space: nowrap; padding: 6px 10px; }
 .ai-checkout-option:has(:disabled) { cursor: default; color: var(--muted); }

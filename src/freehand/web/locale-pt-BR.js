@@ -1013,6 +1013,9 @@ export default {
   "Progress updates": "Atualizações de progresso",
   "Project": "Projeto",
   "Project name": "Nome do projeto",
+  "Flow memory": "Memória do fluxo",
+  "When enabled, AI receives these notes each turn in this flow.":
+    "Quando ativada, a IA recebe estas notas a cada turno deste fluxo.",
   "Project memory": "Memória do projeto",
   "Type / for commands and skills, // for network skills":
     "Digite / para comandos e habilidades, // para habilidades online",
@@ -1721,7 +1724,10 @@ export default {
   "Not a text file": "Não é um arquivo de texto",
   "Could not read this file": "Não foi possível ler este arquivo",
   "This image could not be read back": "Não foi possível ler esta imagem novamente",
-  "take back": "retirar",
+  "Up next": "A seguir",
+  "Show less": "Mostrar menos",
+  "Take back": "Retirar",
+  "$1 more": "Mais $1",
   "Back to the question, before the model reads it": "Voltar à pergunta antes que o modelo a leia",
   "Back into the input, before the model reads it": "Devolver ao campo de entrada antes que o modelo leia",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -2295,6 +2301,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Abra a agenda de tarefas desta conversação",
   "Opening the conversation timed out. Select it again to retry.":
     "Abertura da conversa expirou. Selecione novamente para tentar novamente.",
+  "Organize memory with AI": "Organizar memória com IA",
+  "Organize rules with AI": "Organizar regras com IA",
   "Organize with AI": "Organizar com IA",
   "Organizing in chat…": "Organizar o bate-papo…",
   "Other conversations using this worktree": "Outras conversas usando esta árvore de trabalho",
@@ -2428,6 +2436,7 @@ export default {
     "Começar a partir de uma branch, marcador, número de revisão ou hash",
   "Status note": "Nota de situação",
   "Stopping": "Parando",
+  "Succeeded": "Sucesso",
   "Switch back": "Voltar",
   "Switch directly without registering. Confirm trust on first use.": "Confirme a confiança na primeira utilização.",
   "Switch or delete the other conversations before removing this worktree.":
