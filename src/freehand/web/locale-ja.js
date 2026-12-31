@@ -1568,6 +1568,7 @@ export default {
   "Quality assurance": "品質保証",
   "Refactoring": "リファクタリング",
   "Regression check": "回帰チェック",
+  "Release check": "リリースチェック",
   "Code review": "コードレビュー",
   "Simple design": "シンプルな設計",
   "Code simplification": "コードの簡素化",

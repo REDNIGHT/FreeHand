@@ -1571,6 +1571,7 @@ export default {
   "Quality assurance": "품질 보증",
   "Refactoring": "리팩터링",
   "Regression check": "회귀 검사",
+  "Release check": "릴리스 검사",
   "Code review": "코드 검토",
   "Simple design": "간단한 설계",
   "Code simplification": "코드 간소화",
