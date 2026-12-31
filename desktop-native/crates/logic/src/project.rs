@@ -336,6 +336,7 @@ pub fn project_tab_action(kind: &str) -> Option<&'static str> {
         "project" => Some("project-info"),
         "projectTrees" => Some("worktree-snapshot"),
         "projectBranches" => Some("project-branches"),
+        "projectRemotes" => Some("project-remotes"),
         "projectCommits" => Some("project-commits"),
         _ => None,
     }
@@ -347,6 +348,7 @@ pub fn project_tabs(has_node: bool, vcs: Option<&str>) -> Vec<(&'static str, &'s
         ("project", "Project"),
         ("projectTrees", "Worktrees"),
         ("projectBranches", "Branches"),
+        ("projectRemotes", "Remotes"),
         ("projectCommits", "Commit stats"),
     ];
     if has_node {
@@ -571,7 +573,18 @@ mod tests {
         assert!(rule_organize_draft("/w", "AGENTS.md", true).contains("请检查"));
         assert_eq!(project_tabs(false, None).len(), 1);
         assert_eq!(project_tabs(true, Some("git")).len(), 0);
+        assert_eq!(
+            project_tabs(false, Some("git")),
+            vec![
+                ("project", "Project"),
+                ("projectTrees", "Worktrees"),
+                ("projectBranches", "Branches"),
+                ("projectRemotes", "Remotes"),
+                ("projectCommits", "Commit stats"),
+            ]
+        );
         assert_eq!(project_tab_action("projectCommits"), Some("project-commits"));
+        assert_eq!(project_tab_action("projectRemotes"), Some("project-remotes"));
         let refs = vec![json!({"branch": "Feature/X"}), json!({"branch": "main"})];
         assert_eq!(filter_refs(&refs, "branch", "feature").len(), 1);
         assert_eq!(split_sources(" docs ; ;src "), vec!["docs", "src"]);

@@ -70,7 +70,10 @@
     `command` 的原始命令文本，只有 `doing.label` 才加 `model-status`/shimmer 模型文本。`control.py::doing`
     同步新语义：`tool` 仅在 `description` 非空时带 `label`，`command` 的 text 取首行截 160，
     `retrying` 包含 `turn_resume`/`retry`，`model_call` 保持 retrying 直到首个响应事件。
-- [ ] **P0-3 流式阶段、重试恢复、发送锁与 pacing**
+- [ ] **P0-3 流式阶段、重试恢复、发送锁与 pacing**（本批完成 Rust 纯状态模型：
+  `live.rs` 的 phase/标签/tick/tryAgain/resumeTurn/flowDraftOnly/isSendLocked/发送按钮/锁定占位，
+  `state.rs` 接入 `live.phase` 及事件与 `resume_live_turn`；`pacing.rs` 的 `PacedBlock` 与
+  `ScrollFollow`；剩余显示层 DOM 绘制、`settle`/`catchUpReplies` 调用顺序与既有 Python 后端复用）
   - `app.js`：`view.workDescription` 改为 `view.phase`（初始 `Thinking`）。`turn_resume`/`retry` 进入
     `Retrying…`，`model_call` 在非 `Retrying…` 时设 `Thinking`，`assistant`/`reasoning`/`tool_start`/
     `tool_end`/`retry_end`/`transport_notice` 设 `Thinking`，`text` 在非 `Writing` 时设 `Writing`
@@ -160,14 +163,18 @@
     `RemotePlan` 还需保留 Git `push-info` 的 `endpoint`/`pullEndpoint`（当前 Rust 模型未存，重发 `plan`
     会丢字段导致 `_check_plan` 失败），以及 `tab == "Remotes"` 时 workbench git/Hg 摘要附 `remotePanel`
     （Hg 同时保留 `paths` 兼容）且 Git 仅非 Remotes 才查 PR。
-- [ ] **P1-2 Project 面板接入 Project skills / Remotes 与剩余显示行**
+- [ ] **P1-2 Project 面板接入 Project skills / Remotes 与剩余显示行**（本批补齐
+  `project_tabs`/`project_tab_action` 的 `projectRemotes`/`project-remotes`，并更新测试；剩
+  `projectSkills` 插入顺序/并发守卫与分支行接入见下）
   - `project.rs::project_tabs`/`project_tab_action` 增加 `projectRemotes`；项目页在 `sharedMemory` 与
     `projectRules` 之间插入 `projectSkills`；project-panel 打开动作接 `freehandWorkbench.projectRemotes`
     与 `freehandProjectSkills`（project-skills.js 的 `busy`/`current` 并发与过期守卫、删除成功后
     `loadCommands(project.path)` + reload 由调用方串接）。
   - `project-panel.js` 分支/书签行改用 `checkout-activity.ref(value, stamp, bookmark, current)`；
     分支筛选等已有逻辑保持。
-- [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**
+- [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**（本批新增
+  `checkout_activity.rs`：`entry`/`copy_button`/`ref_entry`/`sorted_trees`/`conversation_users` 与
+  `relative_time` 单位模型；剩 checkout-bar `aiCommit`、`TreeChoice.title` 与图标名等见下）
   - `checkout-bar.js`：branch chip 在 `s.aiCommit` 为真时有 `star` + `ai-commit-mark`，title 追加
     `\nAI auto-commit` 并同步 aria-label；分支菜单 footer 用通用 `aiCheckoutOption('commit', 'AI auto-commit',
     hint, s.aiCommit, disabled, save)`，`disabled = !s.branch || s.branch_error || s.assigned_branch !== s.branch`，

@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod checkout;
+pub mod checkout_activity;
 pub mod checkout_bar;
 pub mod checkout_draft;
 pub mod checkout_picker;
@@ -14,12 +15,14 @@ pub mod command;
 pub mod drafts;
 pub mod gitops;
 pub mod history;
+pub mod live;
 pub mod markdown;
 pub mod merge;
 pub mod project_skills;
 pub mod remote_rows;
 pub mod model;
 pub mod models;
+pub mod pacing;
 pub mod quotes;
 pub mod sidebar;
 pub mod timeline;

@@ -85,6 +85,8 @@ pub struct AppState {
     pub picker: ModelPickerState,
     pub workbench: WorkbenchState,
     pub next: NextSelection,
+    /// Live conversation phase (`view.phase`) and working-line state.
+    pub live: crate::live::LiveStatus,
     pub input_mode: InputMode,
     pub reading: ReadingBookmarks,
     pub error: Option<String>,
@@ -246,6 +248,7 @@ impl AppState {
     pub fn apply_page(&mut self, id: &str, page: SessionPage, now: u64) {
         self.selected = Some(id.to_string());
         self.state = page.state.clone();
+        self.live = crate::live::LiveStatus::for_opening(page.state.as_ref());
         self.input_mode = page
             .state
             .as_ref()
@@ -330,6 +333,7 @@ impl AppState {
     /// Apply one live SSE event (or a replayed event) to the state and transcript.
     pub fn apply_event(&mut self, event: Value) {
         let kind = event_kind(&event).to_string();
+        self.live.apply_event(&kind);
         match kind.as_str() {
             "hello" => {
                 if let Some(snapshot) = event.get("snapshot") {
@@ -414,6 +418,9 @@ impl AppState {
                         state.stopping = true;
                     }
                 }
+                if kind == "turn_resume" {
+                    self.resume_live_turn(false);
+                }
                 if kind == "context_edit" {
                     if let Some(state) = &mut self.state {
                         state.context_tokens = event
@@ -456,6 +463,7 @@ impl AppState {
                 self.state = None;
                 self.history = crate::history::HistoryWindow::default();
                 self.transcript = Transcript::default();
+                self.live = crate::live::LiveStatus::default();
                 self.input_mode = InputMode::default();
                 self.pending_open = None;
                 self.open_generation = self.open_generation.wrapping_add(1);
@@ -463,6 +471,22 @@ impl AppState {
             }
             _ => self.transcript.apply(&event),
         }
+    }
+
+    /// `resumeTurn` (event/button UI): a manual retry continues the same turn; `replaying` keeps
+    /// session state untouched. The API action `resume_turn(service, turn)` lives below.
+    pub fn resume_live_turn(&mut self, replaying: bool) -> bool {
+        self.live.resume_turn(self.state.as_mut(), replaying)
+    }
+
+    /// `flowDraftOnly` against the commands currently advertised by the service.
+    pub fn flow_draft_only(&self, text: &str) -> bool {
+        crate::live::flow_draft_only(self.state.as_ref(), text, &self.known_commands())
+    }
+
+    /// `isSendLocked` for the open session.
+    pub fn is_send_locked(&self) -> bool {
+        crate::live::is_send_locked(self.state.as_ref())
     }
 
     fn apply_state_json(&mut self, state: &Value) {
@@ -1607,5 +1631,55 @@ mod tests {
         let body: Value = serde_json::from_str(&created.2).unwrap();
         assert_eq!(body["picker"]["connection"], "current");
         assert_eq!(body["picker"]["model"], "gpt-5");
+    }
+
+    #[test]
+    fn live_phase_tracks_events_resume_and_opening() {
+        let mut app = AppState::new();
+        assert_eq!(app.live.phase, crate::live::THINKING);
+        app.state = Some(SessionState {
+            id: "s1".into(),
+            busy: true,
+            ..Default::default()
+        });
+        app.apply_event(json!({"type": "text", "delta": "hi"}));
+        assert_eq!(app.live.phase, crate::live::WRITING);
+        app.apply_event(json!({"type": "retry"}));
+        assert_eq!(app.live.phase, crate::live::RETRYING);
+        app.apply_event(json!({"type": "model_call"}));
+        assert_eq!(app.live.phase, crate::live::RETRYING);
+        app.apply_event(json!({"type": "turn_resume"}));
+        assert_eq!(app.live.phase, crate::live::RETRYING);
+        assert!(!app.live.phase.is_empty());
+
+        app.state = Some(SessionState {
+            id: "s1".into(),
+            busy: false,
+            stopping: true,
+            ..Default::default()
+        });
+        app.apply_event(json!({"type": "turn_resume"}));
+        let state = app.state.as_ref().unwrap();
+        assert!(state.busy);
+        assert!(!state.stopping);
+        // model_call keeps Retrying…; retry_end switches back to Thinking.
+        app.apply_event(json!({"type": "model_call"}));
+        assert_eq!(app.live.phase, crate::live::RETRYING);
+        app.apply_event(json!({"type": "retry_end"}));
+        assert_eq!(app.live.phase, crate::live::THINKING);
+
+        let page = SessionPage {
+            state: Some(SessionState {
+                id: "s2".into(),
+                busy: true,
+                extra: [("resuming".to_string(), json!(true))].into_iter().collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        app.apply_page("s2", page, 100);
+        assert_eq!(app.live.phase, crate::live::RETRYING);
+        app.apply_event(json!({"type": "deleted"}));
+        assert_eq!(app.live.phase, crate::live::THINKING);
     }
 }
