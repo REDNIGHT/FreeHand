@@ -2282,6 +2282,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Mở các nhiệm vụ được lên lịch của cuộc trò chuyện này",
   "Opening the conversation timed out. Select it again to retry.":
     "Khởi mở cuộc trò chuyện đã hết thời gian. Chọn lại để thử lại.",
+  "Organize memory with AI": "Sắp xếp bộ nhớ bằng AI",
+  "Organize rules with AI": "Sắp xếp quy tắc bằng AI",
   "Organize with AI": "Sắp xếp bằng AI",
   "Organizing in chat…": "Tổ chức trong chat…",
   "Other conversations using this worktree": "Các cuộc trò chuyện khác sử dụng cây công việc này",
@@ -2414,6 +2416,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Bắt đầu từ một nhánh, dấu trang, số sửa đổi hoặc băm",
   "Status note": "Ghi chú tình trạng",
   "Stopping": "Đang dừng",
+  "Succeeded": "Thành công",
   "Switch back": "Chuyển lại",
   "Switch directly without registering. Confirm trust on first use.":
     "Chuyển trực tiếp mà không cần đăng ký. Xác nhận sự tin tưởng khi sử dụng lần đầu tiên.",

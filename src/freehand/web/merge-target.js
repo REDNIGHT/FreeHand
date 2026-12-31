@@ -455,6 +455,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           return;
         }
         if (result.merged) {
+          if ($('notice').textContent.startsWith('Merge branches changed.')) notice('');
           if (action === 'merge-from-main' && state === s) draw({ ...s, incoming: false });
         } else if (!showHandoff(result)) toast(result.reason);
         if (result.retained) notice(tr('Worktree retained: ') + result.retained);

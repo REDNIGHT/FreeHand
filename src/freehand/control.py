@@ -322,6 +322,15 @@ class Controller:
                 said, start, seq = self._said, self._reply_start, self.seq
                 turn = self._said_turn
                 returned = list(self.pending_returns.values())
+                # A child can open after send() emitted the question but before the worker journaled it.
+                # The stream starts after seq, so include that live echo with the opening page.
+                if mode == "page" and self.busy:
+                    for event in reversed(self.buffer):
+                        if event["type"] in ("idle", "model_call", "turn_end"):
+                            break
+                        if event["type"] == "user" and event.get("n") == page["total"]:
+                            page["pending_user"] = event
+                            break
             if said and self._reply_written(start, size):
                 said = ""
             if size == self._journal_size():

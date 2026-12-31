@@ -57,7 +57,9 @@ def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_
     page.eval("""(() => {
       const request = api;
       api = async (url, ...args) => {
-        if (url.endsWith('/merge-target')) await new Promise(resolve => window.finishMerge = resolve);
+        if (url.endsWith('/merge-target') && !window.finishMerge) {
+          await new Promise(resolve => window.finishMerge = resolve);
+        }
         return request(url, ...args);
       };
     })()""")
@@ -97,6 +99,12 @@ def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_
     page.wait_for("!$('send').disabled")
     if stale:
         page.wait_for("$('notice').textContent.includes('分支已变化')")
+        click(page, '.merge-target')
+        page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
+        click(page, '.merge-from-main')
+        page.wait_for("!!document.querySelector('.merge-success') && !$('send').disabled")
+        review_screenshots(page, 'merge-retried')
+        assert page.eval("$('notice').hidden")
     else:
         page.wait_for("!!document.querySelector('.merge-success')")
         review_screenshots(page, 'merge-send-restored')

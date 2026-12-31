@@ -78,6 +78,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       const expected = branch || tr("Detached HEAD");
       branchChip.title = tr("Branch mismatch. Conversation: $1\nCurrent: $2", expected, actual);
     } else {
+      if ($("notice").textContent.startsWith("Branch mismatch: expected ")) notice("");
       if (!mark.querySelector(".branch-warning")) return;
       mark.replaceChildren(icon("gitbranch"));
       branchChip.title = title;

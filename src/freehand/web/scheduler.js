@@ -5,7 +5,7 @@
   const request = (action, data = {}) => api(`/api/scheduler/${action}`, data);
   const status = (s) => ({
     queued: tr("Waiting for an idle conversation"),
-    running: tr("Running"), success: tr("Completed"), failed: tr("Failed"),
+    running: tr("Running"), success: tr("Succeeded"), failed: tr("Failed"),
     interrupted: tr("Interrupted"), unsaved: tr("Result not saved"),
     skip: tr("Skipped"), busy: tr("Busy · skipped"),
     stopped: tr("Stopped"), wake: tr("Next wake scheduled"),
@@ -15,7 +15,7 @@
   function planStatus(plan, active) {
     if (plan.state === "paused") return tr("Paused");
     if (active) return status(active);
-    if (!plan.due) return tr("Completed");
+    if (!plan.due) return tr("Done");
     return tr("Waiting for next wake");
   }
   const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";

@@ -2297,6 +2297,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Buka ini Percakapan yang dijadwalkan tugas",
   "Opening the conversation timed out. Select it again to retry.":
     "Membuka percakapan telah habis waktu. Pilih lagi untuk mencoba lagi.",
+  "Organize memory with AI": "Atur memori dengan AI",
+  "Organize rules with AI": "Atur aturan dengan AI",
   "Organize with AI": "Atur dengan AI",
   "Organizing in chat…": "Mengorganisir di chat…",
   "Other conversations using this worktree": "Percakapan lain menggunakan Worktree ini",
@@ -2430,6 +2432,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Mulai dari cabang, bookmark, nomor revisi atau hash",
   "Status note": "Catatan Status",
   "Stopping": "Menghentikan",
+  "Succeeded": "Berhasil",
   "Switch back": "Beralih kembali",
   "Switch directly without registering. Confirm trust on first use.":
     "Mengubah langsung tanpa mendaftar. Konfirmasi kepercayaan pada penggunaan pertama.",

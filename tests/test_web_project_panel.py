@@ -498,6 +498,26 @@ def choose_rule(page, name):
         s.value = '{name}'; s.dispatchEvent(new Event('change')); }})()""")
 
 
+def test_project_rule_conflict_is_visible(client, chrome_page):
+    page, root = chrome_page, client.hub.cwd
+    target = root / 'AGENTS.md'
+    target.write_text('original')
+    (root / 'CLAUDE.md').write_text('source')
+    start(page, client, saved(root, '规则冲突', 1).name)
+    select(page)
+    expand_rules(page)
+    choose_rule(page, 'CLAUDE.md')
+    page.wait_for("!!document.querySelector('.rule-import')")
+    click(page, '.rule-import')
+    page.wait_for("!!document.querySelector('dialog[open] .danger')")
+    target.write_text('external edit')
+    click(page, 'dialog .danger')
+    page.wait_for("document.body.textContent.includes('AGENTS.md changed')")
+    review_screenshots(page, 'project-rule-conflict')
+    assert page.eval("document.body.innerText.includes('AGENTS.md changed') && !$('dock').checkVisibility()")
+    assert target.read_text() == 'external edit' and not page.exceptions
+
+
 def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
     root = client.hub.cwd
     git_repo(root)
@@ -526,6 +546,8 @@ def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
     click(page, 'dialog .danger')
     page.wait_for("document.querySelector('.rule-tools select').value === 'AGENTS.md'")
     assert target.read_bytes() == source.read_bytes() == raw
+    review_screenshots(page, 'project-organize')
+    assert page.eval("document.querySelector('.rule-ai').title") == 'AI 整理规则'
     choose_rule(page, 'CLAUDE.md')
     page.wait_for("!!document.querySelector('.rule-import')")
     click(page, '.rule-ai')

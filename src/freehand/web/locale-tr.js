@@ -2278,6 +2278,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Bu konuşmanın planlı görevlerini açın",
   "Opening the conversation timed out. Select it again to retry.":
     "Konuşmayı açma süresi doldu. Tekrar denemek için tekrar seçin.",
+  "Organize memory with AI": "Belleği yapay zekâ ile düzenle",
+  "Organize rules with AI": "Kuralları yapay zekâ ile düzenle",
   "Organize with AI": "Yapay zekâ ile düzenle",
   "Organizing in chat…": "Çat'ta düzenleme…",
   "Other conversations using this worktree": "Bu Çalışma Ağacını kullanan diğer sohbetler",
@@ -2409,6 +2411,7 @@ export default {
     "Bir şubeden, yer imi, revizyona numara veya hash'ten başla",
   "Status note": "Durum notu",
   "Stopping": "Durduruluyor",
+  "Succeeded": "Başarılı",
   "Switch back": "Geri dön",
   "Switch directly without registering. Confirm trust on first use.":
     "Kayıt olmadan doğrudan geçiş yapın. İlk kullanımda güven onaylayın.",

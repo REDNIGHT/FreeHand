@@ -2316,6 +2316,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Abre las tareas programadas de esta conversación",
   "Opening the conversation timed out. Select it again to retry.":
     "Se ha agotado el tiempo de apertura de la conversación. Seleccione de nuevo para intentarlo de nuevo.",
+  "Organize memory with AI": "Organizar la memoria con IA",
+  "Organize rules with AI": "Organizar las reglas con IA",
   "Organize with AI": "Organizar con IA",
   "Organizing in chat…": "Organizar en el chat…",
   "Other conversations using this worktree": "Otras conversaciones usando este árbol de trabajo",
@@ -2452,6 +2454,7 @@ export default {
     "Comience desde una rama, marcador, número de revisión o hash",
   "Status note": "Nota de estado",
   "Stopping": "Deteniendo",
+  "Succeeded": "Correcto",
   "Switch back": "Volver",
   "Switch directly without registering. Confirm trust on first use.":
     "Switch directamente sin registro. confirmar la confianza en el primer uso.",

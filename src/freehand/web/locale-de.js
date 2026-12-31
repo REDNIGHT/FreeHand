@@ -2336,6 +2336,8 @@ export default {
   "Open a conversation to use AI Cleanup": "Öffnen Sie ein Gespräch, um KI Cleanup zu verwenden",
   "Open this conversation's Scheduled tasks": "Öffnen Sie die geplanten Aufgaben dieser Konversation",
   "Opening the conversation timed out. Select it again to retry.": "Das Gespräch wird nicht mehr geöffnet.",
+  "Organize memory with AI": "Gedächtnis mit KI ordnen",
+  "Organize rules with AI": "Regeln mit KI ordnen",
   "Organize with AI": "Mit KI organisieren",
   "Organizing in chat…": "Wird im Chat organisiert…",
   "Other conversations using this worktree": "Andere Gespräche mit diesem Baum",
@@ -2472,6 +2474,7 @@ export default {
     "Start von einem Branch, Lesezeichen, Revisionsnummer oder Hash",
   "Status note": "Statusbewertung",
   "Stopping": "Wird gestoppt",
+  "Succeeded": "Erfolgreich",
   "Switch back": "Zurückwechseln",
   "Switch directly without registering. Confirm trust on first use.": "Überschalten Sie direkt ohne Registrierung.",
   "Switch or delete the other conversations before removing this worktree.":
