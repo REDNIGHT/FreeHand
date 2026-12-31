@@ -10,6 +10,10 @@
 #checkout-bar:has(~ #model:not([hidden])) { max-width: 56%; }
 #checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px var(--chip-padding);
   color: var(--muted); height: 30px; }
+/* A long branch and mainline should not squeeze a short folder name down to a lone ellipsis. */
+@container (min-width: 421px) {
+  #checkout-bar .chip.worktree { flex-shrink: 0; max-width: min(56%, 20cqi); }
+}
 #checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
   margin-inline-end: calc(-1 * var(--menu-gap)); }
 #checkout-bar:enabled .chip.quick-merge:disabled { opacity: 1; background: none; }
@@ -58,9 +62,10 @@
 .worktree-list .checkout-tools { position: sticky; right: 4px; background: var(--raised); border-radius: 6px; }
 .worktree-list .checkout-option:hover .checkout-tools { background: linear-gradient(var(--hover), var(--hover)),
   var(--raised); }
-/* Keep the whole row clickable, reserving the middle column for independent shortcut buttons. */
-.checkout-option { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 5px;
+/* Only worktrees need a column after the shortcuts for the conversation count. */
+.checkout-option { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px;
   border-radius: 6px; padding-inline-end: 10px; }
+.worktree-list .checkout-option { grid-template-columns: 1fr auto auto; }
 .pop .checkout-option > [role=menuitem] { display: grid; grid-area: 1 / 1 / 2 / -1; grid-template-columns: subgrid;
   min-width: 0; padding-inline-end: 0; gap: inherit; }
 .worktree-list .checkout-option .menu-label { display: contents; }
@@ -134,7 +139,10 @@
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
 .merge-actions button > .i { flex: none; width: 14px; height: 14px; color: inherit; }
 .pop .merge-actions :is(.merge-from-main, .mainline-pull) { background: var(--fill); color: var(--accent); }
-.merge-footer .merge-actions:has(.mainline-push) { margin-top: 6px; }
+.pop .mainline-remote { gap: 6px; margin-block: 3px; color: var(--muted); font-size: 13px; }
+.pop .mainline-remote:hover, .pop .mainline-remote:focus-visible { color: var(--accent); }
+.mainline-remote .i { flex: none; width: 14px; height: 14px; }
+.mainline-remote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop .merge-actions :is(.merge-now, .mainline-push) { background: var(--accent); color: white; }
 .pop .merge-actions button:disabled { background: var(--fill); color: var(--muted); cursor: default; }
 @container (max-width: 420px) {

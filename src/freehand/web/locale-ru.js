@@ -152,6 +152,13 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Добавьте изображения или файлы, вставьте их из буфера обмена или перетащите сюда",
   "Add model override": "Добавить особые настройки модели",
+  "Add remote": "Добавить удалённый репозиторий",
+  "Use for push and pull": "Использовать для отправки и получения",
+  "Set push destination": "Назначить для отправки",
+  "Set pull source": "Назначить для получения",
+  "This affects all branches and worktrees using this remote.":
+    "Затрагивает все ветки и рабочие деревья, использующие этот репозиторий.",
+  "Choose a remote": "Выберите удалённый репозиторий",
   "Add remote…": "Добавить удалённый репозиторий…",
   "Add script…": "Добавить скрипт…",
   "Add server": "Добавить сервер",

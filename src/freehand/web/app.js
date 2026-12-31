@@ -40,6 +40,7 @@ const ICONS = {
   pencilOff: "M8.5 12.5 5.5 15.5 4 20l4.5-1 3-3M15.5 12l3-3a2.1 2.1 0 0 0-3-3l-3 3M14 7l3 3M3 3l18 18",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
+  pushArrow: "M12 20V4m-7 7 7-7 7 7", pullArrow: "M12 4v16m-7-7 7 7 7-7",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
@@ -55,6 +56,7 @@ const ICONS = {
   bookmark: "M6 3h12v18l-6-4-6 4z",
   cloud: "M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 10.12 4.5 4.5 0 0 1 18 19Z",
   toMain: "M3 7h18m-4.5-4.5L21 7l-4.5 4.5", fromMain: "M21 17H3m4.5 4.5L3 17l4.5-4.5",
+  switchRef: "M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4",
   gitmerge: "M6 7v10M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
     + "M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 7c0 7-12 3-12 10",
   gitbranch: "M6.5 3.5v10.5M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
@@ -3941,7 +3943,7 @@ function setState(state, opening) {
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   syncQuestions(state);
-  dispatchPanel.sync(state?.dispatches);
+  if (previous?.dispatches !== state?.dispatches) dispatchPanel.sync(state?.dispatches);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   // Opening a different conversation already redraws the list with its selection.

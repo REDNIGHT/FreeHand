@@ -549,8 +549,21 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === 'main'")
     page.eval('releases[1](); new Promise(done => requestAnimationFrame(() => done(true)))')
     assert page.eval("document.querySelector('.targets-menu .ref-heading')?.textContent === 'main'")
-    assert page.eval("!!document.querySelector('.mainline-push:disabled')")
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === 'Add remote'")
     assert not page.exceptions
+
+
+def test_add_remote_opens_project_management_not_conversation(client, chrome_page):
+    targets.repo(client.hub.cwd)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === '添加远端'")
+    click(page, '.mainline-remote')
+    page.wait_for("document.querySelector('[data-section=projectRemotes]')?.textContent.includes('添加远程仓库')")
+    assert page.eval('!view.session') and not page.exceptions
 
 
 def test_select_current_mainline_updates_branches_and_shows_push(client, checkout, chrome_page):
@@ -571,10 +584,10 @@ def test_select_current_mainline_updates_branches_and_shows_push(client, checkou
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · feature/login'")
     check_arrows(page, 'included', 'included')
     click(page, '.merge-target')
-    page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('未设置')")
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === '添加远端'")
     assert page.eval("document.querySelector('.merge-target').disabled === false")
     assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main, .merge-footer .ai-merge-option')")
-    assert not page.eval("!!document.querySelector('.mainline-push > svg')")
+    assert not page.eval("!!document.querySelector('.mainline-push, .mainline-pull')")
     review_screenshots(page, 'same-mainline-git')
     click(page, '.no-mainline')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '无主线'")
@@ -822,3 +835,36 @@ def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(clien
     assert len(sent) == 1 and sent[0][1] == 'queue' and '不要推送' in sent[0][0]
     assert wb.git(remote, 'show', 'main:a.txt') == 'remote work'
     assert not page.eval('dialog.open') and not page.exceptions
+
+
+def test_remote_row_opens_remotes_and_describes_only_the_push_repository(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    targets.repo(root)
+    wb.git(root, 'remote', 'add', 'origin', 'https://code.example.org/upstream/Editor.git')
+    wb.git(root, 'remote', 'add', 'fork', 'git@code.example.org:team/Editor.git')
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === '请选择远端'")
+    assert not page.eval("!!document.querySelector('.mainline-push, .mainline-pull')")
+    review_screenshots(page, 'remote-choose')
+    click(page, '.mainline-remote')
+    page.wait_for("freehandPanels.gitTab() === 'Remotes' && document.querySelector('.git-content')?.textContent"
+                  ".includes('fork')")
+    assert not page.eval("!!document.querySelector('.targets-menu')")
+    wb.git(root, 'config', 'branch.main.remote', 'origin')
+    wb.git(root, 'config', 'branch.main.merge', 'refs/heads/main')
+    wb.git(root, 'config', 'branch.main.pushRemote', 'fork')
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === 'fork · team/Editor'")
+    assert page.eval("document.querySelectorAll('.mainline-remote').length") == 1
+    assert page.eval("document.querySelector('.mainline-remote').title.includes('code.example.org/team/Editor')")
+    assert page.eval("document.querySelector('.mainline-push').title.includes('code.example.org/team/Editor')")
+    assert page.eval("document.querySelector('.mainline-pull').title.includes('code.example.org/upstream/Editor')")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
+        'main → fork/main', 'main ← origin/main']
+    review_screenshots(page, 'remote-split')
+    click(page, '.mainline-remote')
+    page.wait_for("freehandPanels.gitTab() === 'Remotes' && !document.querySelector('.targets-menu')")
+    assert not page.exceptions

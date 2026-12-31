@@ -157,6 +157,13 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Ajoutez des images ou des fichiers (ou collez-les ou déposez-les ici)",
   "Add model override": "Ajouter une configuration spécifique à un modèle",
+  "Add remote": "Ajouter un dépôt distant",
+  "Use for push and pull": "Utiliser pour les envois et les réceptions",
+  "Set push destination": "Définir la destination du push",
+  "Set pull source": "Définir la source du pull",
+  "This affects all branches and worktrees using this remote.":
+    "Toutes les branches et tous les arbres de travail utilisant ce dépôt distant seront affectés.",
+  "Choose a remote": "Choisir un dépôt distant",
   "Add remote…": "Ajouter un dépôt distant…",
   "Add script…": "Ajouter un script…",
   "Add server": "Ajouter un serveur",

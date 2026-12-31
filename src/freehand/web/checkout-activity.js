@@ -29,12 +29,50 @@ window.freehandCheckoutActivity = (() => {
     const text = unit ? formatters().relative.format(Math.trunc(delta / unit[0]), unit[1]) : tr("Just now");
     if (node.textContent !== text) node.textContent = text;
   }
-  function ref(label, stamp, bookmark = false) {
-    if (!valid(stamp)) return label;
-    const wrap = el("div", "checkout-ref");
-    const source = bookmark ? tr("Bookmark target commit") : tr("Branch tip commit");
-    wrap.append(label, time(stamp, `${source}: ${formatters().full.format(stamp * 1000)}`));
-    return wrap;
+  function entry(cls) {
+    const line = el("div", `vcs-entry ${cls}`);
+    line.onpointerdown = e => {
+      if (e.pointerType === "touch" && !e.target.closest("button")) {
+        line.querySelector("button:enabled")?.focus({ preventScroll: true });
+      }
+    };
+    return line;
+  }
+  function copyButton(value, title = tr("Copy"), cls = "ref-copy") {
+    const button = el("button", `icon ${cls}`);
+    button.type = "button";
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.append(icon("copy"));
+    button.disabled = !value;
+    // A mouse click should not pin the hover tools or take focus from the search field.
+    button.onmousedown = event => event.preventDefault();
+    button.onclick = () => copy(value, "copied", button);
+    return button;
+  }
+  function ref(name, stamp, bookmark = false, current = false) {
+    const label = el("code", "file-name raw", name);
+    label.title = name;
+    const line = entry("checkout-ref"), title = el("div", "vcs-title");
+    if (current) {
+      const selected = el("span", "ref-current");
+      selected.title = tr("Current");
+      selected.append(icon("check"));
+      line.setAttribute("aria-current", "true");
+      line.append(selected);
+    }
+    title.append(icon(bookmark ? "bookmark" : "gitbranch"), label);
+    line.append(title);
+    if (valid(stamp)) {
+      const source = bookmark ? tr("Bookmark target commit") : tr("Branch tip commit");
+      const date = time(stamp, `${source}: ${formatters().full.format(stamp * 1000)}`);
+      date.classList.add("vcs-caption");
+      line.append(date);
+    }
+    const tools = el("div", "vcs-tools");
+    tools.append(copyButton(name));
+    line.append(tools);
+    return line;
   }
   function treeTime(card, date) {
     if (!date) return;
@@ -73,5 +111,5 @@ window.freehandCheckoutActivity = (() => {
     row.querySelector(".what").append(info);
   }
   const refresh = body => body.querySelectorAll(".checkout-time").forEach(show);
-  return { ref, treeTime, sorted, conversations, refresh };
+  return { entry, ref, copyButton, treeTime, sorted, conversations, refresh };
 })();

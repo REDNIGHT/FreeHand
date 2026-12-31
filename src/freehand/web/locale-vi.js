@@ -157,6 +157,13 @@ export default {
   "Add connection": "Thêm kết nối",
   "Add images or files (or paste, or drop them here)": "Thêm ảnh hoặc tệp (hoặc dán hay thả vào đây)",
   "Add model override": "Thêm cấu hình ghi đè cho mô hình",
+  "Add remote": "Thêm kho từ xa",
+  "Use for push and pull": "Dùng cho cả đẩy và kéo",
+  "Set push destination": "Đặt đích đẩy",
+  "Set pull source": "Đặt nguồn kéo",
+  "This affects all branches and worktrees using this remote.":
+    "Ảnh hưởng đến mọi nhánh và cây làm việc dùng kho từ xa này.",
+  "Choose a remote": "Chọn kho từ xa",
   "Add remote…": "Thêm remote…",
   "Add script…": "Thêm tập lệnh…",
   "Add server": "Thêm máy chủ",

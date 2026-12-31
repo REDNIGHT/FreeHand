@@ -70,6 +70,37 @@ def test_create_named_conversation_without_sending(client, chrome_page, model):
     assert not page.exceptions
 
 
+def test_long_branch_leaves_room_for_worktree_and_status(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    branch = 'feature/' + 'restore-reading-position-' * 5 + 'desktop'
+    git(root, 'branch', '-m', branch)
+    sid = create(client)
+    save_worktrees(client)
+    page.set_viewport(1340, 810)
+    start(page, client, sid)
+    page.wait_for("document.querySelector('.merge-target[data-status=merged]') !== null")
+    fits = """(() => {
+      const name = document.querySelector('.chip.worktree .checkout-label');
+      return name.clientWidth >= name.scrollWidth && name.clientWidth > 0;
+    })()"""
+    assert page.eval(fits)
+    page.eval("document.querySelectorAll('.chip.branch .checkout-label, .merge-target .checkout-label')"
+              ".forEach(label => label.textContent = 'main')")
+    assert page.eval(fits)
+    page.eval(f'openFolder({json.dumps(str(root))})')
+    page.wait_for("!!document.querySelector('.draft-option[aria-pressed=true]')")
+    for width in (690, 390, 320):
+        page.set_viewport(width, 720)
+        assert page.eval("""(() => {
+          const list = document.querySelector('.draft-list'), row = list.querySelector('[aria-pressed=true]');
+          return list.scrollWidth <= list.clientWidth && row.scrollWidth <= row.clientWidth &&
+            [...row.children].every(node => node.getBoundingClientRect().width > 0 &&
+              node.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1);
+        })()"""), width
+        assert page.eval("document.querySelector('.draft-ref').title") == branch
+
+
 def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     root, page = client.hub.cwd, chrome_page
     repo(root)

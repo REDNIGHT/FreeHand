@@ -153,6 +153,13 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Görsel veya dosya ekleyin (ya da buraya yapıştırın veya sürükleyip bırakın)",
   "Add model override": "Modele özel ayar ekle",
+  "Add remote": "Uzak depo ekle",
+  "Use for push and pull": "Gönderme ve çekme için kullan",
+  "Set push destination": "Gönderme hedefi olarak ayarla",
+  "Set pull source": "Çekme kaynağı olarak ayarla",
+  "This affects all branches and worktrees using this remote.":
+    "Bu uzak depoyu kullanan tüm dallar ve çalışma ağaçları etkilenir.",
+  "Choose a remote": "Uzak depo seç",
   "Add remote…": "Uzak depo ekle…",
   "Add script…": "Betik ekle…",
   "Add server": "Sunucu ekle",

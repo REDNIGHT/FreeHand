@@ -398,6 +398,7 @@ def test_push_mainline_active_bookmark(client, repo, chrome_page, tmp_path):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .mainline-push:enabled')", 40)
     assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main')")
+    assert page.eval("document.querySelector('.mainline-remote').textContent") == 'default · remote'
     review_screenshots(page, 'push-hg')
     click(page, '.mainline-push')
     page.wait_for("!!document.querySelector('dialog[open] .ink')", 35)

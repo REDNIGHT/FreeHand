@@ -154,6 +154,13 @@ export default {
   "Add connection": "Adicionar conexão",
   "Add images or files (or paste, or drop them here)": "Adicione imagens ou arquivos (ou cole ou solte aqui)",
   "Add model override": "Adicionar configuração específica de modelo",
+  "Add remote": "Adicionar remoto",
+  "Use for push and pull": "Usar para push e pull",
+  "Set push destination": "Definir destino do push",
+  "Set pull source": "Definir origem do pull",
+  "This affects all branches and worktrees using this remote.":
+    "Isso afeta todas as branches e árvores de trabalho que usam este remoto.",
+  "Choose a remote": "Escolher um remoto",
   "Add remote…": "Adicionar remoto…",
   "Add script…": "Adicionar script…",
   "Add server": "Adicionar servidor",

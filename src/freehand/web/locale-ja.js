@@ -138,6 +138,13 @@ export default {
   "Add connection": "接続を追加",
   "Add images or files (or paste, or drop them here)": "画像やファイルを追加（貼り付けやここへのドロップも可能）",
   "Add model override": "モデル別の上書き設定を追加",
+  "Add remote": "リモートを追加",
+  "Use for push and pull": "プッシュとプルの両方に使用",
+  "Set push destination": "プッシュ先に設定",
+  "Set pull source": "プル元に設定",
+  "This affects all branches and worktrees using this remote.":
+    "このリモートを使うすべてのブランチと作業ツリーに影響します。",
+  "Choose a remote": "リモートを選択",
   "Add remote…": "リモートを追加…",
   "Add script…": "スクリプトを追加…",
   "Add server": "サーバーを追加",

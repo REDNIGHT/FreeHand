@@ -4,8 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target
+from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target, remote_choices
 from freehand.vcs import hg
 from freehand.workbench import GIT, WorkbenchError, git, read_git, require, run
 
@@ -54,6 +55,19 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
     return merge_target.deliver(c, text)
 
 
+def _display(name: str, push: str, pull: str) -> dict:
+    address = remote_choices.display_address(push)
+    path = Path(address).name if Path(address).is_absolute() else urlsplit(address).path.strip('/')
+    return {'remoteName': name, 'repository': path.removesuffix('.git'),
+            'pushAddress': address, 'pullAddress': remote_choices.display_address(pull)}
+
+
+def _check_plan(data: dict, plan: dict) -> None:
+    require(plan['pullRemote' if data['action'].startswith('pull') else 'remote'], CHANGED, 409)
+    expected = data.get('plan')
+    require(isinstance(expected, dict) and all(expected.get(k) == v for k, v in plan.items()), CHANGED, 409)
+
+
 def _hg_checkout(state: dict) -> dict:
     here = hgflow.clean(Path(state['root']))
     require(here['node'] == state['sourceId'] and here['branch'] == state['branch']
@@ -68,14 +82,15 @@ def _hg(bench, state: dict, data: dict) -> dict:
     if not paths:
         require(action == 'push-info', CHANGED, 409)
         return {}
-    require('default' in paths or 'default-push' in paths or len(paths) == 1,
-            'Choose a path in the Mercurial panel. 请先选择推送目标。')
-    push = paths.get('default-push') or paths.get('default') or next(iter(paths.values()))
-    pull = paths.get('default') or push
-    plan = {'remote': push['name'], 'url': push['url'], 'pullRemote': pull['name'], 'pullUrl': pull['url']}
+    send, receive = remote_choices.hg_targets(main, branch, paths)
+    if not (send or receive) or (send and send not in paths) or (receive and receive not in paths):
+        require(action == 'push-info', CHANGED, 409)
+        return {'chooseRemote': True}
+    push, pull = paths.get(send, {}), paths.get(receive, {})
+    plan = {'remote': send, 'url': push.get('url', ''), 'pullRemote': receive, 'pullUrl': pull.get('url', '')}
     if action == 'push-info':
-        return plan
-    require(data.get('plan') == plan, CHANGED, 409)
+        return {**plan, **_display(send or receive, plan['url'] or plan['pullUrl'], plan['pullUrl'])}
+    _check_plan(data, plan)
     if action.startswith('pull'):
         preview = action == 'pull-preview'
         if not preview:
@@ -146,23 +161,30 @@ def _remote_tip(root: Path, url: str, ref: str, update: str | None) -> str:
 
 def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
     action = data['action']
-    if not read_git(root, 'remote', names=[]).strip():
+    remotes = read_git(root, 'remote', names=[]).splitlines()
+    if not remotes:
         require(action == 'push-info', CHANGED, 409)
         return {}
-    source, remote, into, _ = gitflow.push_plan(root)
-    require(source == branch and gitflow._valid_branch(root, into), CHANGED, 409)
-    urls = read_git(root, 'remote', 'get-url', '--push', '--all', remote, names=[]).splitlines()
+    require(gitflow._try(root, 'branch', '--show-current') == branch and gitflow._valid_branch(root, branch),
+            CHANGED, 409)
+    remote, upstream, into = remote_choices.git_targets(root, branch, remotes)
+    if not remote and not upstream:
+        require(action == 'push-info', CHANGED, 409)
+        return {'chooseRemote': True}
+    for name in {remote, upstream} - {''}:
+        gitflow.remote_name(name, remotes)
+    require(gitflow._valid_branch(root, into), CHANGED, 409)
+    urls = read_git(root, 'remote', 'get-url', '--push', '--all', remote, names=[]).splitlines() if remote else ['']
     require(len(urls) == 1, 'Choose a single push destination. 请配置唯一推送地址。')
-    upstream = gitflow._try(root, 'config', '--get', f'branch.{branch}.remote') or remote
     tracking = gitflow._try(root, 'config', '--get', f'branch.{branch}.merge') or f'refs/heads/{into}'
     tracked = tracking.removeprefix('refs/heads/')
     require(upstream != '.' and tracked != tracking and gitflow._valid_branch(root, tracked),
             'Check the upstream branch. 请检查上游分支。', 409)
-    fetch_url = read_git(root, 'remote', 'get-url', '--', upstream, names=[]).strip()
-    plan = {'remote': f'{remote}/{into}', 'endpoint': _endpoint(urls[0]),
-            'pullRemote': f'{upstream}/{tracked}', 'pullEndpoint': _endpoint(fetch_url)}
+    fetch_url = read_git(root, 'remote', 'get-url', '--', upstream, names=[]).strip() if upstream else ''
+    plan = {'remote': f'{remote}/{into}' if remote else '', 'endpoint': _endpoint(urls[0]),
+            'pullRemote': f'{upstream}/{tracked}' if upstream else '', 'pullEndpoint': _endpoint(fetch_url)}
     if action == 'push-info':
-        for name in {plan['remote'], plan['pullRemote']}:
+        for name in {plan['remote'], plan['pullRemote']} - {''}:
             tip = gitflow._try(root, 'rev-parse', '--verify', f'refs/remotes/{name}')
             if tip:
                 ahead, behind = _counts(root, node, tip)
@@ -170,9 +192,8 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
                     plan['ahead'] = ahead
                 if name == plan['pullRemote']:
                     plan['behind'] = behind
-        return plan
-    expected = data.get('plan')
-    require(isinstance(expected, dict) and all(expected.get(k) == v for k, v in plan.items()), CHANGED, 409)
+        return {**plan, **_display(remote or upstream, urls[0] or fetch_url, fetch_url)}
+    _check_plan(data, plan)
     pull = action.startswith('pull')
     url, ref = (fetch_url, tracking) if pull else (urls[0], f'refs/heads/{into}')
     if action == 'pull':

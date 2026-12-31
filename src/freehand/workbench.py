@@ -662,7 +662,8 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches", "project-commits", "project-agents", "project-references"):
+        if action in ("project-info", "project-branches", "project-remotes", "project-commits", "project-agents",
+                      "project-references"):
             from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
@@ -672,6 +673,9 @@ class Workbench:
                 require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
                 return project_memory.suggestions(cwd, controller, data.get('prefix'))
+            if action == "project-remotes":
+                from freehand import remote_choices
+                return remote_choices.project_panel(cwd)
             if action == "project-commits":
                 from freehand import commit_stats
                 return commit_stats.read(cwd, data)
@@ -779,13 +783,19 @@ class Workbench:
                 elif tab == "History":
                     result["history"] = hgflow.history(root)
                 elif tab == "Remotes":
-                    result.update(hgflow.details(root, {"tab": "remotes"}))
+                    from freehand import remote_choices
+                    result['remotePanel'] = remote_choices.panel(root, result['branch'], main=hgshares.main_root(root))
+                    result['paths'] = [{'name': r['name'], 'url': r['url']} for r in result['remotePanel']['items']]
                 if not controller:
                     # A new conversation can have a Share selected before it has a bound directory.
                     result.update(hgshares.locations(root, include_saved=True))
                 return conversation_branch.describe(controller, cwd, result)
             from freehand import gitflow
-            result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
+            result = gitflow.summary(cwd, pr=tab != 'Remotes' and data.get("pr") != "0", tab=tab)
+            if tab == 'Remotes' and result['repo']:
+                from freehand import remote_choices
+                result['remotePanel'] = remote_choices.panel(Path(result['root']), result['branch'],
+                                                             remotes=result['remotes'])
             if controller and result["repo"]:
                 result["cwd"] = str(cwd)
                 if tab == "Worktrees":
@@ -1082,13 +1092,18 @@ class Workbench:
                     raise WorkbenchError(str(exc)) from None
             with task_panel.locked():
                 return task_panel.location(cwd, task_panel.project_settings(project), data)
+        address_actions = {'remote-add', 'remote-edit', 'remote-remove'}
+        if action == 'git' and data.get('session') and data.get('action') in address_actions:
+            raise WorkbenchError('Manage remote addresses in Project → Remotes. 请在项目的远程仓库分页管理地址。', 409)
         if action == "git" and not data.get("session"):
             _, cwd, _ = self.place(data)
             require(data.get("expected_cwd") == str(cwd) and session.trust(cwd) is True,
                     "Select a trusted project first. 请先选择受信任的项目。", 403)
-            allowed = {"worktree-add", "worktree-remove"}
+            allowed = {"worktree-add", "worktree-remove"} | address_actions
             if vcs.hg_root(cwd):
                 allowed.update({"worktree-register", "worktree-forget", "worktree-hide", "worktree-dismiss"})
+                if data.get('action') in ('remote-add', 'remote-remove'):
+                    require(data.get('mainPaths') is True, 'Choose the project repository.', 409)
             require(data.get("action") in allowed, "Select a conversation first.", 409)
         else:
             c, cwd = self.context(data)
@@ -1267,6 +1282,9 @@ class Workbench:
                 message = data.get("message")
                 require(isinstance(message, str) and message.strip(), "Write a commit message.")
                 out = git(root, "commit", "-m", message[:10000], timeout=120)
+            elif operation in ('remote-select', 'remote-edit'):
+                from freehand import remote_choices
+                return remote_choices.configure(root, data)
             elif operation in ("remote-add", "remote-remove"):
                 name = data.get("name", "")
                 require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name),
@@ -1274,11 +1292,8 @@ class Workbench:
                 require(data.get("confirm") is True, "Confirm the remote configuration change.")
                 if operation == "remote-add":
                     url = data.get("url", "")
-                    require(isinstance(url, str) and (url.startswith("https://")
-                            or re.fullmatch(r"[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+", url)),
-                            "Use an HTTPS or user@host:repository Git URL.")
-                    if url.startswith("https://"):
-                        endpoint(url)
+                    from freehand import remote_choices
+                    remote_choices.git_url(url)
                     out = git(root, "remote", "add", name, url)
                 else:
                     out = git(root, "remote", "remove", name)

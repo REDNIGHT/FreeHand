@@ -39,7 +39,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.eval("setInput('unfinished'); keepDraft()")
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
-        'project', 'projectTrees', 'projectBranches', 'projectCommits']
+        'project', 'projectTrees', 'projectBranches', 'projectRemotes', 'projectCommits']
     assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').textContent") == '项目'
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
@@ -58,6 +58,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/native')")
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     page.wait_for("document.querySelector('.project-panel .branch-tools .refresh')?.innerText === '刷新'")
+    page.eval("document.querySelector('.project-refs .ref-copy').focus()")
     review_screenshots(page, 'project-branches')
     git(root, 'branch', 'feature/added')
     click(page, '.project-panel .wb-filter + .refresh')
@@ -67,7 +68,11 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.wait_for("!!document.querySelector('.project-refs code')")
     assert page.eval("document.querySelector('.project-panel .wb-filter').value") == 'main'
     assert page.eval("document.querySelectorAll('.project-refs code').length") == 1
-    assert not page.eval("!!document.querySelector('.project-refs button')")
+    assert page.eval("document.querySelectorAll('.project-refs button').length") == 1
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.eval("document.querySelector('.project-refs .ref-copy').focus()")
+    key(page, 'Enter')
+    page.wait_for("window.copied === 'main'")
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
@@ -180,11 +185,81 @@ def test_hg_project(hg_client, repo, chrome_page):
               "filter.value = ' TEST '; filter.oninput()")
     assert page.eval("[...document.querySelectorAll('.project-refs code')].map(n => n.textContent)") == ['testing']
     assert page.eval("document.querySelectorAll('.project-refs h3').length") == 1
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.eval("document.querySelector('.project-refs .ref-copy').focus()")
+    review_screenshots(page, 'project-hg-bookmark-copy')
+    click(page, '.project-refs .ref-copy')
+    page.wait_for("window.copied === 'testing'")
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     page.wait_for("!!document.querySelector('.hg-worktree')")
     assert not list(session.sessions_dir().glob('*/session.json'))
     assert not page.exceptions
+
+
+def assert_project_remote_controls(page):
+    assert not page.eval("!!document.querySelector('.project-panel .git-branch, .remote-preview, .remote-divider')")
+    assert page.eval("""[...document.querySelectorAll('.remote-entry[data-name=origin] button')]
+        .map(b => b.classList[1])""") == ['remote-edit', 'remote-copy', 'remote-remove']
+
+
+def test_project_remotes_without_conversation(client, chrome_page):
+    from test_remote_choices import git_remotes
+    from test_web_remote_choices import hover
+
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    git_remotes(root)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    click(page, '[data-panel=projectRemotes]')
+    page.wait_for("document.querySelectorAll('.project-panel .remote-entry').length === 2")
+    hover(page, 'origin')
+    assert_project_remote_controls(page)
+    review_screenshots(page, 'project-remotes')
+    click(page, '[data-name=origin] .remote-edit')
+    page.wait_for('dialog.open')
+    assert page.eval("dialog.textContent.includes('所有分支和工作树')")
+    review_screenshots(page, 'remote-edit-warning')
+    page.eval("dialog.querySelector('input').value='https://code.example.org/other/Repo.git'")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("document.querySelector('[data-name=origin] .remote-address')?.textContent.includes('other/Repo')")
+    click(page, '[data-panel=projectBranches]')
+    click(page, '[data-panel=projectRemotes]')
+    page.wait_for("document.querySelector('[data-name=origin] .remote-address')?.textContent.includes('other/Repo')")
+    assert git(root, 'remote', 'get-url', 'origin').strip() == 'https://code.example.org/other/Repo.git'
+    assert not list(session.sessions_dir().glob('*/session.json')) and not page.exceptions
+
+
+def test_hg_project_remotes_without_conversation(hg_client, repo, tmp_path, chrome_page):
+    from test_remote_choices import hg_remotes
+    from test_web_remote_choices import hover
+
+    page = chrome_page
+    hg_remotes(repo, tmp_path)
+    hg(repo, 'bookmark', 'stable')
+    page.navigate(server.address(hg_client.httpd, hg_client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    click(page, '[data-panel=projectRemotes]')
+    page.wait_for("document.querySelectorAll('.project-panel .remote-entry').length === 2", 30)
+    hover(page, 'origin')
+    assert_project_remote_controls(page)
+    review_screenshots(page, 'project-remotes-hg')
+    click(page, '[data-name=origin] .remote-remove')
+    page.wait_for('dialog.open')
+    assert page.eval("dialog.textContent.includes('所有分支和工作树')")
+    review_screenshots(page, 'remote-delete-warning')
+    key(page, 'Escape')
+    assert page.eval("document.querySelectorAll('.remote-entry').length") == 2
+    hover(page, 'origin')
+    click(page, '[data-name=origin] .remote-remove')
+    page.wait_for('dialog.open')
+    click(page, 'dialog[open] button.danger')
+    page.wait_for("document.querySelectorAll('.project-panel .remote-entry').length === 1", 30)
+    assert page.eval("document.querySelector('.remote-alias').textContent") == 'fork'
+    assert not list(session.sessions_dir().glob('*/session.json')) and not page.exceptions
 
 
 def test_project_worktree_management_without_session(client, chrome_page):

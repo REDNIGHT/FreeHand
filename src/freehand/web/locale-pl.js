@@ -153,6 +153,13 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Dodaj obrazy lub pliki (możesz je też tutaj wkleić lub upuścić)",
   "Add model override": "Dodaj ustawienia zastępcze modelu",
+  "Add remote": "Dodaj zdalne repozytorium",
+  "Use for push and pull": "Użyj do wysyłania i pobierania",
+  "Set push destination": "Ustaw cel wysyłania",
+  "Set pull source": "Ustaw źródło pobierania",
+  "This affects all branches and worktrees using this remote.":
+    "Dotyczy wszystkich gałęzi i drzew roboczych korzystających z tego repozytorium.",
+  "Choose a remote": "Wybierz zdalne repozytorium",
   "Add remote…": "Dodaj zdalne repozytorium…",
   "Add script…": "Dodaj skrypt…",
   "Add server": "Dodaj serwer",

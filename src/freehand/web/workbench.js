@@ -854,7 +854,7 @@
           History: [data.history, data.log, data.stashes],
           Branches: [data.branch, data.branches, data.branch_commits, data.branch_dates, data.refs, data.node,
             data.new_branch, data.merging, data.bookmark],
-          Remotes: [data.remotes, data.paths],
+          Remotes: [data.remotePanel],
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
         };
         const next = JSON.stringify(fields[tab]);
@@ -896,6 +896,81 @@
   function worktreeAction(sid, data, action, extra) {
     const folder = sid ? {} : { folder: data.cwd };
     return post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
+  }
+
+  function projectRemotes(body, data, current, refresh) {
+    const pane = el("div", "git-content");
+    body.append(pane);
+    remotePanel(pane, null, data, async (action, extra) => {
+      if (!current()) return;
+      await worktreeAction(null, data, action, extra);
+      if (current()) await refresh();
+    });
+  }
+
+  function remotePanel(pane, sid, data, op) {
+    if (sid && !data.remotePanel.items.length) {
+      pane.replaceChildren(text(`${tr("Remotes")} · ${tr("Not set")}`));
+      return;
+    }
+    if (data.vcs !== "hg") {
+      pane.replaceChildren();
+      if (!sid) pane.append(text("Git uses its own credentials. Do not put passwords in remote URLs."));
+      window.freehandRemoteRows({ pane, data, op, iconButton, danger });
+      if (sid) return;
+      pane.append(button("Add remote…", async () => {
+        const name = await askText("Remote name", "For example: origin");
+        if (!name) return;
+        const url = await askText("Remote URL", "HTTPS or git@host:repository; no embedded passwords.");
+        if (url) await op("remote-add", { name, url, confirm: true });
+      }));
+      return;
+    }
+    if (sid) {
+      pane.append(text(tr(
+        "Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
+    }
+    const preview = (entry, path) => {
+      const detail = el("div", "remote-preview");
+      const target = { name: path.name, url: path.url, mainPaths: true };
+      const check = async (incoming) => {
+        const action = incoming ? "incoming" : "outgoing";
+        const label = incoming ? tr("Incoming") : tr("Outgoing");
+        if (!await confirmDialog(label, path.url, tr("Check"))) return;
+        const found = await worktreeAction(sid, data, action, { ...target, confirm: true });
+        const execute = incoming ? tr("Pull") : tr("Push");
+        detail.replaceChildren(heading(`${label} · ${found.total}`));
+        for (const c of found.changesets) {
+          detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
+        }
+        if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown")));
+        if (found.total) detail.append(button(execute + "…", async () => {
+          if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
+            await op(incoming ? "pull" : "push", { ...target, confirm: true, preview: found.preview });
+          }
+        }));
+      };
+      const tools = row(button(tr("Incoming"), () => check(true)), button(tr("Outgoing"), () => check(false)));
+      tools.classList.add("remote-preview");
+      entry.append(tools, detail);
+    };
+    window.freehandRemoteRows({ pane, data, op, iconButton, danger, preview: sid ? preview : null });
+    if (sid) return;
+    pane.append(button(tr("Add path…"), async () => {
+      const initial = data.remotePanel.items.length ? "" : "default";
+      const name = await askText(tr("Path name"), "default / default-push", initial);
+      if (!name) return;
+      const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords."));
+      if (url && await confirmDialog(tr("Save repository path?"), url, tr("Save"))) {
+        await op("remote-add", { name, url, mainPaths: true, confirm: true });
+      }
+    }));
+  }
+
+  function branchRow(name, stamp, current, bookmark = false) {
+    const line = activity.ref(name, stamp, bookmark, current);
+    line.classList.add("wb-row");
+    return { line, tools: line.querySelector(".vcs-tools") };
   }
 
   function hgPanel(body, sid, data, panel) {
@@ -1012,19 +1087,21 @@
     tab("Branches", tr("Branches"), (pane) => {
       const refs = data.refs;
       pane.replaceChildren();
-      const refRow = (name, item) => {
-        const label = el("code", "file-name", name);
+      const refRow = (name, item, current) => {
+        const ref = branchRow(item.bookmark || item.branch, item.date?.[0], current, Boolean(item.bookmark));
+        const label = ref.line.querySelector("code");
+        label.textContent = name;
         label.title = `${name} · ${revision(item)}`;
-        const line = row(activity.ref(label, item.date?.[0], Boolean(item.bookmark)));
-        line.classList.add("hg-ref");
-        line.dataset.refName = item.bookmark || item.branch;
-        return line;
+        ref.line.classList.add("hg-ref");
+        ref.line.dataset.refName = item.bookmark || item.branch;
+        pane.append(ref.line);
+        return ref;
       };
       const addMerge = (actions, kind, item) => {
         if (item.closed || item.node === data.node || data.merging || data.new_branch) return;
         const name = item[kind];
         const title = tr("Merge into current branch?");
-        const merge = button(tr("Merge"), async () => {
+        const merge = iconButton("gitmerge", tr("Merge"), async () => {
           const source = kind === "branch" ? tr("Branch") : tr("Bookmark");
           const detail = `${source} ${name} (${revision(item)})\n→ ${ref.textContent} (${revision(data)})\n\n` +
             tr("Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.");
@@ -1039,20 +1116,21 @@
       if (refs.bookmarks.length) pane.append(el("span", "git-sync", tr("Bookmarks")));
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
-        const actions = refRow((item.active ? "● " : "") + item.bookmark, item);
-        if (!item.active) actions.append(button(tr("Switch"), () => ok("bookmark-activate", args)));
-        actions.append(button(tr("Rename…"), async () => {
+        const { tools } = refRow(item.bookmark, item, item.active);
+        if (!item.active) tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args)));
+        tools.append(iconButton("pencil", tr("Rename…"), async () => {
           const name = await askText(tr("Rename bookmark"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
-        if (item.active) actions.append(button(tr("Deactivate"), () => ok("bookmark-deactivate", args)));
-        if (!item.active) actions.append(button(tr("Delete…"), async () => {
-          if (await danger(tr("Delete bookmark?"), item.bookmark, tr("Delete"))) {
-            await ok("bookmark-delete", args);
-          }
-        }));
-        if (!item.active) addMerge(actions, "bookmark", item);
-        pane.append(actions);
+        if (item.active) tools.append(iconButton("close", tr("Deactivate"), () => ok("bookmark-deactivate", args)));
+        else {
+          addMerge(tools, "bookmark", item);
+          tools.append(iconButton("trash", tr("Delete…"), async () => {
+            if (await danger(tr("Delete bookmark?"), item.bookmark, tr("Delete"))) {
+              await ok("bookmark-delete", args);
+            }
+          }, "ref-remove"));
+        }
       }
       const setBranchName = button("Set branch name…", async () => {
         const { cwd, branch, node, new_branch: pending, merging } = data;
@@ -1075,17 +1153,17 @@
       named.classList.add("hg-named-heading");
       pane.append(named);
       if (data.new_branch) {
-        const pending = refRow("● " + data.branch, { ...data, bookmark: "" });
-        pending.querySelector("code").title += " · " + tr("Pending first commit");
-        pane.append(pending);
+        const pending = refRow(data.branch, { ...data, bookmark: "" }, true);
+        pending.line.querySelector("code").title += " · " + tr("Pending first commit");
       }
       for (const b of refs.branches) {
         const current = b.node === data.node && b.branch === data.branch;
-        const label = (current ? "● " : "") + b.branch + (b.closed ? tr(" · closed") : "");
-        const actions = refRow(label, b);
-        if (!current) actions.append(button(tr("Switch"), () => op("switch", { branch: b.node })));
+        const label = b.branch + (b.closed ? tr(" · closed") : "");
+        const { tools } = refRow(label, b, current);
+        if (!current) tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
         if (!b.closed) {
-          actions.append(button(tr("Close"), async () => {
+          addMerge(tools, "branch", b);
+          tools.append(iconButton("trash", tr("Close branch"), async () => {
             if (data.merging) return toast(tr("Finish the merge first."));
             const note = b.branch === data.branch
               ? tr("This creates a closing commit on the current branch.")
@@ -1096,50 +1174,11 @@
             }
           }, "hg-close"));
         }
-        addMerge(actions, "branch", b);
-        pane.append(actions);
       }
       pane.append(noRefs);
       filterRefs();
     });
-    tab("Remotes", tr("Remotes"), (pane) => {
-      const { paths } = data;
-      pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.")));
-      for (const path of paths) {
-        const detail = el("div");
-        const preview = async (incoming) => {
-          const action = incoming ? "incoming" : "outgoing";
-          const label = incoming ? tr("Incoming") : tr("Outgoing");
-          if (!await confirmDialog(label, path.url, tr("Check"))) return;
-          const found = await post("git", { action, expected_cwd: data.cwd, ...path, confirm: true }, sid);
-          const execute = incoming ? tr("Pull") : tr("Push");
-          detail.replaceChildren(heading(`${label} · ${found.total}`));
-          for (const c of found.changesets) {
-            detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
-          }
-          if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown")));
-          if (found.total) detail.append(button(execute + "…", async () => {
-            if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
-              await ok(incoming ? "pull" : "push", { ...path, preview: found.preview });
-            }
-          }));
-        };
-        pane.append(card(path.name, path.url, row(button(tr("Incoming"), () => preview(true)),
-          button(tr("Outgoing"), () => preview(false)), button(tr("Remove…"), async () => {
-            if (await danger(tr("Remove path?"), path.url, tr("Remove"))) {
-              await ok("remote-remove", path);
-            }
-          }))), detail);
-      }
-      pane.append(button(tr("Add path…"), async () => {
-        const name = await askText(tr("Path name"), "default / default-push", paths.length ? "" : "default");
-        if (!name) return;
-        const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords."));
-        if (url && await confirmDialog(tr("Save repository path?"), url, tr("Save"))) {
-          await ok("remote-add", { name, url });
-        }
-      }));
-    });
+    tab("Remotes", tr("Remotes"), pane => remotePanel(pane, sid, data, op));
     panel.createWorktree = () => window.freehandPanels.shareOptions(data, options => op("worktree-add", options));
     tab("Worktrees", tr("Worktrees"), () => {
       if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(data), "snapshot-empty"));
@@ -1372,7 +1411,7 @@
           if (!extra.branch.toLowerCase().includes(search.value.trim().toLowerCase())) search.value = "";
         }
         if (action.startsWith("worktree-")) return;
-        await freehandPanels.refresh();
+        await freehandPanels.refresh({ pr: !action.startsWith("remote-") });
       };
       const remote = async (action) => {
         const target = data;
@@ -1386,8 +1425,8 @@
         if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
           + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
           let upstream = "";
-          if (action === "push" && !info.upstream) {
-            upstream = await askText("Set upstream", "Remote name for this branch", info.remotes[0] || "origin");
+          if (action === "push" && !info.upstream && !info.remotePanel?.push) {
+            upstream = await askText("Set upstream", "Remote name for this branch");
             if (!upstream) return;
           }
           await op(action, { confirm: true, upstream,
@@ -1567,41 +1606,31 @@
           if (!same) content.replaceChildren(branchTools, branchRows);
           branchRows.replaceChildren();
           for (const branch of data.branches) {
-            const item = row(activity.ref(el("code", "file-name",
-              (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
-              button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
-                const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
-                if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
-                  await op("branch-delete", { branch, confirm: true });
-                }
-              }), button("Merge…", async () => {
+            const { line, tools } = branchRow(branch, data.branch_dates?.[branch], branch === data.branch);
+            line.dataset.branch = branch;
+            branchRows.append(line);
+            if (branch === data.branch) continue;
+            tools.append(
+              iconButton("switchRef", tr("Switch"), () => op("switch", { branch })),
+              iconButton("gitmerge", tr("Merge…"), async () => {
                 const { cwd, branch: target, node, branch_commits } = data;
                 const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
                 if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
                   await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
                     expected_branch: target, expected_node: node });
                 }
-              }));
-            if (branch === data.branch) for (const b of item.querySelectorAll("button")) b.disabled = true;
-            item.dataset.branch = branch;
-            branchRows.append(item);
+              }, "ref-merge"),
+              iconButton("trash", tr("Delete…"), async () => {
+                const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
+                if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
+                  await op("branch-delete", { branch, confirm: true });
+                }
+              }, "ref-remove"));
           }
           branchRows.append(noBranches);
           filterBranches();
         },
-        Remotes() {
-          content.replaceChildren(text("Git uses its own credentials. Do not put passwords in remote URLs."));
-          for (const name of data.remotes) content.append(card(name, "", button("Remove…", async () => {
-            if (await danger("Remove remote?", "Local branches and commits are kept.", "Remove"))
-              await op("remote-remove", { name, confirm: true });
-          })));
-          content.append(button("Add remote…", async () => {
-            const name = await askText("Remote name", "For example: origin");
-            if (!name) return;
-            const url = await askText("Remote URL", "HTTPS or git@host:repository; no embedded passwords.");
-            if (url) await op("remote-add", { name, url, confirm: true });
-          }));
-        },
+        Remotes() { remotePanel(content, sid, data, op); },
         Worktrees() {
           content.replaceChildren();
           // The primary checkout comes first even when this conversation is in a linked worktree.
@@ -1634,10 +1663,11 @@
         data = next;
         current.title = current.textContent = data.branch ?? "";
         if (data.branch === "") current.textContent = tr("Detached HEAD");
-        sync.textContent = name === "Worktrees" ? ""
+        const showTracking = name !== "Worktrees" && name !== "Remotes";
+        sync.textContent = !showTracking ? ""
           : data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
           : data.upstream ? tr("Up to date") : tr("No upstream");
-        summary.title = name === "Worktrees" ? data.root : [data.root,
+        summary.title = !showTracking ? data.root : [data.root,
           data.upstream || tr("No upstream")].join("\n");
         if (!same) for (const b of tabs.children) b.classList.toggle("on", b.dataset.name === name);
         if (same && name === "Changes") updateFiles(changed);
@@ -3738,7 +3768,8 @@
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
     else if (adding) modelsView.adding = adding;
   };
-  window.freehandWorkbench = { open, render, feedback, editor, resetModels, branchHeader, selected: () => selected,
+  window.freehandWorkbench = { open, render, feedback, editor, resetModels, branchHeader, projectRemotes,
+    selected: () => selected,
     projectTrees: (body, snapshot) => checkoutPanel(body, null, "Worktrees", snapshot),
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings") : tr("Side panel"),

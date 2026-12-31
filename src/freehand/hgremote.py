@@ -55,15 +55,21 @@ def paths(root: Path) -> list:
     return [{'name': name, 'url': value} for name, (_, value) in config(root)[2].items() if destination(value)]
 
 
-def edit(root: Path, name: str, url: str, adding: bool) -> None:
+def edit(root: Path, name: str, url: str, adding: bool, *, previous: str | None = None) -> None:
     path, old, entries = config(root)
     if adding:
         require(name not in entries, 'This alias already exists.')
         new = old + ('' if not old or old.endswith('\n') else '\n') + f'[paths]\n{name} = {url}\n'
     else:
-        require(name in entries and entries[name][1] == url, 'The remote changed. Refresh the panel.', 409)
+        require(name in entries and entries[name][1] == (previous or url),
+                'The remote changed. Refresh the panel.', 409)
         lines = old.splitlines(keepends=True)
-        del lines[entries[name][0]]
+        index = entries[name][0]
+        if previous is None:
+            del lines[index]
+        else:
+            require(isinstance(url, str) and len(url) < 2048 and destination(url), 'Invalid Mercurial path.')
+            lines[index] = f'{name} = {url}\n'
         new = ''.join(lines)
     # Keep unrelated settings byte-for-byte and avoid overwriting a concurrent edit.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
