@@ -765,7 +765,8 @@
       mark.append(icon("check"));
       line.setAttribute("aria-current", "true");
       line.prepend(mark);
-    } else if (sid && (!hg || tree.identity && (!tree.unregistered || tree.selectable || tree.needsTrust))) {
+    } else if (sid && !view.state?.waterfall_stage &&
+        (!hg || tree.identity && (!tree.unregistered || tree.selectable || tree.needsTrust))) {
       const change = iconButton("switchRef", tr("Switch worktree"),
         () => window.freehandPanels.switchWorktree(tree, data.cwd), "tree-switch");
       change.disabled = !hg && (!view.state?.project || "bare" in tree || "prunable" in tree);
@@ -1147,7 +1148,9 @@
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const { tools } = refRow(item.bookmark, item, item.active);
-        if (!item.active) tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args)));
+        if (!item.active && !view.state?.waterfall_stage) {
+          tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args)));
+        }
         tools.append(iconButton("pencil", tr("Rename…"), async () => {
           const name = await askText(tr("Rename bookmark"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
@@ -1181,7 +1184,8 @@
         await ok("branch-create", args);
       }, "hg-set-branch");
       createBranch.append(el("span", "", newBranch));
-      const named = row(el("span", "git-sync", tr("Named branches")), createBranch);
+      const named = row(el("span", "git-sync", tr("Named branches")));
+      if (!view.state?.waterfall_stage) named.append(createBranch);
       named.classList.add("hg-named-heading");
       pane.append(named);
       if (data.new_branch) {
@@ -1192,7 +1196,9 @@
         const current = b.node === data.node && b.branch === data.branch;
         const label = b.branch + (b.closed ? tr(" · closed") : "");
         const { tools } = refRow(label, b, current);
-        if (!current) tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
+        if (!current && !view.state?.waterfall_stage) {
+          tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
+        }
         if (!b.closed) {
           addMerge(tools, "branch", b);
           tools.append(iconButton("trash", tr("Close branch"), async () => {
@@ -1621,8 +1627,10 @@
             line.dataset.branch = branch;
             branchRows.append(line);
             if (branch === data.branch) continue;
+            if (!view.state?.waterfall_stage) {
+              tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch })));
+            }
             tools.append(
-              iconButton("switchRef", tr("Switch"), () => op("switch", { branch })),
               iconButton("gitmerge", tr("Merge…"), async () => {
                 const { cwd, branch: target, node, branch_commits } = data;
                 const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));

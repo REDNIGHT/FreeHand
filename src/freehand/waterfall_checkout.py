@@ -114,6 +114,8 @@ def switch(hub, tree, fid, flow, root, choices, data):
             c = hub.controller(sid)
             try:
                 locks.enter_context(c.lock_for_removal())
+                require(not c.wait_message, 'Withdraw /wait before switching. 请先撤回等待消息：'
+                        f'{tree.nodes.get(sid, {}).get("title") or sid}', 409)
                 locks.enter_context(c.session_lock())
             except ControlError as exc:
                 raise WorkbenchError(f'{BUSY} {tree.nodes.get(sid, {}).get("title") or sid}', 409) from exc

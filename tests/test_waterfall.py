@@ -1706,6 +1706,50 @@ def switch_target(board, target):
     return dict(source=board.path, target=str(target), identity=row['identity'], node=row['node'], branch=row['branch'])
 
 
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_flow_switch_requires_withdrawing_wait_message(board, tmp_path):
+    from test_wait import with_references
+
+    other, sid = board.create(), board.create()
+    board.post('move', id=sid, stage='done')
+    c = board.client.hub.controller(sid)
+    dependency = board.client.hub.create(Path(board.path))
+    change = switch_target(board, tmp_path / 'next')
+    url = f'/api/sessions/{sid}/'
+    dependency.busy = True
+    try:
+        message = with_references('/wait use this checkout ', dependency)
+        assert board.client.request(url + 'message', message) == (200, {'result': 'queued'})
+        pending = c.wait_message
+        board.post('switch', status=409, **change)
+        assert c.wait_message is pending and board.state()['worktree'] == board.path
+        assert all(board.config(s)['workdir'] == board.path for s in (other, sid))
+        assert board.client.request(url + 'unqueue', {'queue_id': pending.entry['id']})[0] == 200
+    finally:
+        dependency.busy = False
+    board.post('switch', **change)
+    assert str(c.cwd) == change['target'] and not board.fake.requests
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_task_rejects_individual_checkout_or_branch_change(board, tmp_path):
+    from test_workbench import post
+
+    sid = board.create()
+    board.queue(sid)
+    target = switch_target(board, tmp_path / 'next')
+    before = board.state()
+    for route, data in [
+        ('switch-worktree', {'from': board.path, 'path': target['target']}),
+        ('git', dict(action='switch', branch='next')),
+        ('git', dict(action='use-current-branch', branch=before['branch'], assigned_branch=before['branch'])),
+        ('worktree-after-turn', dict(name='deferred', bookmark=False)),
+    ]:
+        status, error = post(board.client, route, sid, expected_cwd=board.path, **data)
+        assert status == 409 and '流信息' in error['error']
+    assert board.config(sid)['workdir'] == board.path and board.state() == before
+
+
 def test_switch_whole_flow(board, tmp_path):
     from test_workbench import git
     hub = board.client.hub

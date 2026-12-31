@@ -1532,6 +1532,29 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     assert not Path(target).exists()
 
 
+def test_flow_task_checkout_panel_keeps_inspection_but_not_switches(board, chrome_page):
+    from browser_ui import save_worktrees
+
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.post('create', flow=flow)['id']
+    session.set_title(board.client.hub.controller(sid).dir, '检查搜索排序')
+    board.post('move', flow=flow, id=sid, stage='queued')
+    save_worktrees(board.client)
+    show(board, page)
+    click(page, '.wf-dot.queued')
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_locked")
+    page.eval('freehandWorkbench.open("git", {worktrees:true})')
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
+    assert page.eval("!!document.querySelector('.tree-open') && !document.querySelector('.tree-switch')")
+    review_screenshots(page, 'flow-task-worktrees')
+    click(page, '#drawer [data-name=Branches]')
+    page.wait_for("!!document.querySelector('.branch-rows .ref-merge')")
+    assert not page.eval("[...document.querySelectorAll('.branch-rows path')].some(p => "
+                         "p.getAttribute('d') === ICONS.switchRef)")
+    assert not page.exceptions
+
+
 def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     from test_workbench import git
 

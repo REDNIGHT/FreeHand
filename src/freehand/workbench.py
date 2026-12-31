@@ -1156,7 +1156,8 @@ class Workbench:
             from freehand.commands import worktree_switch
             return worktree_switch.queue(self, c, cwd, data)
         if action == "switch-worktree":
-            from freehand import worktree_snapshot
+            from freehand import conversation_branch, worktree_snapshot
+            require(not c.waterfall_stage, conversation_branch.FLOW_CHECKOUT, 409)
             worktree_snapshot.verify_selection(cwd, data)
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             return {"state": self._switch(c, cwd, data)}
