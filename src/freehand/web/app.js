@@ -2424,6 +2424,7 @@ function showEvent(ev) {
       break;
     }
     case "user":
+      noticeArrival(ev);
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
       if (preview) preview.remove();
@@ -2500,6 +2501,7 @@ function showEvent(ev) {
     case "config_changed":
     case "questions_changed":
     case "queue_changed":
+      noticeArrival(ev);
       if (!view.replaying) setState(ev.state);
       break;
     case "unqueued":
@@ -5430,6 +5432,26 @@ function saveDrafts({ accepted } = {}) {
     saveAttachments("freehand.draftFiles", withPending(draftFiles, pending?.files), accepted);
   } catch { /* full or private */ }
 }
+// The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
+function settleSend() {
+  const accepted = pendingSendDraft;
+  if (!accepted) return;
+  pendingSendDraft = null;
+  // Only clear our own recovery text, not a newer draft from another tab.
+  if (accepted.savedKey === accepted.key && recall("freehand.drafts", {})[accepted.key] === accepted.savedText) {
+    draftsTouched.add(accepted.key);
+  }
+  saveDrafts({ accepted });
+}
+// The event stream can show the message before the request that sent it is answered.
+function noticeArrival(ev) {
+  const pending = pendingSendDraft;
+  if (!pending || view.replaying || pending.key !== view.session) return;
+  const waiting = (ev.state?.queued_messages || []).filter((entry) => entry.text === pending.echo).length;
+  if (ev.type === "user" ? !ev.queued && !ev.queue_id && ev.text === pending.echo : waiting > pending.waiting) {
+    settleSend();
+  }
+}
 const attachmentsToRefresh = { "freehand.draftImages": new Set(), "freehand.draftFiles": new Set() };
 function applyAttachments(name, key, list) {
   const all = name === "freehand.draftImages" ? draftImages : draftFiles;
@@ -6255,6 +6277,10 @@ async function attachStored(names) {
   }
 }
 
+$("outbox").addEventListener("scroll", () => {
+  if ($("outbox").contains(view.menuFrom)) closeMenus();
+});
+
 const queueMore = el("button", "queue-more"), queueCount = el("span");
 queueMore.type = "button";
 queueMore.append(queueCount, icon("down"));
@@ -6274,6 +6300,7 @@ function syncOutbox(expanded = queueMore.getAttribute("aria-expanded") === "true
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
     node.hidden = i > 0 && !expanded;
   });
+  if (view.menuFrom?.matches(".queue-effort") && !view.menuFrom.isConnected) leaveMenu();
   box.hidden = !rows.length;
   queueMore.setAttribute("aria-expanded", String(expanded && rows.length > 1));
   if (rows.length < 2) { queueMore.remove(); return; }
@@ -6429,18 +6456,68 @@ function waitingNode(entry) {
     } finally { back.disabled = false; }
   }));
   if (entry.mode !== "wait") node.append(lead);
-  node.append(details, back);
+  node.append(details, el("span", "queue-settings"), back);
   return node;
+}
+
+// A row names its model and level only where they change from the message before it; the others show them on hover.
+function syncQueueEffort(node, entry, offered, before) {
+  let button = node.querySelector(".queue-effort");
+  if (!entry.id || entry.mode !== "queue" || !entry.reasoning_effort || !offered?.length) {
+    button?.remove();
+    return;
+  }
+  if (!button) {
+    button = el("button", "queue-effort");
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => pickEffort(button, button.dataset.effort, (effort) => {
+      // Only queue events update the row. A late HTTP reply must not restore a delivered message.
+      button.focus();
+      return api(at("queue-effort"), { queue_id: node.dataset.id, reasoning_effort: effort });
+    }));
+    node.querySelector(".queue-settings").append(button);
+  }
+  const level = fitEffort(entry.reasoning_effort, offered);
+  // A new model is named with its level, even when the level stays.
+  button.classList.toggle("same", level === before && !node.querySelector(".queue-model:not(.same)"));
+  if (level === button.dataset.effort && offered.join() === button.dataset.offered) return;
+  if (button === view.menuFrom) leaveMenu();
+  const label = effortName(level, offered);
+  button.dataset.effort = level;
+  button.dataset.offered = offered.join();
+  button.setAttribute("aria-label", `Reasoning effort: ${label}`);
+  button.replaceChildren(label, icon("down"));
+}
+
+function syncQueueModel(node, entry, before) {
+  let label = node.querySelector(".queue-model");
+  if (!entry.model) { label?.remove(); return; }
+  if (label?.title !== entry.model) {
+    label?.remove();
+    label = el("span", "queue-model");
+    label.append(modelName(entry.model, modelLabel(entry.model)));
+    label.title = entry.model;
+    node.querySelector(".queue-settings").prepend(label);
+  }
+  label.classList.toggle("same", entry.model === before);
 }
 
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
   const previous = [...view.waiting];
+  let model = state?.model;
+  let before = state?.turn_effort || state?.reasoning_effort;
   view.waiting = entries.map((entry) => {
     const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
     const node = i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
     node.updateWait?.(entry);
+    syncQueueModel(node, entry, model);
+    if (entry.model) model = entry.model;
+    syncQueueEffort(node, entry, entry.efforts || state?.efforts, before);
+    if (entry.mode === "queue" && entry.reasoning_effort) before = entry.reasoning_effort;
     return node;
   });
   syncOutbox();
@@ -6596,7 +6673,9 @@ async function send(mode = "steer") {
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
   // The draft key moves from the welcome page to the new session as soon as it opens.
-  pendingSendDraft = { get key() { return key; }, text: typed, images, files };
+  const echo = message.trim() || IMAGE_ONLY_TEXT;
+  pendingSendDraft = { get key() { return key; }, text: typed, images, files, echo,
+    waiting: view.waiting.filter((node) => node.dataset.text === echo).length };
   input.value = "";
   quoteLabels.clear();
   view.images = [];
@@ -6652,15 +6731,7 @@ async function send(mode = "steer") {
   } finally {
     clearTimeout(delay);
     first?.querySelector(".starting")?.remove();
-    if (pendingSendDraft) {
-      const accepted = pendingSendDraft;
-      pendingSendDraft = null;
-      // Only clear our own recovery text, not a newer draft from another tab.
-      if (accepted.savedKey === key && recall("freehand.drafts", {})[key] === accepted.savedText) {
-        draftsTouched.add(key);
-      }
-      saveDrafts({ accepted });
-    }
+    settleSend();
     view.sending = false;
     drawInputMode();
   }
@@ -7423,12 +7494,16 @@ function pickModelAndEffort() {
   });
 }
 
-function pickEffort(anchor) {
-  const offered = effortsFor(modelNow());
+function pickEffort(anchor, current = effortNow(), choose = null) {
+  const offered = choose ? anchor.dataset.offered.split(",") : effortsFor(modelNow());
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
   popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
     effortName(effort, offered).toLowerCase(),
-    guard(async () => { await setEffort(effort); input.focus(); }), "", "", effort === effortNow()])]);
+    guard(async () => {
+      if (choose) return choose(effort);
+      await setEffort(effort);
+      input.focus();
+    }, true), "", "", effort === current])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------

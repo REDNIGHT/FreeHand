@@ -507,6 +507,176 @@ def queue_text(page, text):
     page.wait_for("view.waiting.length > 0")
 
 
+def hover(page, selector):
+    x, y = page.eval(f"(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); "
+                     "return [r.left + 10, r.top + r.height / 2]; })()")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+
+
+SETTINGS = ("[...document.querySelectorAll('#outbox .queued')].map(n => ['.queue-model', '.queue-effort']"
+            ".map(s => n.querySelector(s)).filter(e => e?.checkVisibility()).map(e => e.innerText.trim()))")
+
+
+def test_a_row_names_model_and_effort_when_they_change_and_on_hover(page, queued_session):
+    page.set_viewport(1000, 700)
+    base = page.eval("modelLabel(view.state.model)")
+    level = page.eval("effortName(view.state.reasoning_effort, view.state.efforts)")
+    queued_session.send("Same settings", mode="queue")
+    queued_session.configure("reasoning_effort", "low")
+    queued_session.send("Another level", mode="queue")
+    queued_session.configure("model", "gpt-6.3-astra")
+    queued_session.send("Another model, same level", mode="queue")
+    page.wait_for("view.waiting.length === 3")
+    ui.click(page, ".queue-more")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1, "y": 1})
+    page.eval("document.activeElement.blur()")
+    assert page.eval(SETTINGS) == [[], ["Low"], ["GPT-6.3 Astra", "Low"]]
+    hover(page, "#outbox .queued:nth-child(1) .queue-preview")
+    assert page.eval(SETTINGS)[0] == [base, level]
+
+
+@pytest.mark.parametrize("width", [390, 1000])
+def test_a_long_queued_message_opens_across_the_row_and_can_be_folded_after_scrolling(page, queued_session, width):
+    page.set_viewport(width, 700)
+    queued_session.configure("model", "gpt-6.3-astra")
+    queued_session.send("Look into the uploads. " * 12 + "\n\nMore detail.\n" * 40, mode="queue")
+    queued_session.send("Then the README", mode="queue")
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval("document.querySelector('#outbox .queue-preview').clientWidth") > 100
+    assert page.eval("$('outbox').clientHeight") < 70
+    ui.click(page, "#outbox summary")
+    assert page.eval("$('outbox').clientHeight <= innerHeight * .3 + 1 && $('outbox').scrollHeight > 400")
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    assert page.eval("document.querySelector('#outbox .queue-settings').getBoundingClientRect().bottom"
+                     " <= document.querySelector('#outbox summary').getBoundingClientRect().top + 1")
+    assert page.eval("document.querySelector('#outbox .queue-body').clientWidth > $('outbox').clientWidth * .9")
+    page.eval("$('outbox').scrollTop = 300")
+    ui.click(page, "#outbox summary")
+    assert not page.eval("document.querySelector('#outbox details').open")
+    for i in range(12):
+        queued_session.send(f"Follow-up {i}", mode="queue")
+    page.wait_for("view.waiting.length === 14")
+    ui.click(page, ".queue-more")
+    page.eval("$('outbox').scrollTop = $('outbox').scrollHeight")
+    ui.click(page, ".queue-more")
+    assert page.eval("[...document.querySelectorAll('#outbox .queued')].filter(n => !n.hidden).length") == 1
+
+
+def test_queued_effort_follows_the_message_across_reload_and_composer_changes(page, queued_session):
+    page.eval("setEffort('medium')")
+    queue_text(page, "same")
+    queue_text(page, "same")
+    queued_session.send("same", mode="steer")
+    page.wait_for("view.waiting.length === 3")
+    levels = "[...document.querySelectorAll('#outbox .queue-effort')].map(b => b.textContent)"
+    assert page.eval(levels) == ["Medium", "Medium"]
+    # Only the change from the running turn is named; the next message repeats it.
+    assert page.eval("[...document.querySelectorAll('#outbox .queue-effort')].map(b => b.matches('.same'))") == [
+        False, True]
+    ui.click(page, ".queue-more")
+    hover(page, "#outbox .queued:nth-child(3) .queue-preview")
+    ui.click(page, "#outbox .queued:nth-child(3) .queue-effort")
+    assert page.eval("document.querySelector('.pop [aria-checked=true]').textContent") == "medium"
+    ui.click(page, ".pop button:first-of-type")
+    page.wait_for(f"{levels}[1] === 'Low'")
+    page.eval("setEffort('xhigh')")
+    reload_session(page, queued_session.dir.name)
+    page.wait_for("view.waiting.length === 3")
+    assert page.eval(levels) == ["Medium", "Low"]
+    assert page.eval("effortNow()") == "xhigh"
+    ui.click(page, ".queue-more")
+    ui.click(page, "#outbox .queued:nth-child(2) .link")
+    page.wait_for("view.waiting.length === 2")
+    assert page.eval(levels) == ["Low"]
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_queue_effort_arrow_follows_the_menu_and_a_second_click_closes_it(page, queued_session, motion):
+    page.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": motion}]})
+    queue_text(page, "review")
+    button = "#outbox .queue-effort"
+    arrow = f"document.querySelector('{button} svg')"
+    hover(page, "#outbox .queue-preview")
+    ui.click(page, button)
+    page.wait_for(f"new DOMMatrix(getComputedStyle({arrow}).transform).a === -1")
+    assert page.eval(f"getComputedStyle({arrow}).transitionDuration === '0s'") == (motion == "reduce")
+    ui.click(page, button + " svg")
+    assert page.eval("!document.querySelector('.pop') && document.activeElement.matches('.queue-effort')")
+    page.wait_for(f"getComputedStyle({arrow}).transform === 'none'")
+
+
+def test_queue_effort_keyboard_preserves_expanded_text_and_closes_on_withdrawal(page, queued_session):
+    page.set_viewport(375, 750)
+    queue_text(page, "修复 🐛 " * 80)
+    ui.click(page, "#outbox summary")
+    page.eval("document.querySelector('#outbox .queue-effort').focus()")
+    ui.key(page, "Enter")
+    page.wait_for("document.activeElement.matches('.pop')")
+    ui.key(page, "Home")
+    ui.key(page, "Enter")
+    page.wait_for("document.querySelector('#outbox .queue-effort').textContent === 'Low'")
+    assert page.eval("document.activeElement.matches('.queue-effort') && !!$('outbox').querySelector('details[open]')")
+    assert page.eval("$('outbox').scrollWidth <= $('outbox').clientWidth")
+    ui.key(page, "Enter")
+    page.wait_for("document.activeElement.matches('.pop')")
+    queued_session.unqueue("", queued_session.waiting[0]["id"])
+    page.wait_for("$('outbox').hidden && !document.querySelector('.pop')")
+    assert page.eval("document.activeElement === input")
+
+
+def test_queue_effort_tracks_the_model_and_closes_when_its_row_scrolls_away(page, queued_session, monkeypatch):
+    monkeypatch.setattr("freehand.modelmetadata.bundled_efforts",
+                        lambda: {"api.openai.com": {"limited": "low high", "fixed": ""}})
+    page.set_viewport(390, 600)
+    page.eval("applyTheme('light'); setEffort('xhigh')")
+    for i in range(12):
+        queued_session.send(f"Question {i}", mode="queue")
+    page.wait_for("view.waiting.length === 12")
+    ui.click(page, ".queue-more")
+    hover(page, "#outbox .queue-preview")
+    ui.click(page, "#outbox .queue-effort")
+    page.wait_for("document.activeElement.matches('.pop')")
+    page.eval("$('outbox').scrollTop = $('outbox').scrollHeight")
+    page.wait_for("$('outbox').scrollTop > 0 && !document.querySelector('.pop')")
+    page.eval("chooseModel('limited')")
+    queued_session.send("On the other model", mode="queue")
+    page.wait_for("view.waiting.length === 13")
+    assert page.eval("document.querySelector('#outbox .queue-effort').textContent") == "Extra high"
+    assert page.eval("[...document.querySelectorAll('.queue-model:not(.same)')].map(n => n.title)") == ["limited"]
+    assert page.eval("Boolean(document.querySelector('#outbox .queued:last-child .queue-model'))")
+    page.eval("document.querySelector('#outbox .queued:last-child details').open = true; "
+              "$('outbox').scrollTop = $('outbox').scrollHeight")
+    ui.click(page, "#outbox .queued:last-child .queue-effort")
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == ["low", "high"]
+    page.set_viewport(900, 700)
+    page.wait_for("!document.querySelector('.pop')")
+    page.eval("chooseModel('fixed')")
+    # The composer no longer offers an effort, but the earlier row still belongs to the limited model.
+    ui.click(page, "#outbox .queued:last-child .queue-effort")
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == ["low", "high"]
+    ui.key(page, "Escape")
+    queued_session.send("No effort to choose", mode="queue")
+    page.wait_for("view.waiting.length === 14")
+    assert page.eval("!document.querySelector('#outbox .queued:last-child .queue-effort')")
+
+
+def test_rejected_effort_edit_keeps_the_queued_image_and_draft(page, queued_session, monkeypatch):
+    from freehand.control import ControlError
+
+    def reject(queue_id, effort):
+        raise ControlError("Cannot change this message.")
+
+    monkeypatch.setattr(queued_session, "set_queue_effort", reject)
+    page.eval("setEffort('medium')")
+    queued_session.send("", [("shot.png", b"\x89PNG\r\n\x1a\nimage")], mode="queue")
+    page.wait_for("!!document.querySelector('#outbox .queue-effort')")
+    page.eval("input.value = 'new draft'")
+    ui.click(page, "#outbox .queue-effort")
+    ui.click(page, ".pop button:first-of-type")
+    page.wait_for("$('notice').textContent.includes('Cannot change this message.')")
+    assert page.eval("document.querySelector('#outbox .queue-effort').textContent") == "Medium"
+    assert page.eval("input.value === 'new draft' && !!document.querySelector('#outbox img')")
+    assert queued_session.waiting[0]["reasoning_effort"] == "medium"
 def test_outbox_previews_the_next_delivery_and_preserves_expanded_rows(page, queued_session):
     controller = queued_session
     for text, mode in [("later", "queue"), ("next", "steer"), ("last", "queue")]:

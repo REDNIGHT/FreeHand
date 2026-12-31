@@ -2162,6 +2162,32 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .asked-question { font-size: var(--text-s); line-height: 1.45; color: var(--muted); }
 #outbox .asked-answer { white-space: pre-wrap; }
 #outbox .asked-skipped { color: var(--muted); }
+#outbox .queue-effort { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--ink);
+  height: 28px; flex: none; }
+#outbox .queue-model { display: inline-flex; align-items: center; flex: none; height: 28px; white-space: nowrap;
+  color: var(--ink); }
+#outbox .queue-model .name { display: inline-flex; align-items: center; gap: 5px; }
+#outbox .queue-model svg, #outbox .queue-model img { width: 14px; height: 14px; }
+/* Hidden ones take no room, so a long message keeps the whole line. Opening it shows them without a pointer. */
+#outbox .queue-settings { display: inline-flex; flex: none; gap: 10px; }
+#outbox .queue-settings:empty,
+#outbox .queued:not(:hover, :focus-within, :has(details[open], [aria-haspopup][aria-expanded=true]))
+  :is(.same, .queue-settings:not(:has(> :not(.same)))) { display: none; }
+/* An open message reads across the whole row, under its controls. */
+#outbox .queued:has(details[open]) { flex-wrap: wrap; row-gap: 0; }
+#outbox .queued:has(details[open]) details { order: 2; flex-basis: 100%; }
+#outbox .queued:has(details[open]) .queue-settings { margin-left: auto; }
+#outbox .queued:has(details[open]) .queue-settings:empty + .link { margin-left: auto; }
+#outbox .queued:has(details[open]) .queue-lead::after { display: none; }
+/* What folds the list or an open message stays in reach while it scrolls. */
+#outbox .queued:first-child:not(:has(details[open])), #outbox details[open] summary {
+  position: sticky; top: 0; z-index: 1; background: var(--bg); }
+#outbox .queue-effort svg { width: 12px; height: 12px; color: var(--muted); }
+#outbox .queue-effort:hover svg, #outbox .queue-effort[aria-expanded=true] svg { color: inherit; }
+#outbox .queue-effort[aria-expanded=true] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  #outbox .queue-effort svg { transition: transform .15s ease; }
+}
 #outbox .link { flex-shrink: 0; }
 #outbox .pics img { height: 64px; }
 #outbox .queue-more { display: inline-flex; align-items: center; flex: none; gap: 7px; height: 28px;
@@ -2177,9 +2203,13 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   #outbox .queue-lead { gap: 5px; font-size: var(--text-s); }
   #outbox .queue-lead::after { margin-left: 2px; }
   #outbox .queue-more { padding: 0 5px 0 8px; gap: 3px; }
+  /* Beside the model's name nothing of the message would be left. */
+  #outbox .queued { flex-wrap: wrap; row-gap: 0; }
+  #outbox .queued .queue-settings { order: 1; flex-basis: 100%; }
+  #outbox .queued:has(details[open]) .link { margin-left: auto; }
 }
 @media (pointer: coarse) {
-  #outbox .link, #outbox .queue-more, #outbox .queue-lead { height: 36px; }
+  #outbox .link, #outbox .queue-more, #outbox .queue-lead, #outbox .queue-effort { height: 36px; }
   #outbox .link { width: 36px; }
   #outbox .queued + .queued::before { line-height: 36px; }
   #outbox summary { padding: 8px 0; }
