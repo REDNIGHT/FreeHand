@@ -26,9 +26,8 @@ from freehand import attachments, conversation_branch, conversation_tree, export
 from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import read_only, reopen_checkout, turn_prompt
+from freehand.extensions import compaction_settings, context_limits, read_only, reopen_checkout, turn_prompt
 from freehand.extensions.context import interactive_context
-from freehand.extensions import compaction_settings
 from freehand.runtime import compaction, imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -174,7 +173,7 @@ class Controller:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
-        session.fill_missing_window(self.agent.cfg)
+        context_limits.fill_missing_window(self.agent.cfg, session.context_window)
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
         self.flow_handoff: dict | None = None
         session.apply_conversation_settings(self.agent)
@@ -1834,7 +1833,7 @@ class Controller:
             self.move(connection, value)
             return
         if key == "session_window":
-            self._save_config(session.set_window(self.agent.cfg, value))
+            self._save_config(context_limits.set_window(self.agent.cfg, value, session.context_window))
             return
         if key in ("compaction", "session_compaction"):
             native = compaction_settings.for_window(value, self.agent.cfg.get("context_window"))

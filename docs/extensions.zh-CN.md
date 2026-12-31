@@ -34,6 +34,9 @@
   索引可丢弃，不替代原日志，不读写模型上下文或压缩备份。
   `control_events.py` 负责历史与实时消息的公共格式和异常类型。
   保留 `control.history()` 等旧入口，ACP 和旧调用方不需要更换接口。
+- `extensions/context_limits.py`（F062）按当前对话的连接和模型选择窗口，优先级为手填值、模型选项、连接默认值、模型目录。
+  `session.py`、`control.py`、`ui.py` 传入官方 `session.context_window` 查询目录；打开会话只在内存补全缺失值。
+  `connections.py` 切换连接时恢复目标模型的手填值。压缩阈值仍由 `extensions/compaction_settings.py` 处理。
 - `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
   除 F028、F068 显式授权外，续聊不查询检出身份或写入工作区提示。
   Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的
