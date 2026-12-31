@@ -998,6 +998,25 @@ def test_pinned_management_area(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
+def test_wait_command_follows_workflow_pin_without_reopening(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    session.set_title(board.client.hub.controller(sid).dir, '管理搜索任务')
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{sid}' && view.commands.some(c => c.name === 'review')")
+    has_wait = "view.commands.some(c => c.name === 'wait' && c.kind === 'builtin')"
+    assert not page.eval(has_wait)
+    board.post('pin', id=sid)
+    page.wait_for(has_wait)
+    page.eval("setInput('/wait 检查结果'); grow()")
+    board.post('unpin', id=sid)
+    page.wait_for(f"!{has_wait} && view.commands.some(c => c.name === 'review')")
+    click(page, '#send')
+    page.wait_for("$('notice').innerText.includes('置顶')")
+    assert page.eval("input.value") == '/wait 检查结果'
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_idle_board_follows_another_window_and_background_manager(board, chrome_page):
     page, hub = chrome_page, board.client.hub
     manager, sid = board.create(), board.create()

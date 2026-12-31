@@ -13,6 +13,12 @@ COMMAND = {"name": "wait", "kind": "builtin", "description": "等待引用的对
 CHECK_SECONDS = 5
 
 
+def allowed(c):
+    if c is None or not c.workflow_stage:
+        return True
+    return c.workflow_stage == "prep" and bool(session._header(c.dir).get("flow_pinned_at"))
+
+
 @dataclass
 class Message:
     targets: list[str]
@@ -59,15 +65,17 @@ class Waits:
         return not busy and not c.busy and not c.elsewhere and not c.locked_elsewhere()
 
     def submit(self, c, targets, text, images, display):
-        if not targets:
-            raise ControlError("请添加要等待的对话引用。")
-        if c.dir.name in targets:
-            raise ControlError("不能等待当前对话自身。")
-        targets = list(dict.fromkeys(targets))
         # Serialize graph changes, and hold only the sender's lock to make idle-check + send indivisible.
         with self.lock, c.lock:
             c._check_open()
             c.check_input()
+            if not allowed(c):
+                raise ControlError("工作流内仅置顶对话可使用 /wait。")
+            if not targets:
+                raise ControlError("请添加要等待的对话引用。")
+            if c.dir.name in targets:
+                raise ControlError("不能等待当前对话自身。")
+            targets = list(dict.fromkeys(targets))
             if c.wait_message:
                 raise ControlError("当前对话已有等待消息，请先撤回。")
             self._check_cycle(c.dir.name, targets)

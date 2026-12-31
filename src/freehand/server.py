@@ -1068,14 +1068,15 @@ class Hub:
         hits.sort(key=rank)
         return [shown for shown, _ in hits[:30]]
 
-    def commands(self, cwd: Path | None, c: Controller | None) -> list[dict[str, str]]:
+    def commands(self, cwd: Path | None, c: Controller | None, *, for_send: bool = False) -> list[dict[str, str]]:
         """The slash commands that are messages (usercommands.py), for the page's `/` menu: the project's own only
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
         project = (c.agent.cfg.get("project_instructions", True) is not False if c
                    else cwd is not None and session.trust(cwd) is True)
         commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)
         # Conversation references exist only in the web composer, not the terminal's Markdown commands.
-        if not any(cmd["name"] == "wait" for cmd in commands):
+        # Recognize a hidden /wait on submit so it is rejected rather than sent as plain text.
+        if (for_send or wait.allowed(c)) and not any(cmd["name"] == "wait" for cmd in commands):
             commands.append(wait.COMMAND)
         return [{k: cmd[k] for k in ("name", "description", "kind")} for cmd in commands]
 
@@ -1856,7 +1857,8 @@ class Handler(BaseHTTPRequestHandler):
                     original = conversation_tree.insert_references(
                         original, data.get("references"), data.get("reference_offsets"), project)
                 invocation: dict[str, Any] = {}
-                waiting = re.match(r"^/wait(?:\s|$)", original, re.I) and wait.COMMAND in hub.commands(c.cwd, c)
+                waiting = (re.match(r"^/wait(?:\s|$)", original, re.I)
+                           and wait.COMMAND in hub.commands(c.cwd, c, for_send=True))
                 body = original[5:].strip() if waiting else original
                 if waiting and not attachments.REFERENCE.sub("", body).strip():
                     raise ControlError("请在 /wait 后填写要执行的内容。")

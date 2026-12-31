@@ -13,6 +13,7 @@ from repl_driver import wait_until
 from test_gitflow import repo
 from test_mercurial import repo as mercurial
 from test_server import Client
+from test_wait import with_references
 from test_workbench import create
 
 hg_repo = mercurial
@@ -223,6 +224,37 @@ def test_pinned_conversations_chat_but_do_not_enter_the_queue(board):
     assert board.client.request(f'/api/sessions/{first}/flow')[1]['stage'] == 'prep'
     board.queue(first)
     assert board.task(first)['stage'] == 'queued'
+
+
+def test_only_flow_pins_can_wait_but_any_task_can_be_a_target(board):
+    from freehand.commands import wait
+
+    hub = board.client.hub
+    sid, target = board.create(), hub.controller(board.create())
+    sender = hub.controller(sid)
+    ordinary = hub.create(Path(board.path))
+    message = with_references('/WAIT check result ', target)
+    url = f'/api/sessions/{sid}/message'
+    hub.flag(sid, 'pinned', True)  # A sidebar pin is not a workflow pin.
+    assert wait.COMMAND not in hub.commands(sender.cwd, sender)
+    code, error = board.client.request(url, message)
+    assert code == 409 and '置顶' in error['error']
+    board.post('pin', id=sid)
+    assert wait.COMMAND in hub.commands(sender.cwd, sender)
+    target.busy = True
+    try:
+        for c in (sender, ordinary):
+            assert board.client.request(f'/api/sessions/{c.dir.name}/message', message) == (200, {'result': 'queued'})
+        board.post('unpin', id=sid, status=409)
+        assert board.state()['rows'][0]['stage'] == 'pinned'
+        for c in (sender, ordinary):
+            entry = c.wait_message.entry
+            assert board.client.request(f'/api/sessions/{c.dir.name}/unqueue', {'queue_id': entry['id']})[0] == 200
+    finally:
+        target.busy = False
+    board.post('unpin', id=sid)
+    assert board.client.request(url, message)[0] == 409
+    assert not sender.wait_message and not board.fake.requests
 
 
 def test_archiving_and_deleting_clear_flow_pins(board):
@@ -503,6 +535,10 @@ def test_pause_and_manual_turn(board):
     c = board.client.hub.controller(a)
     wait_until(lambda: not c.busy and board.task(a)['stage'] == 'stopped')
     assert board.task(a)['stop']['reason'] == 'paused'
+    for sid, other in [(a, b), (b, a)]:
+        message = with_references('/wait ask later ', board.client.hub.controller(other))
+        code, error = board.client.request(f'/api/sessions/{sid}/message', message)
+        assert code == 409 and '置顶' in error['error']
     assert execution_context(board.fake.requests[0])['next']['id'] == b
     session.set_title(board.client.hub.controller(b).dir, '更新后的任务名')
     board.post('edit', id=a, run='下一次排队的执行消息')
@@ -537,11 +573,9 @@ def test_busy_flow_task_cannot_accept_a_followup_before_moving(board, mode):
         wait_until(lambda: board.fake.requests)
         assert board.client.request(url + '/message', {'text': 'follow up', 'mode': mode})[0] == 409
         assert not c.queued and not c.waiting and not c.deferred
-        # /wait uses an independent dependency, not the running turn's inbox.
-        text = '/wait ask later '
-        request = dict(text=text, references=[other], reference_offsets=[len(text)])
-        assert board.client.request(url + '/message', request) == (200, {'result': 'queued'})
-        assert board.client.request(url + '/unqueue', {'queue_id': c.wait_message.entry['id']})[0] == 200
+        request = with_references('/wait ask later ', board.client.hub.controller(other))
+        assert board.client.request(url + '/message', request)[0] == 409
+        assert not c.wait_message
         board.post('move', id=sid, stage='prep')
         board.queue(sid)
     finally:
@@ -1745,10 +1779,8 @@ def switch_target(board, target):
 
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_flow_switch_requires_withdrawing_wait_message(board, tmp_path):
-    from test_wait import with_references
-
     other, sid = board.create(), board.create()
-    board.post('move', id=sid, stage='done')
+    board.post('pin', id=sid)
     c = board.client.hub.controller(sid)
     dependency = board.client.hub.create(Path(board.path))
     change = switch_target(board, tmp_path / 'next')

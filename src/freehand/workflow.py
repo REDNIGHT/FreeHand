@@ -699,7 +699,11 @@ class Workflow:
         if action in ('pin', 'unpin'):
             require(row['stage'] == 'prep' and not tree.nodes[sid].get('archived'),
                     'Only prep conversations can be pinned. 只能置顶准备区的对话。', 409)
-            require(session.set_flow_pin(tree.nodes[sid]['path'], action == 'pin'), STALE, 409)
+            c = self.hub.controller(sid)
+            with c.lock:
+                require(action == 'pin' or not c.wait_message, '请先撤回 /wait 等待消息，再取消置顶。', 409)
+                require(session.set_flow_pin(c.dir, action == 'pin'), STALE, 409)
+                c.emit({'type': 'flags', 'state': c.state()})
         elif action == 'edit':
             require(not pin_time(tree, row), 'Pinned conversations do not run. 置顶对话不参与执行。', 409)
             run = data.get('run')

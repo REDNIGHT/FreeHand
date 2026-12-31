@@ -2503,6 +2503,7 @@ function showEvent(ev) {
         view.state.workflow_locked = ev.locked;
         drawStopping(); drawInputMode();
         if (view.drawer) window.freehandPanels.drawTabs(view.drawer);
+        if (!ev.stage) loadCommands();
         if (!ev.stage && document.querySelector('.wf-task')) closeDrawer();
         else window.freehandWorkflow.refreshTask();
       }
@@ -2705,6 +2706,7 @@ function showEvent(ev) {
     case "worktree":
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
+      if (ev.type === "flags" && ev.state.workflow_stage) loadCommands();
       break;
     case "interrupt":
       closeBlocks();
@@ -3769,7 +3771,10 @@ function showMergeSendTip() {
 function flowDraftOnly() {
   if (!view.state?.workflow_stage || !view.state.busy) return false;
   const [command] = input.value.split(/\s/, 1);
-  return !/^(?:\/wait$|!!)/i.test(command) && !COMMANDS.some(([name]) => command === name);
+  if (command.toLowerCase() === "/wait" && view.commands.some(c => c.name === "wait" && c.kind === "builtin")) {
+    return false;
+  }
+  return !command.startsWith("!!") && !COMMANDS.some(([name]) => command === name);
 }
 function isSendLocked() {
   return Boolean(view.state?.input_locked || view.state?.workflow_locked);
@@ -4516,6 +4521,7 @@ async function loadCommands(cwd = view.cwd, refresh = false) {
   if (request !== commandRequest) return;
   view.commands = data?.commands || [];
   drawCommandMarks();
+  if (view.state?.workflow_stage && view.state.busy) drawSendButton();
   // A person can already be filtering the menu while the new conversation's list is in flight.
   if (data && !refresh) await updateOpenCommandMenu("/");
   return true;
@@ -6880,6 +6886,10 @@ function runCommand(text) {
   const found = COMMANDS.find((c) => c[0] === name);
   if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
+  if (name.toLowerCase() === "/wait" && view.state?.workflow_stage) {
+    notice(freehandI18n.tr("Only pinned conversations can use /wait in a workflow."));
+    return "unknown";
+  }
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
     .find((c) => c.slice(1, 3) === name.slice(1, 3));
