@@ -90,9 +90,12 @@
   flex-direction: column; gap: 8px; }
 .workbench progress { width: 100%; accent-color: var(--ink); }
 .workbench .card { flex-wrap: wrap; gap: 8px; }
-.workbench .git-worktree { flex-wrap: nowrap; gap: 5px; }
+.workbench .card.worktree-row { display: grid; grid-template-rows: auto; gap: 4px; padding: 8px 4px; }
+.worktree-row .what { grid-column: 2 / -1; grid-row: 1; }
+.worktree-row:is(:hover, :focus-within, :has([aria-busy=true])) .what { grid-column-end: 3; }
+.worktree-row .vcs-tools .danger:enabled:hover { color: var(--red); }
+.worktree-row .vcs-tools .icon[aria-busy=true] { width: auto; opacity: 1; font-size: 12px; white-space: nowrap; }
 .git-worktree .what > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.git-worktree .btn { font-size: 12px; padding: 4px 7px; }
 .appearance-row { display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 48px; border-bottom: 1px solid var(--hair); font-size: 13px; }
 .appearance-row select, .appearance-row input { width: 150px; flex: none; padding: 7px 10px;
@@ -238,14 +241,6 @@ dialog.settings .card.conn-sub .model-row-add:hover { color: var(--ink); }
 .hg-named-heading { justify-content: space-between; }
 .hg-refs { container-type: inline-size; }
 .hg-worktree .what, .hg-scan-result { overflow-wrap: anywhere; }
-.workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }
-.hg-worktree .btn { padding: 5px 7px; font-size: 12px; white-space: nowrap; }
-.hg-worktree > button { flex: none; }
-.hg-open .i { display: none; }
-@container (max-width: 360px) {
-  .hg-open .i { display: block; }
-  .hg-open span { display: none; }
-}
 .hg-share-form label:not([hidden]) { display: block; font-size: 13px; margin-top: 14px; }
 .hg-share-form select { width: 100%; padding: 7px 30px 7px 10px; margin-top: 8px; border: 1px solid var(--hair);
   border-radius: 8px; background-color: var(--bg); color: var(--ink); }

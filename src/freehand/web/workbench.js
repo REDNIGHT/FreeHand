@@ -751,6 +751,33 @@
     return { operation: "worktree-remove", label: tr("Remove"), note };
   }
 
+  function worktreeRow(data, tree, title, date, sid) {
+    const line = activity.entry(`card worktree-row ${data.vcs}-worktree`);
+    line.tree = tree;
+    const what = el("div", "what"), tools = el("div", "vcs-tools");
+    what.append(el("b", "raw", title), el("span", "raw", tree.path));
+    line.append(what, tools);
+    activity.treeTime(line, date);
+    activity.conversations(line, tree.path, data.occupancy, !sid);
+    const hg = data.vcs === "hg";
+    if (sid && tree.path === data.root) {
+      const mark = el("span", "ref-current");
+      mark.title = tr("Current");
+      mark.append(icon("check"));
+      line.setAttribute("aria-current", "true");
+      line.prepend(mark);
+    } else if (sid && (!hg || tree.identity && (!tree.unregistered || tree.selectable || tree.needsTrust))) {
+      const change = iconButton("switchRef", tr("Switch worktree"),
+        () => window.freehandPanels.switchWorktree(tree, data.cwd), "tree-switch");
+      change.disabled = !hg && (!view.state?.project || "bare" in tree || "prunable" in tree);
+      tools.append(change);
+    }
+    if (!hg || !tree.error) {
+      tools.append(iconButton("folderOpen", tr("Open project"), () => addProject(tree.path), "tree-open"));
+    }
+    return { line, what, tools };
+  }
+
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab, snapshot) {
     const current = data => active(body) && view.session === sid
@@ -800,9 +827,10 @@
         const { operation, label, note } = worktreeRemoval(data, tree);
         const deleting = operation === "worktree-remove";
         const title = deleting ? tr("Remove worktree?") : label;
-        const remove = button(label, async () => {
+        const remove = iconButton(deleting ? "trash" : "close", label, async () => {
           const { path, identity } = tree;
           if (!await confirmDialog(title, `${path}\n${note}`, label, { danger: deleting }) || !current(data)) return;
+          remove.setAttribute("aria-busy", "true");
           remove.textContent = tr("Removing…");
           try {
             const result = await worktreeAction(sid, data, operation,
@@ -812,7 +840,10 @@
             toast(`${message}: ${worktreeName(path)}`);
             if (result.snapshot_error) toast(tr("Could not update the worktree list. Click refresh."));
             freehandWorktrees.removed(data.projectKey, tree);
-          } finally { remove.textContent = label; }
+          } finally {
+            remove.removeAttribute("aria-busy");
+            remove.replaceChildren(icon(deleting ? "trash" : "close"));
+          }
         }, data.vcs === "hg" ? "hg-remove danger" : "danger");
         return remove;
       },
@@ -1198,48 +1229,27 @@
         content.append(result);
       }
       for (const { tree: w, date } of activity.sorted(data.worktrees, data)) {
-        const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder") : w.managed ? "Hg Share" : tr("External");
         const refs = [w.branch, w.bookmark].filter(Boolean);
         if (!w.unregistered && w.new_branch) refs.push(tr("Pending first commit"));
         else if (!w.unregistered && w.merging) refs.push(tr("Merging"));
-        const state = w.error || refs.join(" · ");
-        const controls = [], shortcuts = [];
-        if (sid && w.identity && (!w.unregistered || w.selectable || w.needsTrust)) {
-          const move = button(current ? tr("Current") : tr("Switch"),
-            () => window.freehandPanels.switchWorktree(w, data.cwd));
-          move.disabled = current;
-          controls.push(move);
-        }
-        if (!w.error) {
-          if (w.unregistered && !data.worktree && w.canRegister) {
-            shortcuts.push(iconButton("pin", tr("Register…"), async () => {
-              const title = tr("Register external Share?");
-              if (await confirmDialog(title, path, tr("Register"))) {
-                await op("worktree-register", { path });
-              }
-            }));
-          }
-          const label = tr("Open project");
-          const openProject = button("", () => addProject(path), "hg-open");
-          openProject.title = label;
-          openProject.setAttribute("aria-label", label);
-          openProject.append(icon("folderOpen"), el("span", "", label));
-          controls.push(openProject);
+        const title = w.error || refs.join(" · ") || tr("Branch unavailable");
+        const { line, what, tools } = worktreeRow(data, w, title, date, sid);
+        what.title = `${kind} · ${title}\n${w.path}`;
+        if (!w.error && w.unregistered && !data.worktree && w.canRegister) {
+          tools.append(iconButton("pin", tr("Register…"), async () => {
+            const title = tr("Register external Share?");
+            if (await confirmDialog(title, w.path, tr("Register"))) {
+              await op("worktree-register", { path: w.path });
+            }
+          }));
         }
         if (!data.worktree && !w.main) {
           const remove = panel.removeButton(data, w);
           remove.disabled = !w.identity;
-          controls.push(remove);
+          tools.append(remove);
         }
-        const title = state || tr("Branch unavailable");
-        const item = card(title, path, ...controls, ...shortcuts);
-        item.classList.add("hg-worktree");
-        item.tree = w;
-        activity.treeTime(item, date);
-        activity.conversations(item, path, data.occupancy, !sid);
-        item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
-        content.append(item);
+        content.append(line);
       }
       if (sid && data.worktrees.some((w) => w.needsTrust)) {
         content.append(text(tr("Switch directly without registering. Confirm trust on first use.")));
@@ -1638,21 +1648,13 @@
           const main = data.main;
           if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(data), "snapshot-empty"));
           for (const { tree: w, date } of activity.sorted(data.trees, data)) {
-            const path = w.path, branch = w.branch || "";
-            const current = path === data.root;
-            const change = button(current ? tr("Current") : tr("Switch"),
-              () => window.freehandPanels.switchWorktree(w, data.cwd));
-            change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
+            const branch = w.branch || tr("Detached HEAD");
+            const { line, what, tools } = worktreeRow(data, w, branch, date, sid);
             const remove = panel.removeButton(data, w);
-            remove.disabled = current || path === main || "bare" in w || "prunable" in w || !w.identity;
-            const entry = card(branch || tr("Detached HEAD"), path, ...(sid ? [change] : []),
-              button("Open project", () => addProject(path)), remove);
-            entry.classList.add("git-worktree");
-            entry.tree = w;
-            activity.treeTime(entry, date);
-            activity.conversations(entry, path, data.occupancy, !sid);
-            entry.querySelector(".what").title = [branch, w.node, path].filter(Boolean).join("\n");
-            content.append(entry);
+            remove.disabled = w.path === data.root || w.path === main || "bare" in w || "prunable" in w || !w.identity;
+            tools.append(remove);
+            what.title = [branch, w.node, w.path].filter(Boolean).join("\n");
+            content.append(line);
           }
         },
       };
