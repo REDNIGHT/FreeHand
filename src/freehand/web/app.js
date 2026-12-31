@@ -2376,9 +2376,10 @@ function show(ev) {
   }
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
   if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
-    // A merge receipt is already journaled verbatim. Keep it in the overlap for the next external page.
-    if (ev.type === "merge_success") {
-      log.timelinePage.replayed?.push({ type: ev.type, merge: ev.merge, at: ev.at });
+    // Workspace receipts are journaled verbatim. Keep them in the overlap for the next external page.
+    if (ev.type === "merge_success" || ev.type === "remote_result") {
+      const field = ev.type === "merge_success" ? "merge" : "transfer";
+      log.timelinePage.replayed?.push({ type: ev.type, [field]: ev[field], at: ev.at });
     } else log.timelinePage.replayed = null;  // Other live events can change the tail independently of the journal.
   }
   // Continuing text only buffers data. The frame that actually draws it checks for a wheel or scrollbar move.
@@ -2672,8 +2673,9 @@ function showEvent(ev) {
       if (ev.summary.trim()) add(sayNode(ev.summary, "say finish"));
       break;
     case "merge_success":
+    case "remote_result":
       if (!view.replaying) log.querySelector(".welcome")?.remove();
-      add(mergeSuccessNote(ev.merge));
+      add(ev.type === "merge_success" ? mergeSuccessNote(ev.merge) : remoteResultNote(ev.transfer));
       break;
     case "changes":
       closeBlocks();

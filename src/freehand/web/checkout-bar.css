@@ -122,8 +122,9 @@
 .targets-menu .merge-footer, .branch-footer { border-top: 1px solid var(--hair); }
 #checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
   font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
-.merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
-.merge-success code { font-family: var(--mono); }
+.merge-success, .remote-result { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
+.merge-success code, .remote-result code { font-family: var(--mono); }
+.remote-result.failed::before { content: "✗"; color: var(--red); margin-right: -4px; }
 .ai-checkout-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
   color: var(--ink); font-size: 13px; white-space: nowrap; padding: 6px 10px; }
 .ai-checkout-option:has(:disabled) { cursor: default; color: var(--muted); }

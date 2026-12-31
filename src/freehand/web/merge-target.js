@@ -39,15 +39,35 @@ function mergeLabels(s) {
   return [current, main];
 }
 
+function checkoutReceipt(cls, title, from, arrow, to, detail = '') {
+  const note = el('div', `receipt ${cls}`);
+  const text = el('span', '', title.replace(/： $/, '：'));
+  if (from) text.append(el('code', '', from), ` ${arrow} `, el('code', '', to));
+  text.append(detail);
+  note.append(text);
+  return note;
+}
+
 function mergeSuccessNote(merge) {
   const [current, main] = mergeLabels(merge);
   const [from, to] = merge.incoming ? [main, current] : [current, main];
-  const title = freehandI18n.tr('Merge successful: ').replace(/： $/, '：');
-  const note = el('div', 'receipt ok merge-success');
-  const text = el('span', '', title);
-  text.append(el('code', '', from), ' → ', el('code', '', to));
-  note.append(text);
-  return note;
+  return checkoutReceipt('ok merge-success', freehandI18n.tr('Merge successful: '), from, '→', to);
+}
+
+function remoteResultNote({ action, status, local, remote, total }) {
+  const { tr } = freehandI18n;
+  const pull = action === 'pull', arrow = pull ? '←' : '→';
+  if (status === 'ok') {
+    const title = pull ? tr('Pull successful: ') : tr('Push successful: ');
+    const count = tr(total === 1 ? ' ($1 commit)' : ' ($1 commits)', total);
+    return checkoutReceipt('ok remote-result', title, local, arrow, remote, count);
+  }
+  const title = pull ? tr('Pull failed: ') : tr('Push failed: ');
+  let detail = tr('Check the working directory and remote.');
+  if (status === 'changed') detail = tr('Branch or remote changed. Review it again.');
+  if (status === 'handoff') detail = tr(' · Integration needed. Sent to AI.');
+  if (status === 'deliveryError') detail = tr(' · Integration needed. AI handoff failed.');
+  return checkoutReceipt('failed remote-result', title, local, arrow, remote, detail);
 }
 
 // A branch belongs to the store; a bookmark belongs to a particular working folder.

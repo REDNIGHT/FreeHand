@@ -2,6 +2,8 @@
 import pytest
 
 from freehand import conversation_branch, hgremote, session
+from freehand.control_events import ControlError
+from freehand.extensions.history import history
 from freehand.vcs import hg
 import test_merge_target as git_targets
 import test_hg_merge_target as hg_targets
@@ -35,6 +37,7 @@ def test_git_review_is_bound_to_commit_remote_and_branch(project, tmp_path):
     root, remote = project.hub.cwd, tmp_path / 'upstream.git'
     git_targets.repo(root, remote)
     c = project.hub.controller(create(project))
+    before = list(c.agent.items)
     git(root, 'branch', 'other')
     git_targets.commit(root, 'first')
     state = git_targets.status(project, c)
@@ -61,6 +64,11 @@ def test_git_review_is_bound_to_commit_remote_and_branch(project, tmp_path):
     assert git(remote, 'branch', '--list', 'other') == ''
     assert (root / 'a.txt').read_text() == 'uncommitted'
     assert operation(project, c, state, 'push-preview', plan=plan, confirm=True)[1]['total'] == 0
+    receipts = history(c.dir)
+    assert [e['transfer']['status'] for e in receipts] == ['changed', 'changed', 'changed', 'ok']
+    assert receipts[-1]['transfer'] == {'action': 'push', 'local': 'main', 'remote': 'origin/main',
+                                        'status': 'ok', 'total': 2}
+    assert str(tmp_path) not in str(receipts) and c.agent.items == before and c.asked_count() == 0
     git(root, 'remote', 'remove', 'origin')
     assert operation(project, c, state, 'push', **args)[0] == 409
 
@@ -89,6 +97,16 @@ def test_git_remote_with_new_work_hands_off_once(project, tmp_path, monkeypatch)
     (root / 'a.txt').write_text('unfinished')
     assert operation(project, c, state, 'pull', **args)[0] == 409
     assert len(sent) == 2 and (root / 'a.txt').read_text() == 'unfinished'
+    assert history(c.dir)[-1]['transfer'] == {'action': 'pull', 'status': 'failed'}
+
+    def unavailable(text, *, mode):
+        raise ControlError('Cannot deliver this request')
+
+    (root / 'a.txt').write_text('my changes')
+    monkeypatch.setattr(c, 'send', unavailable)
+    assert operation(project, c, state, 'push-preview', plan=plan, confirm=True)[1]['deliveryError']
+    assert history(c.dir)[-1]['transfer'] == {'action': 'push', 'status': 'deliveryError', 'local': 'main',
+                                              'remote': 'origin/main'}
 
 
 def test_hg_other_share_with_equal_tip_cannot_push(client, repo, task):
