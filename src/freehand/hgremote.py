@@ -50,6 +50,14 @@ def config(root: Path) -> tuple[Path, str, dict]:
     return path, source, entries
 
 
+def remote_root(root: Path, main: Path) -> Path:
+    # A private [paths] list shadows the shared list, even when its entries cannot be used safely.
+    if root != main and config(root)[2]:
+        require(session.trust(root) is True, 'Trust this Share before using its remote paths.', 403)
+        return root
+    return main
+
+
 def paths(root: Path) -> list:
     require(session.trust(root) is True, 'Manage remotes from a trusted repository.', 403)
     return [{'name': name, 'url': value} for name, (_, value) in config(root)[2].items() if destination(value)]

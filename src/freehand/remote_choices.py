@@ -76,7 +76,8 @@ def _git_address(root: Path, name: str) -> dict:
 
 def panel(root: Path, branch: str | None, *, main: Path | None = None, remotes: list[str] | None = None) -> dict:
     if main:
-        items = [dict(path, address=path['url'], editable=True) for path in hgremote.paths(main)]
+        owner = hgremote.remote_root(root, main) if branch is not None else main
+        items = [dict(path, address=path['url'], editable=True) for path in hgremote.paths(owner)]
     else:
         if remotes is None:
             remotes = read_git(root, 'remote', names=[]).splitlines()
@@ -84,9 +85,9 @@ def panel(root: Path, branch: str | None, *, main: Path | None = None, remotes: 
     if branch is None:
         return {'items': items}
     if main:
-        push, pull = hg_targets(main, branch, {item['name']: item for item in items})
-    else:
-        push, pull, _ = git_targets(root, branch, remotes) if branch else ('', '', '')
+        push, pull = hg_targets(owner, branch, {item['name']: item for item in items})
+        return {'push': push, 'pull': pull, 'branch': branch, 'items': items, 'private': owner != main}
+    push, pull, _ = git_targets(root, branch, remotes) if branch else ('', '', '')
     return {'push': push, 'pull': pull, 'branch': branch, 'items': items}
 
 
@@ -130,7 +131,7 @@ def configure(root: Path, data: dict, *, main: Path | None = None) -> dict:
     require(branch and direction in ('push', 'pull', 'both'), STALE, 409)
     selected = {key: name if direction in (key, 'both') else info[key] for key in ('push', 'pull')}
     if main:
-        path = _hg_settings(main)
+        path = _hg_settings(root if info['private'] else main)
         prefs = read_json(path)
         prefs[branch] = selected
         session._atomic_write_json(path, prefs)

@@ -40,7 +40,8 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-tabs').previousElementSibling.matches('.hg-revision')")
     assert not page.eval("!!document.querySelector('.workbench .git-options, .hg-revision button')")
     page.eval("document.querySelector('[data-name=Remotes]').click()")
-    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
+    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Remotes · Not set')", timeout=30)
+    assert not page.eval("document.querySelector('.git-content').textContent.includes('Add path')")
     assert not page.exceptions
 
 
@@ -259,7 +260,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
-    for name, label in [('Branches', 'default'), ('Remotes', 'Add path')]:
+    for name, label in [('Branches', 'default'), ('Remotes', 'Remotes · Not set')]:
         page.eval(f"document.querySelector('[data-name={name}]').click()")
         page.wait_for(f"document.querySelector('.git-content').textContent.includes('{label}')", timeout=30)
     page.eval("input.value = 'Keep this draft'")
@@ -376,7 +377,8 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [
         'release · login', 'Branch unavailable']
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
-        ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'], ['Switch', 'Open project', 'Remove']]
+        ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'],
+        ['Switch', 'Open project', 'Remove from list']]
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for('dialog.open')
     assert str(a) in page.eval('dialog.textContent')

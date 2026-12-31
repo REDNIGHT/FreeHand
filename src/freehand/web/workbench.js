@@ -932,7 +932,7 @@
     }
     const preview = (entry, path) => {
       const detail = el("div", "remote-preview");
-      const target = { name: path.name, url: path.url, mainPaths: true };
+      const target = { name: path.name, url: path.url };
       const check = async (incoming) => {
         const action = incoming ? "incoming" : "outgoing";
         const label = incoming ? tr("Incoming") : tr("Outgoing");

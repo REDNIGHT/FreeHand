@@ -168,3 +168,31 @@ def test_hg_project_remotes_skip_branch_and_reject_transfers(client, repo, tmp_p
     for action in ('remote-select', 'incoming', 'outgoing', 'push', 'pull'):
         assert post(client, 'git', action=action, **args)[0] == 409
     assert post(client, 'git', action='remote-edit', url='ssh://host.example.org/new', **args)[0] == 200
+
+
+def test_hg_share_panel_scopes_choices_and_rejects_stale_addresses(client, repo, task, tmp_path):
+    c, _ = task
+    root = c.cwd
+    main, private = tmp_path / 'primary', tmp_path / 'personal'
+    for path in (main, private):
+        hg_targets.hg(repo, 'init', str(path))
+        session.set_trust(path, True)
+    hgremote.edit(repo, 'default', str(main), True)
+    primary = panel(client, c)
+    assert primary['items'][0]['url'] == str(main)
+    hgremote.edit(root, 'default', str(private), True)
+    assert get(client, 'git-summary', c.dir.name, cwd=root, tab='Remotes')[0] == 403
+    session.set_trust(root, True)
+    own = panel(client, c)
+    assert own['items'][0]['url'] == str(private)
+    assert change(client, c, primary, 'default') == 409
+    args = dict(action='outgoing', name='default', expected_cwd=str(root), confirm=True)
+    assert post(client, 'git', c.dir.name, url=str(main), mainPaths=True, **args)[0] == 409
+    assert post(client, 'git', c.dir.name, url=str(private), **args)[1]['total'] == 1
+    hgremote.edit(root, 'personal', str(private), True)
+    assert change(client, c, panel(client, c), 'personal') == 200
+    assert panel(client, c)['push'] == 'personal'
+    assert remote_choices.panel(repo, 'default', main=repo)['push'] == 'default'
+    assert get(client, 'project-remotes', folder=repo)[1]['remotePanel']['items'][0]['url'] == str(main)
+    (root / '.hg/hgrc').write_text('[paths]\ndefault = invalid-relative-address\n')
+    assert not panel(client, c)['items']
