@@ -29,12 +29,28 @@ pub fn elapsed(started: f64, now_secs: f64) -> u64 {
     ((now_secs - started).floor().max(0.0)) as u64
 }
 
+/// `tick()` base elapsed: server-observed `elapsed` plus time since this observation was synced.
+/// `since` is `None` while the run is paused, so the clock stays frozen.
+pub fn elapsed_at(elapsed: f64, since: Option<f64>, now_secs: f64) -> u64 {
+    let delta = since.map_or(0.0, |at| (now_secs - at).max(0.0));
+    (elapsed + delta).floor().max(0.0) as u64
+}
+
 /// Text for a `<time>` node: `HH:MM:SS` plus ` / HH:MM:SS` when a truthy budget was recorded.
-pub fn time_text(started: f64, budget: Option<f64>, now_secs: f64) -> String {
-    let text = clock(elapsed(started, now_secs));
+pub fn time_text(elapsed: f64, budget: Option<f64>, since: Option<f64>, now_secs: f64) -> String {
+    let text = clock(elapsed_at(elapsed, since, now_secs));
     match budget.filter(|b| *b != 0.0) {
         Some(budget) => format!("{text} / {}", clock(budget.max(0.0) as u64)),
         None => text,
+    }
+}
+
+/// Title of a dispatch box: paused runs keep their clock frozen.
+pub fn run_title(run: &DispatchRun) -> &'static str {
+    if run.paused {
+        "Paused"
+    } else {
+        "Dispatching"
     }
 }
 
@@ -98,7 +114,10 @@ pub struct DispatchMember {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DispatchRun {
     pub id: String,
-    pub started: f64,
+    #[serde(default)]
+    pub elapsed: f64,
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub budget: Option<f64>,
     #[serde(default)]
@@ -108,8 +127,12 @@ pub struct DispatchRun {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncBox {
     pub id: String,
+    pub title: &'static str,
     pub count_label: String,
     pub members: Vec<DispatchMember>,
+    pub elapsed: f64,
+    pub paused: bool,
+    pub budget: Option<f64>,
 }
 
 /// Result of `sync(runs)`. `None` means the early return kept the hidden panel untouched.
@@ -158,8 +181,12 @@ pub fn sync_runs(previous: &[String], runs: &[DispatchRun], panel_hidden: bool) 
 fn sync_box(run: &DispatchRun) -> SyncBox {
     SyncBox {
         id: run.id.clone(),
+        title: run_title(run),
         count_label: plural(run.members.len() as i64, "conversation"),
         members: run.members.clone(),
+        elapsed: run.elapsed,
+        paused: run.paused,
+        budget: run.budget,
     }
 }
 
@@ -176,9 +203,34 @@ mod tests {
         assert_eq!(clock(360_000), "100:00:00");
         assert_eq!(elapsed(100.0, 95.0), 0);
         assert_eq!(elapsed(100.0, 105.9), 5);
-        assert_eq!(time_text(100.0, None, 105.0), "00:00:05");
-        assert_eq!(time_text(100.0, Some(90.0), 105.0), "00:00:05 / 00:01:30");
-        assert_eq!(time_text(100.0, Some(0.0), 105.0), "00:00:05");
+        assert_eq!(elapsed_at(12.5, Some(100.0), 102.9), 15);
+        assert_eq!(elapsed_at(12.5, None, 200.0), 12);
+        assert_eq!(time_text(12.5, None, Some(100.0), 102.0), "00:00:14");
+        assert_eq!(time_text(12.5, Some(90.0), Some(100.0), 102.0), "00:00:14 / 00:01:30");
+        assert_eq!(time_text(12.5, Some(90.0), None, 102.0), "00:00:12 / 00:01:30");
+        assert_eq!(time_text(12.5, Some(0.0), Some(100.0), 102.0), "00:00:14");
+    }
+
+    #[test]
+    fn poll_response_uses_elapsed_and_paused_fields() {
+        let run: DispatchRun = serde_json::from_value(serde_json::json!({
+            "id": "d1",
+            "elapsed": 42.75,
+            "paused": true,
+            "budget": 120,
+            "members": [{"id": "s1", "title": "A", "state": "running"}]
+        }))
+        .unwrap();
+        assert_eq!(run.elapsed, 42.75);
+        assert!(run.paused);
+        assert_eq!(run_title(&run), "Paused");
+        let running = DispatchRun { paused: false, ..run.clone() };
+        assert_eq!(run_title(&running), "Dispatching");
+        let box_ = sync_box(&run);
+        assert_eq!(box_.title, "Paused");
+        assert_eq!(box_.elapsed, 42.75);
+        assert_eq!(box_.budget, Some(120.0));
+        assert!(box_.paused);
     }
 
     #[test]
@@ -205,7 +257,8 @@ mod tests {
     fn sync_reconciles_order_and_removals() {
         let run = |id: &str, n: usize| DispatchRun {
             id: id.into(),
-            started: 10.0,
+            elapsed: 0.0,
+            paused: false,
             budget: None,
             members: vec![
                 DispatchMember { id: "a".into(), title: "".into(), state: "running".into() };

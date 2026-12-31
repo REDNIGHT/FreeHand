@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use crate::model::{Overview, SessionState};
 
 fn string_field(value: &Value, key: &str) -> String {
     value
@@ -204,6 +205,51 @@ pub fn create_session_payload(
         body["title"] = Value::String(title.trim().to_string());
     }
     Ok(body)
+}
+
+/// Same body as `create_session_payload`, with the explicit first-message `picker` object.
+pub fn create_session_payload_with_picker(
+    place: crate::api::Location<'_>,
+    worktree: Option<&Value>,
+    parent: Option<&str>,
+    title: Option<&str>,
+    picker: Option<&Value>,
+) -> Result<Value, String> {
+    let mut body = create_session_payload(place, worktree, parent, title)?;
+    if let Some(picker) = picker {
+        body["picker"] = picker.clone();
+    }
+    Ok(body)
+}
+
+/// `picker` selection sent when creating a session from a draft (`app.js::send`):
+/// `!view.session && view.overview?.connection ? {connection, models_scope, model} : null`.
+pub fn session_picker_payload(overview: &Overview, state: Option<&SessionState>) -> Option<Value> {
+    let overview_connection = overview
+        .connection
+        .as_deref()
+        .filter(|connection| !connection.is_empty())?;
+    let connection = match state {
+        Some(state) => state
+            .connection
+            .as_deref()
+            .filter(|connection| !connection.is_empty())
+            .unwrap_or("current"),
+        None => overview_connection,
+    };
+    let mut picker = serde_json::Map::new();
+    picker.insert("connection".into(), Value::String(connection.to_string()));
+    if let Some(state) = state {
+        if let Some(scope) = state.extra.get("models_scope") {
+            picker.insert("models_scope".into(), scope.clone());
+        }
+    } else if !overview.models_scope.is_null() {
+        picker.insert("models_scope".into(), overview.models_scope.clone());
+    }
+    if let Some(model) = &overview.model {
+        picker.insert("model".into(), Value::String(model.clone()));
+    }
+    Some(Value::Object(picker))
 }
 
 // ---- rewind ----
@@ -537,6 +583,33 @@ pub fn bot_enabled(value: &Value) -> bool {
         .unwrap_or(false)
 }
 
+/// Activity card text from `control.doing` (`workbench.js::doingText`).
+pub fn doing_text(doing: Option<&Value>) -> &'static str {
+    let Some(doing) = doing else {
+        return "Working in another window";
+    };
+    match doing.get("kind").and_then(Value::as_str).unwrap_or("") {
+        "thinking" => "Thinking",
+        "writing" => "Writing",
+        "retrying" => "Retrying…",
+        "compacting" => "Compacting the context…",
+        _ => "Working",
+    }
+}
+
+/// Text and `model-status` flag for an activity card: a non-empty tool description
+/// (`doing.label`) wins over the kind label and gets the shimmer model-status class.
+pub fn doing_view(doing: Option<&Value>) -> (String, bool) {
+    if let Some(label) = doing
+        .and_then(|value| value.get("label"))
+        .and_then(Value::as_str)
+        .filter(|label| !label.is_empty())
+    {
+        return (label.to_string(), true);
+    }
+    (doing_text(doing).to_string(), false)
+}
+
 /// Complete the requested workbench panel state; unknown fields stay available for the display layer.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct WorkbenchState {
@@ -687,5 +760,70 @@ mod tests {
         assert!(tasks[0].enabled);
         assert!(bot_enabled(&json!({"state": {"enabled": true}})));
         assert!(!bot_enabled(&json!({})));
+    }
+
+    #[test]
+    fn session_picker_and_create_payload_with_picker() {
+        let overview: Overview = serde_json::from_value(json!({
+            "connection": "work", "model": "gpt-5", "models_scope": {"mode": "all"}
+        }))
+        .unwrap();
+        assert_eq!(
+            session_picker_payload(&overview, None),
+            Some(json!({
+                "connection": "work",
+                "models_scope": {"mode": "all"},
+                "model": "gpt-5"
+            }))
+        );
+        let no_connection: Overview = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(session_picker_payload(&no_connection, None), None);
+        let state: SessionState =
+            serde_json::from_value(json!({"connection": "", "models_scope": {"mode": "selected"}}))
+                .unwrap();
+        assert_eq!(
+            session_picker_payload(&overview, Some(&state)),
+            Some(json!({
+                "connection": "current",
+                "models_scope": {"mode": "selected"},
+                "model": "gpt-5"
+            }))
+        );
+        let body = create_session_payload_with_picker(
+            crate::api::Location::Cwd("/repo"),
+            None,
+            None,
+            Some("T"),
+            Some(&json!({"connection": "work"})),
+        )
+        .unwrap();
+        assert_eq!(body["cwd"], "/repo");
+        assert_eq!(body["title"], "T");
+        assert_eq!(body["picker"]["connection"], "work");
+    }
+
+    #[test]
+    fn activity_doing_labels_and_model_status() {
+        assert_eq!(doing_view(None), ("Working in another window".into(), false));
+        assert_eq!(doing_text(Some(&json!({"kind": "thinking"}))), "Thinking");
+        assert_eq!(doing_text(Some(&json!({"kind": "writing"}))), "Writing");
+        assert_eq!(doing_text(Some(&json!({"kind": "retrying"}))), "Retrying…");
+        assert_eq!(
+            doing_text(Some(&json!({"kind": "compacting"}))),
+            "Compacting the context…"
+        );
+        assert_eq!(doing_text(Some(&json!({"kind": "other"}))), "Working");
+        assert_eq!(
+            doing_view(Some(&json!({"kind": "tool", "label": "Run tests"}))),
+            ("Run tests".into(), true)
+        );
+        assert_eq!(
+            doing_view(Some(&json!({"kind": "command", "text": "ls -la"}))),
+            ("Working".into(), false)
+        );
+        assert_eq!(
+            doing_view(Some(&json!({"kind": "tool", "label": ""}))),
+            ("Working".into(), false)
+        );
     }
 }

@@ -362,6 +362,12 @@ impl Service {
         self.get(&append_query("/api/commands", &query))
     }
 
+    /// `POST /api/sessions/{id}/refresh-commands`: explicitly opt trusted project instructions in,
+    /// then return the refreshed command list.
+    pub fn refresh_commands(&self, id: &str) -> Result<Value> {
+        self.session_action(id, "refresh-commands", json!({}))
+    }
+
     pub fn models(&self, location: Location<'_>) -> Result<Value> {
         self.get(&append_query("/api/models", &location.query()))
     }
@@ -1209,6 +1215,8 @@ mod tests {
                 b"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: 3\r\nConnection: close\r\n\r\nPDF".to_vec()
             } else if target == "/api/sessions/s1/task-panel" && method == "POST" {
                 json_response(200, &json!({"ok": true}))
+            } else if target == "/api/sessions/s1/refresh-commands" && method == "POST" {
+                json_response(200, &json!({"commands": [{"name": "plan", "kind": "builtin"}]}))
             } else if target == "/api/workbench/connections" {
                 json_response(200, &json!({"alternatives": []}))
             } else if target == "/api/sessions/s2/changes" {
@@ -1223,6 +1231,8 @@ mod tests {
         assert!(ct.contains("pdf"));
         assert_eq!(bytes, b"PDF");
         assert!(service.task_panel("s1", json!({"action": "binding"})).unwrap()["ok"].as_bool().unwrap());
+        let refreshed = service.refresh_commands("s1").unwrap();
+        assert_eq!(refreshed["commands"][0]["name"], "plan");
         assert!(service.connections().unwrap()["alternatives"].is_array());
         assert!(service.file_action("s1", "/w/a.rs", "open").unwrap()["ok"].as_bool().unwrap());
         assert!(service.tree_delete_preview("s1").unwrap()["ok"].as_bool().unwrap());
@@ -1235,6 +1245,9 @@ mod tests {
         assert!(gone.ping().unwrap_err().is_gone() || gone.ping().is_err());
         let requests = server.requests.lock().unwrap();
         assert!(requests.iter().any(|(m, t, b)| m == "POST" && t == "/api/sessions/s1/task-panel" && b.contains("binding")));
+        assert!(requests.iter().any(|(m, t, b)| m == "POST"
+            && t == "/api/sessions/s1/refresh-commands"
+            && b == "{}"));
         assert!(requests.iter().any(|(_, t, _)| t == "/api/sessions/s1/pdf?path=a%20b%2Fc.pdf"));
     }
 }

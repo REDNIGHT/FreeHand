@@ -32,11 +32,15 @@
 
 ### 待复刻清单（按建议优先级）
 
-- [ ] **P0-1 Slash 命令刷新、内置命令名与首消息 picker**
+- [ ] **P0-1 Slash 命令刷新、内置命令名与首消息 picker**（本批已完成
+  `Service::refresh_commands`、`state::load_commands_with_refresh`、`command_names/command_detail/
+  command_menu_header`、`session_picker_payload/create_session_with_picker`；剩 `suggest` 菜单的
+  kind 传递调用与 `ensureSession` 创建后的 `chosen.model/reasoning_effort/compactThreshold` 应用）
   - `app.js::loadCommands`：`!refresh` 时先清空 `view.commands`；`refresh && view.session` 改为
     `POST /api/sessions/{id}/refresh-commands`（body `{}`），否则仍 `GET /api/commands?...`；
-    失败仅在非 refresh 或请求仍为最新时抛出；refresh 不执行 `updateOpenCommandMenu("/")`，
-    非 refresh 成功后在菜单仍打开且 prefix 匹配时自动 `suggest()`。后端新路由在
+    非 refresh 失败吞掉并保持空列表，refresh 失败抛出（调用方再按请求序号忽略过期响应），refresh 不执行
+    `updateOpenCommandMenu("/")`，非 refresh 成功后在菜单仍打开且 prefix 匹配时自动 `suggest()`。
+    后端新路由在
     `server.py` 调 `control.enable_trusted_project_instructions()`：仅当会话配置
     `project_instructions is False`、项目已信任且 cwd 不是未信任目录时写入 `project_instructions:true`。
   - `app.js::suggest` 把命令 `kind` 带入弹窗条目；`command-chips.js` 新增 `commandNames` 静态英文名表
@@ -48,7 +52,9 @@
     `picker: {connection, models_scope, model}` 与 `next` 快照；后端校验 connection 字符串、按
     shown profile 物化配置、校验 model 与 `models_scope`（不一致 409），`next` 优先于 `view.next`。
   - 需补 `api::Service` 的 `refresh_commands` 便捷方法，更新 `state.rs::load_commands` 与命令缓存测试。
-- [ ] **P0-2 Dispatch 暂停计时、watch 轮询与 Activity 运行标签**
+- [x] **P0-2 Dispatch 暂停计时、watch 轮询与 Activity 运行标签**（本批完成 Rust 侧模型：
+  `DispatchRun` 改收 `elapsed`/`paused`、`elapsed_at/time_text/run_title` 与 `SyncBox` 标题/时间字段，
+  `workbench::doing_text/doing_view`；后端 `commands/dispatch.py` 的 watch/sync_wait 继续复用 Python）
   - `commands/dispatch.py`：`Dispatch.started` 改为 `init=False` 的 monotonic 时间，新增 `paused_at`、
     `elapsed()`、`remaining()`、`sync_wait(parent_blocked, watching)`；活动成员集合
     `ACTIVE={running,queued,stopping}`，关注集合 `WATCHED=ACTIVE∪{waiting_input}`；有等待输入/
@@ -192,10 +198,11 @@
   - `workbench.py`/`remote_choices.py` 的错误与响应字段：`remote-choices` 的 `private`、`RemotePanel.expected`
     必须原样回传（含 Hg `url`/`mainPaths` 规则）；有 session 时 Git remote 地址管理被拒绝的 409 文案；
     `remote-select` 的 direction 校验与 stale 文案；这些在 `api.rs` 调用层与 `remote_rows.rs` 测试中补齐。
-- [ ] **P2-1 Markdown 表格可选外框竖线**
+- [x] **P2-1 Markdown 表格可选外框竖线**（本批完成）
   - `md.js::markdownBlocks` 表格数据行循环改为 `lines[i].includes("|")`；当 `cells` 仅 1 列且该行不同时匹配
     `/^\s*\|.*\|\s*$/` 时停止，避免行内代码/数学中的 `|` 被误判为表格行。`markdown.rs::parse_blocks`
-    当前仍按无外框竖线的简单行读取，需补与 `md.js` 一致的测试。
+    已同步该 break 条件，`table_cells` 同时处理反引号代码跨度、数学跨度和转义 `\|`，并补
+    `table_data_rows_do_not_require_outer_pipes` 测试。
 - [ ] **P2-2 Workbench Activity 分页/实时预览与连接登录状态**
   - `workbench.js` Activity：每页 50 条与 `More…` 追加、筛选切换重置 limit、mark-reviewed 只重绘；
     `activityRows(view.overview)` 先渲染 sid 侧已知的 busy/question_count 行（filter 优先 answers，

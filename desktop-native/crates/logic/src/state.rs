@@ -564,7 +564,27 @@ impl AppState {
 
     /// Load `/api/commands` for slash-command classification.
     pub fn load_commands(&mut self, service: &Service) -> LogicResult<()> {
-        let data = service.commands(Location::Default, self.selected.as_deref())?;
+        self.load_commands_with_refresh(service, false)
+    }
+
+    /// `loadCommands(cwd, refresh)`: a non-refresh load clears the previous checkout's commands first
+    /// and swallows a failed read (leaving the list empty); an explicit refresh with an open session
+    /// posts `refresh-commands` so trusted project instructions opt in, and propagates its error.
+    pub fn load_commands_with_refresh(&mut self, service: &Service, refresh: bool) -> LogicResult<()> {
+        if !refresh {
+            self.commands.clear();
+        }
+        let data = if refresh {
+            match self.selected.as_deref() {
+                Some(id) => service.refresh_commands(id)?,
+                None => service.commands(Location::Default, None)?,
+            }
+        } else {
+            match service.commands(Location::Default, self.selected.as_deref()) {
+                Ok(data) => data,
+                Err(_) => return Ok(()),
+            }
+        };
         self.commands = data
             .get("commands")
             .and_then(Value::as_array)
@@ -1096,11 +1116,36 @@ impl AppState {
         title: Option<&str>,
         now: u64,
     ) -> LogicResult<String> {
-        let body = crate::workbench::create_session_payload(place, worktree, parent, title)
-            .map_err(LogicError::Message)?;
+        self.create_session_with_picker(service, place, worktree, parent, title, None, now)
+    }
+
+    /// Create and open a session with an explicit first-message picker selection.
+    #[expect(clippy::too_many_arguments, reason = "mirrors createSession parameters and state")]
+    pub fn create_session_with_picker(
+        &mut self,
+        service: &Service,
+        place: Location<'_>,
+        worktree: Option<&Value>,
+        parent: Option<&str>,
+        title: Option<&str>,
+        picker: Option<&Value>,
+        now: u64,
+    ) -> LogicResult<String> {
+        let body = crate::workbench::create_session_payload_with_picker(
+            place, worktree, parent, title, picker,
+        )
+        .map_err(LogicError::Message)?;
         let id = service.create_session(body)?;
         self.open_session(service, &id, now)?;
         Ok(id)
+    }
+
+    /// First-message picker selection for the current draft, if the overview has a connection.
+    pub fn session_picker(&self) -> Option<Value> {
+        if self.selected.is_some() {
+            return None;
+        }
+        crate::workbench::session_picker_payload(self.overview.as_ref()?, self.state.as_ref())
     }
 
     pub fn search(
@@ -1509,5 +1554,58 @@ mod tests {
         assert_eq!(posts.len(), 2);
         assert!(posts[0].2.contains("gpt-6"));
         assert_eq!(app.model_label(), "gpt-6");
+    }
+
+    #[test]
+    fn command_refresh_clears_swallows_and_posts_picker() {
+        let server = ScriptedServer::start(|method, target, _body| {
+            if target == "/api/sessions/s1/refresh-commands" && method == "POST" {
+                json_response(200, &json!({"commands": [{"name": "fresh", "kind": "builtin"}]}))
+            } else if target.starts_with("/api/commands") {
+                json_response(200, &json!({"commands": [{"name": "old", "kind": "builtin"}]}))
+            } else {
+                json_response(404, &json!({"error": "not found"}))
+            }
+        });
+        let service = Service::from_url(&server.url()).unwrap();
+        let mut app = AppState::new();
+        app.selected = Some("s1".into());
+        app.commands = vec![json!({"name": "stale"})];
+        app.load_commands(&service).unwrap();
+        assert_eq!(app.commands[0]["name"], "old");
+        app.load_commands_with_refresh(&service, true).unwrap();
+        assert_eq!(app.commands[0]["name"], "fresh");
+        assert!(server.requests.lock().unwrap().iter().any(|(method, target, body)| {
+            method == "POST" && target == "/api/sessions/s1/refresh-commands" && body == "{}"
+        }));
+        let gone = Service::from_url("http://127.0.0.1:1/?token=test").unwrap();
+        app.load_commands(&gone).unwrap();
+        assert!(app.commands.is_empty());
+
+        let (server, requests) = fixture();
+        let service = Service::from_url(&server.url()).unwrap();
+        let mut app = AppState::new();
+        app.refresh_overview(&service).unwrap();
+        assert_eq!(app.session_picker(), Some(json!({"connection": "current", "model": "gpt-5"})));
+        app.create_session_with_picker(
+            &service,
+            Location::Cwd("/repo"),
+            None,
+            None,
+            None,
+            Some(&json!({"connection": "current", "model": "gpt-5"})),
+            100,
+        )
+        .unwrap();
+        let created = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(method, target, _)| method == "POST" && target == "/api/sessions")
+            .cloned()
+            .unwrap();
+        let body: Value = serde_json::from_str(&created.2).unwrap();
+        assert_eq!(body["picker"]["connection"], "current");
+        assert_eq!(body["picker"]["model"], "gpt-5");
     }
 }

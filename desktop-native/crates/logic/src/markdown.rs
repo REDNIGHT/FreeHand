@@ -105,12 +105,34 @@ fn list_item(line: &str) -> Option<(bool, u64, &str)> {
 
 fn table_cells(line: &str) -> Vec<String> {
     let trimmed = line.trim();
-    let trimmed = trimmed.strip_prefix('|').unwrap_or(trimmed);
-    let trimmed = trimmed.strip_suffix('|').unwrap_or(trimmed);
-    trimmed
-        .split('|')
-        .map(|cell| cell.trim().to_string())
-        .collect()
+    let mut text = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    if text.ends_with('|') && !text.ends_with("\\|") {
+        text = &text[..text.len() - 1];
+    }
+    // A `|` inside `code` or math is not a cell edge (matches `cells` in `md.js`).
+    let spans = crate::markdown_ext::math_spans(text);
+    let mut out = Vec::new();
+    let mut cell = String::new();
+    let mut code = false;
+    for (index, ch) in text.char_indices() {
+        if ch == '`' {
+            code = !code;
+        }
+        let in_math = spans.iter().any(|(from, to)| index >= *from && index < *to);
+        if ch != '|' || in_math {
+            cell.push(ch);
+        } else if cell.ends_with('\\') {
+            cell.pop();
+            cell.push('|');
+        } else if code {
+            cell.push('|');
+        } else {
+            out.push(cell.trim().to_string());
+            cell.clear();
+        }
+    }
+    out.push(cell.trim().to_string());
+    out
 }
 
 fn is_table_separator(line: &str) -> bool {
@@ -118,6 +140,12 @@ fn is_table_separator(line: &str) -> bool {
     !trimmed.is_empty()
         && trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
         && trimmed.contains('-')
+}
+
+/// `/^\s*\|.*\|\s*$/`: a table row wrapped by two outer pipes.
+fn has_outer_pipes(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() >= 2 && trimmed.starts_with('|') && trimmed.ends_with('|')
 }
 
 fn parse_blocks(lines: &[&str]) -> Vec<Block> {
@@ -187,11 +215,14 @@ fn parse_blocks(lines: &[&str]) -> Vec<Block> {
             let headers = table_cells(line);
             index += 2;
             let mut rows = Vec::new();
-            while index < lines.len()
-                && lines[index].contains('|')
-                && !lines[index].trim().is_empty()
-            {
-                rows.push(table_cells(lines[index]));
+            // Outer pipes are optional on data rows; a single-cell line without both outer
+            // pipes ends the table instead of becoming a row (as the JS `cells`/regex checks do).
+            while index < lines.len() && lines[index].contains('|') {
+                let row = table_cells(lines[index]);
+                if row.len() == 1 && !has_outer_pipes(lines[index]) {
+                    break;
+                }
+                rows.push(row);
                 index += 1;
             }
             blocks.push(Block::Table { headers, rows });
@@ -415,6 +446,50 @@ mod tests {
                 headers: vec!["a".into(), "b".into()],
                 rows: vec![vec!["1".into(), "2".into()]]
             }
+        );
+    }
+
+    #[test]
+    fn table_data_rows_do_not_require_outer_pipes() {
+        let blocks = parse("| a | b |\n|---|---|\n1 | 2\n3 | 4\n\nafter");
+        assert_eq!(
+            blocks[0],
+            Block::Table {
+                headers: vec!["a".into(), "b".into()],
+                rows: vec![
+                    vec!["1".into(), "2".into()],
+                    vec!["3".into(), "4".into()]
+                ]
+            }
+        );
+        assert_eq!(blocks[1], Block::Paragraph(vec![Inline::Text("after".into())]));
+        let lone = parse("| a | b |\n|---|---|\n1 |\n\nafter");
+        assert_eq!(
+            lone[0],
+            Block::Table {
+                headers: vec!["a".into(), "b".into()],
+                rows: vec![]
+            }
+        );
+        assert_eq!(
+            lone[1],
+            Block::Paragraph(vec![Inline::Text("1 |".into())])
+        );
+        let code_pipe = parse("| a | b |\n|---|---|\n`x|y`\n\nafter");
+        assert_eq!(
+            code_pipe[0],
+            Block::Table {
+                headers: vec!["a".into(), "b".into()],
+                rows: vec![]
+            }
+        );
+        assert_eq!(
+            code_pipe[1],
+            Block::Paragraph(vec![Inline::Code("x|y".into())])
+        );
+        assert_eq!(
+            table_cells("| a \\| b | c |"),
+            vec!["a | b".to_string(), "c".to_string()]
         );
     }
 
