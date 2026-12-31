@@ -878,6 +878,26 @@ impl FieldStatus {
     fn from_pair(pair: (&'static str, &'static str)) -> Self {
         Self { state: pair.0, reason: pair.1.to_string() }
     }
+
+    /// Badge text set by `status` in `checkout-draft.js`.
+    pub fn badge(&self) -> &'static str {
+        match self.state {
+            "new" => "New",
+            "conflict" => "Conflict",
+            "invalid" => "Invalid",
+            _ => "",
+        }
+    }
+
+    /// `aria-invalid` is `!!reason`, so a status with a state but no reason stays valid.
+    pub fn aria_invalid(&self) -> bool {
+        !self.reason.is_empty()
+    }
+
+    /// Non-empty reasons override the field title set by `draw` and double as the badge title.
+    pub fn title_override(&self) -> Option<&str> {
+        (!self.reason.is_empty()).then_some(self.reason.as_str())
+    }
 }
 
 /// Statuses computed by `showStatus` before the panel draws. `bookmark` is present only for Hg.
@@ -887,6 +907,22 @@ pub struct DraftStatuses {
     pub branch: FieldStatus,
     pub bookmark: Option<BookmarkStatus>,
     pub target: FieldStatus,
+}
+
+impl DraftStatuses {
+    /// Uniform `status(field, result)` view for one key; `Prefix` and Git `Bookmark` have none.
+    pub fn field_status(&self, key: DraftFieldKey) -> Option<FieldStatus> {
+        match key {
+            DraftFieldKey::Directory => Some(self.directory.clone()),
+            DraftFieldKey::Branch => Some(self.branch.clone()),
+            DraftFieldKey::Target => Some(self.target.clone()),
+            DraftFieldKey::Bookmark => self.bookmark.as_ref().map(|status| FieldStatus {
+                state: status.state,
+                reason: status.reason.clone(),
+            }),
+            DraftFieldKey::Prefix => None,
+        }
+    }
 }
 
 /// `showStatus` in `checkout-draft.js`: check the worktree directory and branch fields, run Hg
@@ -990,6 +1026,25 @@ pub struct DraftDisplay {
     pub target: DraftFieldView,
     pub target_icon: TargetIcon,
     pub hint: String,
+}
+
+impl DraftDisplay {
+    /// Apply `showStatus`'s `status(field, result)` title overrides after `draw` built the field
+    /// views: a non-empty reason replaces the field's value-based title, while clear statuses
+    /// leave the existing titles untouched.
+    pub fn apply_statuses(&mut self, statuses: &DraftStatuses) {
+        fn apply(view: &mut DraftFieldView, status: Option<FieldStatus>) {
+            if let Some(title) = status.as_ref().and_then(FieldStatus::title_override) {
+                view.title = title.to_string();
+            }
+        }
+        apply(&mut self.directory, statuses.field_status(DraftFieldKey::Directory));
+        apply(&mut self.branch, statuses.field_status(DraftFieldKey::Branch));
+        apply(&mut self.target, statuses.field_status(DraftFieldKey::Target));
+        if let Some(view) = self.bookmark.as_mut() {
+            apply(view, statuses.field_status(DraftFieldKey::Bookmark));
+        }
+    }
 }
 
 /// `draw` recomputes `p.target` via `typedTarget` whenever the target field carries an edit:
@@ -1116,6 +1171,35 @@ pub fn hg_controls(tree: &DraftTree) -> HgControls {
         None
     };
     HgControls { bookmark_disabled, message: Some(message.to_string()), retry }
+}
+
+/// Outcome of clicking the retry control in `hg-draft.js::controls`: either the click was
+/// abandoned (declined trust or stale page/tree) or the caller should proceed with
+/// `load(p, tree)` and `draw(p)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HgRetryFlow {
+    Aborted,
+    Continue,
+}
+
+/// Pure part of the retry button click handler: when `needsTrust` is set, a confirmed share on
+/// the still-current, still-selected tree clears `needsTrust`, marks it selectable and continues;
+/// declining or losing the page/tree aborts without mutating the tree. Ordinary retries and
+/// already-trusted trees continue unconditionally, as the JavaScript handler does.
+pub fn resolve_hg_retry(
+    tree: &mut DraftTree,
+    accepted: bool,
+    page_current: bool,
+    tree_selected: bool,
+) -> HgRetryFlow {
+    if tree.needs_trust {
+        if !accepted || !page_current || !tree_selected {
+            return HgRetryFlow::Aborted;
+        }
+        tree.needs_trust = false;
+        tree.selectable = true;
+    }
+    HgRetryFlow::Continue
 }
 
 /// Submitted `ref` object stored under an Hg target map entry (`addTarget` in `hg-draft.js`).
@@ -1675,6 +1759,9 @@ pub enum HgReadyStep {
     ReadTree,
     AwaitRoot,
     ReadSavedSource,
+    /// `ready(p, tree)` returned undefined because the page is no longer current or another
+    /// worktree is selected after an await.
+    Cancelled,
     Error(String),
     Ready,
 }
@@ -1689,18 +1776,21 @@ pub struct HgReadyFacts<'a> {
     pub tree_failed: Option<&'a str>,
     /// The single `await read(p, tree)` attempt already ran.
     pub tree_read_attempted: bool,
-    /// `p.root.reading` is still in flight.
     pub root_reading: bool,
     pub target: &'a HgTargetChoice,
     pub target_ref_loaded: bool,
     pub saved_source: Option<&'a str>,
     /// The `await read(p, savedSource)` attempt already ran.
     pub saved_source_attempted: bool,
+    /// `current(p)` still holds for the draft page owning this `ready` call.
+    pub page_current: bool,
+    /// `p.tree === tree` still holds for this `ready` call.
+    pub tree_selected: bool,
 }
 
 /// Pure decision for `ready(p, tree)`: check order follows the async function exactly — mainline
-/// read, tree references read, tree failure, unresolved target after awaiting root, then the
-/// target reference (retrying its `savedSource` Share once).
+/// read, tree references read, current-page/tree guard, tree failure, unresolved target after
+/// awaiting root, then the target reference (retrying its `savedSource` Share once).
 pub fn hg_ready_step(facts: &HgReadyFacts<'_>) -> HgReadyStep {
     let has_target_edit = facts.edits_target.is_some_and(|value| !value.trim().is_empty());
     if has_target_edit && facts.mainlines_pending {
@@ -1709,6 +1799,9 @@ pub fn hg_ready_step(facts: &HgReadyFacts<'_>) -> HgReadyStep {
     let failed = facts.tree_failed.filter(|message| !message.is_empty());
     if !facts.tree_refs && failed.is_none() && !facts.tree_read_attempted {
         return HgReadyStep::ReadTree;
+    }
+    if !facts.page_current || !facts.tree_selected {
+        return HgReadyStep::Cancelled;
     }
     if let Some(message) = failed {
         return HgReadyStep::Error(message.to_string());
@@ -2713,6 +2806,59 @@ mod tests {
     }
 
     #[test]
+    fn field_statuses_expose_badges_and_override_display_titles() {
+        let wt = tree("/w/.worktrees/feat/login", "feat/topic", Some("id"));
+        let edits = DraftEdits::default();
+        let bookmark_status = BookmarkStatus {
+            value: "bad".into(),
+            available: vec![],
+            state: "invalid",
+            reason: "Bookmark name: Invalid".into(),
+        };
+        let mut display = draft_display(&wt, "/w/.worktrees", &edits, true, None, None, Some(&bookmark_status));
+        assert_eq!(display.directory.title, "/w/.worktrees/feat/login");
+        assert_eq!(display.branch.title, "topic");
+        assert_eq!(display.target.title, "");
+        assert_eq!(display.bookmark.as_ref().map(|field| field.title.as_str()), Some("bad"));
+
+        let statuses = DraftStatuses {
+            directory: FieldStatus { state: "conflict", reason: "Worktree name in use.".into() },
+            branch: FieldStatus { state: "invalid", reason: "Invalid branch name.".into() },
+            bookmark: Some(bookmark_status),
+            target: FieldStatus { state: "invalid", reason: "Choose an existing mainline.".into() },
+        };
+        assert_eq!(statuses.directory.badge(), "Conflict");
+        assert_eq!(statuses.branch.badge(), "Invalid");
+        assert!(statuses.directory.aria_invalid());
+        assert_eq!(statuses.target.title_override(), Some("Choose an existing mainline."));
+        assert_eq!(
+            statuses.field_status(DraftFieldKey::Bookmark).as_ref().map(|status| status.badge()),
+            Some("Invalid")
+        );
+        assert_eq!(statuses.field_status(DraftFieldKey::Prefix), None);
+        display.apply_statuses(&statuses);
+        assert_eq!(display.directory.title, "Worktree name in use.");
+        assert_eq!(display.branch.title, "Invalid branch name.");
+        assert_eq!(display.bookmark.as_ref().map(|field| field.title.as_str()), Some("Bookmark name: Invalid"));
+        assert_eq!(display.target.title, "Choose an existing mainline.");
+        assert_eq!(display.prefix.title, "feat");
+
+        let clear = DraftStatuses {
+            directory: FieldStatus { state: "new", reason: String::new() },
+            branch: FieldStatus::clear(),
+            bookmark: None,
+            target: FieldStatus::clear(),
+        };
+        assert_eq!(clear.directory.badge(), "New");
+        assert!(!clear.directory.aria_invalid());
+        assert_eq!(clear.directory.title_override(), None);
+        display.apply_statuses(&clear);
+        assert_eq!(display.directory.title, "Worktree name in use.");
+        assert_eq!(display.branch.title, "Invalid branch name.");
+        assert_eq!(display.target.title, "Choose an existing mainline.");
+    }
+
+    #[test]
     fn draft_statuses_cover_directory_branch_bookmark_and_target() {
         let rows = vec![
             tree("/w", "main", Some("root")),
@@ -2883,6 +3029,31 @@ mod tests {
         let pending = hg_controls(&draft);
         assert_eq!(pending.message.as_deref(), Some("Loading branches and bookmarks…"));
         assert_eq!(pending.retry, None);
+    }
+
+    #[test]
+    fn resolve_hg_retry_confirms_trust_only_for_current_selected_tree() {
+        let mut draft = tree("/w/.worktrees/a", "feat/a", Some("id"));
+        draft.needs_trust = true;
+
+        assert_eq!(resolve_hg_retry(&mut draft, false, true, true), HgRetryFlow::Aborted);
+        assert!(draft.needs_trust);
+        assert!(!draft.selectable);
+        assert_eq!(resolve_hg_retry(&mut draft, true, false, true), HgRetryFlow::Aborted);
+        assert_eq!(resolve_hg_retry(&mut draft, true, true, false), HgRetryFlow::Aborted);
+        assert!(draft.needs_trust);
+
+        assert_eq!(resolve_hg_retry(&mut draft, true, true, true), HgRetryFlow::Continue);
+        assert!(!draft.needs_trust);
+        assert!(draft.selectable);
+        assert_eq!(hg_load_action(&draft), HgLoadAction::Read);
+        assert_eq!(begin_hg_read(&mut draft), HgReadStart::Start);
+
+        let mut failed = tree("/w/.worktrees/b", "feat/b", Some("id-b"));
+        failed.failed = Some("boom".into());
+        assert_eq!(resolve_hg_retry(&mut failed, false, false, false), HgRetryFlow::Continue);
+        assert_eq!(failed.failed.as_deref(), Some("boom"));
+        assert!(!failed.selectable);
     }
 
     #[test]
@@ -3138,6 +3309,8 @@ mod tests {
             target_ref_loaded: false,
             saved_source: None,
             saved_source_attempted: false,
+            page_current: true,
+            tree_selected: true,
         }
     }
 
@@ -3183,6 +3356,42 @@ mod tests {
 
         let null = HgTargetChoice::Null;
         assert_eq!(hg_ready_step(&ready_facts(&null)), HgReadyStep::Ready);
+    }
+
+    #[test]
+    fn hg_ready_step_cancels_after_awaits_when_page_or_tree_changes() {
+        let key = HgTargetChoice::Value("[\"bookmark\",\"private\",\"/other\"]".into());
+        let mut facts = ready_facts(&key);
+        facts.tree_refs = false;
+        facts.page_current = false;
+        // The tree read still starts for a stale page, matching `if (!tree.refs && !tree.failed) await read`.
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::ReadTree);
+        facts.tree_read_attempted = true;
+        facts.tree_failed = Some("read failed".into());
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Cancelled);
+
+        let undefined = HgTargetChoice::Undefined;
+        let mut facts = ready_facts(&undefined);
+        facts.page_current = false;
+        facts.root_reading = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Cancelled);
+
+        let mut facts = ready_facts(&undefined);
+        facts.root_reading = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::AwaitRoot);
+        facts.root_reading = false;
+        facts.tree_selected = false;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Cancelled);
+
+        let mut facts = ready_facts(&key);
+        facts.saved_source = Some("/other");
+        facts.target_ref_loaded = false;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::ReadSavedSource);
+        facts.saved_source_attempted = true;
+        facts.target_ref_loaded = true;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Ready);
+        facts.page_current = false;
+        assert_eq!(hg_ready_step(&facts), HgReadyStep::Cancelled);
     }
 
     #[test]
