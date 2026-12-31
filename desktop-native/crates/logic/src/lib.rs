@@ -36,6 +36,7 @@ pub mod transcript;
 pub mod tree;
 pub mod usage;
 pub mod workbench;
+pub mod worktree_snapshot;
 
 pub use api::{ApiError, EventMessage, EventStream, Service};
 pub use state::{AppState, InputMode, LogicError, LogicResult, MessageMode};

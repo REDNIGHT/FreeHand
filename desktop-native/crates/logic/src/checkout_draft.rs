@@ -151,14 +151,18 @@ pub struct DraftEdits {
     pub target: Option<String>,
 }
 
-/// Mutable draft form state touched by `edit`: fields, override edits, manual-branch latch,
-/// selected tree row index, invalid-tree flag and current plan action.
+/// Mutable draft form state touched by `edit`/`select`: fields, override edits, manual-branch
+/// latch, selected/source tree row indexes, parent-derived state, active chooser field,
+/// invalid-tree flag and current plan action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftFormState {
     pub fields: DraftFields,
     pub edits: DraftEdits,
     pub manual_branch: bool,
     pub tree: Option<usize>,
+    pub source: Option<usize>,
+    pub from_parent: bool,
+    pub active: Option<DraftFieldKey>,
     pub invalid_tree: bool,
     pub plan_action: String,
 }
@@ -170,6 +174,9 @@ impl Default for DraftFormState {
             edits: DraftEdits::default(),
             manual_branch: false,
             tree: None,
+            source: None,
+            from_parent: false,
+            active: None,
             invalid_tree: false,
             plan_action: "use".into(),
         }
@@ -187,6 +194,7 @@ pub fn edit_field(
     worktree_base: &str,
     source: &DraftTree,
 ) {
+    state.active = Some(key);
     state.fields.set(key, raw);
     if key == DraftFieldKey::Target {
         state.edits.target = Some(raw.to_string());
@@ -231,6 +239,24 @@ pub fn edit_field(
         BranchEdit::Clear => state.edits.branch = None,
         BranchEdit::Set(value) => state.edits.branch = Some(value),
     }
+}
+
+/// `select(p, tree)` form-state reset when a worktree row is clicked: clear invalid/manual/parent
+/// flags, drop directory/prefix/branch/bookmark edits (the target edit survives), point both
+/// source and tree at the clicked row, return the plan to `use` and close the chooser. The
+/// current-page guard, Hg reference load, redraw and scroll-into-view stay with the caller.
+pub fn select_tree(state: &mut DraftFormState, tree_index: usize) {
+    state.invalid_tree = false;
+    state.manual_branch = false;
+    state.from_parent = false;
+    state.edits.directory = None;
+    state.edits.prefix = None;
+    state.edits.branch = None;
+    state.edits.bookmark = None;
+    state.source = Some(tree_index);
+    state.tree = Some(tree_index);
+    state.plan_action = "use".into();
+    state.active = None;
 }
 
 /// `checkoutPlan` in `checkout-draft.js`: creation overrides the current plan, otherwise a manual
@@ -670,13 +696,23 @@ pub fn bookmark_choices(status: &BookmarkStatus, query: &str) -> Vec<BookmarkRow
     rows
 }
 
-/// Visibility and preprocessing decided by `drawPanel`: the active field's trimmed lower-cased
-/// value drives the chooser filter, and the worktree list is shown only when no field is active
-/// or the directory field is active.
+/// Empty-list note appended by `drawPanel`/`drawTrees` when the chooser has no child rows.
+pub const NO_MATCHES: &str = "No matches";
+
+/// `drawPanel`: after filling the chooser, append `"No matches"` only when no row was added.
+pub fn panel_no_matches(child_count: usize) -> Option<&'static str> {
+    (child_count == 0).then_some(NO_MATCHES)
+}
+
+/// Visibility, preprocessing and chooser classes decided by `drawPanel`: the active field's
+/// trimmed lower-cased value drives the chooser filter, the worktree list is shown only when no
+/// field is active or the directory field is active, and the options element toggles hidden/class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelState {
     pub query: String,
     pub show_trees: bool,
+    pub options_hidden: bool,
+    pub options_class: &'static str,
     pub heading: Option<String>,
 }
 
@@ -691,6 +727,14 @@ pub fn panel_state(active: Option<DraftFieldKey>, fields: &DraftFields) -> Panel
     };
     let query = value.map(|text| text.trim().to_lowercase()).unwrap_or_default();
     let show_trees = matches!(active, None | Some(DraftFieldKey::Directory));
+    let options_class = match (show_trees, active) {
+        (true, _) => "draft-options",
+        (false, Some(DraftFieldKey::Prefix)) => "draft-options draft-prefixes",
+        (false, Some(DraftFieldKey::Branch)) => "draft-options draft-branches",
+        (false, Some(DraftFieldKey::Bookmark)) => "draft-options draft-bookmarks",
+        (false, Some(DraftFieldKey::Target)) => "draft-options draft-targets",
+        (false, Some(DraftFieldKey::Directory) | None) => "draft-options",
+    };
     let heading = if show_trees {
         None
     } else {
@@ -703,7 +747,7 @@ pub fn panel_state(active: Option<DraftFieldKey>, fields: &DraftFields) -> Panel
         };
         Some(label.to_string())
     };
-    PanelState { query, show_trees, heading }
+    PanelState { query, show_trees, options_hidden: show_trees, options_class, heading }
 }
 
 /// Field status badge (`status(field, result)` in `checkout-draft.js`): badge text is derived from
@@ -1708,13 +1752,52 @@ mod tests {
         let previous_tree = state.tree;
         state.plan_action = "worktree".into();
         edit_field(&mut state, DraftFieldKey::Target, "main", None, &rows, "/w/.worktrees", &source);
+        assert_eq!(state.active, Some(DraftFieldKey::Target));
         assert_eq!(state.edits.target.as_deref(), Some("main"));
         assert_eq!(state.plan_action, "worktree");
         assert_eq!(state.tree, previous_tree);
 
         edit_field(&mut state, DraftFieldKey::Bookmark, "bm", None, &rows, "/w/.worktrees", &source);
+        assert_eq!(state.active, Some(DraftFieldKey::Bookmark));
         assert_eq!(state.edits.bookmark.as_deref(), Some("bm"));
         assert_eq!(state.plan_action, "use");
+    }
+
+    #[test]
+    fn select_tree_resets_form_flags_and_keeps_target_edit() {
+        let mut state = DraftFormState::default();
+        state.fields.directory = "old-dir".into();
+        state.fields.prefix = "old".into();
+        state.edits = DraftEdits {
+            directory: Some("old-dir".into()),
+            prefix: Some("old".into()),
+            branch: Some("topic".into()),
+            bookmark: Some("mark".into()),
+            target: Some("main".into()),
+        };
+        state.manual_branch = true;
+        state.from_parent = true;
+        state.active = Some(DraftFieldKey::Branch);
+        state.invalid_tree = true;
+        state.source = Some(0);
+        state.tree = Some(0);
+        state.plan_action = "worktree".into();
+
+        select_tree(&mut state, 2);
+        assert!(!state.invalid_tree);
+        assert!(!state.manual_branch);
+        assert!(!state.from_parent);
+        assert_eq!(state.edits.directory, None);
+        assert_eq!(state.edits.prefix, None);
+        assert_eq!(state.edits.branch, None);
+        assert_eq!(state.edits.bookmark, None);
+        assert_eq!(state.edits.target.as_deref(), Some("main"));
+        assert_eq!(state.source, Some(2));
+        assert_eq!(state.tree, Some(2));
+        assert_eq!(state.plan_action, "use");
+        assert_eq!(state.active, None);
+        assert_eq!(state.fields.prefix, "old");
+        assert_eq!(state.fields.directory, "old-dir");
     }
 
     #[test]
@@ -2168,24 +2251,35 @@ mod tests {
         let none = panel_state(None, &fields);
         assert_eq!(none.query, "");
         assert!(none.show_trees);
+        assert!(none.options_hidden);
+        assert_eq!(none.options_class, "draft-options");
         assert_eq!(none.heading, None);
         let directory = panel_state(Some(DraftFieldKey::Directory), &fields);
         assert_eq!(directory.query, "dir");
         assert!(directory.show_trees);
+        assert!(directory.options_hidden);
+        assert_eq!(directory.options_class, "draft-options");
         assert_eq!(directory.heading, None);
         let prefix = panel_state(Some(DraftFieldKey::Prefix), &fields);
         assert_eq!(prefix.query, "feat");
         assert!(!prefix.show_trees);
+        assert!(!prefix.options_hidden);
+        assert_eq!(prefix.options_class, "draft-options draft-prefixes");
         assert_eq!(prefix.heading.as_deref(), Some("Prefix"));
         let branch = panel_state(Some(DraftFieldKey::Branch), &fields);
         assert_eq!(branch.query, "feature/x");
+        assert_eq!(branch.options_class, "draft-options draft-branches");
         assert_eq!(branch.heading.as_deref(), Some("Branch"));
         let bookmark = panel_state(Some(DraftFieldKey::Bookmark), &fields);
         assert_eq!(bookmark.query, "bm");
+        assert_eq!(bookmark.options_class, "draft-options draft-bookmarks");
         assert_eq!(bookmark.heading.as_deref(), Some("Bookmark"));
         let target = panel_state(Some(DraftFieldKey::Target), &fields);
         assert_eq!(target.query, "main");
+        assert_eq!(target.options_class, "draft-options draft-targets");
         assert_eq!(target.heading.as_deref(), Some("Mainline"));
+        assert_eq!(panel_no_matches(0), Some("No matches"));
+        assert_eq!(panel_no_matches(3), None);
     }
 
     #[test]
