@@ -145,6 +145,7 @@ def test_flow_mutations_require_live_pin_and_same_flow_target(board, flow):
         flow(sid, 'config', target, error='in your flow')
         flow(sid, 'config', target, '--compact', 'off', error='in your flow')
         flow(sid, 'queue', target, error='in your flow')
+        flow(sid, 'move', target, 'done', error='in your flow')
         flow(sid, 'send', target, text='must not send', error='in your flow')
     code, _ = board.client.request('/api/workbench/flow', dict(session=sid, op='create', flow=other, title='bad'))
     assert code == 409
@@ -155,6 +156,8 @@ def test_flow_mutations_require_live_pin_and_same_flow_target(board, flow):
     child.busy = False
     board.post('unpin', id=sid)
     assert flow(sid, 'list')['current']['stage'] == 'prep'
+    for op in ('start', 'pause', 'resume'):
+        flow(sid, op, error='pinned')
     flow(sid, 'create', 'not pinned', error='pinned')
     flow(sid, 'queue', task, error='pinned')
     flow(sid, 'send', task, text='not pinned either', error='pinned')
@@ -333,3 +336,79 @@ def test_flow_selects_saved_connection_by_name_or_id_and_applies_model_defaults(
     flow(manager, 'config', other, '--model', 'large')
     assert flow(manager, 'config', other)['effort'] == 'high'
     assert session.read_settings() == defaults and not board.fake.requests
+
+
+def test_manager_moves_tasks_and_orders_queue_by_execution(board, flow, manager):
+    a, b, c = (board.create() for _ in range(3))
+
+    def queue():
+        return [r['id'] for r in flow(manager, 'show')['tasks'] if r['stage'] == 'queued']
+
+    flow(manager, 'move', a, 'done')
+    assert board.task(a)['stage'] == 'done' and not board.config(a)['read_only']
+    flow(manager, 'move', a, 'prep')
+    assert board.task(a)['stage'] == 'prep' and board.config(a)['read_only']
+    flow(manager, 'move', a, 'queued')
+    flow(manager, 'queue', b)
+    flow(manager, 'move', c, 'done')
+    flow(manager, 'queue', c, '--before', b, '--run', '-', text='只检查手机号注册')
+    assert queue() == [a, c, b]
+    saved = board.task(c)
+    assert saved['run'] == '只检查手机号注册'
+    flow(manager, 'queue', c, '--first')
+    assert queue() == [c, a, b]
+    flow(manager, 'queue', c, '--last')
+    assert queue() == [a, b, c]
+    flow(manager, 'queue', c, '--after', a)
+    assert queue() == [a, c, b] and board.task(c) == saved
+    flow(manager, 'move', c, 'prep')
+    flow(manager, 'move', b, 'done')
+    assert queue() == [a] and board.task(c)['queued_at'] is None
+    assert board.task(c)['run'] == saved['run'] and board.task(b)['stage'] == 'done'
+    assert not board.state()['active'] and not board.fake.requests
+
+
+def test_manager_invalid_moves_leave_tasks_and_order_alone(board, flow, manager):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    before = board.task(a), board.task(b), board.state()['order']
+    for target in (b, manager, 'missing'):
+        flow(manager, 'queue', b, '--after', target, '--run', '不应保存', error='Flow changed')
+    flow(manager, 'queue', a, '--before', a, error='Flow changed')
+    flow(manager, 'queue', b, '--run', ' ', error='non-empty')
+    child = board.client.hub.controller(b)
+    child.stopping = True
+    try:
+        flow(manager, 'queue', b, '--first', '--run', '不应保存', error='Wait until idle')
+    finally:
+        child.stopping = False
+    assert (board.task(a), board.task(b), board.state()['order']) == before
+    assert not board.fake.requests
+
+
+def test_manager_controls_flow_and_resumes_before_next_task(board, flow, manager):
+    from freehand import waterfall
+
+    a, b = board.create(), board.create()
+    board.queue(b)
+    flow(manager, 'move', a, 'done')
+    flow(manager, 'queue', a, '--first', '--run', '执行新版检查')
+    release = threading.Event()
+    board.fake.script[:] = [lambda _: release.wait(20) and [say('interrupted')], [say('resumed')], [say('next')]]
+    flow(manager, 'resume', error='not paused')
+    try:
+        assert flow(manager, 'start')['running'] == a
+        wait_until(lambda: board.fake.requests)
+        assert '执行新版检查' in str(board.fake.requests[0]['input'])
+        flow(manager, 'start', error='Already running')
+        flow(manager, 'move', a, 'done', error='can be moved')
+        assert not flow(manager, 'pause')['active']
+        assert board.state()['held'] and board.task(a)['stop']['reason'] == 'paused'
+        flow(manager, 'queue', a, error='can be moved')
+    finally:
+        release.set()
+    wait_until(lambda: not board.client.hub.controller(a).busy)
+    assert flow(manager, 'resume')['running'] == a
+    wait_until(lambda: not board.state()['active'])
+    assert waterfall.RESUME in str(board.fake.requests[1]['input'])
+    assert len(board.fake.requests) == 3 and board.task(a)['stage'] == board.task(b)['stage'] == 'done'

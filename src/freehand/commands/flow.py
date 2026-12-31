@@ -49,6 +49,35 @@ def inspect(hub, project, sid, data):
     return dict(result, flow=summary(flow), tasks=tasks)
 
 
+DESTINATIONS = ('prep', 'queued', 'done')
+CONTROLS = ('start', 'pause', 'resume')
+
+
+def move_task(board, tree, fid, rows, row, data):
+    stage = 'queued' if data['op'] == 'queue' else data.get('stage')
+    require(row['stage'] in DESTINATIONS and stage in DESTINATIONS,
+            'Only preparation, queued and done tasks can be moved.', 409)
+    positions = [key for key in ('front', 'back', 'before', 'after') if key in data]
+    require(len(positions) <= 1 and (not positions or stage == 'queued'), 'Choose one queue position.')
+    require(stage != row['stage'] or positions, 'Task already in this stage. Queue a preparation or done task, '
+            'or specify a queue position.', 409)
+    where = positions[0] if positions else None
+    after = where in ('back', 'after')
+    anchor = None
+    if where in ('front', 'back'):
+        ordered = reversed(rows) if after else rows
+        anchor = next((r['id'] for r in ordered if r['stage'] == 'queued' and r is not row), None)
+    elif where:
+        anchor = data[where]
+        require(anchor, 'Supply a queued task ID.')
+    if 'run' in data:
+        require(stage == 'queued' and row['stage'] != 'queued', 'Use config --run for a task already queued.')
+        # Save the next message with the stage, after the scheduler checks that the task may join the queue.
+        row['run'] = flow_config.options(data)['run']
+    board.change(tree, fid, rows, row, stage, anchor=anchor, after=after)
+    return stage
+
+
 def operate(hub, parent, data):
     """Workbench holds the waterfall lock across membership checks and the requested change."""
     op, sid = data.get('op'), parent.dir.name
@@ -57,7 +86,7 @@ def operate(hub, parent, data):
     require(project and info.get('interactive'), 'Choose a project conversation.', 409)
     if op in ('list', 'show'):
         return inspect(hub, project, sid, data)
-    require(op in ('create', 'config', 'send', 'queue'), 'Unknown flow operation.')
+    require(op in ('create', 'config', 'send', 'queue', 'move', *CONTROLS), 'Unknown flow operation.')
     require(session.trust(Path(project)) is True and project_access.listed(hub, Path(project), sid),
             'Choose a trusted project.', 409)
     board = hub.waterfall
@@ -70,7 +99,16 @@ def operate(hub, parent, data):
         require(parent.busy and parent.checkout_turn is not None and not parent.closed and not parent.stopping
                 and not parent.pending_checkout and not parent.waiting, 'Use an active desktop or web turn.', 409)
         parent.check_input()
+        if op in CONTROLS:
+            if op == 'resume':
+                require(flow['held'] or fid in board.problems, 'This flow is not paused.', 409)
+            try:
+                board.action('pause' if op == 'pause' else 'start', dict(path=project, flow=fid))
+            finally:
+                parent.emit({'type': 'waterfall_changed', 'project': project})
+            return dict(flow=fid, active=fid in board.active, running=board.active.get(fid))
         if op == 'create':
+            stage = 'prep'
             title = data.get('title')
             require(isinstance(title, str) and title.strip() and len(title) <= 200, 'Supply a task title.')
             opts = flow_config.options(data)
@@ -92,11 +130,10 @@ def operate(hub, parent, data):
                     child.check_input()
                     require(not child.stopping, 'Wait for the task to stop.', 409)
                     return dict(id=task, result=dispatch.send_message(child, data.get('text')))
-            require(row['stage'] == 'prep', 'Only a preparation task can join the queue.', 409)
-            board.change(tree, fid, rows, row, 'queued')
+            stage = move_task(board, tree, fid, rows, row, data)
         board.notify(project)
         parent.emit({'type': 'waterfall_changed', 'project': project})
-        return dict(id=task, stage='prep' if op == 'create' else 'queued')
+        return dict(id=task, stage=stage)
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -124,8 +161,21 @@ def register(sub: argparse._SubParsersAction) -> None:
         command_parser.add_argument('--effort', help='reasoning level supported by the selected model')
         command_parser.add_argument('--compact', help='compaction threshold: tokens, percentage, auto or off')
     actions.add_parser('send', help='send stdin to an idle task now').add_argument('target', metavar='TASK')
-    actions.add_parser('queue', help='append a preparation task; a running flow may execute it').add_argument(
-        'target', metavar='TASK')
+    move = actions.add_parser('move', help='move a task between prep, queued and done; never starts an idle flow')
+    move.add_argument('target', metavar='TASK')
+    move.add_argument('stage', choices=DESTINATIONS)
+    queue = actions.add_parser('queue', help='enqueue prep/done or reorder queued tasks in execution order',
+                               description='Defaults to the back. An active flow may execute the task immediately.')
+    queue.add_argument('target', metavar='TASK')
+    queue.add_argument('--run', help='replace execution message when entering the queue; - reads stdin')
+    position = queue.add_mutually_exclusive_group()
+    position.add_argument('--first', dest='front', action='store_true', default=None, help='execute first')
+    position.add_argument('--last', dest='back', action='store_true', default=None, help='execute last')
+    position.add_argument('--before', metavar='TASK', help='execute before this queued task')
+    position.add_argument('--after', metavar='TASK', help='execute after this queued task')
+    actions.add_parser('start', help='start scheduling this flow now')
+    actions.add_parser('pause', help='pause this flow and interrupt its current execution')
+    actions.add_parser('resume', help='continue this paused flow, resuming stopped work first')
 
 
 def command(args: argparse.Namespace) -> int:
@@ -134,13 +184,12 @@ def command(args: argparse.Namespace) -> int:
         require(current and Path(current).resolve().parent == session.sessions_dir().resolve(),
                 'Run from a Freehand conversation.')
         body = dict(session=Path(current).name, op=args.operation)
-        for key in ('flow', 'archived', 'title', 'target'):
-            if hasattr(args, key):
+        for key in ('flow', 'archived', 'title', 'target', 'stage', 'front', 'back', 'before', 'after',
+                    *flow_config.OPTIONS):
+            if getattr(args, key, None) is not None:
                 body[key] = getattr(args, key)
-        if args.operation in ('create', 'config'):
-            body.update({key: getattr(args, key) for key in flow_config.OPTIONS if getattr(args, key) is not None})
-            if body.get('run') == '-':
-                body['run'] = sys.stdin.read()
+        if body.get('run') == '-':
+            body['run'] = sys.stdin.read()
         if args.operation == 'send':
             body['text'] = sys.stdin.read(32001)
         result = daemon._call(worktree.local_service(), '/api/workbench/flow', body, timeout=30)

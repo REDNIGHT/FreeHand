@@ -335,3 +335,38 @@ def test_hg_remote_row_requires_default_for_multiple_paths(client, repo, tmp_pat
     code, plan = operation(client, c, state, 'push-info')
     assert code == 200 and plan['remoteName'] == 'default-push' and plan['repository'] == 'second'
     assert plan['pullAddress'] == str(tmp_path / 'first')
+
+
+def test_share_remote_wins_over_same_name_and_rechecks_before_transfer(client, repo, task, tmp_path):
+    c, sent = task
+    root = c.cwd
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    session.set_trust(root, True)
+    primary, private = tmp_path / 'primary', tmp_path / 'private'
+    for folder, target in [(repo, primary), (root, private)]:
+        hg(repo, 'clone', str(repo), str(target))
+        session.set_trust(target, True)
+        hgremote.edit(folder, 'default', str(target), True)
+    original = hg(primary, 'log', '-r', 'tip', '-T', '{node}')
+    hg_targets.edit(root, 'share only')
+    state = hg_targets.info(client, c)
+    code, plan = operation(client, c, state, 'push-info')
+    assert code == 200 and plan['url'] == plan['pullUrl'] == str(private)
+    code, review = operation(client, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, preview=review['preview'], confirm=True)
+    hgremote.edit(root, 'default', str(private), False)
+    assert operation(client, c, state, 'push', **args)[0] == 409
+    assert operation(client, c, state, 'push-info')[1]['url'] == str(primary)
+    hgremote.edit(root, 'default', str(private), True)
+    assert operation(client, c, state, 'push', **args) == (200, {'total': 1})
+    assert hg(private, 'log', '-r', 'tip', '-T', '{node}') == state['sourceId']
+    hg(private, 'update', 'tip')
+    hg_targets.edit(private, 'from private')
+    code, review = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args['preview'] = review['preview']
+    assert operation(client, c, state, 'pull', **args) == (200, {'total': 1})
+    assert (root / 'code').read_text() == 'from private' and not sent
+    assert (repo / 'code').read_text() == 'initial\n'
+    assert hg(primary, 'log', '-r', 'tip', '-T', '{node}') == original

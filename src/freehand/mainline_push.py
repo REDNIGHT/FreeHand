@@ -77,13 +77,14 @@ def _hg_checkout(state: dict) -> dict:
 
 
 def _hg(bench, state: dict, data: dict) -> dict:
-    main, root = Path(state['mainRoot']), Path(state['root'])
+    root = Path(state['root'])
+    owner = hgremote.remote_root(root, Path(state['mainRoot']))
     node, branch, action = state['sourceId'], state['branch'], data['action']
-    paths = {path['name']: path for path in hgremote.paths(main)}
+    paths = {path['name']: path for path in hgremote.paths(owner)}
     if not paths:
         require(action == 'push-info', CHANGED, 409)
         return {}
-    send, receive = remote_choices.hg_targets(main, branch, paths)
+    send, receive = remote_choices.hg_targets(owner, branch, paths)
     if not (send or receive) or (send and send not in paths) or (receive and receive not in paths):
         require(action == 'push-info', CHANGED, 409)
         return {'chooseRemote': True}
@@ -97,7 +98,7 @@ def _hg(bench, state: dict, data: dict) -> dict:
         if not preview:
             _hg_checkout(state)
         request = dict(pull, action='incoming' if preview else 'pull', confirm=True, preview=data.get('preview'))
-        result = hgremote.operate(main, request, branch=branch)
+        result = hgremote.operate(owner, request, branch=branch)
         if preview:
             return {'total': result['total'], 'preview': result['preview']}
         bench.idle_folder(root, tree_action='merge')
@@ -114,11 +115,11 @@ def _hg(bench, state: dict, data: dict) -> dict:
                 return {'total': result['total']}
         return {'integrate': '已拉取，存在分叉或多个分支头', 'remote': pull['name'], 'heads': heads[:10]}
     # An empty remote has no named branches. Check its incoming changes without requiring a remote branch.
-    incoming = hgremote.operate(main, dict(push, action='incoming', confirm=True), check_branch=branch)
+    incoming = hgremote.operate(owner, dict(push, action='incoming', confirm=True), check_branch=branch)
     if incoming['total']:
         return {'integrate': '远端有未整合提交', 'remote': push['name'], 'incoming': incoming['total']}
     request = dict(push, action='push' if action == 'push' else 'outgoing', confirm=True, preview=data.get('preview'))
-    result = hgremote.operate(main, request, revision=node)
+    result = hgremote.operate(owner, request, revision=node)
     return {k: result[k] for k in ('total', 'preview') if k in result}
 
 

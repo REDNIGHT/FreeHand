@@ -247,12 +247,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const composer = trigger === anchor;
-      const canSync = composer && !s.preview && s.sourceId && !s.branch_error
-        && s.branch === (s.assigned_branch ?? s.branch)
-        && (s.noMainline || (s.sourceId === s.targetId && isMainline(s)));
-      const merge = composer && !canSync && (s.target || s.targetBookmark);
+      const showRemote = composer && !s.branch_error && s.branch === (s.assigned_branch ?? s.branch)
+        && (s.preview ? !s.targetBookmark && (s.target === '' || s.target === s.branch)
+          : s.sourceId && (s.noMainline || (s.sourceId === s.targetId && isMainline(s))));
+      const merge = composer && !showRemote && (s.target || s.targetBookmark);
       const rows = entriesFor(s, here, heading, merge ? footer : null, bookmarks, composer);
-      if (canSync) {
+      if (showRemote) {
         const key = JSON.stringify([s.branch, s.bookmark, s.sourceId, s.noMainline]);
         if (remoteActions?.key !== key) remoteActions = { key, row: remoteRow(s, here) };
         footer.append(remoteActions.row);
@@ -337,10 +337,30 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       closeMenus();
       return freehandPanels.openPanel('git', { tab: 'Remotes' });
     });
-    row.append(link);
-    request('push-info').then(plan => {
+    const actions = el('div', 'merge-actions');
+    const push = button('mainline-push', '', icon('cloud'), tr('Push'));
+    const pull = button('mainline-pull', '', icon('cloud'), tr('Pull'));
+    push.disabled = pull.disabled = true;
+    actions.append(push, pull);
+    row.append(link, actions);
+    if (!s.preview) requestAnimationFrame(loadPlan);
+    return row;
+
+    async function loadPlan() {
+      if (!row.isConnected || here !== placeKey()) return;
+      let plan;
+      try {
+        plan = await request('push-info');
+      } catch (err) {
+        actions.remove();
+        caption.textContent = tr('Unavailable');
+        link.title = err.message;
+        return;
+      }
+      if (!row.isConnected || here !== placeKey()) return;
       link.title = plan.pushAddress || tr('Remotes');
       if (!plan.remote && !plan.pullRemote) {
+        actions.remove();
         caption.textContent = plan.chooseRemote ? tr('Choose a remote') : tr('Add remote');
         if (!plan.chooseRemote) {
           link.title = `${tr('Project')} → ${tr('Remotes')}`;
@@ -349,18 +369,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         return;
       }
       caption.textContent = [plan.remoteName, plan.repository].filter(Boolean).join(' · ');
-      const actions = el('div', 'merge-actions');
-      if (plan.remote) actions.append(transfer(plan, false));
-      if (plan.pullRemote) actions.append(transfer(plan, true));
-      row.append(actions);
-    }).catch(err => {
-      caption.textContent = tr('Unavailable');
-      link.title = err.message;
-    });
-    function transfer(plan, pull) {
-      const control = button(pull ? 'mainline-pull' : 'mainline-push');
+      bind(push, plan, false);
+      bind(pull, plan, true);
+    }
+    function bind(control, plan, pull) {
       const action = pull ? 'pull' : 'push', label = pull ? tr('Pull') : tr('Push');
       const remote = pull ? plan.pullRemote : plan.remote;
+      if (!remote) return control.remove();
+      control.disabled = false;
       const url = pull ? plan.pullUrl : plan.url;
       direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
       control.lastElementChild.before(icon('cloud'));
@@ -407,9 +423,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           setActionsBusy(false);
         }
       });
-      return control;
     }
-    return row;
   }
   function setActionsBusy(busy) {
     // A refresh can change which actions are available while a request is in flight.
