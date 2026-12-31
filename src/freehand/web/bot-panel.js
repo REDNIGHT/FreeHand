@@ -216,7 +216,8 @@
     function memoryEditor(box, title, area, warning) {
       skillMenu(box, area);
       const header = el("div", "bot-memory-row");
-      const organize = panelButton("skill", tr("Organize with AI"), "quiet bot-organize");
+      const organizeLabel = tr("Organize memory with AI");
+      const organize = panelButton("skill", organizeLabel, "quiet bot-organize");
       const hint = tr("Ask this conversation to organize memory. The request and reply stay in chat.");
       organize.title = hint;
       header.append(title, organize);
@@ -256,7 +257,7 @@
         finally {
           area.readOnly = false;
           syncInput();
-          setPanelIcon(organize, "skill", tr("Organize with AI"));
+          setPanelIcon(organize, "skill", organizeLabel);
           organize.title = hint;
         }
       };

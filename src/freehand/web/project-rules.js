@@ -184,7 +184,8 @@ function renderRules(section, controls, project, rules, current, tr) {
       direct.onclick = guard(importFile);
       tools.append(direct);
     }
-    const ai = panelButton('skill', name === target ? tr('Organize with AI') : tr('Import with AI'), 'btn rule-ai');
+    const label = name === target ? tr('Organize rules with AI') : tr('Import with AI');
+    const ai = panelButton('skill', label, 'btn rule-ai');
     ai.onclick = guard(organize);
     tools.append(ai);
     content.className = 'say raw';

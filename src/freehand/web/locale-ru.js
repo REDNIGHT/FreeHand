@@ -2288,6 +2288,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Откройте запланированные задачи этого разговора",
   "Opening the conversation timed out. Select it again to retry.":
     "Открытие разговора отложенное. Выберите его снова для выхода.",
+  "Organize memory with AI": "Упорядочить память с помощью ИИ",
+  "Organize rules with AI": "Упорядочить правила с помощью ИИ",
   "Organize with AI": "Упорядочить с ИИ",
   "Organizing in chat…": "Организую в чате…",
   "Other conversations using this worktree": "Другие разговоры с использованием этого дерева",
@@ -2420,6 +2422,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Начать с раздела, закладки, номера пересмотра или хэша",
   "Status note": "Записка о состоянии",
   "Stopping": "Остановка",
+  "Succeeded": "Успешно",
   "Switch back": "Вернуться",
   "Switch directly without registering. Confirm trust on first use.": "Перейти непосредственно без регистрации.",
   "Switch or delete the other conversations before removing this worktree.":

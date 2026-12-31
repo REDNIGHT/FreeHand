@@ -2292,6 +2292,8 @@ export default {
   "Open this conversation's Scheduled tasks": "Відкрити заплановані завдання цієї розмови",
   "Opening the conversation timed out. Select it again to retry.":
     "Відкриття розмови вимкнено. виберіть його знову для відновлення.",
+  "Organize memory with AI": "Упорядкувати пам’ять за допомогою ШІ",
+  "Organize rules with AI": "Упорядкувати правила за допомогою ШІ",
   "Organize with AI": "Упорядкувати за допомогою ШІ",
   "Organizing in chat…": "Організуючи в чаті…",
   "Other conversations using this worktree": "Інші розмови, що використовують це Дерево",
@@ -2424,6 +2426,7 @@ export default {
   "Start from a branch, bookmark, revision number or hash": "Почати з гілки, закладки, номера перегляду або хеш-значки",
   "Status note": "Записка про стан",
   "Stopping": "Зупинення",
+  "Succeeded": "Успішно",
   "Switch back": "Повернутися",
   "Switch directly without registering. Confirm trust on first use.": "Перемикайте безпосередньо без реєстрації.",
   "Switch or delete the other conversations before removing this worktree.":

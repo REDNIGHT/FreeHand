@@ -377,6 +377,8 @@ function notice(text, { copyDiag = false } = {}) {
   const box = $("notice");
   box.replaceChildren();
   if (!text) { box.hidden = true; return; }
+  // Project pages have no visible composer to host the notice.
+  if (view.projectView && !view.projectView.nodeId) { toast(text); return; }
   const mark = el("span", "mark");                     // drawn before the words; they stay the box's first child
   mark.setAttribute("aria-hidden", "true");
   mark.append(icon("alert"));
@@ -5575,6 +5577,7 @@ function drawOpening(data, opening, opened = false) {
     view.phase = data.state.resuming ? "Retrying…" : "Thinking";
   }
   setState(data.state, opening);
+  if (data.pending_user) show(data.pending_user);
   if (data.returned?.length) restoreFollowups(data.returned, opened);
   view.replyTurn = data.said_turn;
   if (data.said) show({ type: "text", delta: data.said, buffered: true });

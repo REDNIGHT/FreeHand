@@ -144,12 +144,16 @@ def test_selecting_assigned_branch_restores_send_without_reassigning(client, chr
     start(page, client, sid)
     page.wait_for(WARNING)
     assert page.eval(f"{CHIP}.textContent") == 'main'
+    page.eval("input.value = 'my draft'; input.dispatchEvent(new Event('input'))")
+    click(page, '#send')
+    page.wait_for("$('notice').textContent.includes('Branch mismatch') && !view.sending")
     click(page, '#checkout-bar .branch')
     page.wait_for("!!document.querySelector('.branch-comparison .switch-back')")
     click(page, '.branch-comparison .switch-back')
     page.wait_for('!' + WARNING)
     assert git(root, 'branch', '--show-current').strip() == 'main'
-    page.eval("input.value = 'my draft'; input.dispatchEvent(new Event('input'))")
+    review_screenshots(page, 'branch-restored')
+    assert page.eval("$('notice').hidden && input.value === 'my draft'")
     click(page, '#send')
     page.wait_for("!view.sending && !view.state.busy && !input.value")
     assert len(model.requests) == 1 and not page.exceptions
