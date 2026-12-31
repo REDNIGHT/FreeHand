@@ -755,7 +755,9 @@
     const line = activity.entry(`card worktree-row ${data.vcs}-worktree`);
     line.tree = tree;
     const what = el("div", "what"), tools = el("div", "vcs-tools");
-    what.append(el("b", "raw", title), el("span", "raw", tree.path));
+    const name = el("b", "raw", title);
+    name.prepend(icon("worktree"));
+    what.append(name, el("span", "raw", tree.path));
     line.append(what, tools);
     activity.treeTime(line, date);
     activity.conversations(line, tree.path, data.occupancy, !sid);

@@ -355,6 +355,8 @@ def test_panel_share_fields_link_independently_and_create_together(client, repo,
         '沿用', '不使用']
     assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
         'source-01', 'default', '无书签']
+    assert page.eval("""['.checkout-preview', '.hg-worktree .what b', '.chip.worktree .checkout-icon']
+        .every(s => document.querySelector(s + ' path')?.getAttribute('d') === ICONS.worktree)""")
     review_screenshots(page, 'share-default')
     page.set_viewport(360, 640)
     assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
