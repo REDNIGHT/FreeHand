@@ -2,7 +2,7 @@
 //! per-connection selection (`app.js` chooseModel / effortNow / openSettings data rules).
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -205,6 +205,243 @@ pub fn config_payload(key: &str, value: Value) -> Result<Map<String, Value>, Str
     map.insert("key".into(), Value::String(key.to_string()));
     map.insert("value".into(), value);
     Ok(map)
+}
+
+
+// ---------------------------------------------------------------------------
+// Session info drawer settings (`web/session-info.js`)
+// ---------------------------------------------------------------------------
+
+pub fn percent_to_tokens(size: u64, percent: f64) -> u64 {
+    ((size as f64) * percent / 100.0).round() as u64
+}
+
+/// A model-specific null threshold means automatic, not inheritance.
+pub fn threshold_for<'a>(settings: &'a Value, key: &str) -> &'a Value {
+    if let Some(override_value) = settings.get("model_overrides").and_then(|o| o.get(key)) {
+        if override_value.as_object().map(|o| o.contains_key("threshold_tokens")).unwrap_or(false) {
+            return override_value;
+        }
+    }
+    settings
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompactionView {
+    pub key: String,
+    pub pending: Option<Value>,
+    pub saved: Value,
+    pub per_model: bool,
+    pub current: Value,
+    pub automatic: Option<u64>,
+}
+
+impl CompactionView {
+    pub fn current_field(&self, name: &str) -> Option<&Value> {
+        self.current.get(name)
+    }
+}
+
+/// `compactionFor(st)`: merge pending edits, expand `threshold_percent`, resolve model overrides.
+pub fn compaction_for(state: &Value) -> CompactionView {
+    let pending = state
+        .get("pending")
+        .and_then(|p| p.get("session_compaction").or_else(|| p.get("compaction")))
+        .filter(|v| !v.is_null())
+        .cloned();
+    let mut saved = pending
+        .clone()
+        .filter(|p| p.is_object())
+        .or_else(|| state.get("compaction").cloned())
+        .unwrap_or_else(|| json!({}));
+    if let Some(percent) = pending
+        .as_ref()
+        .and_then(|p| p.get("threshold_percent"))
+        .and_then(Value::as_f64)
+    {
+        if let Some(map) = saved.as_object_mut() {
+            map.remove("threshold_percent");
+            let tokens = state
+                .get("context_window")
+                .and_then(Value::as_u64)
+                .map(|size| percent_to_tokens(size, percent).max(1));
+            map.insert("threshold_tokens".into(), tokens.map(Value::from).unwrap_or(Value::Null));
+        }
+    }
+    let provider = state.get("provider").and_then(Value::as_str).unwrap_or("");
+    let model = state.get("model").and_then(Value::as_str).unwrap_or("");
+    let key = format!("{provider}/{model}");
+    let override_value = saved
+        .get("model_overrides")
+        .and_then(|o| o.get(&key))
+        .filter(|v| v.is_object())
+        .cloned();
+    let current = threshold_for(&saved, &key).clone();
+    let reserve = override_value
+        .as_ref()
+        .and_then(|o| o.get("reserve_tokens"))
+        .or_else(|| saved.get("reserve_tokens"))
+        .or_else(|| state.get("compaction_status").and_then(|s| s.get("reserve_tokens")))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let automatic = state
+        .get("context_window")
+        .and_then(Value::as_u64)
+        .map(|size| size.saturating_sub(reserve).max(1));
+    let per_model = override_value
+        .as_ref()
+        .map(|o| *o == current)
+        .unwrap_or(false);
+    CompactionView {
+        key,
+        pending,
+        saved,
+        per_model,
+        current,
+        automatic,
+    }
+}
+
+/// Update the existing scope: a model override keeps its local copy; otherwise edit top-level.
+pub fn change_budget(state: &Value, name: &str, next: Value) -> Value {
+    let view = compaction_for(state);
+    let mut saved = view.saved.clone();
+    if view.per_model {
+        if let Some(Value::Object(override_map)) = saved
+            .get("model_overrides")
+            .and_then(|o| o.get(&view.key))
+            .filter(|o| o.is_object())
+            .cloned()
+        {
+            let mut local = override_map;
+            local.insert(name.to_string(), next);
+            if let Some(overrides) = saved.get_mut("model_overrides").and_then(Value::as_object_mut) {
+                overrides.insert(view.key.clone(), Value::Object(local));
+            }
+        }
+    } else if let Some(map) = saved.as_object_mut() {
+        map.insert(name.to_string(), next);
+    }
+    saved
+}
+
+/// `toggleCompaction(state, enabled, defaults)`: only seeds the threshold on enable.
+pub fn toggle_compaction(state: &Value, enabled: bool, workflow_defaults: Option<&Value>) -> Value {
+    let view = compaction_for(state);
+    let mut saved = view.saved.clone();
+    if let Some(map) = saved.as_object_mut() {
+        map.insert("enabled".into(), Value::Bool(enabled));
+    }
+    if !enabled
+        || view
+            .current
+            .get("threshold_tokens")
+            .map(|v| !v.is_null())
+            .unwrap_or(false)
+    {
+        return saved;
+    }
+    let defaults = workflow_defaults
+        .and_then(|w| w.get("compaction"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let default_scope = threshold_for(&defaults, &view.key);
+    let size = state.get("context_window").and_then(Value::as_u64);
+    let initial = default_scope
+        .get("threshold_percent")
+        .and_then(Value::as_f64)
+        .and_then(|percent| size.map(|s| percent_to_tokens(s, percent).max(1)))
+        .or_else(|| default_scope.get("threshold_tokens").and_then(Value::as_u64));
+    match initial {
+        Some(tokens) => {
+            let mut value = change_budget(state, "threshold_tokens", Value::from(tokens));
+            if let Some(map) = value.as_object_mut() {
+                map.insert("enabled".into(), Value::Bool(true));
+            }
+            value
+        }
+        None => saved,
+    }
+}
+
+/// `changeThreshold`: percent and tokens are mutually exclusive; clearing a per-model threshold keeps
+/// an explicit override (null = automatic) rather than deleting the model scope.
+pub fn change_threshold(state: &Value, threshold: &Map<String, Value>) -> Value {
+    let view = compaction_for(state);
+    let mut value = view.saved.clone();
+    if let Some(map) = value.as_object_mut() {
+        for (key, item) in threshold {
+            map.insert(key.clone(), item.clone());
+        }
+        if threshold.contains_key("threshold_percent") {
+            map.remove("threshold_tokens");
+        } else {
+            map.remove("threshold_percent");
+        }
+    }
+    if view.per_model {
+        if let Some(overrides) = value.get_mut("model_overrides").and_then(Value::as_object_mut) {
+            let mut local = overrides
+                .get(&view.key)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            local.remove("threshold_tokens");
+            overrides.insert(view.key.clone(), Value::Object(local));
+        }
+    }
+    value
+}
+
+/// Merge a `/api/models?connection=` response into picker models, deduplicating by model id.
+pub fn merge_connection_models(existing: &[Value], fetched: &Value) -> Vec<Value> {
+    let mut models: Vec<Value> = existing.to_vec();
+    let items = fetched
+        .get("models")
+        .or_else(|| fetched.get("items"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for item in items {
+        let id = item
+            .get("id")
+            .or_else(|| item.get("model"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let Some(id) = id else { continue };
+        if let Some(slot) = models.iter_mut().find(|m| {
+            m.get("id")
+                .or_else(|| m.get("model"))
+                .and_then(Value::as_str)
+                == Some(id.as_str())
+        }) {
+            *slot = item;
+        } else {
+            models.push(item);
+        }
+    }
+    models
+}
+
+/// Body for `POST /api/workbench/connection` (activate/save/delete).
+pub fn connection_payload(operation: &str, id: Option<&str>, fields: Map<String, Value>) -> Value {
+    let mut body = fields;
+    body.insert("operation".into(), Value::String(operation.to_string()));
+    if let Some(id) = id {
+        body.insert("id".into(), Value::String(id.to_string()));
+    }
+    Value::Object(body)
+}
+
+/// Merge settings returned by login/provider calls without dropping unknown keys.
+pub fn merge_login_settings(current: &Value, reply: &Value) -> Value {
+    let mut merged = current.as_object().cloned().unwrap_or_default();
+    if let Some(settings) = reply.get("settings").and_then(Value::as_object) {
+        for (key, value) in settings {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(merged)
 }
 
 #[cfg(test)]

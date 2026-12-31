@@ -1,10 +1,11 @@
-mod service;
-
+use freehand_logic::api::Service;
+use freehand_logic::model::{Overview, SessionRow, event_kind, event_text};
+use freehand_logic::state::AppState;
 use gpui::{
     App, Bounds, Context, FontWeight, KeyBinding, Menu, MenuItem, QuitMode, ScrollHandle, Task,
     Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
-use service::{Entry, Page, Service, Session};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 gpui::actions!(freehand, [Quit]);
 
@@ -16,41 +17,51 @@ const LINE: u32 = 0x303036;
 #[derive(Default)]
 struct Browser {
     service: Option<Service>,
-    sessions: Vec<Session>,
+    state: AppState,
     selected: Option<usize>,
-    page: Option<Page>,
     scroll: ScrollHandle,
-    error: Option<&'static str>,
+    error: Option<String>,
     // Dropping the previous GPUI task prevents a late response from replacing a newer selection.
     pending: Option<Task<()>>,
 }
 
 impl Browser {
+    fn sessions(&self) -> Vec<SessionRow> {
+        self.state
+            .overview
+            .as_ref()
+            .map(Overview::all_sessions)
+            .unwrap_or_default()
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.pending.is_some() && self.service.is_none() {
             return;
         }
-        let previous = self.selected.map(|i| self.sessions[i].id.clone());
+        let sessions = self.sessions();
+        let previous = self.selected.and_then(|i| sessions.get(i)).map(|s| s.id.clone());
         self.service = None;
         self.error = None;
         let request = cx.background_spawn(async {
-            let service = Service::connect()?;
-            let sessions = service.sessions()?;
-            Ok((service, sessions))
+            let service = Service::connect().map_err(|error| error.to_string())?;
+            let mut state = AppState::new();
+            state
+                .refresh_overview(&service)
+                .map_err(|error| error.to_string())?;
+            Ok((service, state))
         });
         self.pending = Some(cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |view, cx| {
                 view.pending = None;
                 match result {
-                    Ok((service, sessions)) => {
+                    Ok((service, state)) => {
                         view.service = Some(service);
                         view.selected = None;
-                        view.page = None;
-                        view.sessions = sessions;
-                        if !view.sessions.is_empty() {
-                            let i = view
-                                .sessions
+                        view.state = state;
+                        let sessions = view.sessions();
+                        if !sessions.is_empty() {
+                            let i = sessions
                                 .iter()
                                 .position(|s| Some(&s.id) == previous.as_ref())
                                 .unwrap_or(0);
@@ -70,20 +81,30 @@ impl Browser {
         let Some(service) = self.service.clone() else {
             return;
         };
+        let sessions = self.sessions();
+        let Some(row) = sessions.get(i) else {
+            return;
+        };
+        let id = row.id.clone();
         self.selected = Some(i);
         self.error = None;
-        self.page = None;
-        let id = self.sessions[i].id.clone();
-        let request = cx.background_spawn(async move { service.recent(&id) });
+        let mut next = AppState::new();
+        next.overview = self.state.overview.clone();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let request = cx.background_spawn(async move {
+            let result = next.open_session(&service, &id, now);
+            (next, result.map_err(|error| error.to_string()))
+        });
         self.pending = Some(cx.spawn(async move |this, cx| {
-            let result = request.await;
+            let (state, result) = request.await;
             this.update(cx, |view, cx| {
                 view.pending = None;
+                view.state = state;
                 match result {
-                    Ok(page) => {
-                        view.page = Some(page);
-                        view.scroll.scroll_to_bottom();
-                    }
+                    Ok(()) => view.scroll.scroll_to_bottom(),
                     Err(message) => view.error = Some(message),
                 }
                 cx.notify();
@@ -100,7 +121,7 @@ impl Browser {
             .min_h_0()
             .overflow_y_scroll()
             .p_2();
-        for (i, session) in self.sessions.iter().enumerate() {
+        for (i, session) in self.sessions().iter().enumerate() {
             let active = Some(i) == self.selected;
             let state = if session.busy { "  ·  Running" } else { "" };
             list = list.child(
@@ -170,18 +191,18 @@ impl Browser {
             .min_h_0()
             .overflow_y_scroll()
             .p_6();
-        if let Some(message) = self.error {
-            return body.text_color(rgb(ACCENT)).child(message);
+        if let Some(message) = &self.error {
+            return body.text_color(rgb(ACCENT)).child(message.clone());
         }
         if self.pending.is_some() {
             return body.text_color(rgb(MUTED)).child("Loading…");
         }
-        let Some(page) = &self.page else {
+        if self.state.selected.is_none() {
             return body
                 .text_color(rgb(MUTED))
                 .child("No conversations yet. Start one in Freehand CLI or Web.");
-        };
-        if page.before.is_some() {
+        }
+        if self.state.history.before.is_some() {
             body = body.child(
                 div()
                     .mb_6()
@@ -191,24 +212,19 @@ impl Browser {
             );
         }
         let mut empty = true;
-        for event in &page.history {
-            let (who, color, text) = match event {
-                Entry::User { text } => ("You", ACCENT, text),
-                Entry::Assistant { text } => ("Freehand", 0x83d8c0, text),
-                Entry::Other => continue,
-            };
+        for line in visible_messages(&self.state) {
             empty = false;
             body = body.child(
                 div()
                     .mb_6()
                     .child(
                         div()
-                            .text_color(rgb(color))
+                            .text_color(rgb(line.color))
                             .font_weight(FontWeight::SEMIBOLD)
                             .mb_2()
-                            .child(who),
+                            .child(line.who),
                     )
-                    .child(div().line_height(px(23.)).child(text.clone())),
+                    .child(div().line_height(px(23.)).child(line.text)),
             );
         }
         body.when(empty, |d| {
@@ -218,7 +234,34 @@ impl Browser {
     }
 }
 
-fn title(session: &Session) -> String {
+struct MessageLine {
+    who: &'static str,
+    color: u32,
+    text: String,
+}
+
+fn visible_messages(state: &AppState) -> Vec<MessageLine> {
+    state
+        .history
+        .events
+        .iter()
+        .filter_map(|event| match event_kind(event) {
+            "user" => Some(MessageLine {
+                who: "You",
+                color: ACCENT,
+                text: event_text(event).to_string(),
+            }),
+            "assistant" => Some(MessageLine {
+                who: "Freehand",
+                color: 0x83d8c0,
+                text: event_text(event).to_string(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn title(session: &SessionRow) -> String {
     if session.title.is_empty() {
         "Untitled session".into()
     } else {
@@ -228,9 +271,11 @@ fn title(session: &Session) -> String {
 
 impl Render for Browser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sessions = self.sessions();
         let heading = self
             .selected
-            .map(|i| title(&self.sessions[i]))
+            .and_then(|i| sessions.get(i))
+            .map(title)
             .unwrap_or_else(|| "Sessions".into());
         div()
             .flex()
@@ -297,4 +342,43 @@ fn main() {
             })
             .detach();
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sessions_projection_lists_project_and_loose_sessions() {
+        let data = r#"{
+            "projects":[{"sessions":[{"id":"one","project":"demo","title":"One","busy":false}]}],
+            "no_project":{"sessions":[{"id":"two","project":"No project","title":"Two","busy":true}]},
+            "sessions":[{"id":"two"}], "pinned":[{"id":"one"}]
+        }"#;
+        let browser = Browser {
+            state: AppState {
+                overview: Some(serde_json::from_str::<Overview>(data).unwrap()),
+                ..AppState::new()
+            },
+            ..Browser::default()
+        };
+        let rows = browser.sessions();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "one");
+        assert!(rows[1].busy);
+    }
+
+    #[test]
+    fn message_projection_skips_internal_events_and_reads_logic_history() {
+        let events: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"type":"user","text":"你好"}, {"type":"tool"}, {"type":"assistant","text":"Hi"}]"#,
+        )
+        .unwrap();
+        let mut state = AppState::new();
+        state.history.events = events;
+        let lines = visible_messages(&state);
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0].who, lines[0].text.as_str()), ("You", "你好"));
+        assert_eq!((lines[1].who, lines[1].text.as_str()), ("Freehand", "Hi"));
+    }
 }

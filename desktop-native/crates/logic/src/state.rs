@@ -2,7 +2,9 @@
 //! history window, drafts, sidebar/tree models and workbench summaries, and drives the API client.
 
 use crate::api::{ApiError, EventMessage, EventStream, Location, Service};
-use crate::drafts::{Draft, DraftStore, message_text};
+use crate::command::{InputKind, classify_input, trim_payload};
+use crate::drafts::{AttachmentReads, Draft, DraftStore, with_files};
+use crate::quotes::{QuoteBook, conversation_refs, reference_payload};
 use crate::history::{HistoryWindow, ReadingBookmarks, ReadingPosition};
 use crate::model::{Overview, SessionPage, SessionState, event_kind};
 use crate::models::{self, ModelPickerState, NextSelection};
@@ -89,8 +91,24 @@ pub struct AppState {
     pub loading: bool,
     pub stream: Option<EventStream>,
     pub stream_open: bool,
+    /// Incremented for every open request so a stale response never replaces a newer selection.
+    pub open_generation: u64,
+    /// Session whose history is currently being fetched (`pendingSession` in `session-open.js`).
+    pub pending_open: Option<String>,
+    /// Last unloaded-project refusal, so the display layer can switch to the project view.
+    pub unloaded_project: Option<String>,
     /// Items returned to the input after stopping or a failed turn, and after unqueue.
     pub returned_inputs: Vec<String>,
+    /// Commands advertised by `/api/commands` (`view.commands`).
+    pub commands: Vec<Value>,
+    /// Network skill names usable as `//name`.
+    pub net_skills: Vec<String>,
+    /// The pending `/trim` preview: the session it belongs to and its plan.
+    pub trim_preview: Option<(String, Value)>,
+    /// Short quote labels in the composer mapped back to full quote/reference values.
+    pub quote_book: QuoteBook,
+    /// Pending or failed attachment reads for the composer.
+    pub reads: AttachmentReads,
 }
 
 impl Default for InputMode {
@@ -129,24 +147,99 @@ impl AppState {
     /// Open a session the way `session-open.js` does: fetch `page=recent`, then swap the view in one step.
     /// On failure the previous selection and transcript stay intact.
     pub fn open_session(&mut self, service: &Service, id: &str, now: u64) -> LogicResult<()> {
+        self.open_session_inner(service, id, false, now)
+    }
+
+    /// Reopen the current session after a reconnect; sends `restore=1` when the overview has unloaded projects.
+    pub fn open_session_restore(&mut self, service: &Service, id: &str, now: u64) -> LogicResult<()> {
+        self.open_session_inner(service, id, true, now)
+    }
+
+    /// Abort a pending open (its response is ignored because the generation moved on).
+    pub fn cancel_open(&mut self) {
+        if self.pending_open.take().is_some() {
+            self.open_generation = self.open_generation.wrapping_add(1);
+        }
+    }
+
+    fn open_session_inner(
+        &mut self,
+        service: &Service,
+        id: &str,
+        restoring: bool,
+        now: u64,
+    ) -> LogicResult<()> {
         if !crate::api::identifier(id) {
             return Err(LogicError::Message("Invalid session ID.".into()));
         }
+        self.open_generation = self.open_generation.wrapping_add(1);
+        let generation = self.open_generation;
+        self.pending_open = Some(id.to_string());
+        self.unloaded_project = None;
         self.loading = true;
-        let page = service.session(id, true);
+        let restore = restoring
+            && self
+                .overview
+                .as_ref()
+                .map(|overview| !overview.unloaded.is_empty())
+                .unwrap_or(false);
+        let query = if restore {
+            "page=recent&restore=1"
+        } else {
+            "page=recent"
+        };
+        let page = service.session_query(id, query);
+        if generation != self.open_generation {
+            return Ok(());
+        }
         self.loading = false;
         let page = match page {
             Ok(page) => page,
             Err(error) => {
+                self.pending_open = None;
                 self.error = Some(error.to_string());
                 return Err(error.into());
             }
         };
         if page.unloaded {
+            self.pending_open = None;
+            self.unloaded_project = Some(id.to_string());
             return Err(LogicError::Message("This project is unloaded.".into()));
         }
+        if let Some(state) = &page.state {
+            if state.id != id {
+                self.pending_open = None;
+                let error = LogicError::Message("The request failed.".into());
+                self.error = Some(error.to_string());
+                return Err(error);
+            }
+            let project = state.project.clone();
+            if let Some(project) = project {
+                let unloaded = self
+                    .overview
+                    .as_ref()
+                    .map(|overview| overview.unloaded.iter().any(|p| p == &project))
+                    .unwrap_or(false);
+                if unloaded {
+                    service.project_load(&project, true)?;
+                    self.refresh_overview(service)?;
+                }
+            }
+        }
+        self.pending_open = None;
         self.apply_page(id, page, now);
         Ok(())
+    }
+
+    /// `watchServer` recovery: ping the service and reload the selected session when it answers.
+    pub fn ping_and_recover(&mut self, service: &Service, now: u64) -> LogicResult<Value> {
+        let ping = service.ping()?;
+        if let Some(id) = self.selected.clone() {
+            if self.pending_open.is_none() {
+                self.open_session_restore(service, &id, now)?;
+            }
+        }
+        Ok(ping)
     }
 
     /// Apply an already fetched session page.
@@ -252,18 +345,13 @@ impl AppState {
                 }
             }
             "external" => {
-                if let Some(history) = event.get("history").and_then(Value::as_array) {
-                    self.history.events = history.clone();
-                    self.transcript.rebuild(&self.history.events);
-                }
-                if let Some(page) = event.get("before") {
-                    self.history.before = page.as_str().map(str::to_string);
-                    self.history.has_older = self.history.before.is_some();
-                }
+                // Rolling external snapshots update incrementally when still contiguous; a rewind or
+                // replacement drops old cursors and replays from scratch.
+                crate::history::update_external_history(&mut self.history, &event);
+                self.transcript.rebuild(&self.history.events);
                 if let Some(state) = event.get("state") {
                     self.apply_state_json(state);
                 }
-                self.transcript.apply(&event);
             }
             "idle" | "flags" | "queue_changed" | "unqueued" | "input_mode"
             | "questions_changed" | "worktree" | "config_changed" => {
@@ -308,7 +396,9 @@ impl AppState {
             | "tool_output" | "tool_end" | "finish" | "retry" | "retry_end" | "model_call"
             | "stopping" | "shell_start" | "shell" | "compaction" | "compaction_failed"
             | "tool_pair_warning" | "refusal" | "title" | "stored_images" | "block_end"
-            | "merge_success" | "dispatch_changed" | "suggestion" | "transcript_edit" => {
+            | "merge_success" | "dispatch_changed" | "suggestion" | "transcript_edit"
+            | "compaction_start" | "context_edit" | "interrupt" | "transport_fallback" | "turn_resume"
+            | "shared" => {
                 if let Some(state) = event.get("state") {
                     self.apply_state_json(state);
                 }
@@ -324,8 +414,52 @@ impl AppState {
                         state.stopping = true;
                     }
                 }
+                if kind == "context_edit" {
+                    if let Some(state) = &mut self.state {
+                        state.context_tokens = event
+                            .get("state")
+                            .and_then(|s| s.get("context_tokens"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(state.context_tokens);
+                    }
+                }
                 self.transcript.apply(&event);
                 self.history.events.push(event.clone());
+            }
+            "changes" => {
+                if let Some(state) = event.get("state") {
+                    self.apply_state_json(state);
+                }
+                self.transcript.apply(&event);
+                self.workbench.changes = crate::workbench::ChangesState::from_json(&event);
+                self.history.events.push(event.clone());
+            }
+            "waterfall" | "waterfall_changed" | "waterfall_queue" => {
+                if let Some(state) = event.get("state") {
+                    self.apply_state_json(state);
+                } else if kind == "waterfall" {
+                    if let Some(state) = &mut self.state {
+                        state.waterfall_stage = event
+                            .get("stage")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                        state.waterfall_locked =
+                            event.get("locked").and_then(Value::as_bool).unwrap_or(false);
+                    }
+                }
+                self.transcript.apply(&event);
+            }
+            "deleted" => {
+                self.transcript.apply(&event);
+                self.disconnect_stream();
+                self.selected = None;
+                self.state = None;
+                self.history = crate::history::HistoryWindow::default();
+                self.transcript = Transcript::default();
+                self.input_mode = InputMode::default();
+                self.pending_open = None;
+                self.open_generation = self.open_generation.wrapping_add(1);
+                self.error = Some("This session was deleted.".into());
             }
             _ => self.transcript.apply(&event),
         }
@@ -428,8 +562,96 @@ impl AppState {
         Ok(id)
     }
 
-    /// Send plain text. On success the draft is consumed. The server's SSE stream delivers the `user`
-    /// event that adds the message to the transcript.
+    /// Load `/api/commands` for slash-command classification.
+    pub fn load_commands(&mut self, service: &Service) -> LogicResult<()> {
+        let data = service.commands(Location::Default, self.selected.as_deref())?;
+        self.commands = data
+            .get("commands")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(())
+    }
+
+    fn known_commands(&self) -> Vec<String> {
+        self.commands
+            .iter()
+            .filter_map(|command| command.get("name").and_then(Value::as_str))
+            .map(|name| format!("/{}", name.to_lowercase()))
+            .collect()
+    }
+
+    /// Drop a current preview after a non-trim send, like `send()` does.
+    fn clear_trim_preview(&mut self) {
+        self.trim_preview = None;
+    }
+
+    fn run_trim(&mut self, service: &Service, text: &str, has_attachments: bool) -> LogicResult<Value> {
+        let Some(id) = self.selected.clone() else {
+            return Err(LogicError::Message("No conversation to trim.".into()));
+        };
+        if has_attachments {
+            return Err(LogicError::Message("Remove attachments before sending /trim.".into()));
+        }
+        let analyze = text.trim().eq_ignore_ascii_case("/trim")
+            || text
+                .trim()
+                .to_ascii_lowercase()
+                .strip_prefix("/trim")
+                .map(|rest| rest.starts_with(char::is_whitespace))
+                .unwrap_or(false);
+        let plan = self
+            .trim_preview
+            .as_ref()
+            .filter(|(session, _)| *session == id)
+            .map(|(_, plan)| plan.clone());
+        self.trim_preview = None;
+        let Some(plan) = plan.filter(|_| !analyze) else {
+            if !analyze {
+                return Err(LogicError::Message("No matching preview. Run /trim again.".into()));
+            }
+            let reply = service.trim(&id, trim_payload(text, None))?;
+            if let Some(plan) = reply.get("plan").filter(|plan| !plan.is_null()).cloned() {
+                self.trim_preview = Some((id, plan));
+            }
+            return Ok(reply);
+        };
+        let reply = service.trim(&id, trim_payload(text, Some(&plan)))?;
+        if let Some(next) = reply.get("plan").filter(|plan| !plan.is_null()).cloned() {
+            self.trim_preview = Some((id, next));
+        }
+        Ok(reply)
+    }
+
+    fn shell_text(text: &str) -> &str {
+        let rest = if let Some(stripped) = text.strip_prefix("!!") {
+            stripped
+        } else {
+            text.strip_prefix('!').unwrap_or("")
+        };
+        rest.trim()
+    }
+
+    fn dispatch_message(
+        &mut self,
+        service: &Service,
+        id: &str,
+        payload: Value,
+        mode: MessageMode,
+    ) -> LogicResult<Value> {
+        let reply = service.session_action(id, "message", payload)?;
+        if let Some(state) = &mut self.state {
+            if reply.as_str() != Some("queued") {
+                state.busy = true;
+            }
+        }
+        self.error = None;
+        let _ = mode;
+        Ok(reply)
+    }
+
+    /// Send plain text, applying the same dispatch rules as `send()`: `/trim` flow, `!`/`!!` shell,
+    /// known slash command as a message, unknown single-segment slash command refused locally.
     pub fn send_text(
         &mut self,
         service: &Service,
@@ -437,24 +659,95 @@ impl AppState {
         text: &str,
         mode: MessageMode,
     ) -> LogicResult<Value> {
-        let trimmed = text.trim();
+        let expanded = self.quote_book.draft_text(text);
+        let trimmed = expanded.trim().to_string();
+        let draft = self.drafts.draft(key).cloned().unwrap_or_default();
+        if let Some(reason) = self.reads.send_block(key) {
+            return Err(LogicError::Message(reason));
+        }
+        if trimmed.is_empty() && draft.attachments.is_empty() {
+            return Err(LogicError::Message("The message is empty.".into()));
+        }
+        let kind = classify_input(&trimmed, &self.known_commands());
+        match kind {
+            InputKind::TrimAnalyze | InputKind::TrimConfirm | InputKind::TrimCancel => {
+                if !draft.attachments.is_empty() || !draft.files.is_empty() {
+                    return Err(LogicError::Message("Remove attachments before sending /trim.".into()));
+                }
+                self.check_send(mode, false)?;
+                let reply = self.run_trim(service, &trimmed, false)?;
+                if text.trim() == trimmed {
+                    self.drafts.take(key);
+                }
+                return Ok(reply);
+            }
+            InputKind::Shell { command, share } => {
+                if trimmed.contains("<q>") || text.contains("❝") {
+                    return Err(LogicError::Message(
+                        "Remove quotes before running a shell command.".into(),
+                    ));
+                }
+                self.clear_trim_preview();
+                self.check_send(mode, false)?;
+                if command.is_empty() {
+                    return Err(LogicError::Message("Enter a shell command.".into()));
+                }
+                let _ = Self::shell_text(&trimmed);
+                let reply = self.run_shell(service, &command, share)?;
+                self.drafts.take(key);
+                return Ok(reply);
+            }
+            InputKind::Command { .. } => {}
+            InputKind::Message => {
+                if trimmed.starts_with('/') {
+                    let name = trimmed.split_whitespace().next().unwrap_or("");
+                    let rest = name.strip_prefix('/').unwrap_or("");
+                    if !name.contains("//") && !rest.contains('/') && !name.eq("/") {
+                        let near = self
+                            .known_commands()
+                            .into_iter()
+                            .find(|c| c.get(1..3) == name.get(1..3));
+                        let hint = near
+                            .map(|c| format!(" ({c}?)"))
+                            .unwrap_or_default();
+                        return Err(LogicError::Message(format!(
+                            "{name} is not a command here{hint}. Type / to see them; start with a space to send it to the model as it is."
+                        )));
+                    }
+                }
+            }
+        }
+        self.clear_trim_preview();
         let id = self.check_send(mode, trimmed.is_empty())?;
-        let reply = service.send_message(&id, trimmed, mode.as_str())?;
-        // Only clear the draft if it still holds what was sent.
-        if let Some(draft) = self.drafts.draft(key) {
-            if draft.text.trim() == trimmed {
+        let message = with_files(&trimmed, &draft.files);
+        let message = if message.is_empty() && !draft.attachments.is_empty() {
+            crate::drafts::IMAGE_ONLY_TEXT.to_string()
+        } else {
+            message
+        };
+        let refs = conversation_refs(&trimmed);
+        let mut body = reference_payload(&message, &refs).to_json();
+        body["mode"] = json!(mode.as_str());
+        if !draft.attachments.is_empty() {
+            let images: Vec<Value> = draft
+                .attachments
+                .iter()
+                .map(|image| json!({"name": image.name, "data": image.data.clone().unwrap_or_default()}))
+                .collect();
+            body["images"] = Value::Array(images);
+        }
+        let reply = self.dispatch_message(service, &id, body, mode)?;
+        if let Some(current) = self.drafts.draft(key) {
+            let current_text = current.text.trim().to_string();
+            if current_text == text.trim() || current_text == trimmed {
                 self.drafts.take(key);
             }
         }
-        if let Some(state) = &mut self.state {
-            state.busy = true;
-        }
-        self.error = None;
         Ok(reply)
     }
 
-    /// Send the stored draft for `key`, including attached images (base64 `data`) and file paths the same
-    /// way `withFiles()` and the `images: [{name, data}]` request body do.
+    /// Send the stored draft for `key`, including attached images (base64 `data`), file paths and
+    /// collapsed conversation references the same way `send()` builds the request body.
     pub fn send_draft(
         &mut self,
         service: &Service,
@@ -466,9 +759,35 @@ impl AppState {
             .draft(key)
             .cloned()
             .ok_or_else(|| LogicError::Message("The draft is empty.".into()))?;
-        let text = message_text(&draft);
-        let id = self.check_send(mode, text.is_empty())?;
-        let mut body = json!({"text": text, "mode": mode.as_str()});
+        if let Some(reason) = self.reads.send_block(key) {
+            return Err(LogicError::Message(reason));
+        }
+        if draft.attachments.iter().any(|a| a.data.is_none() && a.path.is_none()) {
+            return Err(LogicError::Message(
+                "Some attachments could not be added. Remove or reattach the failed files before sending."
+                    .into(),
+            ));
+        }
+        // Route shell/trim through the shared dispatcher when the draft has no attachments.
+        let expanded = self.quote_book.draft_text(&draft.text);
+        let trimmed = expanded.trim().to_string();
+        let kind = classify_input(&trimmed, &self.known_commands());
+        if !matches!(kind, InputKind::Message) || trimmed.starts_with('/') {
+            if draft.attachments.is_empty() {
+                return self.send_text(service, key, &draft.text, mode);
+            }
+        }
+        self.clear_trim_preview();
+        let message = with_files(&trimmed, &draft.files);
+        let message = if message.is_empty() && !draft.attachments.is_empty() {
+            crate::drafts::IMAGE_ONLY_TEXT.to_string()
+        } else {
+            message
+        };
+        let id = self.check_send(mode, message.trim().is_empty())?;
+        let refs = conversation_refs(&trimmed);
+        let mut body = reference_payload(&message, &refs).to_json();
+        body["mode"] = json!(mode.as_str());
         if !draft.attachments.is_empty() {
             let images: Vec<Value> = draft
                 .attachments
@@ -477,16 +796,12 @@ impl AppState {
                 .collect();
             body["images"] = Value::Array(images);
         }
-        let reply = service.session_action(&id, "message", body)?;
+        let reply = self.dispatch_message(service, &id, body, mode)?;
         if let Some(current) = self.drafts.draft(key) {
             if current == &draft {
                 self.drafts.take(key);
             }
         }
-        if let Some(state) = &mut self.state {
-            state.busy = true;
-        }
-        self.error = None;
         Ok(reply)
     }
 
@@ -543,6 +858,210 @@ impl AppState {
             self.apply_state_json(state);
         }
         Ok(reply)
+    }
+
+    // ---- session write actions ----
+
+    fn require_session(&self) -> LogicResult<String> {
+        self.selected
+            .clone()
+            .ok_or_else(|| LogicError::Message("No conversation is open.".into()))
+    }
+
+    fn check_expected_cwd(&self, expected: Option<&str>) -> LogicResult<()> {
+        if let (Some(expected), Some(state)) = (expected, &self.state) {
+            if !state.cwd.is_empty() && state.cwd != expected {
+                return Err(LogicError::Message(
+                    "The working folder changed. Review the files again before restoring.".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Undo the last exchange or restore files (`rewind`). The reply carries the refreshed history page.
+    pub fn rewind(
+        &mut self,
+        service: &Service,
+        n: u64,
+        what: crate::workbench::RewindWhat,
+        force: bool,
+        now: u64,
+    ) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        let body = crate::workbench::rewind_payload(n, what, force, None);
+        let reply = service.session_action(&id, "rewind", body)?;
+        if reply.get("history").and_then(Value::as_array).is_some() {
+            if let Ok(page) = serde_json::from_value::<SessionPage>(reply.clone()) {
+                self.apply_page(&id, page, now);
+            }
+        } else if let Some(state) = reply.get("state") {
+            self.apply_state_json(state);
+        }
+        if let Some(pictures) = reply.get("pictures").and_then(Value::as_array) {
+            for picture in pictures {
+                if let Some(picture) = picture.as_str() {
+                    self.returned_inputs.push(picture.to_string());
+                }
+            }
+        }
+        Ok(reply)
+    }
+
+    pub fn undo(&mut self, service: &Service) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        let reply = service.session_action(&id, "undo", json!({}))?;
+        if let Some(state) = reply.get("state") {
+            self.apply_state_json(state);
+        }
+        Ok(reply)
+    }
+
+    pub fn revert_files(
+        &mut self,
+        service: &Service,
+        paths: &[String],
+        commit: bool,
+        to: Option<&str>,
+        expected_cwd: Option<&str>,
+    ) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        if paths.is_empty() {
+            return Err(LogicError::Message("Choose the files to put back.".into()));
+        }
+        self.check_expected_cwd(expected_cwd)?;
+        let mut body = json!({"paths": paths, "commit": commit});
+        if let Some(to) = to {
+            if to.len() < 40 || !to.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(LogicError::Message("That is not a checkpoint.".into()));
+            }
+            body["to"] = Value::String(to.to_string());
+        }
+        if let Some(expected) = expected_cwd {
+            body["expected_cwd"] = Value::String(expected.to_string());
+        }
+        Ok(service.session_action(&id, "revert-files", body)?)
+    }
+
+    pub fn put_back(&mut self, service: &Service, recovery: Option<&str>) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        let body = match recovery {
+            Some(recovery) => json!({"recovery": recovery}),
+            None => json!({}),
+        };
+        let reply = service.session_action(&id, "put-back", body)?;
+        if let Some(state) = reply.get("state") {
+            self.apply_state_json(state);
+        }
+        Ok(reply)
+    }
+
+    /// Branch the conversation into a new session at turn `n`; returns the new session id.
+    pub fn branch(&mut self, service: &Service, n: i64) -> LogicResult<String> {
+        let id = self.require_session()?;
+        let reply = service.session_action(&id, "branch", json!({"n": n}))?;
+        reply
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| LogicError::Message("The service did not return a session ID.".into()))
+    }
+
+    pub fn rename_session(&mut self, service: &Service, title: &str) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        let reply = service.session_action(&id, "title", json!({"title": title}))?;
+        if let Some(state) = &mut self.state {
+            state.title = title.to_string();
+        }
+        self.transcript.title = title.to_string();
+        Ok(reply)
+    }
+
+    pub fn delete_session(&mut self, service: &Service, id: &str) -> LogicResult<Value> {
+        if !crate::api::identifier(id) {
+            return Err(LogicError::Message("Invalid session ID.".into()));
+        }
+        let reply = service.session_action(id, "delete", json!({}))?;
+        if self.selected.as_deref() == Some(id) {
+            self.disconnect_stream();
+            self.selected = None;
+            self.state = None;
+            self.history = crate::history::HistoryWindow::default();
+            self.transcript = Transcript::default();
+            self.input_mode = InputMode::default();
+        }
+        Ok(reply)
+    }
+
+    pub fn answer_question(
+        &mut self,
+        service: &Service,
+        question_id: &str,
+        answers: &[String],
+    ) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        let reply = service.session_action(
+            &id,
+            "answer",
+            json!({"id": question_id, "answers": answers}),
+        )?;
+        if let Some(state) = reply.get("state") {
+            self.apply_state_json(state);
+        }
+        Ok(reply)
+    }
+
+    /// Run `!`/`!!` in the user's shell; `share=false` for `!!` (output kept from the model).
+    pub fn run_shell(&mut self, service: &Service, command: &str, share: bool) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        let command = command.trim();
+        if command.is_empty() {
+            return Err(LogicError::Message(
+                "Write a command after ! to run it in your shell.".into(),
+            ));
+        }
+        if self.input_mode != InputMode::Normal {
+            return Err(LogicError::Message("The input is locked or read-only.".into()));
+        }
+        Ok(service.session_action(&id, "shell", json!({"command": command, "share": share}))?)
+    }
+
+    pub fn resume_turn(&mut self, service: &Service, turn: u64) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        Ok(service.session_action(&id, "resume", json!({"turn": turn}))?)
+    }
+
+    pub fn find_tools(&mut self, service: &Service, keys: &[String], q: &str) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        if keys.is_empty() || keys.len() > 32 || q.is_empty() {
+            return Err(LogicError::Message("Invalid tool search.".into()));
+        }
+        Ok(service.session_action(&id, "find-tools", json!({"keys": keys, "q": q}))?)
+    }
+
+    pub fn trim(&mut self, service: &Service, body: Value) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        Ok(service.session_action(&id, "trim", body)?)
+    }
+
+    pub fn task_panel_action(&mut self, service: &Service, body: Value) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        Ok(service.session_action(&id, "task-panel", body)?)
+    }
+
+    pub fn bot_action(&mut self, service: &Service, body: Value) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        Ok(service.session_action(&id, "bot", body)?)
+    }
+
+    pub fn session_rewind_preview(&mut self, service: &Service, n: i64) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        Ok(service.rewind_preview(&id, n)?)
+    }
+
+    pub fn save_reading_position_remote(&mut self, service: &Service, body: Value) -> LogicResult<Value> {
+        let id = self.require_session()?;
+        Ok(service.session_action(&id, "reading-position", body)?)
     }
 
     pub fn set_flag(

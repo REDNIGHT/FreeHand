@@ -5,16 +5,39 @@
 //! GPUI, so every module can be tested headlessly.
 
 pub mod api;
+pub mod checkout;
+pub mod checkout_bar;
+pub mod checkout_draft;
+pub mod checkout_picker;
+pub mod checkout_reopen;
+pub mod command;
 pub mod drafts;
+pub mod gitops;
 pub mod history;
 pub mod markdown;
+pub mod merge;
 pub mod model;
 pub mod models;
+pub mod quotes;
 pub mod sidebar;
+pub mod timeline;
 pub mod state;
+pub mod tasks;
+pub mod waterfall;
+pub mod terminal;
+pub mod scheduler;
+pub mod project;
+pub mod markdown_ext;
+pub mod util;
+pub mod suggestions;
+pub mod net_skills;
+pub mod commit_stats;
+pub mod dispatch;
 pub mod transcript;
 pub mod tree;
+pub mod usage;
 pub mod workbench;
+pub mod worktree_snapshot;
 
 pub use api::{ApiError, EventMessage, EventStream, Service};
 pub use state::{AppState, InputMode, LogicError, LogicResult, MessageMode};

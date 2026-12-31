@@ -13,6 +13,9 @@ Three layers:
   - P3 models and settings: `models`
   - P4 workbench models: `workbench` (changes/diff, checkout, rewind, tasks, waterfall, terminals, scheduler, bot)
   - P5 text: `markdown` (block/inline structure)
+
+Remaining logic-layer gaps are tracked as individual tasks in [`todo/README.md`](todo/README.md); pick the next task
+from that index.
 - **Display layer**: `crates/app` (`freehand-native`), GPUI 0.3 views. Built after the logic layer; only reads
   `freehand-logic` state and calls its actions.
 
