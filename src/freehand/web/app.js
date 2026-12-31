@@ -4406,7 +4406,8 @@ async function loadCommands(cwd = view.cwd, refresh = false) {
   if (!refresh) view.commands = [];  // Do not offer skills from the previous checkout while loading.
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
-  const data = await api(`/api/commands?${query}`).catch(e => {
+  const pending = refresh && view.session ? api(at("refresh-commands"), {}) : api(`/api/commands?${query}`);
+  const data = await pending.catch(e => {
     if (refresh && request === commandRequest) throw e;
     return null;
   });

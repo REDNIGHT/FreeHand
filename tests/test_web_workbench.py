@@ -694,6 +694,54 @@ def test_late_command_list_updates_the_open_slash_menu_at_the_current_caret(clie
     assert not p.exceptions
 
 
+def test_manual_command_refresh_requires_trust_in_the_sessions_own_project(client, tmp_path):
+    root = client.hub.cwd
+    untrusted = tmp_path / 'untrusted'
+    untrusted.mkdir()
+    session.set_trust(untrusted, False)
+    unknown = tmp_path / 'unknown'
+    unknown.mkdir()
+    folders = [session.create(folder, interactive=True, web=True) for folder in (None, untrusted, unknown)]
+    folders.append(session.create(untrusted, interactive=True, web=True, overrides={'project_instructions': False},
+                                  worktree={'project': str(root), 'branch': 'topic'}))
+    for folder in folders:
+        status, result = client.request(f'/api/sessions/{folder.name}/refresh-commands', {'cwd': str(root)})
+        assert status == 200 and result['commands']
+        assert client.hub.controller(folder.name).agent.cfg['project_instructions'] is False
+
+
+def test_manual_slash_refresh_enables_only_this_trusted_project_conversation(client, chrome_page, tmp_path):
+    root, tree = client.hub.cwd, tmp_path / 'checkout'
+    git(root, 'init')
+    git(root, 'commit', '--allow-empty', '-m', 'base')
+    git(root, 'worktree', 'add', '-b', 'topic', str(tree))
+    skill = tree / '.agents/skills/project-report/SKILL.md'
+    skill.parent.mkdir(parents=True)
+    skill.write_text('---\nname: project-report\ndescription: 生成项目报告\ndisable-model-invocation: true\n---\n',
+                     encoding='utf-8')
+    session.set_trust(root, False)
+    folder = session.create(tree, interactive=True, web=True, worktree={'project': str(root), 'branch': 'topic'})
+    other = create(client)
+    session.set_trust(root, True)
+    p = chrome_page
+    start(p, client, folder.name)
+    p.eval("freehandLanguage('zh')")
+    p.wait_for("view.commands.some(c => c.name === 'review')")
+    p.eval("input.focus(); setInput('/project-r'); suggest()")
+    p.wait_for("!$('popup').hidden && !view.popupItems.length")
+    c = client.hub.controller(folder.name)
+    assert c.agent.cfg['project_instructions'] is False
+    click(p, '#dock .command-refresh')
+    p.wait_for("view.popupItems.some(item => item.key === '/project-report')")
+    assert p.eval('input.value') == '/project-r'
+    review_screenshots(p, 'trusted-command-refresh')
+    assert c.agent.cfg['project_instructions'] is True
+    assert json.loads((folder / 'config.json').read_text())['project_instructions'] is True
+    assert str(skill) in client.hub.expand(c, '/project-report')
+    assert client.hub.controller(other).agent.cfg['project_instructions'] is False
+    assert session.trust(tree) is None and not p.exceptions
+
+
 def test_refresh_slash_candidates_in_open_session(client, chrome_page, isolated_home):
     p = chrome_page
     sid = create(client)
@@ -751,7 +799,7 @@ def test_slash_refresh_failure_keeps_choices_and_late_reply_does_not_reopen(clie
     p.wait_for("view.commands.some(c => c.name === 'review')")
     p.eval("""input.focus(); setInput('/rev'); suggest();
       const realApi = api;
-      api = (path, ...args) => path.startsWith('/api/commands?')
+      api = (path, ...args) => path.endsWith('/refresh-commands')
         ? new Promise((resolve, reject) => {
             window.respond = () => resolve(realApi(path, ...args));
             window.failRefresh = () => reject(Error('Could not reload commands'));
