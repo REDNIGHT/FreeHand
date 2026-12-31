@@ -4001,6 +4001,8 @@ function conversationHeading() {
 }
 
 function setState(state, opening) {
+  // A settings or title response can arrive after the user has opened another conversation.
+  if (state?.id && state.id !== view.session) return;
   const previous = view.state;
   view.state = state;
   window.freehandCheckout?.sync(previous, state, opening);
@@ -5368,8 +5370,9 @@ for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || (view.newParent
   ? `child:${view.newParent}:${place() || ""}` : `new:${place() || ""}`);
 let draftTimer = 0;
-let firstSendDraft = null;
+let pendingSendDraft = null;
 let draftReady = false;
+const draftsToRefresh = new Set();
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 // The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
 // copy of them as this tab last loaded or saved them.
@@ -5386,7 +5389,7 @@ function saveAttachments(name, all, accepted) {
   if (!changed.length) return;
   const stored = recall(name, {});
   for (const key of changed) {
-    // Do not remove attachments another tab replaced while the first send was pending.
+    // Do not remove attachments another tab replaced while the send was pending.
     if (key === accepted?.key && !sameAttachments(stored[key], before[key])) continue;
     if (now[key]?.length) stored[key] = now[key]; else delete stored[key];
   }
@@ -5395,7 +5398,7 @@ function saveAttachments(name, all, accepted) {
 function saveDrafts({ accepted } = {}) {
   clearTimeout(draftTimer);
   try {
-    const pending = firstSendDraft;
+    const pending = pendingSendDraft;
     const edited = pending && draftsTouched.has(pending.key);
     const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
     for (const key of draftsTouched) {
@@ -5403,7 +5406,7 @@ function saveDrafts({ accepted } = {}) {
       if (key in drafts) stored[key] = drafts[key];
     }
     draftsTouched.clear();
-    // Keep an unacknowledged first attachment in the recovery copy, not in the live composer.
+    // Keep an unacknowledged message in the recovery copy, not in the live composer.
     if (pending?.text && (edited || (pending.savedKey !== pending.key && !(pending.key in stored)))) {
       pending.savedKey = pending.key;
       pending.savedText = [pending.text, drafts[pending.key]].filter(Boolean).join("\n\n");
@@ -5418,23 +5421,27 @@ function saveDrafts({ accepted } = {}) {
     saveAttachments("freehand.draftFiles", withPending(draftFiles, pending?.files), accepted);
   } catch { /* full or private */ }
 }
-function syncAttachments(name, before, stored) {
+const attachmentsToRefresh = { "freehand.draftImages": new Set(), "freehand.draftFiles": new Set() };
+function applyAttachments(name, key, list) {
   const all = name === "freehand.draftImages" ? draftImages : draftFiles;
   const saved = attachmentsSaved[name];
+  // A slow read still owns its arrays, and a local edit may be waiting for the save timer.
+  if (attachmentReads.some((r) => r.key === key && !r.error) || !sameAttachments(all[key], saved[key])) return;
+  if (list?.length) {
+    if (all === draftImages) restoreImageURLs(list);
+    all[key] = list;
+    saved[key] = list.map((item) => ({ ...item }));  // a later save here must not write it back
+  } else {
+    delete all[key];
+    delete saved[key];
+  }
+}
+function syncAttachments(name, before, stored) {
   // Only apply changes from this event. Large images can be saved on the server but absent from localStorage.
   for (const key of Object.keys({ ...before, ...stored })) {
-    if (key === draftKey() || sameAttachments(before[key], stored[key])) continue;
-    // A slow read still owns its arrays, and a local edit may be waiting for the save timer.
-    if (attachmentReads.some((r) => r.key === key && !r.error) || !sameAttachments(all[key], saved[key])) continue;
-    const list = stored[key];
-    if (list?.length) {
-      if (all === draftImages) restoreImageURLs(list);
-      all[key] = list;
-      saved[key] = list.map((item) => ({ ...item }));  // a later save here must not write it back
-    } else {
-      delete all[key];
-      delete saved[key];
-    }
+    if (sameAttachments(before[key], stored[key])) continue;
+    if (key === draftKey()) attachmentsToRefresh[name].add(key);
+    else applyAttachments(name, key, stored[key]);
   }
 }
 addEventListener("storage", (event) => {               // edits in another tab: known here, for a switch to it
@@ -5444,11 +5451,13 @@ addEventListener("storage", (event) => {               // edits in another tab: 
     if (event.key !== "freehand.drafts") {
       syncAttachments(event.key, JSON.parse(event.oldValue || "{}"), stored);
     } else {
+      const active = draftKey();
+      if (stored[active] !== JSON.parse(event.oldValue || "{}")[active]) draftsToRefresh.add(active);
       for (const key of Object.keys(drafts)) {
-        if (!(key in stored) && !draftsTouched.has(key)) delete drafts[key];
+        if (!(key in stored) && !draftsTouched.has(key) && key !== active) delete drafts[key];
       }
       for (const [key, text] of Object.entries(stored)) {
-        if (!draftsTouched.has(key) && key !== draftKey()) drafts[key] = text;
+        if (!draftsTouched.has(key) && key !== active) drafts[key] = text;
       }
     }
     if (view.overview) drawSessions();               // a pen may have come or gone
@@ -5483,6 +5492,16 @@ function bringDraft() {
   draftReady = true;
   hidePopup();
   const key = draftKey();
+  // Storage events leave the active composer alone. Pick up its saved text on the next visit,
+  // unless this tab has an edit still waiting for the save timer.
+  if (draftsToRefresh.delete(key) && !draftsTouched.has(key)) {
+    const stored = recall("freehand.drafts", drafts);
+    if (stored[key]) drafts[key] = stored[key]; else delete drafts[key];
+  }
+  // Attachments can change without a text edit. Read only the changed lists, not a stale event snapshot.
+  for (const [name, keys] of Object.entries(attachmentsToRefresh)) {
+    if (keys.delete(key)) applyAttachments(name, key, recall(name, {})[key]);
+  }
   backlog.at = -1;
   quoteLabels.clear();
   input.value = compactQuotes(drafts[key] || "");
@@ -6509,7 +6528,7 @@ async function send(mode = "steer") {
     }, 800);
   }
   const giveBack = () => {
-    firstSendDraft = null;                         // the regular draft will own the attachments again
+    pendingSendDraft = null;                         // the regular draft will own the attachments again
     if (first?.isConnected) {
       first.remove();
       if (!log.childElementCount) log.append(welcome(true));
@@ -6534,10 +6553,8 @@ async function send(mode = "steer") {
       ? () => openFolder(folder, parent) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
-  if (first && (images.length || files.length || payload.references)) {
-    // The draft key moves from the welcome page to the new session as soon as it opens.
-    firstSendDraft = { get key() { return key; }, text: typed, images, files };
-  }
+  // The draft key moves from the welcome page to the new session as soon as it opens.
+  pendingSendDraft = { get key() { return key; }, text: typed, images, files };
   input.value = "";
   quoteLabels.clear();
   view.images = [];
@@ -6593,9 +6610,9 @@ async function send(mode = "steer") {
   } finally {
     clearTimeout(delay);
     first?.querySelector(".starting")?.remove();
-    if (firstSendDraft) {
-      const accepted = firstSendDraft;
-      firstSendDraft = null;
+    if (pendingSendDraft) {
+      const accepted = pendingSendDraft;
+      pendingSendDraft = null;
       // Only clear our own recovery text, not a newer draft from another tab.
       if (accepted.savedKey === key && recall("freehand.drafts", {})[key] === accepted.savedText) {
         draftsTouched.add(key);

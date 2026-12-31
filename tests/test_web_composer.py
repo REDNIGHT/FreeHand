@@ -548,6 +548,66 @@ def test_pending_message_stays_below_streaming_work_and_expands_full_text(page, 
     assert page.eval("!originalWaiting.querySelector('.queue-body').checkVisibility()")
 
 
+@pytest.mark.parametrize("remote, local", [("edited", None), ("", None), ("edited", "typing here")])
+def test_reopening_a_chat_picks_up_another_tabs_draft_without_replacing_input(page, remote, local):
+    first, second = timeline.long_session(1), timeline.long_session(2)
+    page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("setInput('initial'); grow(); saveDrafts(); freehandStorage.flush()")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{first}'); void 0", "userGesture": True})
+    page.wait_for("other.document.querySelector('#input')?.value === 'initial'")
+    if local:
+        page.eval(f"setInput({json.dumps(local)}); grow(); clearTimeout(draftTimer)")
+    assert page.eval(f"other.setInput({json.dumps(remote)}); other.grow(); other.saveDrafts(); "
+                     "other.freehandStorage.flush()")
+    page.wait_for(f"(JSON.parse(localStorage.getItem('freehand.drafts'))['{first}'] || '') === {json.dumps(remote)}")
+    assert page.eval("input.value") == (local or "initial")
+    page.eval("other.close()")
+    page.eval(f"openSession('{second}').then(() => true)")
+    page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("input.value") == (local or remote)
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    assert json.loads(workbench_state.read()["freehand.drafts"]).get(first, "") == (local or remote)
+
+
+@pytest.mark.parametrize("change", ["replace", "remove", "attachments-only"])
+def test_reopening_a_chat_picks_up_the_other_tabs_files_and_images_with_its_text(page, change):
+    first, second = timeline.long_session(1), timeline.long_session(2)
+    page.eval(f"openSession('{first}').then(() => true)")
+
+    def attach_pair(tab, name):
+        page.eval(f"document.createElement('canvas').toBlob(blob => {tab}.attach(["
+                  f"new File(['{name} contents'], '{name}.txt', {{type:'text/plain'}}), "
+                  f"new File([blob], '{name}.png', {{type:'image/png'}})]))")
+        page.wait_for(f"{tab}.document.querySelector('#thumbs .file')?.textContent.includes('{name}.txt') && "
+                      f"{tab}.document.querySelector('#thumbs img')?.alt === '{name}.png'")
+
+    def composer():
+        return page.eval("[input.value, view.files.map(f => [f.name, f.text]), view.images.map(i => i.name)]")
+
+    page.eval("setInput('old'); grow()")
+    attach_pair("window", "old")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.call("Runtime.evaluate", {"expression": f"window.other = open('/#{first}'); void 0", "userGesture": True})
+    page.wait_for("other.document.querySelector('#input')?.value === 'old' && "
+                  "other.document.querySelector('#thumbs img')?.alt === 'old.png'")
+    page.eval("other.document.querySelector('#thumbs .file button').click(); "
+              "other.document.querySelector('#thumbs .image-remove').click()")
+    if change != "attachments-only":
+        page.eval("other.setInput('new'); other.grow()")
+    if change != "remove":
+        attach_pair("other", "new")
+    assert page.eval("other.saveDrafts(); other.freehandStorage.flush()")
+    for key, name in [("draftFiles", "new.txt"), ("draftImages", "new.png")]:
+        expected = "undefined" if change == "remove" else json.dumps(name)
+        page.wait_for(f"JSON.parse(localStorage.getItem('freehand.{key}'))['{first}']?.[0]?.name === {expected}")
+    assert composer() == ["old", [["old.txt", "old contents"]], ["old.png"]]
+    page.eval("other.close()")
+    page.eval(f"openSession('{second}').then(() => true)")
+    page.eval(f"openSession('{first}').then(() => true)")
+    text = "old" if change == "attachments-only" else "new"
+    assert composer() == ([text, [], []] if change == "remove" else [text, [["new.txt", "new contents"]], ["new.png"]])
+
+
 def test_switching_conversations_and_reloading_restores_authoritative_queue(page, queued_session):
     controller = queued_session
     text = "Keep waiting\nThis full message must survive navigation."
