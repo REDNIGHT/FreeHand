@@ -24,22 +24,22 @@ function reloadCurrentSession(id) {
   else guard(openSession)(id);
 }
 
-function openSession(id, carry = false, onOpen, restoring = false) {
+function openSession(id, options = {}) {
   if (pendingSession?.id === id) return pendingSession.promise;
   clearTimeout(changedTimer);  // Cancel the old file refresh without disconnecting the displayed conversation.
-  const request = { id, restoring, controller: new AbortController(), reload: pendingSession?.reload };
+  const request = { id, controller: new AbortController(), reload: pendingSession?.reload };
   pendingSession?.controller.abort();
   markOpening(request);
-  request.promise = fetchSession(request, carry, onOpen);
+  request.promise = fetchSession(request, options);
   return request.promise;
 }
 
-async function fetchSession(request, carry, onOpen) {
+async function fetchSession(request, options) {
   const { id, controller } = request;
   const focusStart = document.activeElement;
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const restore = request.restoring && view.overview?.unloaded?.length ? "&restore=1" : "";
+    const restore = options.restoring && view.overview?.unloaded?.length ? "&restore=1" : "";
     const data = await api(`/api/sessions/${id}?page=recent${restore}`, undefined, controller.signal);
     // Even an aborted fetch can finish parsing a response already received.
     if (pendingSession !== request) return false;
@@ -53,7 +53,7 @@ async function fetchSession(request, carry, onOpen) {
       if (pendingSession !== request) return false;
     }
     pendingSession = null;  // displaySession redraws the rows with the new selection.
-    return displaySession(id, data, carry, focusStart, onOpen);
+    return displaySession(id, data, focusStart, options);
   } catch (err) {
     if (pendingSession !== request) return false;
     markOpening(null);
