@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `main`（`07b98cca`，`v0.2.2` Preview 之后 48 个提交），合并前本地 `4a352f46`。
+本次核对基线：官方 `main`（`d99e89f3`，`v0.2.2` Preview 之后 56 个提交），合并前本地 `4503995d`。
 本轮验收在 `sync/upstream-stability`，不代表 `local-dev` 已合回。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核边界和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
@@ -69,7 +69,7 @@
 | F053 | 默认配置发现共享个人 Skills，设置中只读展示 | `sync/upstream-terminal` | 应用层 | #1015 |
 | F054 | 同一轮中途送达的补充消息将此前工作折叠到上方 | `sync/upstream-stability` | 应用层 | #1057 |
 | F055 | Print 模式启动失败和用户中断返回结构化结果 | `sync/upstream-stability` | 应用层 | #1059 |
-| F056 | 终端模型菜单显示输入、缓存读写和输出参考价格 | `sync/upstream-stability` | 应用层 | #1061、#1347 |
+| F056 | 终端模型菜单显示输入、缓存读写和输出参考价格 | `sync/upstream-stability` | 应用层 | #1061、#1347、#1401 |
 | F057 | 远程 MCP 浏览器登录、自动续期与本地退出 | `sync/upstream-stability` | 应用层 | #1058 |
 | F058 | 对话、文件、Git 和设置的视觉适配，HTML 导出折叠与代码着色 | `sync/upstream-stability` | 应用层 | 部分：#1060、#1206、#1215、#1223、#1286 |
 | F059 | 补全弹窗和快捷键帮助按滚动方向显示边缘渐隐 | `sync/upstream-stability` | 应用层 | #1020 |
@@ -160,6 +160,7 @@
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
 | F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |
 | F049 活动 | `session.py`、`workbench.py`、`web/workbench.js` | #1330 先显示已知活动，每批 50 条；跳过未加载项目及无头运行，用量仍计入 |
+| F049 并排查看 | `web/session-open.js`、`web/app.js`、`web/workbench.js` | #1387 从活动卡片切换时保留并排队列；窄屏或切到其他面板时收起 |
 | F049 搜索 | `session_search.py`、`export.py`、`server.py` | 配置目录的 `search.sqlite3` 保存问答文本供跨会话搜索，与 F003、F043 分离 |
 | F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 列表按提问时间稳定显示，跨页活动与待答，树顺序独立 |
 | F050 | `web/app.js`、`web/app.css` | 提示跟随对话区；仅对当前失败提供重试，继续已保存步骤，不回退重发 |
@@ -174,6 +175,7 @@
 | F058 版本控制 | `web/workbench.js`、`web/state.js` | `freehand.commitDrafts` 按仓库保存提交说明；Git 差异行号反馈只进草稿 |
 | F058 Windows | `desktop/main.js`、`desktop/preload.js`、`server.py` | #1224 托盘、保存草稿后完全退出；不接入自动安装 |
 | F058 终端 | `inputs.py`、`tui.py`、`ui.py`、`style.py` | #1288、#1290、#1291 图片粘贴、可点击链接及真彩色 |
+| F058 网页终端 | `web/panels.css` | #1485 为竖向滚动条预留空间，窗口变窄时不因临时横向溢出反复调整行列 |
 | F058 语言 | `web/i18n.js`、`web/locale-*.js`、`scripts/web_locales.py` | 通用及定制界面（含工作流）共用 16 种语言；打包前校验词典，名称、路径、代码和正文不翻译 |
 | F058 | `web/app.*`、`web/workbench.*`、`web/panels.css`、`export.py`、`ui.py` | 保留 F023、F024，导出复用原始附件编号 |
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
@@ -637,6 +639,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F001 轮中保存 | `test_runtime.py`、`test_retry.py`、`test_compaction.py`、`test_context_window.py` |
 | F001、F014 | `test_snapshots.py`、`test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
 | F001 恢复 | `test_state_recovery.py`、`test_provider_conformance.py` |
+| 官方响应与重试 | `test_stream_stall.py`、`test_upstream_faults.py`、`test_retry.py` |
 | F014 回退 | `test_headless_history.py`、`test_local_action_boundaries.py`、`test_server.py`、`test_workspace_context.py` |
 | F002 图片 | `test_web_streamed_images.py`、`test_web_images.py`、`test_web_svg.py`、`test_server.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
@@ -718,6 +721,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F049 缓存与搜索 | `test_session_search.py`、`test_web_slow_service.py`、`test_web_ui.py`、`test_web_storage.py` |
 | F049 概览 | `test_server.py`、`test_web_sessions.py`、`test_web_workbench.py`、`test_web_draft_speed.py` |
 | F049 活动 | `test_workbench.py`、`test_web_workbench.py`、`test_web_server_extras.py`、`test_server.py` |
+| F049 切换与首发 | `test_web_layout.py`、`test_web_sessions.py`、`test_web_composer.py` |
 | F049 | `test_web_e2e_more.py`、`test_web_no_project.py`、`test_web_server_extras.py`、`test_web_layout.py` |
 | F050 | `test_web_polish.py`、`test_web_retry.py`、`test_web_e2e_more.py`、`test_server.py` |
 | F051 | `test_interactive.py` |
