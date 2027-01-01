@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 import json
 import queue
@@ -227,14 +228,24 @@ def add(root, data):
     return {'id': conversation_tree.layout(projects=[path], edit=register).created_id}
 
 
+@dataclass
+class ActiveFlow:
+    worktree: Path
+    sid: str | None = None  # The worktree stays in use while waiting for the queue head.
+
+
 class Workflow:
     def __init__(self, hub):
         self.hub = hub
         self.lock = threading.RLock()
-        self.active = {}  # Started flow -> the conversation it runs (None while it waits for its queue head).
+        self.active: dict[str, ActiveFlow] = {}
         self.pending = set()
         self.problems = {}  # A scheduling error must remain visible even if writing the tree failed.
         self.listeners = set()
+
+    def uses_worktree(self, root: Path) -> bool:
+        # Workbench callers already hold their own lock; do not take the scheduler lock in reverse order.
+        return any(run.worktree == root for run in list(self.active.values()))
 
     def close(self):
         with self.lock:
@@ -318,7 +329,7 @@ class Workflow:
                 flow.pop('last_execution', None)
                 try:
                     rows = self.rows(tree, fid)
-                    if flow['active'] and self.active[fid] is None:
+                    if flow['active'] and self.active[fid].sid is None:
                         head = next((r for r in rows if r['stage'] == 'queued'), None)
                         if head and head.get('blocked') is False:
                             head['waiting'] = True
@@ -440,10 +451,16 @@ class Workflow:
 
     def update_flow(self, path, fid, **changes):
         flow, children = conversation_tree.update_flow(path, fid, **changes)
-        self.notify_inputs(fid, children, flow['held'])
+        self.notify_inputs(fid, children, flow)
         return flow
 
-    def notify_inputs(self, fid, children, held):
+    def notify_inputs(self, fid, children, flow):
+        held = flow['held']
+        running = not held and fid in self.active
+        # Ordinary conversations in this checkout can have the same Git panel open.
+        for c in list(self.hub.controllers.values()):
+            if c.listeners and Path(c.agent.cfg.get('workdir') or c.cwd).is_relative_to(flow['worktree']):
+                c.emit({'type': 'workflow_checkout', 'root': flow['worktree'], 'active': running})
         for sid in children:
             c = self.hub.controllers.get(sid)
             if not c or not c.listeners:
@@ -451,7 +468,7 @@ class Workflow:
             if c.workflow_stage == 'queued':
                 c.emit({'type': 'workflow_queue', 'locked': not held})
             elif c.workflow_stage == 'done':
-                c.emit({'type': 'workflow', 'stage': 'done', 'locked': not held and fid in self.active})
+                c.emit({'type': 'workflow', 'stage': 'done', 'locked': running})
 
     def change(self, tree, fid, rows, row, stage, *, held=None, stop=None, anchor=None, after=False):
         sid = row['id']
@@ -548,13 +565,13 @@ class Workflow:
             if flow['held']:
                 self.update_flow(path, fid, held=False)
             else:
-                self.notify_inputs(fid, tree.children.get(fid, []), flow['held'])
+                self.notify_inputs(fid, tree.children.get(fid, []), flow)
             return
         resuming = row['stage'] == 'stopped'
         # Starting checks the whole flow; an automatic handoff only waits for the next task.
         for member in visible if start else (row,):
             if not self.ready(member, start=start, resuming=resuming and member is row):
-                self.active[fid] = None
+                self.active[fid].sid = None
                 return
         sid = row['id']
         c = self.hub.controller(sid)
@@ -589,7 +606,7 @@ class Workflow:
                 finally:
                     self.fail(path, fid, exc, order=flow['order'])
                 raise
-            self.active[fid] = sid
+            self.active[fid].sid = sid
 
     def finish(self, tree, fid, rows, row, stop, *, pause=False):
         queued = any(r['stage'] == 'queued' for r in rows)
@@ -601,9 +618,9 @@ class Workflow:
         if held or not queued:
             self.active.pop(fid, None)
             if not held:
-                self.notify_inputs(fid, tree.children.get(fid, []), False)
+                self.notify_inputs(fid, tree.children.get(fid, []), tree.empty_nodes[fid]['flow'])
         else:
-            self.active[fid] = None
+            self.active[fid].sid = None
 
     def settle(self, tree, fid, sid, *, pause=False):
         """Consume only the current turn. A pause or a refresh must not dispatch its successor."""
@@ -630,7 +647,7 @@ class Workflow:
         # lock_for_removal holds the board and idle conversation until the move to trash completes.
         tree = self.layout()
         fid = tree.parents.get(sid)
-        require(self.active.get(fid) == sid, STALE, 409)
+        require(fid in self.active and self.active[fid].sid == sid, STALE, 409)
         self.settle(tree, fid, sid)
         self.notify(tree.empty_nodes[fid]['project'])
 
@@ -647,9 +664,9 @@ class Workflow:
                     # Startup deferred this task while another process held its session.
                     self.recover_running(self.layout(background=True), fid)
                     changed = True
-                elif fid in self.active and self.active[fid] in (None, c.dir.name):
+                elif fid in self.active and self.active[fid].sid in (None, c.dir.name):
                     tree = self.layout(background=True)
-                    sid = self.active[fid]
+                    sid = self.active[fid].sid
                     rows = self.settle(tree, fid, sid) if sid else self.rows(tree, fid, archived=True)
                     if rows is not None:
                         self.advance(tree, fid, rows)
@@ -672,24 +689,24 @@ class Workflow:
                     self.sync_mode(c)
                 except Exception as exc:
                     self.fail(path, tree.parents[c.dir.name], exc)
-        for fid, sid in list(self.active.items()):
-            if sid and tree.empty_nodes.get(fid, {}).get('project') == path:
+        for fid, run in list(self.active.items()):
+            if run.sid and tree.empty_nodes.get(fid, {}).get('project') == path:
                 try:
-                    if self.settle(tree, fid, sid) is not None:
+                    if self.settle(tree, fid, run.sid) is not None:
                         self.notify(path)
                 except Exception as exc:
                     self.fail(path, fid, exc)
 
     def fail(self, path, fid, exc, *, order=None):
-        sid = self.active.pop(fid, None)
+        run = self.active.pop(fid, None)
         self.problems[fid] = str(exc) or type(exc).__name__
         try:
             self.update_flow(path, fid, held=True, order=order)
         except Exception as error:
             self.problems[fid] += f'\n{error}'
-        if sid:
+        if run and run.sid:
             try:
-                c = self.hub.controller(sid)
+                c = self.hub.controller(run.sid)
                 state = load_task(c.dir)
                 if state and state['stage'] == 'running':
                     state.pop('started_at', None)
@@ -732,7 +749,7 @@ class Workflow:
             require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                     'Invalid stage. 不能移到执行中。')
             self.change(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
-            if row['stage'] == 'queued' and fid in self.active and self.active[fid] is None:
+            if row['stage'] == 'queued' and fid in self.active and self.active[fid].sid is None:
                 try:
                     self.advance(tree, fid, rows)
                 except Exception as exc:
@@ -808,19 +825,19 @@ class Workflow:
             elif action == 'start':
                 require(fid not in self.active, 'Already running. 本流已在运行。', 409)
                 # Reserve before checking controllers: a concurrent send must either see the lock or be seen busy.
-                self.active[fid] = None
+                self.active[fid] = ActiveFlow(Path(flow['worktree']))
                 try:
                     self.advance(tree, fid, self.rows(tree, fid, archived=True), start=True)
                 except Exception:
                     if fid in self.active:
                         del self.active[fid]
-                        self.notify_inputs(fid, tree.children.get(fid, []), flow['held'])
+                        self.notify_inputs(fid, tree.children.get(fid, []), flow)
                     self.notify(path, tree, data.get('client'))
                     raise
                 self.problems.pop(fid, None)
             elif action == 'pause':
                 require(fid in self.active, STALE, 409)
-                sid = self.active.pop(fid)
+                sid = self.active.pop(fid).sid
                 if sid:
                     self.settle(tree, fid, sid, pause=True)
                 else:

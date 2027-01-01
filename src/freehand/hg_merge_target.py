@@ -410,6 +410,10 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         require(dest != root or here['node'] != other['node'], STALE, 409)
         if (incoming and not state['incoming']) or (not incoming and state['merged']):
             return {'merged': True}
+        if incoming or state['incoming']:
+            bench.check_checkout_write(root)
+        if not incoming:
+            bench.check_checkout_write(dest)
         if not incoming and dest != main and dest != root:
             _check_bound_share(main, here, other)
         try:

@@ -304,6 +304,11 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         return {'merged': True}
     root = Path(state['root'])
     dest = next((Path(w['path']).resolve() for w in registered_worktrees(root) if w['branch'] == target), None)
+    # A diverged outgoing merge first integrates the mainline in the source checkout.
+    if incoming or state['incoming']:
+        bench.check_checkout_write(root)
+    if not incoming and dest:
+        bench.check_checkout_write(dest)
     temporary = None
     result = {'merged': False}
     try:

@@ -727,6 +727,8 @@ def test_interrupted_queue_preserves_dcb_until_d_gets_a_successful_reply(board):
 
 
 def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkeypatch):
+    from test_workbench import post
+
     a, d, c, b = [board.create() for _ in range(4)]
     controller = board.client.hub.controller(d)
     finish_a, finish_d = threading.Event(), threading.Event()
@@ -748,6 +750,8 @@ def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkey
         finish_a.set()
         wait_until(lambda: board.task(a)['stage'] == 'done')
         assert board.state()['active'] and controller.busy
+        code, result = post(board.client, 'git', a, action='commit', message='should not run')
+        assert code == 409 and '工作流' in result['error']
     finally:
         finish_a.set()
         finish_d.set()
@@ -1691,6 +1695,68 @@ def test_create_flow_task_requires_bound_branch(board):
 
 
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_active_flow_blocks_manual_checkout_writes_between_turns(board, delayed_idle):
+    from test_workbench import get, git, post
+
+    client = board.client
+    root, other = client.hub.cwd, create(client)
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    is_git = board.state()['vcs'] == 'git'
+    if is_git:
+        git(root, 'branch', 'topic')
+        node = git(root, 'rev-parse', 'HEAD').strip()
+        merge = dict(action='merge', branch='refs/heads/topic', source_node=node,
+                     expected_branch='main', expected_node=node)
+    (root / 'draft.txt').write_text('draft')
+    board.post('start')
+    wait_until(lambda: not client.hub.controller(a).busy)
+    board.post('refresh')
+    assert board.state()['active'] and board.task(a)['stage'] == 'done' and board.task(b)['stage'] == 'queued'
+    code, summary = get(client, 'git-summary', other, tab='Changes', cwd=root)
+    assert code == 200 and summary['workflow_active']
+    add = dict(action='stage' if is_git else 'add', paths=['draft.txt'])
+    code, result = post(client, 'git', other, **add)
+    assert code == 409 and '工作流' in result['error']
+    if is_git:
+        for operation in ('unstage', 'commit', 'discard', 'stash', 'stash-pop', 'pull'):
+            assert post(client, 'git', b, action=operation, confirm=True)[0] == 409
+        assert post(client, 'git', other, **merge)[0] == 409
+        assert git(root, 'status', '--porcelain').strip() == '?? draft.txt'
+    else:
+        assert post(client, 'git', b, action='merge-ref', confirm=True)[0] == 409
+        assert vcs.hg(root, 'status').strip() == '? draft.txt'
+    board.post('pause')
+    assert post(client, 'git', other, **add)[0] == 200
+    delayed_idle()
+    assert board.task(b)['stage'] == 'queued'
+
+
+def test_running_flow_does_not_lock_another_worktree(board, delayed_idle):
+    from test_merge_target import commit, status, submit
+    from test_workbench import git, post
+
+    side = board.post('add', directory='side', branch='side', **board.source)['id']
+    other = board.post('create', flow=side)['id']
+    controller = board.client.hub.controller(other)
+    root = controller.cwd
+    commit(root, 'new feature')
+    sid = board.create()
+    board.queue(sid)
+    board.post('start')
+    wait_until(lambda: not board.client.hub.controller(sid).busy)
+    assert board.state()['active']
+    assert post(board.client, 'git', other, action='merge-back', confirm=True)[0] == 409
+    assert submit(board.client, controller, status(board.client, controller))[0] == 409
+    assert git(board.path, 'rev-parse', 'HEAD').strip() == board.source['node']
+    (root / 'a.txt').write_text('another worktree')
+    assert post(board.client, 'git', other, action='stage', paths=['a.txt'])[0] == 200
+    assert git(root, 'diff', '--cached', '--name-only').strip() == 'a.txt'
+    delayed_idle()
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_unresolved_merge_blocks_start_until_resolved(board):
     from test_vcs_review import git_conflict, hg_conflict
     from test_workbench import git
@@ -2040,7 +2106,7 @@ def test_edit_only_writes_the_task_file(board):
 def test_started_flow_blocks_project_unload_even_while_waiting(board):
     hub = board.client.hub
     with hub.workflow.lock:
-        hub.workflow.active[board.flow] = None
+        hub.workflow.active[board.flow] = workflow.ActiveFlow(hub.cwd)
         try:
             with pytest.raises(server.ApiError, match='flow is running'):
                 hub.set_project_loaded(board.path, False)

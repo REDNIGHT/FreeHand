@@ -58,6 +58,8 @@ def _operate(bench, c, cwd: Path, data: dict, state: dict) -> dict:
             require(state['bookmark'] == data.get('bookmark'), merge_target.STALE, 409)
     action = data['action']
     root = Path(state['root'])
+    if action == 'pull':
+        bench.check_checkout_write(root)
     if action != 'push-info':
         require(data.get('confirm') is True, 'Confirm the remote operation.')
         bench.idle_folder(root, tree_action='merge')

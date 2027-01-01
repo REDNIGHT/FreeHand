@@ -2508,6 +2508,9 @@ function showEvent(ev) {
         else window.freehandWorkflow.refreshTask();
       }
       break;
+    case "workflow_checkout":
+      window.freehandPanels.workflowCheckout(ev.root, ev.active);
+      break;
     case "workflow_changed":
       if (!view.replaying) guard(window.freehandWorkflow.tasksChanged)(ev);
       break;

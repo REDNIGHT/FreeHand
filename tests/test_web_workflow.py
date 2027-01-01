@@ -1648,6 +1648,72 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     assert not Path(target).exists()
 
 
+def test_flow_git_panel_locks_only_checkout_writes(board, chrome_page, delayed_idle):
+    from repl_driver import wait_until
+    from test_workbench import git
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    task, prep = board.create(), board.create()
+    root = board.client.hub.controller(task).cwd
+    session.set_title(board.client.hub.controller(task).dir, '检查搜索排序')
+    session.set_title(board.client.hub.controller(prep).dir, '核对搜索说明')
+    (root / 'a.txt').write_text('local change')
+    board.queue(task)
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{prep}"]')
+    page.wait_for(f"view.session === '{prep}'")
+    page.eval('freehandWorkbench.open("git")')
+    page.wait_for("!!document.querySelector('.git-commit button:enabled')")
+    click(page, '.git-files input')
+    page.eval("document.querySelector('.git-message input').value = '保留提交说明'")
+    board.post('start')
+    wait_until(lambda: not board.client.hub.controller(task).busy)
+    page.wait_for("!!document.querySelector('.git-commit button:disabled')", timeout=4)
+    assert page.eval("document.querySelectorAll('.git-selection button:disabled').length === 3")
+    assert page.eval("document.querySelector('.git-message input').value === '保留提交说明'")
+    click(page, '.git-files .file-name')
+    page.wait_for("document.querySelector('.git-patch')?.textContent.includes('local change')")
+    click(page, '#drawer [data-name=Branches]')
+    page.wait_for("!!document.querySelector('.ref-merge:disabled')")
+    assert page.eval("!!document.querySelector('.branch-tools .refresh:enabled')")
+    click(page, '.git-options')
+    assert page.eval("document.querySelectorAll('.pop button:disabled').length") == 3
+    key(page, 'Escape')
+    assert not git(root, 'diff', '--cached', '--name-only')
+    delayed_idle()
+    page.wait_for("!!document.querySelector('.ref-merge:enabled')", timeout=4)
+    assert not page.exceptions
+
+
+def test_git_merge_confirmation_rechecks_active_flow(board, chrome_page, delayed_idle):
+    from repl_driver import wait_until
+    from test_web_checkout_refresh import hover_branch
+    from test_workbench import git
+
+    page, root = chrome_page, board.client.hub.cwd
+    git(root, 'switch', '-c', 'topic')
+    git(root, 'commit', '--allow-empty', '-m', 'new work')
+    git(root, 'switch', 'main')
+    task = board.create()
+    board.queue(task)
+    start(page, board.client, create(board.client))
+    page.eval("freehandWorkbench.open('git', {tab:'Branches'})")
+    hover_branch(page, 'topic')
+    click(page, '[data-branch=topic] .ref-merge')
+    page.wait_for('dialog.open')
+    board.post('start')
+    wait_until(lambda: not board.client.hub.controller(task).busy)
+    click(page, 'dialog .danger')
+    page.wait_for("$('notice').textContent.includes('工作流')")
+    assert git(root, 'rev-parse', 'HEAD').strip() == board.source['node']
+    assert page.eval("!!document.querySelector('.ref-merge:disabled')")
+    board.post('pause')
+    page.wait_for("!!document.querySelector('.ref-merge:enabled')")
+    delayed_idle()
+    assert not page.exceptions
+
+
 def test_flow_task_checkout_panel_keeps_inspection_but_not_switches(board, chrome_page):
     from browser_ui import save_worktrees
 
