@@ -20,8 +20,9 @@ _VERSION = 2
 
 
 class _Refresh(Future):
-    def __init__(self):
+    def __init__(self, discover):
         super().__init__()
+        self.discover = discover
         self.removed = []
 
 
@@ -95,7 +96,7 @@ def read(cwd: Path) -> dict:
     data = _read(path)
     if kind == 'hg' and data.get('main') and data['main'] != str(root):
         main = Path(data['main'])
-        records = workbench.read_json(hgshares.registry(main))
+        records = hgshares.registrations(main)
         if str(root) in records:
             hgshares.registered(main, root, records)
         elif session.trust(root) is not True or session.trust(main) is not True:
@@ -184,7 +185,7 @@ def _paths(root: Path, kind: str, discover: bool) -> dict:
         return {'main': rows[0]['path'], 'worktrees': rows}
     main = hgshares.main_root(root)
     if root != main:
-        hgshares._selectable(main, root, workbench.read_json(hgshares.registry(main)))
+        hgshares._selectable(main, root, hgshares.registrations(main))
     data = hgshares.locations(main, include_saved=True, scan=discover, paths_only=True)
     data.pop('worktree', None)
     if not any(w['path'] == str(root) for w in data['worktrees']):
@@ -241,7 +242,7 @@ def _build(bench, project, discover):
                 row['error'] = 'Commit unavailable. 无法读取提交。'
     else:
         main = Path(data['main'])
-        records = workbench.read_json(hgshares.registry(main))
+        records = hgshares.registrations(main)
         with ThreadPoolExecutor(max_workers=4) as pool:
             pending = {pool.submit(_hg_info, main, records, row): row for row in rows}
             for future in as_completed(pending):
@@ -265,13 +266,20 @@ def refresh(bench, cwd: Path, discover: bool = False):
     require(project, STALE, 409)
     _, kind, path = project
     require(not discover or kind == 'hg', STALE, 409)
-    with _lock:
-        owner = path not in _active
-        job = _active.setdefault(path, _Refresh())
-    if not owner:
+    while True:
+        with _lock:
+            job = _active.get(path)
+            if job is None:
+                job = _active[path] = _Refresh(discover)
+                break
+        if discover and not job.discover:
+            # A plain refresh cannot satisfy a scan, even if it succeeds. Rejoin after its slot is released.
+            job.exception()
+            continue
         job.result()
         yield {'stage': 'done', **read(cwd)}
         return
+    error = None
     try:
         for stage, data in _build(bench, project, discover):
             if stage == 'ref':
@@ -279,13 +287,15 @@ def refresh(bench, cwd: Path, discover: bool = False):
             else:
                 yield {'stage': stage, **_view(data, cwd, project)}
     except BaseException as exc:
-        job.set_exception(exc)
+        error = exc
         raise
-    else:
-        job.set_result(None)
     finally:
         with _lock:
             _active.pop(path)
+        if error is None:
+            job.set_result(None)
+        else:
+            job.set_exception(error)
 
 
 def stream(handler, body: dict) -> None:

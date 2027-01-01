@@ -9,6 +9,10 @@ export default {
   "Comment on line $1": "Komentari baris $1",
   "$1 · $2 characters, sent with the message": "$1 · $2 karakter, dikirim bersama pesan",
   "$1 · $2 character, sent with the message": "$1 · $2 karakter, dikirim bersama pesan",
+  "Remove the image $1": "Hapus gambar $1",
+  "Contents · $1": "Isi · $1",
+  "$1 chars": "$1 karakter",
+  "Using $1": "Menggunakan $1",
   "$1 model found.": "$1 model ditemukan.",
   "Commit $1 changed file on $2": "Commit $1 berkas yang berubah di $2",
   "Push $1 commit to $2": "Kirim $1 commit ke $2",
@@ -1257,6 +1261,9 @@ export default {
   "Signed in with your Copilot subscription.": "Sudah masuk dengan langganan Copilot Anda.",
   "Silence before reconnecting": "Durasi tanpa data sebelum menyambung ulang",
   "Skill name": "Nama keterampilan",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Gunakan nama keterampilan yang tidak dicadangkan: 1–40 karakter (A–Z, a–z, 0–9, _, -), diawali "
+      + "huruf atau angka.",
   "Skill saved": "Keterampilan tersimpan",
   "Skills": "Keterampilan",
   "Skip": "Lewati",
@@ -1329,6 +1336,12 @@ export default {
   "The $1 could not report your limits.": "$1 tidak dapat melaporkan batas penggunaan Anda.",
   "The $1 is installed but not signed in.": "$1 sudah terinstal, tetapi Anda belum masuk.",
   "The branch the work is on": "Branch tempat pekerjaan dilakukan",
+  "Cannot read $1. The index was not overwritten.": "Tidak dapat membaca $1. Indeks tidak ditimpa.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Pemunduran belum selesai. Sebagian perubahan mungkin sudah tersimpan. Periksa percakapan, berkas, "
+      + "dan indeks pemunduran.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Percakapan telah dikembalikan, tetapi indeksnya tidak tersimpan. Pemulihan berkas diblokir.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Titik pemulihan telah berubah. Tinjau perubahan terbaru dan coba lagi.",
   "The command that starts it, or its address": "Perintah untuk menjalankannya atau alamatnya",
@@ -1738,24 +1751,23 @@ export default {
   "Acceptance testing": "Uji penerimaan",
   "Architecture": "Arsitektur",
   "Cleanup": "Pembersihan",
-  "Compare": "Bandingkan",
   "Debugging": "Penelusuran bug",
   "Task dispatch": "Pembagian tugas",
   "Documentation": "Dokumentasi",
-  "Project exploration": "Jelajahi proyek",
   "Handoff": "Serah terima",
   "Impact analysis": "Analisis dampak",
   "Initialization": "Inisialisasi",
-  "Technical investigation": "Investigasi teknis",
+  "Investigation and analysis": "Investigasi dan analisis",
   "Logic review": "Tinjauan logika",
   "Performance optimization": "Optimasi kinerja",
-  "Quality assurance": "Jaminan kualitas",
+  "Exploratory testing": "Pengujian eksploratif",
   "Refactoring": "Refaktorisasi",
   "Regression check": "Pemeriksaan regresi",
   "Release check": "Pemeriksaan rilis",
   "Code review": "Tinjauan kode",
   "Simple design": "Desain sederhana",
   "Code simplification": "Sederhanakan kode",
+  "Skill creation": "Buat keahlian",
   "Test-driven development": "Pengembangan berbasis pengujian",
   "Testing": "Pengujian",
   "Test review": "Tinjauan pengujian",
@@ -2043,7 +2055,7 @@ export default {
   "Choose another project to reorder.": "Pilih proyek lain untuk diurutkan kembali.",
   "Choose different names for the branch and bookmark.": "Pilih nama yang berbeda untuk cabang dan bookmark.",
   "Clean working folder": "Bersihkan folder kerja",
-  "Click decay": "Klik decay",
+  "Click decay": "Klik hingga hilang",
   "Close branch": "Tutup branch",
   "Close branch?": "Tutup branch?",
   "Close integrated terminals in this worktree first.": "Tutup terminal terintegrasi di Worktree ini terlebih dahulu.",
@@ -2078,7 +2090,7 @@ export default {
   "Conversation info": "Info percakapan",
   "Conversation mode": "Mode percakapan",
   "Conversation moved to trash and worktree removed": "Percakapan dipindahkan ke sampah dan Worktree dihapus",
-  "Conversation tree underlines": "Pohon percakapan menggarisbawahi",
+  "Conversation tree underlines": "Garis bawah pada pohon percakapan",
   "Conversation view": "Tampilan percakapan",
   "Conversation width": "Lebar percakapan",
   "Copy source": "Salin sumber",
@@ -2113,9 +2125,9 @@ export default {
   "Dispatching": "Mendistribusikan",
   "Diverged: review and commit the merge.": "Diverged: meninjau dan melakukan merger.",
   "Duties": "Tugas",
-  "Earlier turns": "Putar sebelumnya",
+  "Earlier turns": "Giliran sebelumnya",
   "Edit library": "Edit library",
-  "Effective threshold": "Batas efektif",
+  "Effective threshold": "Ambang efektif",
   "Empty node": "Simpul kosong",
   "Enable next-question suggestions?": "Membuat saran untuk pertanyaan berikutnya?",
   "Enter 80% or a token count. Empty: window minus headroom.":
@@ -2124,7 +2136,7 @@ export default {
   "Enter a token count or a percentage.": "Masukkan jumlah token atau persentase.",
   "Expand child conversations": "Mengembangkan sub-conversations",
   "External": "Eksternal",
-  "Fallback threshold": "Batas batas kembali",
+  "Fallback threshold": "Ambang cadangan",
   "Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.":
     "Cepat maju jika memungkinkan pada cabang yang sama. Jika tidak, periksa dan lakukan penggabungan sendiri.",
   "Fast-forwarded": "Cepat diteruskan",
@@ -2185,7 +2197,7 @@ export default {
   "Keep all files on disk. Verify and trust both folders before deleting.":
     "Simpan semua file di disk. Verifikasi dan percaya kedua folder sebelum menghapus.",
   "Keep bookmark": "Tetap bookmark",
-  "Keep recent verbatim": "Menjaga kata-kata baru-baru ini",
+  "Keep recent verbatim": "Pertahankan pesan terbaru tanpa perubahan",
   "Last context usage": "Penggunaan konteks terakhir",
   "Last refresh": "Terakhir dimuat ulang",
   "Last refresh: ": "Terakhir dimuat ulang: ",
@@ -2222,7 +2234,7 @@ export default {
   "Merging": "Menggabungkan",
   "Minutes": "Menit",
   "Missing or invalid decision": "Keputusan yang tidak ada atau tidak sah",
-  "Model threshold (tokens)": "Model ambang (token)",
+  "Model threshold (tokens)": "Ambang model saat ini (token)",
   "Moving an Hg Share to the system Trash requires gio.": "Memindahkan Hg Share ke tempat sampah memerlukan gio.",
   "Moving an Hg Share to the system Trash requires macOS 15 or later.":
     "Memindahkan Hg Share ke tempat sampah memerlukan macOS 15+.",
@@ -2282,7 +2294,7 @@ export default {
   "Off: the fixed threshold is ignored. Compaction may still run near the limit.":
     "Off: batas yang ditetapkan diabaikan. Kompresi konteks mungkin masih berjalan di dekat batas.",
   "On conflict, ask AI in this chat to take over.": "Dalam konflik, minta AI di obrolan ini untuk mengambil alih.",
-  "On overflow": "Pada overflow",
+  "On overflow": "Saat batas terlampaui",
   "One loop, one bash tool, and a transcript the model edits itself.":
     "Satu loop, satu alat bash, dan transkrip yang diedit oleh model sendiri.",
   "One wake": "Sekali",
@@ -2328,7 +2340,7 @@ export default {
   "Reasoning": "Penalaran",
   "Recent": "Terbaru",
   "Recent activity": "Aktivitas terbaru",
-  "Recent turns": "Putar baru-baru ini",
+  "Recent turns": "Giliran terbaru",
   "Recently used": "Baru digunakan",
   "References": "Referensi",
   "Refresh branches": "Muat ulang branch",
@@ -2343,7 +2355,7 @@ export default {
   "Register…": "Daftarkan…",
   "Relative paths separated by ;": "Pisahkan jalur relatif dengan ;",
   "Remaining": "Sisa",
-  "Remove $1": "Keluarkan $1",
+  "Remove $1": "Hapus $1",
   "Remove from list": "Hapus dari daftar",
   "Remove path?": "Menghapus jalur?",
   "Remove quotes before running a shell command.": "Hapus tanda kutip sebelum menjalankan perintah shell.",
@@ -2381,7 +2393,9 @@ export default {
   "Saved as a percentage. Recalculated on model switch if the window is known, capped by headroom.":
     "Dihemat sebagai persentase. dihitung kembali pada model switch jika jendela diketahui, dibatasi "
       + "oleh headroom.",
-  "Saved as tokens. Leave blank for the window minus headroom.": "Tinggalkan kosong untuk jendela minus ruang kepala.",
+  "Saved as tokens. Leave blank for the window minus headroom.":
+    "Disimpan sebagai jumlah token. Kosongkan untuk menggunakan ukuran jendela konteks dikurangi ruang "
+      + "cadangan.",
   "Saved duties, memory and eligible skill references are shared with AI each turn.":
     "Tugas yang disimpan, memori dan referensi keterampilan yang memenuhi syarat dibagikan dengan AI "
       + "setiap gilirannya.",
@@ -2413,12 +2427,12 @@ export default {
     "Dibagikan oleh semua Git Worktree. Pelan relatif terpisah dengan titik koma.",
   "Show project settings": "Tampilkan pengaturan proyek",
   "Show the side panel": "Tampilkan panel samping",
-  "Show turns": "Tunjukkan belokan",
+  "Show turns": "Tampilkan giliran",
   "Skip if busy": "Lewati jika sibuk",
   "Skip if the conversation is busy": "Lewati jika percakapan sibuk",
   "Skip once, then pause.": "Lolos sekali, lalu berhenti sejenak.",
   "Sort": "Urutkan",
-  "Sources": "Sumber",
+  "Task folders": "Folder tugas",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Mulai percakapan dulu, lalu hidupkan mode Bot untuk itu di sini.",
   "Start a conversation to schedule a wake.": "Mulai percakapan untuk menjadwalkan pesan yang dijadwalkan.",
@@ -2481,18 +2495,18 @@ export default {
     "Biaya dapat meningkat. Setiap saran mengirim teks terbaru ke model percakapan melalui permintaan "
       + "terpisah di luar penghitung biaya. Membatalkan tidak mengembalikan biaya token yang sudah ditagih. "
       + "Saran tidak pernah dikirim otomatis.",
-  "Threshold (% of context window)": "Jendela konteks (%)",
+  "Threshold (% of context window)": "Ambang (% jendela konteks)",
   "Temporarily unavailable": "Sementara tidak tersedia",
   "This bookmarked turn has changed.": "Giliran yang ditandai telah berubah.",
-  "Time decay": "Pergeseran waktu",
+  "Time decay": "Waktu hingga hilang",
   "Title": "Judul",
   "To do": "Akan dikerjakan",
   "Too large to copy as PNG. Download the SVG instead.":
     "Terlalu besar untuk disalin sebagai PNG. Download SVG sebagai gantinya.",
-  "Total turns": "Total putaran",
+  "Total turns": "Total giliran",
   "Tree": "Pohon",
   "Trigger": "Pemicu",
-  "Trigger threshold (tokens)": "Batas pemicu (token)",
+  "Trigger threshold (tokens)": "Ambang pemicu (token)",
   "Trust folder": "Folder kepercayaan",
   "Trust this Hg Share?": "Percayai Hg Share ini?",
   "Trust this Share to read its references": "Percaya ini Berbagi untuk membaca referensi",
@@ -2659,4 +2673,6 @@ export default {
       + "Pindahkan file tersebut ke tempat lain, lalu coba lagi.",
   "Search sessions, projects and actions ($1)": "Cari sesi, proyek, dan tindakan ($1)",
   "New conversation ($1)": "Percakapan baru ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "Alur kerja sedang berjalan. Jeda alur kerja untuk mengubah worktree ini.",
 };

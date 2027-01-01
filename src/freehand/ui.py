@@ -47,11 +47,11 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, questions, session, style, tui, updates, usercommands)
 from freehand.extensions import context_limits
-from freehand.extensions.context import interactive_context
+from freehand.extensions.context import InteractiveAgent, interactive_context
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
                                     image_part, plan_signs)
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
+from freehand.snapshots import SnapshotConflict, SnapshotError, SnapshotIndexError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -96,6 +96,7 @@ NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
+RESERVED_COMMANDS = COMMANDS.keys() | ALIASES.keys()
 GATEWAY_DOC = "https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
@@ -1506,7 +1507,7 @@ class Interactive:
         if cwd is not None:
             self.cwd = cwd
         self.dir = session_dir
-        self.agent = Agent(session_dir)
+        self.agent = InteractiveAgent(session_dir)
         if session_dir not in self.question_boxes:
             self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
         self.questions = self.question_boxes[session_dir]
@@ -2044,7 +2045,7 @@ class Interactive:
                 return None
             try:
                 return self.command(stripped)
-            except conversation_tree.TreeError as exc:
+            except (conversation_tree.TreeError, SnapshotIndexError) as exc:
                 self.say(str(exc), "err")
                 return None
             except session.SettingsError as exc:      # config.json broke while the session was open
@@ -2057,7 +2058,7 @@ class Interactive:
         model_text: str | None = None
         if re.fullmatch(r"/[a-z0-9][a-z0-9_-]*", cmd):
             # a command of your own, a skill by name, /init or /review: its text is the message
-            model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=COMMANDS)
+            model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=RESERVED_COMMANDS)
         if model_text is None and re.fullmatch(r"/[a-z0-9_-]+", cmd):
             near = difflib.get_close_matches(cmd, list(self.menu_commands()), n=1)
             self.renderer.command(stripped)
@@ -2071,7 +2072,7 @@ class Interactive:
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
         if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
-            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=RESERVED_COMMANDS)
             model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
@@ -2142,7 +2143,7 @@ class Interactive:
     def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
-        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=RESERVED_COMMANDS)
         if skills is not None:
             skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
@@ -2266,23 +2267,32 @@ class Interactive:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         session.apply_conversation_settings(self.agent)
+        try:
+            self.snaps.check_indexes()
+        except SnapshotIndexError as exc:
+            self.say(str(exc), "err")
+            return False
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
             with self.snap_lock:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
-        # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                            lock=self.snap_lock)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
-        parts = []
-        for _, data in images or []:
-            export.store_image(self.dir, data)
-            parts.append(image_part(data))
+
+        ready = None
+        parts = [image_part(data) for _, data in images or []]
+
+        def recorded() -> None:
+            nonlocal ready
+            self.fresh = False
+            ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
+                                                lock=self.snap_lock)
+            self._last_snap = self.agent.tools_gate = ready
+            if images:
+                from freehand.extensions.history import store_turn_images
+                store_turn_images(self.dir, [data for (_, data), part in zip(images, parts) if part])
+
         text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted()) + text
-        self.fresh = False
         t0 = time.time()
         self.renderer.waited = 0.0
 
@@ -2302,6 +2312,7 @@ class Interactive:
 
         status = ""
         try:
+            self.agent.turn_recorded = recorded
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
@@ -2311,20 +2322,21 @@ class Interactive:
             self.return_pending()
             return False
         except SessionBusy as exc:
-            ready.wait()
             self.agent.tools_gate = None
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
             return False
         except Exception as exc:  # noqa: BLE001
-            ready.wait()
+            if ready is not None:
+                ready.wait()
             self.agent.tools_gate = None
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
         finally:
+            self.agent.turn_recorded = None
             self.questions.finish_turn(status in ("replied", "done"))
         ready.wait()
         self.agent.tools_gate = None
@@ -2414,10 +2426,7 @@ class Interactive:
     # ---- rewind (Esc Esc) ------------------------------------------------------------------------------------------ #
     def messages(self) -> list[dict[str, Any]]:
         """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
-        try:
-            return json.loads(osutil.read_text((self.dir / "messages.json")))
-        except (FileNotFoundError, ValueError):
-            return []
+        return self.snaps.messages()
 
     def save_messages(self, records: list[dict[str, Any]]) -> None:
         session._atomic_write_json(self.dir / "messages.json", records)
@@ -2441,7 +2450,11 @@ class Interactive:
         if not shown:
             self.say("Nothing to rewind yet.", "dim")
             return
-        records = self.messages()
+        try:
+            records = self.snaps.messages(len(shown))
+        except SnapshotIndexError as exc:
+            self.say(str(exc), "err")
+            return
         offset = len(shown) - len(records)                 # records line up with the newest messages
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         rows = [(first, tui.ago(records[i - offset]["time"]) if 0 <= i - offset < len(records) else "")
@@ -2454,12 +2467,15 @@ class Interactive:
         text = shown[pick]["text"]
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
-        if (record and record.get("commit") and not self.snaps.disabled
-                and self.snaps.has_checkpoint(record["commit"])):
-            try:
+        try:
+            if (record and record.get("commit") and not self.snaps.disabled
+                    and self.snaps.has_checkpoint(record["commit"])):
                 changes = self.snaps.changes_since(record["commit"])
-            except SnapshotError:
-                changes = []
+        except SnapshotIndexError as exc:
+            self.say(str(exc), "err")
+            return
+        except SnapshotError:
+            changes = []
         files = f"{len(changes)} file{'s' * (len(changes) != 1)}"
         options = ([("Restore code and conversation", f"{files} and everything from this message on")]
                    if changes and cut is not None else [])
@@ -2487,12 +2503,16 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.cut_items(cut)
-            self.agent.save_transcript()
-            self.questions.clear()
-            self.agent.journal("rewind", users=pick)
-            self.agent.save_meta()
-            self.save_messages(records[:max(pick - offset, 0)])
+            try:
+                with self.snaps.rewind_index(records[:max(pick - offset, 0)]):
+                    self.agent.cut_items(cut)
+                    self.agent.save_transcript()
+                    self.questions.clear()
+                    self.agent.journal("rewind", users=pick)
+                    self.agent.save_meta()
+            except SnapshotIndexError as exc:
+                self.say(str(exc), "err")
+                return
             self.fresh = self.fresh or cut == 0
             self.context_estimate = None
             if "code" not in what and changes:
@@ -3460,8 +3480,7 @@ class Interactive:
             changes, removed = connections.session_route(cid, model, self.cwd, effort)
             with self.agent._session_lock():
                 converted = connections.move_session(self.agent, changes, removed)
-                connections.write_session_route(self.dir / "config.json", changes, removed)
-        except (SessionBusy, ValueError) as exc:
+        except (SessionBusy, ValueError, OSError) as exc:
             self.say(str(exc), "err")
             return
         self.model_cache.clear()

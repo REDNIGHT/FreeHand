@@ -172,3 +172,16 @@ def test_schedule_error_does_not_break_bot_settings(client, monkeypatch, error):
     data = get(client, sid)
     assert data["enabled"] and data["duty"] == "审查" and data["schedule"] == {"unavailable": True}
     assert call(client, sid, action="set-enabled", enabled=False)[0] == 200
+
+
+@pytest.mark.parametrize('broken', [b'{"memory":"keep"', b'[]', b'{"enabled":true,"memory":[]}'])
+def test_unreadable_bot_cannot_be_replaced_from_the_panel(client, broken):
+    sid = create(client)
+    path = client.hub.controller(sid).dir / bot_panel.FILE
+    path.write_bytes(broken)
+    for body in [dict(action='get'), dict(action='set-enabled', enabled=True), dict(action='duty', text='new')]:
+        status, data = call(client, sid, **body)
+        assert status == 409 and 'bot.json' in data['error']
+        assert path.read_bytes() == broken
+    path.write_text('{"enabled":true,"memory":"kept"}')
+    assert get(client, sid)['memory'] == 'kept'

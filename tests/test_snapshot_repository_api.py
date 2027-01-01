@@ -30,6 +30,8 @@ def test_restore_api_reports_the_protected_path_without_partial_changes(project,
     c = nested_turn(project)
     before, entries, messages = contents(c.cwd), c.snaps.entries(), c.messages()
     transcript, notes = list(c.agent.items), list(c.agent.notes)
+    if route == "undo":
+        body = {"commit": entries[-1]["commit"]}
     status, data = project.request(f"/api/sessions/{c.dir.name}/{route}", body)
     assert status == 409 and "nested Git repository at tools/helper" in data["error"]
     assert "No files were changed; checkpoints were kept" in data["error"]
@@ -53,7 +55,8 @@ def test_rewind_preview_disables_file_restore_but_conversation_only_still_works(
 
 def test_selective_restore_still_works_after_a_blocked_undo(project):
     c = nested_turn(project)
-    assert project.request(f"/api/sessions/{c.dir.name}/undo", {})[0] == 409
+    commit = c.snaps.entries()[-1]["commit"]
+    assert project.request(f"/api/sessions/{c.dir.name}/undo", {"commit": commit})[0] == 409
     before, entries = contents(c.cwd / "tools"), c.snaps.entries()
     status, data = project.request(f"/api/sessions/{c.dir.name}/revert-files", {"paths": ["homepage.html"]})
     assert status == 200 and data["files"] == [{"status": "M", "path": "homepage.html"}]

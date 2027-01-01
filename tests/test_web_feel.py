@@ -415,7 +415,7 @@ def test_watched_journal_append_does_not_jump_back_to_the_first_search_match(pag
 
 
 def test_an_open_external_command_keeps_its_lazy_output_on_completion(page, tmp_path):
-    from freehand import control
+    from freehand.extensions import history as pages
     from test_history_pages import record
 
     folder = sessions.create(tmp_path, interactive=True, web=True)
@@ -425,7 +425,7 @@ def test_an_open_external_command_keeps_its_lazy_output_on_completion(page, tmp_
     path.write_bytes(b'$ ls\nnotes.txt')
     record(folder, 'user', text='List the files')
     record(folder, 'tool_call', tool='bash', args=json.dumps({'command': 'ls', 'description': 'List files'}))
-    running = control.history_page(folder)
+    running = pages.history_page(folder)
     record(folder, 'tool_result', tool='bash', output=str(path), exit_code=0)
     page.eval(f"openSession('{folder.name}').then(() => true)")
     page.eval(f"window.beforeTool = {json.dumps(running)}")

@@ -2,17 +2,21 @@
 pull request), the branch, and a worktree of its own for a new conversation. Nothing here runs for the model."""
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from freehand import checkout_guard, git_worktrees, workbench
+from freehand import checkout_guard, git_worktrees, gitpaths, workbench
 from freehand.workbench import (WorkbenchError, filters, git, git_root, push_target, read_git, require, run,
                                 status_rows)
 
@@ -171,15 +175,16 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         behind = 0
         ahead = int(_try(root, "rev-list", "--count", "HEAD") or 0) if branch else 0
     remote = upstream.split("/", 1)[0] if upstream else ""
+    from freehand import remote_choices
     if not upstream and branch and remotes:
-        from freehand import remote_choices
         remote, _, _ = remote_choices.git_targets(root, branch, remotes)
     base = default_branch(root, remote)
-    main = root if (root / ".git").is_dir() else main_worktree(root)
+    primary = main_checkout(root) if (root / '.git').is_file() else None
+    main = Path(primary['path']) if primary else root
     refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
     branches = [ref.partition("\t")[0] for ref in refs.splitlines()]
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
-           "changed": files[:20],
+           "node": read_git(root, "rev-parse", "--revs-only", "HEAD", names=[]).strip(), "changed": files[:20],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
            "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
@@ -188,6 +193,13 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     target = push_target(root, branch) if branch and remotes else None
     out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
                       else f"{remote}/{branch}" if remote and branch and not upstream else "")
+    if main != root:
+        out['main_checkout'] = primary
+    if branch and (remotes or upstream):
+        out['pull_source'] = pull_source(root, branch)
+    if out['push_to']:
+        url = push_url(root, target[0] if target else remote)
+        out.update(push_endpoint=endpoint(url), push_address=remote_choices.display_address(url))
     out["quick"] = quick_action(out)
     if tab:
         out["remotes"] = remotes
@@ -280,32 +292,79 @@ def push_plan(root: Path, upstream: Any = None) -> tuple[str, str, str, bool]:
     return branch, remote_name(remote, remotes), into, track
 
 
-def push(root: Path, upstream: Any = None, expect: Any = None) -> str:
-    """Push the current branch to the one remote branch push_plan() names, as one explicit refspec after `--`: a
-    remote or branch name can never be read as an option, and push.default or a remote's push refspecs cannot
-    widen it. *expect* ("remote/branch", as the confirmation showed it) must still be the target, or nothing is
-    pushed and the person confirms again."""
+def endpoint(url: str) -> str:
+    # Only a fingerprint and a sanitized address belong in the review, not a credential-bearing URL.
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
+def pull_source(root: Path, branch: str) -> dict | None:
+    from freehand import remote_choices
+
+    name = _try(root, 'config', '--get', f'branch.{branch}.remote')
+    if not name:
+        return None
+    ref = _try(root, 'config', '--get-all', f'branch.{branch}.merge')
+    url = '.' if name == '.' else _try(root, 'remote', 'get-url', '--', name)
+    if url and ref.startswith('refs/heads/') and '\n' not in ref:
+        return {'remote': name, 'ref': ref, 'endpoint': endpoint(url), 'address': remote_choices.display_address(url)}
+    return None
+
+
+def push_url(root: Path, remote: str) -> str:
+    urls = _try(root, 'remote', 'get-url', '--push', '--all', '--', remote).splitlines()
+    return urls[0] if len(urls) == 1 else ''
+
+
+def push_destination(root: Path, upstream=None, expect=None, *, review=None) -> tuple[str, str, str, bool, str]:
     branch, remote, into, track = push_plan(root, upstream)
     if expect is not None:
         require(isinstance(expect, str) and expect == f"{remote}/{into}",
                 f"The push target changed to {remote}/{into} after you confirmed. Nothing was pushed; "
                 "check the branch and remote, then push again.", 409)
     require(_valid_branch(root, into), "Invalid remote branch name.")
-    # The repository's config does not choose the program run on the other side of a local or SSH remote (a
-    # command-line --receive-pack wins over remote.<name>.receivepack; a -c one would not), nor an ext:: transport.
-    return run(root, [*workbench.GIT, "-c", "protocol.ext.allow=never", "push", "--receive-pack=git-receive-pack",
-                      *(["--set-upstream"] if track else []), "--", remote,
-                      f"refs/heads/{branch}:refs/heads/{into}"], timeout=120)
+    url = push_url(root, remote)
+    require(url, 'Choose a single push destination. 请配置唯一推送地址。', 409)
+    if review is not None:
+        require(review.get('expected_branch') == branch and review.get('expect') == f'{remote}/{into}'
+                and review.get('endpoint') == endpoint(url),
+                'Remote target changed. Review it again. 远端目标已改变，请重新确认。', 409)
+    return branch, remote, into, track, url
 
 
-def create_pr(root: Path, title: str = "", body: str = "", expect: Any = None) -> dict[str, Any]:
+def send_push(root: Path, url: str, node: str, remote: str, ref: str) -> str:
+    # An empty source in a push refspec means deletion, not an unborn branch.
+    require(node, 'Create an initial commit first. 请先创建首次提交。', 409)
+    # A bare URL would reapply pushInsteadOf, while the original alias could acquire more push URLs.
+    # Scope one explicit pushurl to this command. Keep Git's own ref mapping for tracking updates.
+    name = 'freehand-' + uuid.uuid4().hex
+    config = ['-c', 'protocol.ext.allow=never', '-c', f'remote.{name}.pushurl={url}']
+    for mapping in _try(root, 'config', '--get-all', f'remote.{remote}.fetch').splitlines():
+        config.extend(['-c', f'remote.{name}.fetch={mapping}'])
+    try:
+        return run(root, [*workbench.GIT, *config, 'push', '--no-follow-tags', '--recurse-submodules=no',
+                          '--receive-pack=git-receive-pack', '--', name, f'{node}:{ref}'], timeout=120)
+    except WorkbenchError:
+        raise WorkbenchError('Push failed. Check remote access. 推送失败，请检查远端权限。', 409) from None
+
+
+def push(root: Path, upstream: Any = None, expect: Any = None, *, review: dict | None = None) -> str:
+    branch, remote, into, track, url = push_destination(root, upstream, expect, review=review)
+    node = checked_head(root, review) if review is not None else read_git(root, 'rev-parse', 'HEAD', names=[]).strip()
+    out = send_push(root, url, node, remote, f'refs/heads/{into}')
+    if track and push_url(root, remote) == url:
+        git(root, 'config', '--local', f'branch.{branch}.remote', remote)
+        git(root, 'config', '--local', f'branch.{branch}.merge', f'refs/heads/{into}')
+    return out
+
+
+def create_pr(root: Path, title: str = "", body: str = "", expect: Any = None, *, review=None) -> dict[str, Any]:
     """A pull request of the current branch into the default one: with the GitHub CLI when there is one, else the
     compare page in the browser, where the person writes it."""
     s = summary(root, pr=False)
     require(s["branch"] and s["branch"] != s["default"],
             f"Create a branch for this work first: pull requests go into {s['default'] or 'the default branch'}.")
     if not s["upstream"] or s["ahead"]:
-        push(root, expect=expect)
+        push(root, expect=expect, review=review)
     forget_pull_request(root, s["branch"])
     if s["gh"]:
         args = ["gh", "pr", "create", "--head", s["branch"]]
@@ -344,7 +403,8 @@ def worktree_source(root: Path) -> dict:
 
 def checked_head(root: Path, data: dict) -> str:
     branch = read_git(root, 'branch', '--show-current', names=[]).strip()
-    node = read_git(root, 'rev-parse', '--verify', 'HEAD', names=[]).strip()
+    # --revs-only reports an empty list on an unborn branch, where a first commit is still valid.
+    node = read_git(root, 'rev-parse', '--revs-only', 'HEAD', names=[]).strip()
     require(branch == data.get('expected_branch') and node == data.get('expected_node'),
             'Checkout changed. Refresh first. 当前分支或提交已变化，请刷新后重试。', 409)
     return node
@@ -390,29 +450,64 @@ def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool,
     else:
         leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]
         target = parent / (leaf + "-" + format(time.time_ns() % 16**6, "06x"))
-    git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    created = target.lstat() if prefer_name else None
+    try:
+        git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    except WorkbenchError:
+        # A failed command may still have registered a checkout. Release only our own unused reservation.
+        if created:
+            with contextlib.suppress(OSError, WorkbenchError):
+                rows = workbench.registered_worktrees(root, snapshot=True)
+                if (rows and all(row['path'] != str(target) for row in rows)
+                        and os.path.samestat(created, target.lstat())):
+                    target.rmdir()
+        raise
     git_worktrees.register(target)
     return target.resolve()
 
 
-def merge_back(worktree: Path) -> dict[str, Any]:
+def protect_merge(root: Path, node: str) -> None:
+    # --no-overwrite-ignore protects a fast-forward but not Git's three-way merge. Ask Git about
+    # untracked files (including ignored ones) only at incoming paths missing from the index.
+    incoming = read_git(root, 'diff', '--cached', '--no-renames', '--diff-filter=D', '--name-only', '-z',
+                        node, '--', names=[])
+    if not incoming:
+        return
+    require(incoming.endswith('\0') and len(incoming) < 1_000_000, git_worktrees.DIRTY, 409)
+    args = ['ls-files', '--others', '-z', '--']
+    for paths in gitpaths.batches([*workbench.GIT, *workbench.READ_ONLY, *args], incoming[:-1].split('\0')):
+        require(not read_git(root, *args, *paths, names=[]), git_worktrees.DIRTY, 409)
+
+
+def main_checkout(root: Path) -> dict:
+    rows = workbench.registered_worktrees(root, details=True, main_only=True)
+    require(rows, 'This conversation is not in a linked worktree.', 409)
+    return rows[0]
+
+
+def merge_back(worktree: Path, review: dict) -> dict[str, Any]:
     """Merge the branch of a linked worktree into the branch checked out in the repository's main folder. Refused,
     not half done, when the main folder has changes of its own; a merge that conflicts is aborted."""
     root = git_root(worktree)
-    main = main_worktree(root)
+    primary = main_checkout(root)
+    require(primary == review.get('main_checkout'), 'Checkout changed. Refresh first.', 409)
+    main = Path(primary['path'])
     require(main != root, "This conversation is not in a linked worktree.")
-    branch = _try(root, "branch", "--show-current")
+    node = checked_head(root, review)
+    branch = review['expected_branch']
     require(branch, "The worktree is not on a branch.")
     require(not branch.startswith("-"), "Invalid branch name.")
     require(not git(root, "status", "--porcelain=v1", "--untracked-files=no").strip(),
             "Commit the worktree's changes first: only commits are merged.", 409)
-    target = _try(main, "branch", "--show-current")
+    target = primary['branch']
     require(target, "The main folder is not on a branch.", 409)
     require(target != branch, "The main folder has this branch checked out already.", 409)
     require(not git(main, "status", "--porcelain=v1", "--untracked-files=no").strip(),
             f"The main folder ({main}) has uncommitted changes. Commit or stash them, then merge again.", 409)
+    protect_merge(main, node)
+    require(main_checkout(root) == primary, 'Checkout changed. Refresh first.', 409)
     try:
-        out = git(main, "merge", "--no-ff", "--no-edit", branch, timeout=120)
+        out = git(main, "merge", "--no-ff", "--no-edit", "--no-overwrite-ignore", node, timeout=120)
     except WorkbenchError as exc:
         _try(main, "merge", "--abort")
         raise WorkbenchError(f"The merge into {target} conflicts, so it was undone; nothing changed in {main}. "

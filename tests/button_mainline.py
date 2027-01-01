@@ -50,6 +50,8 @@ class Access:
         self.paths = paths
         self.requests = 0
         self.response = None
+        self.bookmarks = None
+        self.bookmark_ms = None
         self.touched = set()
         self.checked = Counter()
         self.current = Counter()
@@ -66,8 +68,20 @@ class Access:
         get = bench.get
         verified, current, run = hgshares.verified, hgflow.current, subprocess.run
         shares = set(self.paths)
+        phase = self
 
         def menu(action, data):
+            nonlocal phase
+            # After the main candidates arrive, the picker explicitly asks all registered Shares for bookmarks.
+            if action == 'checkout-picker' and data.get('picker') == 'hg-mainline-bookmarks':
+                phase = self.bookmarks = Access(self.source, self.paths)
+                start = time.perf_counter()
+                try:
+                    result = get(action, data)
+                    self.bookmark_ms = (time.perf_counter() - start) * 1000
+                    return result
+                finally:
+                    phase = self
             if not full_menu(action, data):
                 return get(action, data)
             self.requests += 1
@@ -78,25 +92,25 @@ class Access:
             def visit(path, *args, **kwargs):
                 # A marker-only lookup may not reach verified() or even start Mercurial.
                 if path in shares:
-                    self.touched.add(path)
+                    phase.touched.add(path)
                 elif path.parent in shares:
-                    self.touched.add(path.parent)
+                    phase.touched.add(path.parent)
                 elif path.parent.name == '.hg' and path.parent.parent in shares:
-                    self.touched.add(path.parent.parent)
+                    phase.touched.add(path.parent.parent)
                 return method(path, *args, **kwargs)
             return visit
 
         def check(main, target, records):
-            self.checked[target] += 1
+            phase.checked[target] += 1
             return verified(main, target, records)
 
         def query(root):
-            self.current[root] += 1
+            phase.current[root] += 1
             return current(root)
 
         def command(args, **kw):
             if args[0] == 'hg':
-                self.commands[Path(kw['cwd'])] += 1
+                phase.commands[Path(kw['cwd'])] += 1
             return run(args, **kw)
 
         with patch.context() as trace:
@@ -107,16 +121,20 @@ class Access:
                 trace.setattr(hgshares, 'verified', check)
                 trace.setattr(hgflow, 'current', query)
                 trace.setattr(subprocess, 'run', command)
-            yield
+            yield self
 
     def describe(self):
         def counts(path):
             return f'{self.checked[path]}/{self.current[path]}/{self.commands[path]}'
 
         extra = ', '.join(f'{path.name}={counts(path)}' for path in self.unrelated) or '无'
+        supplement = ''
+        if self.bookmark_ms is not None:
+            supplement = (f' 书签补读服务 {self.bookmark_ms:.1f} ms，'
+                          f'访问 {len(self.bookmarks.touched)} 个 Share，hg 共 {self.bookmarks.commands.total()} 次。')
         return (f'- Hg {len(self.paths)}：完整请求 {self.requests}，当前={counts(self.source)}，stable={counts(self.paths[0])}，'
                 f'无关 {len(self.unrelated)} 个（{extra}）；hg 共 {self.commands.total()} 次。'
-                f'{"失败" if self.unrelated or not self.response else "通过"}')
+                f'{"失败" if self.unrelated or not self.response else "通过"}{supplement}')
 
 
 def slopes(series):

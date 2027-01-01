@@ -12,16 +12,14 @@
 
   const draftSettings = model => api(withCwd(`/api/compaction?model=${encodeURIComponent(model || "")}`));
 
-  // Each request replaces the whole compaction object. Apply rapid edits to the preceding save's result.
+  // Serialize edits so replies cannot replace a newer setting in the drawer.
   const writes = new Map();
-  async function saveSetting(st, key, edit) {
+  async function saveSetting(st, key, value, thresholdModel) {
     const sid = st.id;
-    const previous = writes.get(sid) || Promise.resolve(st);
-    const request = previous.catch(() => st).then(async state => {
-      const value = await edit(state);
-      const result = await api(`/api/sessions/${sid}/config`, { key, value });
+    const previous = writes.get(sid) || Promise.resolve();
+    const request = previous.catch(() => {}).then(async () => {
+      const result = await api(`/api/sessions/${sid}/config`, { key, value, threshold_model: thresholdModel });
       if (view.session === sid) setState(result.state);
-      return result.state;
     });
     writes.set(sid, request);
     try { await request; }
@@ -59,43 +57,6 @@
     return { key, pending, saved, override, perModel: current === override, current, automatic };
   }
 
-  // A drawer edit updates the existing scope. The slider instead sets a conversation-wide threshold.
-  function changeBudget(state, name, next) {
-    const { key, saved, override } = compactionFor(state);
-    if (override && name in override) {
-      const local = { ...override, [name]: next };
-      return { ...saved, model_overrides: { ...saved.model_overrides, [key]: local } };
-    }
-    return { ...saved, [name]: next };
-  }
-
-  async function toggleCompaction(state, enabled) {
-    const { key, saved, current } = compactionFor(state);
-    if (!enabled || current.threshold_tokens != null) return { ...saved, enabled };
-
-    // Only seed the threshold on enable. Clearing it while enabled still selects automatic headroom.
-    const { values } = await api("/api/workbench/advanced");
-    const defaults = thresholdFor(values.compaction, key);
-    const size = state.context_window;
-    const initial = defaults.threshold_percent && size
-      ? Math.max(1, percentToTokens(size, defaults.threshold_percent)) : defaults.threshold_tokens;
-    const value = initial == null ? saved : changeBudget(state, "threshold_tokens", initial);
-    return { ...value, enabled };
-  }
-
-  function changeThreshold(state, threshold) {
-    const { key, saved, override, perModel } = compactionFor(state);
-    const value = { ...saved, ...threshold };
-    if ("threshold_percent" in threshold) delete value.threshold_tokens;
-    else delete value.threshold_percent;
-    if (perModel) {
-      const local = { ...override };
-      delete local.threshold_tokens;
-      value.model_overrides = { ...saved.model_overrides, [key]: local };
-    }
-    return value;
-  }
-
   function numberField(label, save) {
     const input = el("input");
     input.type = "number";
@@ -121,7 +82,7 @@
     const share = el("span"), meterRow = row(meter, share);
     meter.setAttribute("aria-label", tr("Context used"));
     const windowField = numberField(tr("Context window"), value => {
-      if (view.session === sid) return saveSetting(view.state, "session_window", () => value);
+      if (view.session === sid) return saveSetting(view.state, "session_window", value);
     });
     windowField.max = 100000000;
     windowField.title = tr("Override context_window");
@@ -131,12 +92,13 @@
       meterRow, row(caption, limit));
     function change(name, next) {
       if (view.session !== sid) return;
-      return saveSetting(view.state, "session_compaction", state => changeBudget(state, name, next));
+      const { key, override } = compactionFor(view.state);
+      const edit = { [name]: next };
+      return saveSetting(view.state, "session_compaction", override && name in override
+        ? { model_overrides: { [key]: edit } } : edit);
     }
     const label = tr("Automatic compaction");
-    const auto = toggle(false, guard(on => {
-      if (view.session === sid) return saveSetting(view.state, "session_compaction", st => toggleCompaction(st, on));
-    }), label);
+    const auto = toggle(false, guard(on => change("enabled", on)), label);
     const title = el("span"), fields = el("div", "threshold-fields");
     const setThreshold = n => change("threshold_tokens", n);
     const threshold = numberField(tr("Trigger threshold (tokens)"), setThreshold);
@@ -220,12 +182,12 @@
   freehandSessionInfo.applyDraftBudget = async (sid, model) => {
     const { compaction } = await draftSettings(model);
     if (view.session === sid && compaction.threshold_tokens !== view.state.compaction.threshold_tokens) {
-      await saveSetting(view.state, "session_compaction", () => compaction);
+      await saveSetting(view.state, "session_compaction", { threshold_tokens: compaction.threshold_tokens });
     }
   };
 
   freehandSessionInfo.setThreshold = (st, threshold) =>
-    saveSetting(st, "session_compaction", state => changeThreshold(state, threshold));
+    saveSetting(st, "session_compaction", threshold, compactionFor(st).key);
 
   freehandSessionInfo.slider = () => {
     const box = el("div", "compact-slider"), slider = el("input"), percent = el("b"), detail = el("div", "sub");
@@ -289,7 +251,7 @@
     });
     return box;
   };
-  addEventListener("freehand-state", () => {
+  function updateUsage() {
     const bar = $("context-usage"), st = view.state;
     bar.hidden = !st?.context_window;
     if (!bar.hidden) {
@@ -300,6 +262,10 @@
       const share = (bar.position * 100).toFixed(1);
       bar.title = `${label} ${share}% · ${st.context_tokens.toLocaleString()} / ${tokens(bar.max)}`;
     }
+  }
+  addEventListener("freehand-language", updateUsage);
+  addEventListener("freehand-state", () => {
+    updateUsage();
     $("drawer-body").querySelector(".session-info")?.update();
     document.querySelector(".pop.models .compact-slider")?.update();
   });

@@ -89,6 +89,24 @@ def edit(root: Path, name: str, url: str, adding: bool, *, previous: str | None 
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def _known_heads(root: Path, branch: str, url: str) -> list[str]:
+    # Incoming omits heads already downloaded (including by another Share). Outgoing omits secret changesets.
+    name = json.dumps('literal:' + branch, ensure_ascii=False)
+    remote = json.dumps(url, ensure_ascii=False)
+    query = f'heads(ancestors(branch({name}) - outgoing({remote}) - secret()))'
+    return hg(root, 'log', '-r', query, '-T', '{node}\n').splitlines()
+
+
+def _transfer(root: Path, action: str, revisions: list[str], url: str) -> None:
+    # Even push -r advances matching bookmarks. Exchange only through an empty, private bookmark namespace.
+    with tempfile.TemporaryDirectory(prefix='freehand-transfer-') as folder:
+        scratch = Path(folder) / 'repo'
+        hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(root), str(scratch))
+        require('bookmarksinstore' not in hg(scratch, 'debugrequires').splitlines(),
+                'Unsupported Mercurial store.')
+        hg(scratch, action, *revisions, '--', url)
+
+
 def operate(root: Path, data: dict, *, revision: str | None = None,
             branch: str | None = None, check_branch: str | None = None) -> dict:
     action, name, url = data['action'], data.get('name'), data.get('url')
@@ -111,25 +129,32 @@ def operate(root: Path, data: dict, *, revision: str | None = None,
         template = '{dict(node,branch,desc)|json}\n'
         if branch:
             scope = ['-b', branch]
-            template = '{dict(node,branch,p1node,p2node)|json}\n'
+            template = '{dict(node,branch)|json}\n'
         elif check_branch:
             template = '{dict(branch)|json}\n'
         raw = hg(root, direction, *scope, '-q', '-T', template, '--', url, allowed=(0, 1))
         rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
         if check_branch:
             return {'total': sum(r['branch'] == check_branch for r in rows)}
-        digest = hashlib.sha256((direction + url + raw).encode()).hexdigest()
+        known = _known_heads(root, branch, url) if branch else []
+        digest = hashlib.sha256(json.dumps([direction, url, raw, known]).encode()).hexdigest()
+        if action != direction:
+            require((rows or known) and data.get('preview') == digest,
+                    'Review the latest changesets before syncing.', 409)
+        if branch and not rows:
+            return {'heads': known, 'total': 0, 'preview': digest}
         if action == direction:
             return {'changesets': rows[:100], 'total': len(rows), 'preview': digest}
-        require(rows and data.get('preview') == digest, 'Review the latest changesets before syncing.', 409)
         # Pin the exact reviewed set, even if a new head appears after the preview. Never update or force.
         require(len(rows) <= 1000 and all(re.fullmatch('[0-9a-f]{40}', r['node']) for r in rows),
                 'Use the Mercurial CLI for a large synchronization.')
         revisions = [arg for r in rows for arg in ('-r', r['node'])]
-        hg(root, action, *revisions, '--', url)
+        _transfer(root, action, revisions, url)
         if branch:
-            parents = {row[p] for row in rows for p in ('p1node', 'p2node')}
-            heads = [r['node'] for r in rows if r['branch'] == branch and r['node'] not in parents]
+            # Reduce the reviewed union, not all local heads. Ancestors can cross other named branches.
+            nodes = known + [r['node'] for r in rows if r['branch'] == branch]
+            refs = ' or '.join(f'id("{node}")' for node in nodes)
+            heads = hg(root, 'log', '-r', f'heads(ancestors({refs}))', '-T', '{node}\n').splitlines()
             return {'total': len(rows), 'heads': heads}
         return {'total': len(rows)}
     except (HgError, json.JSONDecodeError):

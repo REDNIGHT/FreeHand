@@ -526,7 +526,9 @@ async function callService(route, body, url = address) {
   return data;
 }
 async function replayRecovery() {
-  const changes = recovery.read(recoveryPath());
+  let changes;
+  const file = recoveryPath();
+  try { changes = recovery.read(file); } catch { return recoveryWarning(file); }
   if (!Object.keys(changes).length || await replay(changes)) return;
   // One draft that is too large must not take the other drafts out of the app with it.
   const refused = {};
@@ -538,13 +540,16 @@ async function replayRecovery() {
   }
   if (!Object.keys(refused).length) return;
   // Retrying a rejected draft on every launch would keep the window from ever opening.
-  const backup = recovery.preserve(recoveryPath(), refused);
-  recovery.ack(recoveryPath(), refused);
+  const backup = recovery.preserve(file, refused);
+  recovery.ack(file, refused);
+  await recoveryWarning(backup, `Freehand saved a separate recovery copy at:\n${backup}`);
+}
+async function recoveryWarning(file, detail = file) {
   const answer = await dialog.showMessageBox({ type: "warning", title: "Freehand",
     message: "Some unsaved changes could not be restored.",
-    detail: `Freehand saved a separate recovery copy at:\n${backup}`,
+    detail,
     buttons: ["Continue", "Show in folder"], defaultId: 0, cancelId: 0 });
-  if (answer.response === 1) shell.showItemInFolder(backup);
+  if (answer.response === 1) shell.showItemInFolder(file);
 }
 // False when the service will never take these changes; other failures are worth another try.
 async function replay(changes) {

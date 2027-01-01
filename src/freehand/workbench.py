@@ -1,6 +1,7 @@
 """The person's workbench: files, Git, terminals and app management."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import csv
 import io
 import json
@@ -264,6 +265,14 @@ def git_root(cwd: Path) -> Path:
     return Path(read_git(cwd, "rev-parse", "--show-toplevel", names=[]).strip()).resolve()
 
 
+def check_git_binding(c, cwd: Path) -> None:
+    # Another service can move this conversation without updating our cached controller.
+    require(c.cwd == cwd and c.agent.cfg.get('workdir') == str(cwd)
+            and read_json(c.dir / 'session.json').get('cwd') == str(cwd)
+            and read_json(c.dir / 'config.json').get('workdir') == str(cwd),
+            'Working folder changed. Reopen this conversation. 工作目录已变化，请重新打开对话。', 409)
+
+
 def git_entry(root: Path, raw: str) -> Path:
     """Git tracks the link at the selected path. Its target may be missing or outside the repository."""
     require(isinstance(raw, str) and not any(ord(c) < 32 for c in raw), "Invalid path.")
@@ -508,6 +517,13 @@ def locked(path: Path) -> bool:
     return False
 
 
+def require_skill_name(name: str) -> None:
+    from freehand import usercommands
+    key = name.lower()
+    require(usercommands.NAME.fullmatch(key) and key not in usercommands.PAGE_COMMANDS,
+            "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.")
+
+
 class Workbench:
     def __init__(self, hub: Any) -> None:
         self.hub = hub
@@ -516,6 +532,7 @@ class Workbench:
         self.terminals: dict[str, Terminal] = {}
         self._activity: dict[Path, tuple[tuple, dict]] = {}
         self.lock = threading.RLock()
+        self._checkout_writes = ExitStack()
 
     def _activity_details(self, path: Path) -> tuple[tuple, dict]:
         # Other windows can replace either file. Cache only the fields a card uses, never the config.
@@ -551,7 +568,9 @@ class Workbench:
         return None, folder, str(folder)
 
     def check_checkout_write(self, root: Path) -> None:
-        require(not self.hub.workflow.uses_worktree(root),
+        from freehand.workflow import reservation
+        # Keep all accepted destinations reserved until the native operation has returned.
+        require(self._checkout_writes.enter_context(reservation(root, shared=True)),
                 "Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。", 409)
 
     def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None,
@@ -581,12 +600,10 @@ class Workbench:
             require(not removing, "Move active conversations to Trash before removing their worktree.", 409)
             require(not locked(record["path"]), "A session is working in this folder.", 409)
 
-    def remove_git_worktree(self, root: Path, target: Path, *, exclude: str | None = None, verify=None) -> str:
+    def remove_git_worktree(self, root: Path, target: Path, *, exclude: str | None = None, verify) -> str:
         require(target != root, "Cannot remove the current worktree.")
-        require(any(Path(w["worktree"]).resolve() == target for w in listed_worktrees(root)), "Unknown worktree.")
         self.idle_folder(target, exclude=exclude, tree_action="remove")
-        if verify:
-            verify()
+        verify()
         return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
@@ -622,15 +639,18 @@ class Workbench:
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
             # Filter before resolving missing titles: a headless job can have a large untitled transcript.
+            names = None
             if action == "tasks":
                 unloaded = session.unloaded_projects()
                 sessions = self.hub.listed_sessions(
                     lambda s: bool(s.get("interactive")) and session.project_path(s) not in unloaded)
+                projects = self.hub.projects(self.hub.cwd, limit=10**6, found=sessions, sessions=False)
+                names = {p["path"]: p["name"] for p in projects}
             else:
                 sessions = self.hub.listed_sessions()
             activity = {}
             for s in sessions:
-                row = self.hub.row(s)
+                row = self.hub.row(s, names)
                 meta = s.get("meta") or {}
                 row["busy"] = row["busy"] or locked(s["path"])
                 if action == "tasks":
@@ -760,12 +780,10 @@ class Workbench:
             if data.get('picker') == 'hg-mainline-bookmarks':
                 from freehand import hg_merge_target
                 return hg_merge_target.mainline_bookmarks(cwd, draft=not controller)
-            if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
+            if not controller and data.get('picker') in ('draft', 'hg-refs'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':
                     return checkout_draft.hg_refs(cwd, data)
-                if data['picker'] == 'draft-activity':
-                    return checkout_draft.activity(self, cwd)
                 return checkout_draft.choices(cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
@@ -994,7 +1012,7 @@ class Workbench:
             # Like a flow checkout switch, take the scheduler lock before the workbench lock.
             with self.hub.workflow.lock, self.lock:
                 return self._post(action, data)
-        with self.lock:
+        with self.lock, self._checkout_writes:
             if action == "git" and data.get("action") in (
                     "switch", "branch", "branch-create", "bookmark-activate", "use-current-branch"):
                 from freehand import conversation_branch
@@ -1101,8 +1119,10 @@ class Workbench:
                 target.unlink()
             else:
                 text = data.get("text")
-                require(isinstance(text, str) and 0 < len(text.encode()) <= 1_000_000,
-                  "Skill text is empty or too large.")
+                raw = text.encode() if isinstance(text, str) else b""
+                require(0 < len(raw) <= 1_000_000, "Skill text is empty or too large.")
+                meta, _ = session._parse_header(session._skill_lines(io.BytesIO(raw)))
+                require_skill_name(meta.get("name") or name)
                 require(not target.exists() or data.get("replace") is True,
                   "This skill exists. Confirm replacement.", 409)
                 path.mkdir(parents=True, exist_ok=True)
@@ -1162,6 +1182,8 @@ class Workbench:
             return auto_commit.set_enabled(c, cwd, data)
         if action == 'merge-target':
             from freehand import merge_target
+            if not vcs.hg_root(cwd):
+                check_git_binding(c, cwd)
             return merge_target.operate(self, c, cwd, data)
         if action == "hg-discover":
             from freehand import checkout_activity, hgshares
@@ -1269,7 +1291,10 @@ class Workbench:
             return {"path": str(target)}
         if action == "git":
             from freehand import worktree_snapshot
-            worktree_snapshot.verify_selection(cwd, data)
+            operation = data.get("action")
+            hg_root = vcs.hg_root(cwd)
+            if hg_root or operation != "worktree-remove":
+                worktree_snapshot.verify_selection(cwd, data)
             require(data.get("expected_cwd", str(cwd)) == str(cwd),
                     "The working folder changed. Review the Git operation again.", 409)
             if data.get("action") == "worktree-remove" and "cleanup_confirmation" in data:
@@ -1277,8 +1302,6 @@ class Workbench:
                 require(data.get("session") and data.get("expected_cwd") == str(cwd), tree_delete.CHANGED, 409)
                 # Only the target is retired; the requesting conversation may be running in another checkout.
                 return tree_delete.retire_confirmed_share(self.hub, c, cwd, data)
-            operation = data.get("action")
-            hg_root = vcs.hg_root(cwd)
             root = hg_root or git_root(cwd)
             if (operation in ("stage", "unstage", "discard", "resolve-file", "stash", "stash-pop", "add",
                               "commit", "commit-all", "commit-push", "merge", "merge-ref", "switch", "branch",
@@ -1287,17 +1310,33 @@ class Workbench:
                     or (operation == "pull" and not hg_root)
                     or (operation == "merge-back" and hg_root)):
                 self.check_checkout_write(root)
-            self.idle_folder(cwd)
             if hg_root:
+                self.idle_folder(cwd)
                 from freehand import hgshares
                 result = hgshares.operate(self, root, data)
                 if data.get("action") in ("worktree-remove", "worktree-dismiss", "worktree-forget"):
                     worktree_snapshot.removed(cwd, data, result)
                 return result
+            from freehand import gitflow
+            self.idle_folder(root, tree_action="merge")
+            message = data.get("message")
+            committing = operation in ("commit", "commit-all", "commit-push") or (
+                operation == "create-pr" and isinstance(message, str) and message.strip())
+            if data.get("session") and not committing:
+                check_git_binding(c, cwd)
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
             paths = [str(git_entry(root, p).relative_to(root)) for p in paths]
             ref = str(data.get("branch") or "")
+            if operation in ("commit-push", "push-auto", "create-pr", "merge-back", "pull", "push"):
+                require(data.get("confirm") is True, "Confirm the remote operation.")
+            panel_row = operation in ("stage", "unstage", "switch", "stash", "stash-pop") and "expected_node" in data
+            if committing or panel_row or operation in ("push-auto", "create-pr", "merge-back", "pull", "push",
+                                                        "merge", "branch-new", "branch-delete", "discard"):
+                require(data.get("expected_cwd") == str(cwd) and data.get("expected_root") == str(root),
+                        "The working folder changed. Review the Git operation again.", 409)
+            if panel_row or operation in ("branch-new", "branch-delete", "discard", "pull"):
+                gitflow.checked_head(root, data)
             if operation == "resolve-file":
                 from freehand import conflicts
                 return conflicts.resolve(root, data)
@@ -1314,66 +1353,76 @@ class Workbench:
                 else:
                     require(data.get("confirm") is True, "Confirm discarding these unstaged changes.")
                     out = git(root, "restore", "--worktree", "--", *paths)
-            elif operation in ("commit-all", "commit-push", "push-auto", "create-pr", "merge-back"):
-                from freehand import gitflow
+            elif committing or operation == "create-pr":
                 out = ""
-                require(operation == "commit-all" or data.get("confirm") is True, "Confirm the push.")
-                if operation in ("commit-all", "commit-push"):
-                    out = gitflow.commit_all(root, data.get("message"))
-                if operation in ("commit-push", "push-auto"):
-                    out += gitflow.push(root, expect=data.get("expect"))
+                if operation in ("commit-push", "create-pr"):
+                    gitflow.push_destination(root, review=data)
+                if committing:
+                    with c.session_lock():
+                        check_git_binding(c, cwd)
+                        gitflow.checked_head(root, data)
+                        if operation == "commit":
+                            require(isinstance(message, str) and message.strip(), "Write a commit message.")
+                            out = git(root, "commit", "-m", message[:10000], timeout=120)
+                        else:
+                            out = gitflow.commit_all(root, message)
+                    if operation in ("commit-push", "create-pr"):
+                        node, *parents = read_git(root, "rev-list", "--parents", "-1", "HEAD", names=[]).split()
+                        require((parents[0] if parents else "") == data["expected_node"],
+                                "Checkout changed. Refresh first.", 409)
+                        data = {**data, "expected_node": node}
+                if operation == "commit-push":
+                    out += gitflow.push(root, review=data)
                 if operation == "create-pr":
-                    if isinstance(data.get("message"), str) and data["message"].strip():
-                        out = gitflow.commit_all(root, data["message"])
+                    gitflow.checked_head(root, data)
                     return {**gitflow.create_pr(root, str(data.get("title") or ""), str(data.get("body") or ""),
-                                                expect=data.get("expect")),
-                            "commit": out}
-                if operation == "merge-back":
-                    if self.hub.workflow.active:
-                        self.check_checkout_write(gitflow.main_worktree(root))
-                    return gitflow.merge_back(root)
-                return {"output": out}
-            elif operation == "commit":
-                message = data.get("message")
-                require(isinstance(message, str) and message.strip(), "Write a commit message.")
-                out = git(root, "commit", "-m", message[:10000], timeout=120)
-            elif operation in ('remote-select', 'remote-edit'):
+                                                review=data), "commit": out}
+            elif operation == "merge-back":
+                self.check_checkout_write(gitflow.main_worktree(root))
+                return gitflow.merge_back(root, data)
+            elif operation in ('remote-select', 'remote-edit', 'remote-remove'):
                 from freehand import remote_choices
                 return remote_choices.configure(root, data)
-            elif operation in ("remote-add", "remote-remove"):
+            elif operation == "remote-add":
+                from freehand import remote_choices
                 name = data.get("name", "")
                 require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name),
                         "Choose a valid remote name.")
                 require(data.get("confirm") is True, "Confirm the remote configuration change.")
-                if operation == "remote-add":
-                    url = data.get("url", "")
-                    from freehand import remote_choices
-                    remote_choices.git_url(url)
-                    out = git(root, "remote", "add", name, url)
-                else:
-                    out = git(root, "remote", "remove", name)
+                url = data.get("url", "")
+                remote_choices.git_url(url)
+                out = git(root, "remote", "add", name, url)
             elif operation == "branch-new":
-                from freehand import gitflow
                 name = gitflow.branch_name(data.get("branch"))
                 out = git(root, "branch", "--no-track", "--", name)
             elif operation == "branch-delete":
                 git(root, "check-ref-format", "--branch", ref)
                 require(data.get("confirm") is True and not ref.startswith("-"), "Confirm deleting the merged branch.")
                 out = git(root, "branch", "--delete", "--", ref)
-            elif operation in ("fetch", "pull", "push"):
+            elif operation in ("push", "push-auto"):
+                upstream = data.get("upstream") if operation == "push" else None
+                out = gitflow.push(root, upstream=upstream or None, review=data)
+            elif operation == "fetch":
                 require(data.get("confirm") is True, "Confirm the remote operation.")
-                extra = ["--ff-only"] if operation == "pull" else []
-                if operation == "push":
-                    from freehand import gitflow
-                    out = gitflow.push(root, upstream=data.get("upstream") or None, expect=data.get("expect"))
-                else:
-                    out = git(root, operation, *extra, timeout=120)
+                out = git(root, "fetch", timeout=120)
+            elif operation == "pull":
+                # Keep Git's configured fetch and upstream mapping, but never let pull overwrite ignored files.
+                source = gitflow.pull_source(root, data["expected_branch"])
+                require(source and source == data.get("pull_source"), "Checkout changed. Refresh first.", 409)
+                git(root, "check-ref-format", source["ref"])
+                git(root, "fetch", "--", source["remote"], source["ref"], timeout=120)
+                tip = read_git(root, "rev-parse", "--verify", "FETCH_HEAD", names=[]).strip()
+                self.idle_folder(root, tree_action="merge")
+                check_git_binding(c, cwd)
+                gitflow.checked_head(root, data)
+                require(gitflow.pull_source(root, data["expected_branch"]) == source,
+                        "Checkout changed. Refresh first.", 409)
+                out = git(root, "merge", "--ff-only", "--no-overwrite-ignore", tip, timeout=120)
             elif operation in ("switch", "branch", "merge", "worktree-add"):
                 git(root, "check-ref-format", "--branch", ref)
                 require(not ref.startswith("-"), "Invalid branch.")
                 if operation == "worktree-add":
                     if "directory" in data:
-                        from freehand import gitflow
                         require(checkout_guard.valid_directory(data["directory"]), "Choose a single directory name.")
                         base = gitflow.checked_head(root, data)
                         target = gitflow.new_worktree(root, ref, base, directory=data["directory"])
@@ -1388,14 +1437,15 @@ class Workbench:
                     self.hub.list_project(str(target), True)
                     return {"output": out, "path": str(target)}
                 if operation == "merge":
-                    from freehand import gitflow
                     require(ref.startswith("refs/heads/") and ref != "refs/heads/" + str(data.get("expected_branch")),
                             "Choose another local branch.")
                     node = read_git(root, "rev-parse", "--verify", ref, names=[]).strip()
                     require(node == data.get("source_node"),
                             "Source branch changed. 来源分支已变化，请刷新。", 409)
+                    gitflow.protect_merge(root, node)
                     gitflow.checked_head(root, data)
-                    return {"output": git(root, "merge", "--no-edit", ref, timeout=120)}
+                    out = git(root, "merge", "--no-edit", "--no-overwrite-ignore", node, timeout=120)
+                    return {"output": out}
                 switch = ['switch', '--no-overwrite-ignore', ref]
                 if operation == 'switch' and data.get('candidate'):
                     name = 'refs/heads/' + ref
@@ -1409,7 +1459,21 @@ class Workbench:
                 require(isinstance(raw, str), "Select a worktree.")
                 target = Path(raw).resolve()
                 require(data.get("confirm") is True, "Confirm removing the clean worktree.")
-                result = {"output": self.remove_git_worktree(root, target)}
+                from freehand import git_worktrees, tree_delete
+
+                def verify() -> None:
+                    worktree_snapshot.verify_selection(cwd, data)
+                    rows = registered_worktrees(root)
+                    require(any(w["path"] == str(target) for w in rows[1:]), "Unknown worktree.", 409)
+                    record = git_worktrees.verified(Path(rows[0]["path"]), target, managed=False)
+                    git_worktrees.check_clean(target, record)
+
+                try:
+                    with checkout_guard.publication(blocking=False):
+                        tree_delete.occupants(self.hub, target, "", [])
+                        result = {"output": self.remove_git_worktree(root, target, verify=verify)}
+                except checkout_guard.Busy:
+                    raise WorkbenchError("The worktree is busy. Please try again shortly.", 409) from None
                 worktree_snapshot.removed(cwd, data, result)
                 return result
             elif operation in ("stash", "stash-pop"):

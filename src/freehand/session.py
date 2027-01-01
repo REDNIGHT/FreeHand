@@ -124,6 +124,7 @@ CONTEXT_WINDOWS = {"gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-te
                    "gpt-5.6-sol": 272000, "gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000,
                    # Anthropic documented model context windows, 2026-11
                    "claude-fable-5-2": 1000000, "claude-fable-5-1": 1000000, "claude-fable-5": 1000000,
+                   "claude-mythos-5-2": 1000000,
                    "claude-opus-5-5": 1000000,
                    "claude-opus-5": 1000000, "claude-opus-4-8": 1000000, "claude-opus-4-7": 1000000,
                    "claude-opus-4-6": 1000000, "claude-sonnet-4-6": 1000000, "claude-sonnet-5-5": 1000000,
@@ -175,6 +176,9 @@ def read_settings() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise SettingsError(f"{path} must hold a JSON object ({{...}}), not {type(data).__name__}. Fix it, or move "
                             "the file away to start from the defaults.")
+    gateway = data.get("gateway")
+    if isinstance(gateway, dict) and "model_providers" in gateway:
+        validate_model_providers(gateway["model_providers"])
     try:
         compaction_settings.validate(data.get("compaction"))
     except ValueError as exc:
@@ -1002,13 +1006,13 @@ def clip_title(line: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
-def _visible(s: dict[str, Any]) -> bool:
-    # A flow creates a visible conversation before its first message, not a transient composer draft.
+def sidebar_visible(s: dict[str, Any]) -> bool:
+    # Explicitly retained conversations and flow tasks are not transient composer drafts.
     if s.get("turns") or s.get("has_messages") or s.get("keep_empty"):
         return True
     if str(s.get("tree_parent")).startswith("empty-"):
         from freehand import workflow
-        return workflow.load_task(s["path"]) is not None
+        return (s["path"] / workflow.FILE).exists()
     return False
 
 
@@ -1019,7 +1023,7 @@ def all_sessions() -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
     found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
-    return sorted(filter(_visible, found), key=lambda s: s["asked"], reverse=True)
+    return sorted(filter(sidebar_visible, found), key=lambda s: s["asked"], reverse=True)
 
 
 def _stamp(path: Path) -> tuple[int, int, int, int] | None:
@@ -1089,7 +1093,7 @@ class SidebarIndex:
                     s = entry.read(d)
                 except FileNotFoundError:        # moved to trash during this scan
                     continue
-                if _visible(s):
+                if sidebar_visible(s):
                     found.append(s)
             self._entries = entries
         return found
@@ -1460,7 +1464,7 @@ def set_trust(cwd: Path, trusted: bool) -> None:
 def project_files(cwd: Path) -> list[Path]:
     """AGENTS.md (or CLAUDE.md) from the repository root down to cwd, outermost first."""
     cwd = cwd.resolve()
-    root = git_root(cwd) or cwd
+    root = Path(project_key(cwd))
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
     try:
@@ -1546,7 +1550,7 @@ def skill_dirs(cwd: Path, project: bool = True) -> dict[Path, str]:
     dirs[managed / "skills"] = "freehand"
     if project:
         cwd = cwd.resolve()
-        for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
+        for base in dict.fromkeys([Path(project_key(cwd)), cwd]):
             # A trusted home is not a project override, even when using an isolated profile.
             if base == home.resolve():
                 continue

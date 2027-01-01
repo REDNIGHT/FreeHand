@@ -10,6 +10,7 @@ from typing import Any, Iterator
 from freehand.runtime import auth
 
 KEYS = {"folded", "next", "theme", "sidebar", "drawer", "codeWrap", "wide", "noside"}
+DRAFT_KEYS = {"freehand.drafts", "freehand.draftImages", "freehand.draftFiles"}
 LIMIT = 48_000_000
 
 
@@ -53,15 +54,15 @@ def patch(changes: dict[str, Any], client: str = "", seq: int = 0) -> dict[str, 
         for key, value in changes.items():
             if not isinstance(key, str) or len(key) > 200 or not (key.startswith("freehand.") or key in KEYS):
                 raise ValueError("Unknown UI state key.")
+            if key in DRAFT_KEYS and not isinstance(value, dict):
+                raise ValueError("Invalid draft patch.")
             if isinstance(value, dict):
                 # Patch individual drafts, not the whole dictionary: two tabs can save different sessions safely.
                 old = db.execute("SELECT value FROM ui WHERE key = ?", (key,)).fetchone()
-                try:
-                    merged = json.loads(old[0]) if old else {}
-                    if not isinstance(merged, dict):
-                        merged = {}
-                except ValueError:
-                    merged = {}
+                # Only a missing row is empty. A damaged dictionary must abort the patch and any return receipt.
+                merged = json.loads(old[0]) if old else {}
+                if not isinstance(merged, dict):
+                    raise ValueError(f"Invalid saved dictionary: {key}")
                 for name, item in value.items():
                     if not newer(key + "\x1f" + name):
                         continue

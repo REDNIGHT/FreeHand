@@ -23,6 +23,13 @@ def test_history_icon_appears_only_when_older_turns_are_hidden(page):
     timeline.hover(page, '.timeline-history')
     page.wait_for(f"{ICON}.getAttribute('aria-expanded') === 'true'")
     assert page.eval(VALUES) == ['65', '64', '1', '2–65']
+    for code, labels in [('es', ['Turnos totales', 'Turnos recientes', 'Turnos anteriores']),
+                         ('pl', ['Liczba tur', 'Ostatnie tury', 'Wcześniejsze tury']),
+                         ('ru', ['Всего ходов', 'Недавние ходы', 'Более ранние ходы'])]:
+        page.eval(f"freehandLanguage('{code}')")
+        assert page.eval("[...document.querySelectorAll('.timeline-value')].slice(0, 3)"
+                         ".map(n => n.previousElementSibling.textContent)") == labels
+        assert page.eval(VALUES) == ['65', '64', '1', '2–65']
     timeline.hover(page, '#input')
     page.wait_for("document.querySelector('.timeline-preview').hidden")
     assert page.eval(f"!{ICON}.hasAttribute('aria-describedby')")

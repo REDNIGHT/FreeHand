@@ -1,11 +1,14 @@
 """Network skills use an offline GitHub archive, an isolated profile and a scripted model."""
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
+from pathlib import Path
+from threading import Event
 import zipfile
 
 import pytest
 
-from browser_ui import click, review_screenshots
+from browser_ui import click, key, review_screenshots
 from test_web_project_panel import select as select_project
 from freehand import net_skills, session
 import test_web_workbench as web
@@ -150,6 +153,170 @@ def test_network_skill_qualification_and_literals(client, github, isolated_home)
     assert {cmd['name'] for cmd in net_skills.commands()} == {'web-design', 'net-review'}
     expanded = client.hub.expand(c, '//web-design')
     assert 'SKILL.md' in expanded and first not in expanded
+
+
+def test_same_library_duplicate_names_expand_to_the_selected_package(client, github):
+    github.clear()
+    github['skills/docs/SKILL.md'] = '---\nname: Summarize\ndescription: Docs\n---\n'
+    github['skills/mail/SKILL.md'] = '---\nname: summarize\ndescription: Mail\ndisable-model-invocation: true\n---\n'
+    github['skills/docs.zh/SKILL.md'] = github['skills/mail/SKILL.md'].replace('Mail', 'Notes')
+    net_skills.manage(dict(action='add', url=URL))
+    c = client.hub.controller(web.create(client))
+    menu = client.request('/api/net-skills', dict(action='commands'))[1]['commands']
+    tokens = {item['description'].split()[-1]: item['name'] for item in menu}
+    assert len({name.lower() for name in tokens.values()}) == 3
+    for label, folder in [('Docs', 'docs'), ('Mail', 'mail'), ('Notes', 'docs.zh')]:
+        result = client.hub.expand(c, '//' + tokens[label] + ' check')
+        assert f'/skills/{folder}/SKILL.md' in result.replace('\\', '/')
+    assert client.hub.expand(c, '//summarize') == '//summarize'
+    visible, = net_skills.commands(for_model=True)
+    assert visible['name'] == tokens['Docs'] and Path(visible['path']).parent.name == 'docs'
+
+
+def test_overlapping_updates_serialize_per_library(isolated_home, github, monkeypatch):
+    first, = net_skills.manage(dict(action='add', url=URL, name='First'))['libraries']
+    _, other = net_skills.manage(dict(action='add', url=URL, name='Other'))['libraries']
+    started, retry, release = Event(), Event(), Event()
+    asset = 'skills/design/scripts/sample.txt'
+    root = isolated_home / 'net-skills' / first['id']
+    github[asset] = 'OLD'
+
+    def download(address, timeout):
+        data = archive(github)
+        if not started.is_set():
+            started.set()
+            assert release.wait(10)
+        return data
+
+    def update_again():
+        retry.set()
+        net_skills.manage(dict(action='update', id=first['id']))
+
+    monkeypatch.setattr(net_skills, 'urlopen', download)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        slow = pool.submit(net_skills.manage, dict(action='update', id=first['id']))
+        try:
+            assert started.wait(5)
+            github[asset] = 'LATEST'
+            latest = pool.submit(update_again)
+            assert retry.wait(5)
+            net_skills.manage(dict(action='update', id=other['id']))
+            net_skills.manage(dict(action='activate', id=first['id'], enabled=False))
+            net_skills.manage(dict(action='edit', id=first['id'], name='Edited'))
+            assert not latest.done()
+        finally:
+            release.set()
+        slow.result()
+        latest.result()
+    assert (root / asset).read_text() == 'LATEST'
+    saved = json.loads((root / 'config.json').read_text())
+    assert saved['name'] == 'Edited' and not saved['enabled']
+
+
+def test_broken_library_does_not_fail_healthy_changes(client, isolated_home, github):
+    good, = net_skills.manage(dict(action='add', url=URL, name='A'))['libraries']
+    _, broken = net_skills.manage(dict(action='add', url=URL, name='B'))['libraries']
+    cache = isolated_home / 'net-skills'
+    bad = cache / broken['id'] / 'config.json'
+    original = bad.read_bytes()
+    for raw in (b'{', b'[]'):
+        bad.write_bytes(raw)
+        status, state = client.request('/api/net-skills', dict(action='activate', id=good['id'], enabled=False))
+        assert status == 200 and state['libraries'] == [dict(good, enabled=False)]
+        error, = state['errors']
+        assert error['id'] == broken['id'] and error['error']
+        assert not json.loads((cache / good['id'] / 'config.json').read_text())['enabled']
+        assert client.request('/api/net-skills', dict(action='commands')) == (200, {'commands': []})
+        net_skills.manage(dict(action='activate', id=good['id'], enabled=True))
+        assert {cmd['name'] for cmd in net_skills.commands()} == {'web-design', 'net-review'}
+        assert bad.read_bytes() == raw
+    bad.write_bytes(original)
+    assert net_skills.manage(dict(action='list'))['libraries'] == [good, broken]
+
+
+def test_slow_library_add_stays_open_and_retries_once(client, chrome_page, github, monkeypatch):
+    p = chrome_page
+    started, release = Event(), Event()
+    calls = []
+
+    def download(address, timeout):
+        calls.append(address)
+        started.set()
+        assert release.wait(15)
+        if len(calls) == 1:
+            raise ValueError('Offline test failure')
+        return archive(github)
+
+    monkeypatch.setattr(net_skills, 'urlopen', download)
+    web.start(p, client, web.create(client))
+    p.eval("freehandNetSkills.load()")
+    p.eval("void openSettings('netSkills')")
+    p.wait_for("!!document.querySelector('.net-add')")
+    click(p, '.net-add')
+    p.eval(f"document.querySelector('.net-editor input').value = '{URL}'")
+    for attempt in (1, 2):
+        started.clear()
+        release.clear()
+        try:
+            click(p, '.net-editor .ink')
+            assert started.wait(5)
+            assert p.eval("[...document.querySelectorAll('.net-editor button')].every(b => b.disabled)")
+            p.eval("document.querySelector('.net-editor button').click()")
+            assert p.eval("!!document.querySelector('.net-editor[open] .ink:disabled')")
+            key(p, 'Escape')
+            assert p.eval("!!document.querySelector('.net-editor[open] .ink:disabled')")
+            for event in ('mousePressed', 'mouseReleased'):
+                p.call('Input.dispatchMouseEvent', dict(type=event, x=5, y=5, button='left', clickCount=1))
+            assert p.eval("!!document.querySelector('.net-editor[open] .ink:disabled')")
+            if attempt == 1:
+                review_screenshots(p, 'net-saving')
+            else:
+                # The settings dialog can also be closed by its host, without a Cancel click.
+                p.eval("dialog.close()")
+                p.wait_for("!document.querySelector('.net-editor')")
+                p.eval("void openSettings('netSkills')")
+                p.wait_for("!!document.querySelector('.net-settings .empty')")
+        finally:
+            release.set()
+        if attempt == 1:
+            p.wait_for("document.querySelector('.net-editor .net-error')?.innerText === 'Offline test failure'")
+            assert p.eval("document.querySelector('.net-editor input').value") == URL
+            assert not net_skills.manage(dict(action='list'))['libraries']
+    p.wait_for("freehandNetSkills.commands === null")
+    assert p.eval("!!document.querySelector('.net-toggle input:checked')")
+    assert len(calls) == 2 and len(net_skills.manage(dict(action='list'))['libraries']) == 1
+    click(p, '.settings-close')
+    p.eval("input.focus(); input.value = '//'; void suggest()")
+    p.wait_for("view.popupItems.some(i => i.key === '//web-design')")
+    p.eval("void openSettings('netSkills')")
+    p.wait_for("document.querySelectorAll('.net-library').length === 1")
+    assert p.eval("document.querySelector('.net-toggle input').checked") and not p.exceptions
+
+
+def test_library_errors_are_visible_in_settings_and_clear_on_retry(client, chrome_page, github, isolated_home):
+    p = chrome_page
+    lib, = net_skills.manage(dict(action='add', url=URL))['libraries']
+    bad = isolated_home / 'net-skills' / ('b' * 32) / 'config.json'
+    bad.parent.mkdir()
+    bad.write_bytes(b'{')
+    web.start(p, client, web.create(client))
+    p.eval("void openSettings('netSkills')")
+    p.wait_for("!!document.querySelector('.net-settings')?.innerText")
+    assert p.eval(f"document.querySelector('.net-settings').innerText.includes('{bad.parent.name}')")
+    github.clear()
+    update = '.net-library button:nth-child(2)'
+    click(p, update)
+    p.wait_for("!!document.querySelector('.net-library .net-error')?.innerText")
+    assert p.eval("""(() => { const el = document.querySelector('.net-library .net-error');
+        const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+4, r.y+4)) })()""")
+    assert (isolated_home / 'net-skills' / lib['id'] / 'skills/design/scripts/sample.txt').read_text() == 'assets'
+    review_screenshots(p, 'net-library-error')
+    github['skills/new/SKILL.md'] = 'retry'
+    click(p, update)
+    p.wait_for("!!document.querySelector('.net-library button:nth-child(2):enabled')")
+    assert [cmd['name'] for cmd in net_skills.commands()] == ['new']
+    assert not p.eval("document.querySelector('.net-library .net-error')?.innerText")
+    assert bad.read_bytes() == b'{' and not p.exceptions
 
 
 def test_library_settings_and_double_slash_without_project_controls(client, chrome_page, github):

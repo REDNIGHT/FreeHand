@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import http.client
 import json
@@ -15,9 +16,13 @@ from freehand import conversation_branch, conversation_tree, daemon, git_worktre
 from freehand import merge_target, session
 from freehand import checkout_guard, workbench
 from freehand.commands import model_selection
-from freehand.runtime import auth
+from freehand.extensions import read_only
+from freehand.runtime import auth, osutil
 from freehand.vcs import hg, hg_root
 from freehand.workbench import git
+
+
+DUPLICATE = 'Handoff already recorded. Check its conversation or checkout. Not resending.'
 
 
 class HandoffError(workbench.WorkbenchError):
@@ -60,6 +65,9 @@ def check_duplicate(path: Path, *, show: bool = True) -> None:
     if not os.path.lexists(path):
         return
     data = read_receipt(path)
+    # A claimed handoff cannot create anything until it records 'creating'. A live owner still holds the lock.
+    if data['phase'] == 'claimed' and osutil.can_lock() and 'tree' not in data and 'sid' not in data:
+        return
     # Unknown delivery is never retried. A switch's source conversation is not a resource it created.
     if data['phase'] in ('started', 'creation_failed', 'switch_cancelled', 'switch_failed', 'switched'):
         tree = data.get('tree')
@@ -70,15 +78,23 @@ def check_duplicate(path: Path, *, show: bool = True) -> None:
         report(data)
     if data['phase'] == 'delivery_unconfirmed':
         raise HandoffError('Delivery unconfirmed. Check the existing conversation. Not resending.')
-    raise HandoffError('Handoff already recorded. Check its conversation or checkout. Not resending.')
+    raise HandoffError(DUPLICATE)
 
 
-def claim(path: Path, record: dict) -> None:
-    # Lock only the read/replace, never the VCS operation or the network call.
+@contextmanager
+def claim(path: Path, record: dict):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with checkout_guard.publication():
-        check_duplicate(path, show=False)
-        session._atomic_write_json(path, record)
+    lock = path.with_suffix('.lock')
+    check(not osutil.is_link(lock), 'Task records cannot be redirected through a link.')
+    with lock.open('a+') as owner:
+        with checkout_guard.publication():
+            check_duplicate(path, show=False)
+            try:
+                osutil.lock(owner, blocking=False)
+            except BlockingIOError:
+                raise HandoffError(DUPLICATE) from None
+            session._atomic_write_json(path, record)
+        yield
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -146,9 +162,14 @@ def origin(cwd: Path, current: str | None) -> tuple[Path, Path, str, str | None]
         info = conversation_tree.member(folder.name, str(root))
     except conversation_tree.TreeError:
         raise HandoffError('Choose a parent conversation in this project.') from None
+    config = workbench.read_json(folder / 'config.json')
+    if config.get('read_only'):
+        # A flow owns the checkout even if its current stage happens to be read-only.
+        conversation_tree.parent_metadata(folder.name)
+        raise HandoffError(read_only.BLOCKED)
     source = Path(info['cwd'])
     check(here in (root, source) and source.is_dir() and source.resolve() == source
-          and workbench.read_json(folder / 'config.json').get('workdir') == str(source),
+          and config.get('workdir') == str(source),
           'Parent checkout changed or is unavailable. Check the parent conversation.')
     if source != root:
         if repo:
@@ -201,8 +222,11 @@ def plan(path: Path, root: Path, kind: str, name: str, base: str, bookmark: bool
     return record, selection
 
 
-def create(record: dict, **child) -> Path:
+def create(record: dict, *, receipt: Path | None = None, **child) -> Path:
     """Return the new conversation folder, or just the checkout for an after-turn switch."""
+    if receipt is not None:
+        record['phase'] = 'creating'
+        session._atomic_write_json(receipt, record)
     root, name, base = Path(record['main']), record['name'], record['base']
     if record['vcs'] == 'hg':
         spec = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'branch', branch=name, base=base)
@@ -279,24 +303,25 @@ def start(state: Path, args: argparse.Namespace) -> None:
     # Explicit relative revisions and Hg bookmarks belong to the invoking checkout.
     base = revision(cwd if args.base else source, kind, args.base)
     record, selection = plan(path, root, kind, name, base, args.bookmark, args.mainline,
-                             title=title, parent=parent, phase='creating')
+                             title=title, parent=parent, phase='claimed')
     connection, overrides = model_selection.select(cwd, args.model, args.effort, manual=args.manual_model,
                                                    connection=args.connection)
     if args.manual_model is not None:
         print('Manual model: availability on this connection is unverified.', file=sys.stderr)
-    claim(path, record)
-    print('Task ID:', task, file=sys.stderr, flush=True)
-    try:
-        folder = create(record, connection=connection, overrides=overrides, metadata=metadata)
-        record['sid'] = folder.name
-        prepare(folder, record, connection, overrides, args.effort, selection)
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, KeyboardInterrupt) as exc:
-        record['phase'] = 'creation_failed'
-        session._atomic_write_json(path, record)
-        report(record)
-        if isinstance(exc, (HandoffError, KeyboardInterrupt)):
-            raise
-        raise HandoffError('Creation failed before delivery. Check the checkout and branch. No message sent.') from None
+    with claim(path, record):
+        print('Task ID:', task, file=sys.stderr, flush=True)
+        try:
+            folder = create(record, receipt=path, connection=connection, overrides=overrides, metadata=metadata)
+            record['sid'] = folder.name
+            prepare(folder, record, connection, overrides, args.effort, selection)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, KeyboardInterrupt) as exc:
+            record['phase'] = 'creation_failed'
+            session._atomic_write_json(path, record)
+            report(record)
+            if isinstance(exc, (HandoffError, KeyboardInterrupt)):
+                raise
+            raise HandoffError('Creation failed before delivery. Check the checkout and branch. '
+                               'No message sent.') from None
     # A timeout is not proof of non-delivery. Record the session before the only send attempt.
     record['phase'] = 'delivery_unconfirmed'
     session._atomic_write_json(path, record)

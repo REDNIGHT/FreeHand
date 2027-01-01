@@ -46,6 +46,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
 from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, workflow
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import wait
+from freehand.extensions import compaction_settings
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -583,6 +584,7 @@ class Hub:
                 "project": project or (Path(folder).name if folder else "No project"),
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "waiting": bool(c and c.wait_message),
+                **({"no_messages": True} if not s.get("turns") and not s.get("has_messages") else {}),
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
                 "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
@@ -722,7 +724,7 @@ class Hub:
         return {"rows": page, "total": len(rows), "matches": len(matches)}
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (), *,
-                 tree: bool = False) -> dict[str, Any]:
+                 tree: bool = False, unread: frozenset[str] = frozenset()) -> dict[str, Any]:
         unloaded = session.unloaded_projects()
         found = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) not in unloaded)
         projects = self.projects(cwd, limit=10**6, every=every, found=found, sessions=not tree)
@@ -762,10 +764,10 @@ class Hub:
             projects = [groups[path] for path in layout.projects if path in groups]
             limit = len(projects)
         total, projects = len(projects), projects[:max(limit, 1)]
-        # A long turn can fall off the first page. Keep its activity visible through completion without sending
-        # the entire history on every poll. Pinned sessions are already included across all pages.
+        # Long turns and manual reminders can fall off the first page. Only include still-listed conversations.
         listed = {r["id"] for group in [no_project, *projects] for r in group["sessions"]}
-        activity = [self.row(s, names) for s in found if s["id"] in self.controllers and s["id"] not in listed
+        activity = [self.row(s, names) for s in found
+                    if s["id"] not in listed and (s["id"] in self.controllers or s["id"] in unread)
                     and not s.get("pinned") and not s.get("archived")
                     and (session.project_path(s) is None or session.project_path(s) in names)]
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
@@ -1087,10 +1089,10 @@ class Hub:
         project = c.agent.cfg.get("project_instructions", True) is not False
         return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
 
-    def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
+    def pictures(self, c: Controller, names: list[str]) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
         found = []
-        for name in (names if isinstance(names, list) else [])[:IMAGES_MAX]:
+        for name in names:
             path = c.dir / "images" / str(name)
             if not PICTURE.fullmatch(str(name)) or not path.is_file():
                 raise ApiError(404, "An image of that message is no longer there.")
@@ -1158,6 +1160,42 @@ def unexpected(exc: Exception) -> dict[str, Any]:
     return {"error": "Something went wrong in Freehand's local service. Try again; if it happens again, Service "
                      "health in Settings has diagnostics to copy.",
             "detail": f"{exc.__class__.__name__}: {exc}"[:2000], "code": "error"}
+
+
+def _edit_compaction(c: Controller, changes: Any, threshold_model: str | None) -> None:
+    """Apply only the edited budgets to this session, including changes waiting for the next turn."""
+    try:
+        changes = compaction_settings.validate(changes)
+    except ValueError as exc:
+        raise ControlError(str(exc)) from None
+    with c.lock:
+        cfg = c.agent.cfg
+        saved = c.pending.get("session_compaction", c.pending.get("compaction", cfg.get("compaction"))) or {}
+        value = {**saved, **changes}
+        overrides = {model: dict(fields) for model, fields in saved.get("model_overrides", {}).items()}
+        for model, fields in changes.get("model_overrides", {}).items():
+            overrides.setdefault(model, {}).update(fields)
+        if "threshold_percent" in changes:
+            value.pop("threshold_tokens", None)
+        elif "threshold_tokens" in changes:
+            value.pop("threshold_percent", None)
+        # The model picker sets a conversation-wide threshold, unlike the drawer's scoped edit.
+        if isinstance(threshold_model, str) and ("threshold_percent" in changes or "threshold_tokens" in changes):
+            overrides.get(threshold_model, {}).pop("threshold_tokens", None)
+        if overrides:
+            value["model_overrides"] = overrides
+        # Enabling seeds only a missing threshold, never another tab's fixed value.
+        if changes.get("enabled"):
+            model = f"{cfg.get('provider') or 'openai-responses'}/{cfg['model']}"
+            local = overrides.get(model, {})
+            target = local if "threshold_tokens" in local else value
+            if target.get("threshold_tokens") is None and "threshold_percent" not in target:
+                defaults = compaction_settings.defaults(session.read_settings())
+                native = compaction_settings.for_window(defaults, cfg.get("context_window"))
+                initial = compaction.settings({**cfg, "compaction": native})["threshold_tokens"]
+                if initial is not None:
+                    target["threshold_tokens"] = initial
+        c.configure("session_compaction", value)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1330,7 +1368,8 @@ class Handler(BaseHTTPRequestHandler):
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
-            self.json(hub.overview(hub.location(query), limit, every, tree=query.get("tree") == "1"))
+            unread = frozenset(query.get("unread", "").split(","))
+            self.json(hub.overview(hub.location(query), limit, every, tree=query.get("tree") == "1", unread=unread))
         elif parts == ["api", "compaction"]:
             # Preview a draft's model without starting a session or asking a provider for its catalog.
             model = query.get("model")
@@ -1426,9 +1465,12 @@ class Handler(BaseHTTPRequestHandler):
             if before:
                 self.json(page)
                 return
+            state = c.opening_state()
             if query.get("page") == "recent":
                 page.update(reading_bookmark.load(c.dir))
-            self.json({"state": c.opening_state(), **page,
+                if state["project"] in session.unloaded_projects():
+                    page["unloaded"] = True
+            self.json({"state": state, **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in ("history", "timeline"):
@@ -1739,9 +1781,10 @@ class Handler(BaseHTTPRequestHandler):
                     or (key in session.CONVERSATION_DEFAULTS and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
             if value is None:
-                kept = session.read_settings()
-                kept.pop(key, None)
-                session.write_settings(kept)
+                with session._settings_lock():
+                    kept = session.read_settings()
+                    kept.pop(key, None)
+                    session.write_settings(kept)
             else:
                 session.save_setting(key, value)
             if key in session.CONVERSATION_DEFAULTS:
@@ -1833,9 +1876,30 @@ class Handler(BaseHTTPRequestHandler):
                 if type(turn) is not int:
                     raise ApiError(400, "Choose a failed request to retry.")
                 return {"result": c.send(Resume(turn))}
+            if action == "message-status":
+                # The reply can be lost before the event stream catches up. Query without resubmitting.
+                with c.lock:
+                    if data.get("queue_id"):
+                        return {"state": c.state(), "returned": c.pending_returns.get(str(data["queue_id"]))}
+                    return {"result": next((e["result"] for e in reversed(c.buffer)
+                                            if e["type"] == "message_accepted" and e["id"] == data.get("id")), None)}
             if action == "message":
+                message_id = data.get("message_id")
+                if message_id is not None and (not isinstance(message_id, str) or len(message_id) > 64):
+                    raise ApiError(400, "The request failed.")
+                files = data.get("draft_files", [])
+                if not isinstance(files, list) or any(
+                    not isinstance(f, dict) or not isinstance(f.get("name"), str)
+                    or not isinstance(f.get("path") or f.get("text"), str) for f in files
+                ):
+                    raise ApiError(400, "Could not read this file")
+                uploads, pictures = data.get("images") or [], data.get("pictures") or []
+                if not isinstance(uploads, list) or not isinstance(pictures, list):
+                    raise ApiError(400, "An image could not be read.")
+                if len(uploads) + len(pictures) > IMAGES_MAX:
+                    raise ApiError(400, "Eight images at most")
                 images = []
-                for img in (data.get("images") or [])[:IMAGES_MAX]:
+                for img in uploads:
                     try:
                         raw = base64.b64decode(str(img.get("data") or ""), validate=True)
                     except (binascii.Error, ValueError, AttributeError):
@@ -1843,7 +1907,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(raw) > IMAGE_MAX:
                         raise ApiError(413, f"{img.get('name') or 'An image'} is larger than 4 MB.")
                     images.append((str(img.get("name") or "image"), raw))
-                images += hub.pictures(c, data.get("pictures"))       # kept with the session: sent once more
+                images += hub.pictures(c, pictures)       # kept with the session: sent once more
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
@@ -1853,12 +1917,14 @@ class Handler(BaseHTTPRequestHandler):
                     original = conversation_tree.insert_references(
                         original, data.get("references"), data.get("reference_offsets"), project)
                 invocation: dict[str, Any] = {}
-                waiting = (re.match(r"^/wait(?:\s|$)", original, re.I)
+                # The composer trims text for offsets; a leading space still escapes the entire command line.
+                literal = data.get("literal") is True or bool(re.match(r"^\s+/", original))
+                waiting = (not literal and re.match(r"^/wait(?:\s|$)", original, re.I)
                            and wait.COMMAND in hub.commands(c.cwd, c, for_send=True))
                 body = original[5:].strip() if waiting else original
                 if waiting and not attachments.REFERENCE.sub("", body).strip():
                     raise ControlError("请在 /wait 后填写要执行的内容。")
-                text = hub.expand(c, body, invocation)
+                text = body if literal else hub.expand(c, body, invocation)
                 if waiting:
                     kinds = invocation.get("kinds", {})
                     if "name" in invocation:
@@ -1866,15 +1932,19 @@ class Handler(BaseHTTPRequestHandler):
                     invocation = {"kinds": {"wait": "builtin", **kinds}}
                 display = {"text": original.strip(), "command": invocation} if invocation else None
                 if waiting:
-                    return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
-                with c.lock:
-                    c.check_input()
-                    if invocation and workflow.is_unpinned_task(c.dir):
-                        kinds = invocation.get("kinds") or {invocation["name"]: invocation["kind"]}
-                        for name, kind in kinds.items():
-                            if kind == "builtin" and name in workflow.MANAGER_COMMANDS:
-                                raise ControlError(f"工作流内仅置顶对话可使用 /{name}。")
-                    return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
+                    result = hub.waits.submit(c, data.get("references"), text, images, display)
+                else:
+                    with c.lock:
+                        c.check_input()
+                        if invocation and workflow.is_unpinned_task(c.dir):
+                            kinds = invocation.get("kinds") or {invocation["name"]: invocation["kind"]}
+                            for name, kind in kinds.items():
+                                if kind == "builtin" and name in workflow.MANAGER_COMMANDS:
+                                    raise ControlError(f"工作流内仅置顶对话可使用 /{name}。")
+                        result = c.send(text, images, mode=mode, display=display, draft_files=files)
+                if message_id:
+                    c.emit({"type": "message_accepted", "id": message_id, "result": result})
+                return {"result": result}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":
@@ -1891,7 +1961,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {**c.put_back(str(data["recovery"]) if "recovery" in data else None), "state": c.state()}
             if action == "undo":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
-                return {**c.undo(), "state": c.state()}
+                return {**c.undo(str(data.get("commit", ""))), "state": c.state()}
             if action == "rewind":
                 c.idle()
                 if data.get("what") in ("code", "both"):
@@ -1924,9 +1994,14 @@ class Handler(BaseHTTPRequestHandler):
                 return {"ok": True}
             if action == "question-draft":
                 check, ids = data.get("check"), data.get("ids")
-                if not isinstance(check, str) or not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+                if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
                     raise ControlError("Invalid question draft report.")
-                c.questions.report_drafts(check, ids)
+                if isinstance(check, str):
+                    c.questions.report_drafts(check, ids)
+                elif isinstance(window := data.get("window"), str):
+                    c.park_question_drafts(window, ids)
+                else:
+                    raise ControlError("Invalid question draft report.")
                 return {"ok": True}
             if action == "answer":
                 if "answers" not in data:
@@ -1937,15 +2012,17 @@ class Handler(BaseHTTPRequestHandler):
                 c.set_queue_effort(str(data.get("queue_id") or ""), data.get("reasoning_effort"))
                 return {"ok": True}
             if action == "unqueue":
-                c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
-                return {"state": c.state()}
+                return c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
                 key = str(data.get("key"))
                 if key in ("read_only", "input_locked") and c.workflow_stage:
                     raise ControlError("The flow controls the input mode. 流内对话的输入模式由流管理。")
-                c.configure(key, data.get("value"), data.get("connection"))
+                if key == "session_compaction":
+                    _edit_compaction(c, data.get("value"), data.get("threshold_model"))
+                else:
+                    c.configure(key, data.get("value"), data.get("connection"))
                 if key in session.CONVERSATION_DEFAULTS:
                     hub.refresh_conversation_settings()
                 return {"state": c.state()}

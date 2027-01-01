@@ -9,6 +9,10 @@ export default {
   "Comment on line $1": "Commenter la ligne $1",
   "$1 · $2 characters, sent with the message": "$1 · $2 caractères, envoyés avec le message",
   "$1 · $2 character, sent with the message": "$1 · $2 caractère, envoyé avec le message",
+  "Remove the image $1": "Retirer l’image $1",
+  "Contents · $1": "Contenu · $1",
+  "$1 chars": "$1 caractères",
+  "Using $1": "Service utilisé : $1",
   "$1 model found.": "$1 modèle trouvé.",
   "Commit $1 changed file on $2": "Valider $1 fichier modifié sur $2",
   "Push $1 commit to $2": "Pousser $1 commit vers $2",
@@ -1295,6 +1299,9 @@ export default {
   "Signed in with your Copilot subscription.": "Connecté avec votre abonnement Copilot.",
   "Silence before reconnecting": "Durée d’inactivité avant reconnexion",
   "Skill name": "Nom de la compétence",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Utilisez un nom de compétence non réservé de 1 à 40 caractères (A–Z, a–z, 0–9, _, -) commençant par "
+      + "une lettre ou un chiffre.",
   "Skill saved": "Compétence enregistrée",
   "Skills": "Compétences",
   "Skip": "Passer",
@@ -1370,6 +1377,13 @@ export default {
   "The $1 could not report your limits.": "L’outil $1 n’a pas pu indiquer vos limites.",
   "The $1 is installed but not signed in.": "L’outil $1 est installé, mais vous n’y êtes pas connecté.",
   "The branch the work is on": "Branche sur laquelle s’effectue le travail",
+  "Cannot read $1. The index was not overwritten.": "Impossible de lire $1. L’index n’a pas été écrasé.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Retour en arrière incomplet. Certaines modifications ont peut-être été enregistrées. Vérifiez la "
+      + "conversation, les fichiers et l’index de retour en arrière.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Le retour en arrière a été enregistré dans la conversation, mais pas dans son index. La "
+      + "restauration des fichiers est bloquée.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Le point de contrôle a changé. Vérifiez les dernières modifications et réessayez.",
   "The command that starts it, or its address": "La commande de démarrage ou l’adresse",
@@ -1784,24 +1798,23 @@ export default {
   "Acceptance testing": "Tests de recette",
   "Architecture": "Architecture",
   "Cleanup": "Nettoyage",
-  "Compare": "Comparer",
   "Debugging": "Débogage",
   "Task dispatch": "Répartition des tâches",
   "Documentation": "Documentation",
-  "Project exploration": "Explorer le projet",
   "Handoff": "Passation",
   "Impact analysis": "Analyse d’impact",
   "Initialization": "Initialisation",
-  "Technical investigation": "Investigation technique",
+  "Investigation and analysis": "Investigation et analyse",
   "Logic review": "Revue de logique",
   "Performance optimization": "Optimisation des performances",
-  "Quality assurance": "Assurance qualité",
+  "Exploratory testing": "Tests exploratoires",
   "Refactoring": "Refactorisation",
   "Regression check": "Contrôle de non-régression",
   "Release check": "Vérification de la version",
   "Code review": "Revue de code",
   "Simple design": "Conception simple",
   "Code simplification": "Simplifier le code",
+  "Skill creation": "Créer une compétence",
   "Test-driven development": "Développement piloté par les tests",
   "Testing": "Tests",
   "Test review": "Revue des tests",
@@ -2092,7 +2105,7 @@ export default {
   "Choose another project to reorder.": "Choisissez un autre projet à réorganiser.",
   "Choose different names for the branch and bookmark.": "Choisissez des noms différents pour la branche et le signet.",
   "Clean working folder": "Nettoyer le dossier de travail",
-  "Click decay": "Déclin des clics",
+  "Click decay": "Clics avant disparition",
   "Close branch": "Fermer la branche",
   "Close branch?": "Fermer la branche ?",
   "Close integrated terminals in this worktree first.":
@@ -2129,7 +2142,7 @@ export default {
   "Conversation mode": "Mode de conversation",
   "Conversation moved to trash and worktree removed":
     "La conversation a été déplacée à la corbeille et l’arbre de travail supprimé",
-  "Conversation tree underlines": "L'arbre de conversation souligne",
+  "Conversation tree underlines": "Soulignements de l’arborescence des conversations",
   "Conversation view": "Affichage de la conversation",
   "Conversation width": "Largeur de la conversation",
   "Copy source": "Copier le code source",
@@ -2166,7 +2179,7 @@ export default {
   "Dispatching": "Répartition en cours",
   "Diverged: review and commit the merge.": "Divergé : examiner et commettre la fusion.",
   "Duties": "Missions",
-  "Earlier turns": "Les tours précédents",
+  "Earlier turns": "Tours précédents",
   "Edit library": "Éditer la bibliothèque",
   "Effective threshold": "Seuil effectif",
   "Empty node": "Nœud vide",
@@ -2384,7 +2397,7 @@ export default {
   "Reasoning": "Raisonnement",
   "Recent": "Récentes",
   "Recent activity": "Activité récente",
-  "Recent turns": "Les derniers virages",
+  "Recent turns": "Tours récents",
   "Recently used": "Récemment utilisés",
   "References": "Références",
   "Refresh branches": "Actualiser les branches",
@@ -2437,7 +2450,9 @@ export default {
   "Saved as a percentage. Recalculated on model switch if the window is known, capped by headroom.":
     "Enregistré en pourcentage, recalculé sur le changement de modèle si la fenêtre est connue, plafonné "
       + "par l'espace de tête.",
-  "Saved as tokens. Leave blank for the window minus headroom.": "Laissez la fenêtre vide, moins la tête.",
+  "Saved as tokens. Leave blank for the window minus headroom.":
+    "Enregistré en nombre de jetons. Laissez vide pour utiliser la taille de la fenêtre moins la marge "
+      + "de réserve.",
   "Saved duties, memory and eligible skill references are shared with AI each turn.":
     "Les tâches enregistrées, la mémoire et les références de compétences éligibles sont partagées avec "
       + "l'IA à chaque tour.",
@@ -2469,12 +2484,12 @@ export default {
     "Partagé par tous les arbres de travail Git. chemins relatifs séparés avec des virgules.",
   "Show project settings": "Afficher les paramètres du projet",
   "Show the side panel": "Afficher le panneau latéral",
-  "Show turns": "Les virages",
+  "Show turns": "Afficher les tours",
   "Skip if busy": "Ignorer si occupé",
   "Skip if the conversation is busy": "Ignorer si la conversation est occupée",
   "Skip once, then pause.": "Ignorer une fois, puis suspendre.",
   "Sort": "Trier",
-  "Sources": "Sources",
+  "Task folders": "Dossiers de tâches",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Commencez une conversation d'abord, puis allumez le mode Bot pour ça ici.",
   "Start a conversation to schedule a wake.": "Commencez une conversation pour planifier un message prévu.",
@@ -2546,12 +2561,12 @@ export default {
   "Threshold (% of context window)": "Seuil (% de la fenêtre de contexte)",
   "Temporarily unavailable": "Temporairement indisponible",
   "This bookmarked turn has changed.": "Le tour marqué a changé.",
-  "Time decay": "Le temps déclin",
+  "Time decay": "Délai avant disparition",
   "Title": "Titre",
   "To do": "À faire",
   "Too large to copy as PNG. Download the SVG instead.":
     "Trop grand pour être copié en PNG. Téléchargez le SVG à la place.",
-  "Total turns": "Totale des tours",
+  "Total turns": "Total des tours",
   "Tree": "Arborescence",
   "Trigger": "Déclenchement",
   "Trigger threshold (tokens)": "Seuil de déclenchement (jetons)",
@@ -2723,4 +2738,6 @@ export default {
       + "n’a été restauré. Déplacez-les ailleurs et réessayez.",
   "Search sessions, projects and actions ($1)": "Rechercher des sessions, des projets et des actions ($1)",
   "New conversation ($1)": "Nouvelle conversation ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "Le flux de travail est en cours. Mettez-le en pause pour modifier ce worktree.",
 };

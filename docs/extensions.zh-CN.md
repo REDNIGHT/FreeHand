@@ -24,7 +24,7 @@
 ## 代码归属
 
 - `extensions/history.py`：历史索引、分页、轮次预览和工具输出分段读取。
-  桌面 `page=recent` 与控制器共用分段索引；官方 `history=recent` 与 `history=sent` 按整轮分页，
+  桌面 `page=recent`、`/history?history=sent` 与控制器共用分段索引；会话详情 `history=recent` 和 `history=sent` 按整轮分页，
   仅使用该接口时填充独立尾部缓存。两者复用 `export.timeline` 的事件解析及图片偏移规则。
 - `extensions/history_store.py`（F003、F004）：分段索引只在请求内持有，替代双会话常驻缓存。
   会话 `log/journal.index` 原子替换，仅含偏移数组、图片及工具配对状态与校验信息，无消息正文。
@@ -37,6 +37,8 @@
 - `extensions/context_limits.py`（F062）按当前对话的连接和模型选择窗口，优先级为手填值、模型选项、连接默认值、模型目录。
   `session.py`、`control.py`、`ui.py` 传入官方 `session.context_window` 查询目录；打开会话只在内存补全缺失值。
   `connections.py` 切换连接时恢复目标模型的手填值。压缩阈值仍由 `extensions/compaction_settings.py` 处理。
+- `extensions/context.py` 的 `InteractiveAgent` 在官方日志写入后通知交互入口建立检查点并按日志编号保存图片。
+  新轮和重试各自触发一次；引导、共享上下文、锁冲突及开始前取消不登记额外回退位置。核对 `test_turn_preparation.py`。
 - `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
   除 F028、F068 显式授权外，续聊不查询检出身份或写入工作区提示。
   Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的
@@ -68,6 +70,8 @@
   以及在切换会话或读者主动滚动时通知时间轴停止。
 - `web/session-open.js`（F012）：重复选择共用详情请求，换目标或清空会话时取消；校验通过后才由 `displaySession`
   交接历史与事件流。`Controller.opening_history()` 对齐分页、未落盘正文和序号，重放缺口使用同一分段接口。
+  发送按 `message_id` 对账；接收事件与 HTTP 先后无关。`Controller.waiting` 统一保存待发顺序，撤回后保留回执直到草稿确认。
+  `web/state.js`、`workbench_state.py` 及桌面 `recovery.js` 区分缺少草稿与读取失败，后者不以空字典替换。
   首发在草稿转入新会话时立即更新归属，连接或配置期间被中断也不把附件带入其他会话。
   请求失败保留原会话，重连不得抢占新选择。树行按下期间延后重绘，避免替换点击目标。
 - `web/reading-bookmark.js`（F036）：离开前保存轮次内文字位置，打开后通过现有分页和锚点恢复，不重新聚焦消息。
@@ -102,6 +106,7 @@
   同项目名单、上次状态和工作计时，回合结束即释放。仅投递时打开成员控制器，复用输入锁、空闲和分支检查。
   `web/dispatch-panel.*` 复用会话状态、`dispatch_changed` 事件及页面时钟。展示用快照不调用 `status`，不改变 `watch` 的比较基准。
   父对话阻塞提问及前台 `watch` 根据成员状态暂停或继续工作计时，预算与面板共用同一计时，单次轮询超时独立。
+  调度计时独立于上次观察的成员状态，成员开始、结束或待答时重新判断是否全局等待。
   升级核对 `checkout_turn` 生命周期、成员结束标记与脚本中止；不要求子对话回调，不增加模型工具或后台调度器。
   `commands/worktree.py` 默认经当前实例后台服务向子对话投递一次，F028 主线和创建起点分开核对。
   `commands/model_selection.py` 在查询和派发时共用 `--connection` 解析，按 ID 或唯一名称只读选择，不激活全局连接。
@@ -196,6 +201,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   工作位置和信任设置。执行任务时，进度只经 `freehand task update <编号> --json '<执行结果>'` 写入。
   无需提交时也使用同一命令；有提交要求时先更新，再随相关代码提交。最终回复只需自然语言，不解析、不补写。
 - CLI 通过 `FREEHAND_SESSION` 定位 `.state/task-panel-turn.json`，按根目录、任务编号、文件名和版本限制写入。
+  更新时还须有原生会话占用及存活的面板执行锁 `.state/task-panel-turn.lock`。重启后的普通回合不能复用遗留记录。
   保留任务锁、执行字段白名单和并发校验；命令成功后推进预期版本。执行回合结束或发送失败时清理授权记录。
 - 仅「AI 整理任务」在成功回合后解析最后回复的 JSON，校验并增量导入。`.state/task-panel.json` 记录整理结果及来源。
   这不是版本管理钩子，也不限制 Agent 原有文件权限。无法强制模型执行命令、保证文件被提交或阻止
@@ -283,6 +289,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`workflow.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
+`workflow.py` 使用实例的 `locks/flow-*.lock` 对流、队列变更和检出目录分别加锁。`workbench.py` 让目录预留覆盖原生写入，
+`workflow_checkout.py` 为整条流切换工作树时同时核对定时计划版本；失败时不覆盖其他窗口的新编辑。
+编辑携带 `expected_run`，与锁内读取的执行消息比较。损坏任务按流隔离；工作流不能用会话头重建丢失的队列顺序。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
 `Controller` 在对话锁内保留所属流信息，释放锁后调用 `Workflow.on_idle()`；外部进程结束沿用 `Controller.watch()`。
 `turn_end` 只记录结果，真正空闲后才读取 `last_turn`、核对当前执行项并接续最新队首。无独立调度轮询和永久监听器。
@@ -309,7 +318,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## 官方 Agent 与应用层回退（F001、F014）
 
-以 `07b98cca` 为基线，`runtime/` 和 `prompt.md` 与官方逐文件一致。上下文编辑交给模型接口校验，
+以 `d99e89f3` 为基线，`runtime/` 和 `prompt.md` 与官方逐文件一致。上下文编辑交给模型接口校验，
 轮中保存、压缩、损坏历史修复、离线加载、跨进程同步和拒绝后的恢复均使用官方实现。应用层不替换 Agent 方法。
 
 - 回退和分叉使用当前活动上下文，不额外读取磁盘编辑或检查工具配对。回退调用官方 `cut_items()` 和
@@ -704,10 +713,38 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
   `test_web_checkout_refresh.py` 通过末个按钮定位合并，实际点到删除。仅在临时副本改用轮次标识、补齐菜单项、
   定位 `.ref-merge`，三项通过。
 
+### v0.2.2 Preview 后续同步（`07b98cca..d99e89f3`，本地起点 `4503995d`）
+
+微软 `main` 新增 8 个提交，目标在 `v0.2.2` 标签之后 56 个提交，四处版本号仍为 `0.2.2`。
+`runtime/` 和 `prompt.md` 与目标逐文件一致。当前内核基线以本节为准，不重新引入已撤销的本地工具配对检查。
+
+| 官方终点 | 本地合并 | 适配与验证重点 |
+|---|---|---|
+| `f78756d5` | `19d037cd` | #1387 活动面板并排时保留筛选和滚动位置；沿用本地异步切换、工作树首发和项目恢复。 |
+| `aa9de5fa` | `1cb70e1d` | #5 将 pytest 锁至 9.2.0；#1483 将三份发布说明中的下载链接改为行内链接，保留定制版提示。 |
+| `eeda8ef2` | `2be7369c` | #549、#542 按错误类型重试 Anthropic 流内故障及空流；#1401 补齐 Mythos 5.2 价格与上下文窗口。 |
+| `7e035826` | `7c678be3` | #1485 稳定网页终端尺寸，保留本地 12.5px 字号和 Windows 工作流检查。 |
+| `d99e89f3` | `983062db` | #1488 空事件或异常用量字段不丢有效回答；无法解析的响应只重试一次，仍失败则报告格式错误。 |
+
+- `openSession` 用命名选项传递 `carry`、`onOpen`、`restoring` 和 `activityPanel`。仅在历史加载成功后决定是否保留
+  原活动面板；窄屏遮挡会话时收起。失败或迟到的切换不接管另一个会话的草稿。
+- macOS 隔离对照：48 项协议及计价、3 项网页交互在同步前共 7 通过、44 失败，官方和合并快照均为 51 通过。
+  用 80 轮合成历史分别在工具执行前、首个结果保存后和整批结果保存后中断进程；第二进程未改写持锁内容，重开未重放工具。
+- 0.2.0 至 0.2.2 的 21 个下载与校验和地址未变，均完整落在发布说明前 10,000 个字符内。未发布或下载任何安装器。
+- 核心 4,208 项首跑 4,191 通过、14 跳过、3 失败。两项 `test_integrate_on_source_before_updating_main` 并发时
+  请求超时；合并前后均按原时限单独复测通过。以复测结果计，4,193 通过、14 跳过、1 项原有失败。
+- 组合测试 89 项通过，其中 21 项会话加载用例与核心重复，另 68 项为真实浏览器用例。Python 3.9 标准库导入、
+  Pyflakes、16 种界面语言、六语首页和离线锁文件检查通过。使用已安装的 pytest 9.1.1，未安装新依赖或打包。
+  跳过项涉及 Windows、PowerShell、可选 Copilot SDK、Copilot 运行时及 Harbor，未在 Windows 或 Linux 实机验证。
+
+同步前后均可复现 `test_flow_command.py::test_manager_controls_flow_and_resumes_before_next_task` 失败：
+`flow start` 的 `running` 字段返回 `ActiveFlow` 对象，无法编码为 JSON，服务返回 HTTP 500。
+仅在同步前的临时副本改为返回任务 ID 后原测试通过。本次未修改工作流命令。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=07b98cca
+upstream=d99e89f3
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts

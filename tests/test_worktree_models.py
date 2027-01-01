@@ -265,3 +265,11 @@ def test_explicit_gateway_connection_uses_selected_route_and_efforts(main, confi
     cfg = workbench.read_json(service[0][0] / 'config.json')
     assert cfg['gateway'] == gw and cfg['provider'] == providers.ANTHROPIC
     assert cfg['api_base'] == gw['anthropic_api_base'] and cfg['connection_id'] == 'second'
+
+
+def test_local_price_uses_longest_catalog_match_after_deployment_prefix(main, config, capsys):
+    settings = session.read_settings()
+    settings['model'] = 'vendor-deploy-large'
+    session.write_settings(settings)
+    choices = {row['model']: row for row in query(capsys)['models']}
+    assert choices['vendor-deploy-large']['estimated_usd_per_million'] == {'input': 1, 'output': 4}

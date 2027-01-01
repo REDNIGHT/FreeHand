@@ -401,6 +401,47 @@ def test_manual_follow_up_cannot_override_scheduled_decision(service, project):
         fake.close()
 
 
+@pytest.mark.parametrize('manual_run', [False, True])
+@pytest.mark.parametrize('skip', [False, True])
+@pytest.mark.parametrize('mode', ['queue', 'steer'])
+def test_stop_wake_returns_follow_up_without_replaying(service, project, manual_run, skip, mode, request):
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(_):
+        entered.set()
+        assert release.wait(10)
+        return [say('late')]
+
+    fake = FakeResponses([hold])
+    request.addfinalizer(fake.close)
+    session.save_setting('api_base', fake.url)
+    service.sid = session.create(project, interactive=True).name
+    c = service.hub.controller(service.sid)
+    events = []
+    c.listeners.append(events.append)
+    plan = save(service, skip=skip, auto=False)
+    if manual_run:
+        change(service, 'run')
+    else:
+        service.store.clock = lambda: plan['due']
+    service.tick()
+    try:
+        assert entered.wait(5)
+        assert c.send('follow-up', mode=mode) == 'queued'
+        c.interrupt()
+    finally:
+        release.set()
+    c.worker.join(10)
+    service.tick()
+    c.worker.join(10)
+    end, = [e for e in events if e['type'] == 'turn_end']
+    assert end['status'] == 'interrupted' and end['give_back'] == ['follow-up']
+    assert len(fake.requests) == 1 and [m['text'] for m in c.asked()] == ['继续检查']
+    saved = service.store.get(service.sid)
+    assert saved['state'] == 'paused' and saved['due'] is None
+    assert [run['status'] for run in saved['runs']] == ['interrupted']
+
+
 def test_keep_ai_interval_when_busy_then_stop_on_invalid(pump):
     save(pump, kind='once', at=pump.now + 60, auto=True)
     rid = manual(pump)

@@ -35,8 +35,8 @@ def test_slow_checkpoint_holds_the_command_and_keeps_undo(tmp_path, chrome_page,
         release.set()
         chrome_page.wait_for("!view.state.busy && log.textContent.includes('Created notes.txt')")
         assert (work / "notes.txt").read_text().strip() == "Draft"
-        assert chrome_page.eval("api(at('undo'), {}).then(reply => reply.files)") == [
-            {"status": "A", "path": "notes.txt"}]
+        restored = chrome_page.eval("api(at('changes')).then(({commit}) => api(at('undo'), {commit}))")
+        assert restored["files"] == [{"status": "A", "path": "notes.txt"}]
         assert not (work / "notes.txt").exists() and not chrome_page.exceptions
     finally:
         release.set()

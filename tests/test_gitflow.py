@@ -16,7 +16,7 @@ from freehand.runtime import osutil
 from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
-from test_workbench import create, get, git, post
+from test_workbench import create, get, git, git_review, post
 
 
 @pytest.fixture()
@@ -103,7 +103,7 @@ def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_
     assert status == 200 and s["branch"] == "main" and s["changes"] == 1 and s["changed"] == ["b.txt"]
     assert s["quick"]["action"] == "commit-push"
     assert post(client, "git", sid, action="commit-push", message="add b")[0] == 400      # a push is confirmed
-    status, done = post(client, "git", sid, action="commit-push", message="add b", confirm=True)
+    status, done = post(client, "git", sid, action="commit-push", message="add b", **git_review(client, sid))
     assert status == 200, done
     assert "add b" in git(tmp_path / "remote.git", "log", "--format=%s", "-1")
     git(cwd, "switch", "-c", "feature")
@@ -112,7 +112,7 @@ def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_
     assert s["quick"]["action"] == "commit-push-pr"
     git(cwd, "remote", "set-url", "origin", "git@github.com:me/proj.git")
     git(cwd, "remote", "set-url", "--push", "origin", str(tmp_path / "remote.git"))
-    status, pr = post(client, "git", sid, action="create-pr", message="add c", confirm=True)
+    status, pr = post(client, "git", sid, action="create-pr", message="add c", **git_review(client, sid))
     assert status == 200, pr
     assert pr["url"] == "https://github.com/me/proj/compare/main...feature?expand=1" and not pr["created"]
     assert "feature" in git(tmp_path / "remote.git", "branch")
@@ -145,10 +145,10 @@ def test_a_conversation_in_a_worktree_is_listed_under_its_project_and_merges_bac
         patch.setattr(gitflow, "main_worktree", duplicate)
         status, page = get(client, "git-summary", sid, cwd=work, tab="Worktrees")
         assert status == 200 and page["worktree"] and page["main"] == s["main"]
-    status, refused = post(client, "git", sid, action="merge-back", confirm=True)
+    status, refused = post(client, "git", sid, action="merge-back", **git_review(client, sid))
     assert status == 409 and "Commit the worktree" in refused["error"]
     git(work, "commit", "-am", "work")
-    status, merged = post(client, "git", sid, action="merge-back", confirm=True)
+    status, merged = post(client, "git", sid, action="merge-back", **git_review(client, sid))
     assert status == 200 and merged["into"] == "main", merged
     assert (cwd / "a.txt").read_text() == "from the worktree\n"
     listed = {**session.info(session.sessions_dir() / sid), "has_messages": True}
@@ -226,7 +226,7 @@ def test_push_rejects_leading_dash_branch_name(client):
     assert not (cwd / "PWNED_BY_GITFLOW_PUSH").exists()
 
     sid = create(client)
-    status, data = post(client, "git", sid, action="push", upstream="origin", confirm=True)
+    status, data = post(client, "git", sid, action="push", upstream="origin", **git_review(client, sid))
     assert status == 400 and "Invalid branch name" in data["error"]
     assert not (cwd / "PWNED_BY_GITFLOW_PUSH").exists()
 
@@ -292,7 +292,7 @@ def test_merge_back_allows_busy_clean_main(client, location):
         owner = client.hub.create(child)
 
     def merge():
-        return post(client, "git", source.dir.name, action="merge-back", confirm=True)
+        return post(client, "git", source.dir.name, action="merge-back", **git_review(client, source.dir.name))
 
     if location == "session-lock":
         if not osutil.can_lock():
@@ -408,20 +408,20 @@ def test_switch_keeps_undo_scoped_to_each_worktree(client):
     session._atomic_write_json(c.snaps.index, entries)
     assert switch(client, sid, cwd, target)[0] == 200
     undo = f"/api/sessions/{sid}/undo"
-    assert client.request(undo, {})[0] == 409
+    assert client.request(undo, {"commit": first})[0] == 409
     with pytest.raises(SnapshotError, match="another worktree"):
         c.snaps.restore_to(first, force=True)
     second = c.snaps.checkpoint("linked change")
     (target / "a.txt").write_text("linked changed")
     c.report_changes(second)
     c.mine()
-    assert client.request(undo, {"expected_cwd": str(cwd)})[0] == 409  # confirmed in another tab before the switch
+    assert client.request(undo, {"expected_cwd": str(cwd), "commit": second})[0] == 409
     assert (target / "a.txt").read_text() == "linked changed"
     assert switch(client, sid, target, cwd, "main")[0] == 200
-    assert client.request(undo, {})[0] == 200
+    assert client.request(undo, {"commit": first})[0] == 200
     assert (cwd / "a.txt").read_text() == "one\n" and (target / "a.txt").read_text() == "linked changed"
     assert switch(client, sid, cwd, target)[0] == 200
-    assert client.request(undo, {})[0] == 200
+    assert client.request(undo, {"commit": second})[0] == 200
     assert (target / "a.txt").read_text() == "one\n"
 
 
@@ -549,3 +549,112 @@ def test_a_branch_started_from_origin_main_is_not_pushed_onto_main(tmp_path, pus
     assert git(work, "rev-parse", "--abbrev-ref", "@{upstream}").strip() == f"origin/{into}"
     if into == "feature":
         assert git(remote, "log", "-1", "--format=%s", "main").strip() == "initial"
+
+
+@pytest.mark.parametrize('flag', ['--assume-unchanged', '--skip-worktree'])
+def test_panel_remove_checks_hidden_tracked_changes(client, flag):
+    main, target, sid = linked(client)
+    git(target, 'update-index', flag, 'a.txt')
+    path = target / 'a.txt'
+    path.write_bytes(b'uncommitted\0bytes')
+    assert not git(target, 'status', '--porcelain')
+    code, _ = post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)
+    assert code == 409 and path.read_bytes() == b'uncommitted\0bytes'
+    assert str(target) in git(main, 'worktree', 'list', '--porcelain')
+
+
+def test_panel_remove_still_allows_ignored_files(client):
+    main, target, sid = linked(client)
+    (main / '.git/info/exclude').write_text('ignored\n')
+    (target / 'ignored').write_text('cache')
+    args = dict(action='worktree-remove', path=str(target), confirm=True)
+    (target / 'untracked').touch()
+    assert post(client, 'git', sid, **args)[0] == 409 and target.exists()
+    (target / 'untracked').unlink()
+    assert post(client, 'git', sid, **args)[0] == 200 and not target.exists()
+    assert git(main, 'show', 'feature/native:a.txt') == 'one\n'
+    assert client.request('/api/sessions', {'cwd': str(target)})[0] == 400
+
+
+def test_panel_remove_serializes_another_services_binding(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from freehand import checkout_guard, workbench
+
+    main, target, sid = linked(client)
+    peer = Client(main)
+    session.set_trust(target, True)
+    entered, binding, release = threading.Event(), threading.Event(), threading.Event()
+    run, publish = workbench.git, checkout_guard.publication
+
+    def pause(cwd, *args, **kwargs):
+        if args[:2] == ('worktree', 'remove'):
+            entered.set()
+            assert release.wait(10)
+        return run(cwd, *args, **kwargs)
+
+    def observe(*, blocking=True):
+        if blocking:
+            binding.set()
+        return publish(blocking=blocking)
+
+    monkeypatch.setattr(workbench, 'git', pause)
+    monkeypatch.setattr(checkout_guard, 'publication', observe)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            removal = pool.submit(post, client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)
+            assert entered.wait(5)
+            creating = pool.submit(peer.request, '/api/sessions', {'cwd': str(target)})
+            try:
+                assert binding.wait(5)
+            finally:
+                release.set()
+            assert removal.result()[0] == 200
+            assert creating.result()[0] != 200
+        assert not target.exists() and all(s['cwd'] != str(target) for s in workbench.all_records())
+    finally:
+        peer.close()
+
+
+def test_failed_worktree_add_releases_its_empty_folder_for_retry(client):
+    root = client.hub.cwd
+    repo(root)
+    git(root, 'branch', 'parent')
+    sid = create(client)
+    source = get(client, 'worktree-source', sid, cwd=root)[1]
+    args = dict(action='worktree-add', directory='new-folder', expected_cwd=str(root),
+                expected_branch=source['branch'], expected_node=source['node'])
+    assert post(client, 'git', sid, branch='parent/name', **args)[0] == 409
+    code, result = post(client, 'git', sid, branch='valid-name', **args)
+    assert code == 200, result
+    tree = Path(result['path'])
+    assert tree.name == 'new-folder' and git(tree, 'branch', '--show-current').strip() == 'valid-name'
+
+
+@pytest.mark.parametrize('case', ['existing', 'replaced', 'nonempty', 'registered'])
+def test_failed_worktree_add_preserves_unowned_or_used_folder(client, monkeypatch, case):
+    from freehand import checkout_guard, workbench
+
+    root = client.hub.cwd
+    repo(root)
+    target = checkout_guard.worktree_base(root, 'git') / 'folder'
+    if case == 'existing':
+        target.mkdir(parents=True)
+
+    def fail(*args, **kwargs):
+        if case == 'replaced':
+            target.rename(target.with_name('old'))
+            target.mkdir()
+        elif case == 'nonempty':
+            (target / 'keep').touch()
+        elif case == 'registered':
+            git(root, 'worktree', 'add', '-b', 'partial', str(target))
+            (target / 'a.txt').unlink()
+            (target / '.git').unlink()
+        raise workbench.WorkbenchError('failed to add', 409)
+
+    monkeypatch.setattr(gitflow, 'git', fail)
+    with pytest.raises(workbench.WorkbenchError):
+        gitflow.add_worktree(root, 'topic', '', prefer_name=True, directory='folder')
+    assert target.is_dir()
+    if case == 'nonempty':
+        assert (target / 'keep').is_file()

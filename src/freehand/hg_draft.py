@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import checkout_guard, conversation_branch, hgflow, hgshares, session, workbench
+from freehand import checkout_guard, conversation_branch, hgflow, hgshares, session
 from freehand.checkout_draft import BRANCH_CHANGED, REPLACED, STALE, _identity
 from freehand.vcs import hg, hg_root
 from freehand.workbench import require
@@ -34,7 +34,7 @@ def _target(root: Path, source: Path | None, ref, *, follow: bool) -> dict:
         return result
     require(isinstance(ref, dict), STALE, 409)
     main = hgshares.main_root(root)
-    records = workbench.read_json(hgshares.registry(main))
+    records = hgshares.registrations(main)
     dest = Path(str(ref.get('path')))
     if dest != root:
         if root != main:
@@ -117,7 +117,7 @@ def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Pat
 
     if action in ('branch', 'worktree'):
         main = hgshares.main_root(root)
-        records = workbench.read_json(hgshares.registry(main))
+        records = hgshares.registrations(main)
         branch = data.get('branch')
         require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
         require(branch not in hgshares.working_branches(main, records),

@@ -15,6 +15,8 @@ window.readingBookmark = (() => {
     return 0;
   }
 
+  const journalTime = ask => Math.round(ask.journalAt || (ask.liveEcho ? 0 : +ask.dataset.at) || 0);
+
   function capture(page, explicit = false) {
     if (log.scrollTop !== lastScrollTop) followScroll();
     if (!explicit && nearBottom()) return bottom;
@@ -39,7 +41,7 @@ window.readingBookmark = (() => {
       block = -1;
       for (let n = element.nextElementSibling; n && !n.matches(question); n = n.nextElementSibling) block--;
     }
-    const value = { turn: +ask.dataset.n, at: ask.liveEcho ? 0 : Math.round(+ask.dataset.at || 0), block, offset,
+    const value = { turn: +ask.dataset.n, at: journalTime(ask), block, offset,
       top: Math.round((elementTop ?? top) - origin), line: Math.round(top - origin),
       total: page.total, tail: tailSize() };
     if (explicit) {
@@ -122,7 +124,7 @@ window.readingBookmark = (() => {
       const ask = log.querySelector(`${question}[data-n="${n}"]`) || await jumpToTurn(n, current);
       if (!current() || !ask?.isConnected) return;
       const expired = value.turn < first;
-      if (!expired && value.at && Math.round(+ask.dataset.at) !== value.at) {
+      if (!expired && value.at && journalTime(ask) !== value.at) {
         if (glide) toast('This bookmarked turn has changed.'); else toBottom();
         return;
       }

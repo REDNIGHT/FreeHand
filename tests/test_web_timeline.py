@@ -1,11 +1,11 @@
 """Conversation navigation and nested scrolling in a real browser, without model calls."""
 from __future__ import annotations
 
+import base64
 import json
 import threading
 
 import pytest
-from PIL import Image
 
 import test_web_e2e as e2e
 from browser_ui import click, key
@@ -399,11 +399,12 @@ def paged_chat(page, tmp_path, count, long_tail=False, *, image=False, events=No
         events = history(count)
     if image:
         session.set_trust(tmp_path, True)
-        Image.new('RGB', (1, 1)).save(tmp_path / 'dot.png')
+        # A single-frame GIF exercises real image loading without the optional Pillow thumbnail decoder.
+        (tmp_path / 'dot.gif').write_bytes(base64.b64decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='))
         for event in events:
             if event['type'] == 'assistant':
                 event['text'] *= 2
-        events[1]['text'] = '![dot](dot.png)\n\n' + events[1]['text']
+        events[1]['text'] = '![dot](dot.gif)\n\n' + events[1]['text']
     with (d / 'log/journal.jsonl').open('w') as f:
         for ev in events:
             ev['kind'] = ev.pop('type')
@@ -686,7 +687,7 @@ def next_paint(page):
 def test_first_mark_replaces_reading_anchor_before_cached_image_load(page, tmp_path):
     page.set_viewport(1280, 820)
     paged_chat(page, tmp_path, 30, image=True)
-    # Warm the local PNG cache, then jump from an actual reading position rather than the sticky bottom.
+    # Warm the local image cache, then jump from an actual reading position rather than the sticky bottom.
     for up in (0, 400, 850):
         if up:
             click(page, '#latest')
@@ -996,3 +997,32 @@ def test_latest_dot_pending_fill_yields_to_reader(page, tmp_path, interrupt):
     next_paint(page)
     assert page.eval('!view.stuck && document.activeElement === held && log.scrollTop === readAt')
     assert page.eval("!log.querySelector('.you[data-n=\"24\"]') && !log.querySelector('.history-edge button')")
+
+
+def test_a_slow_find_replay_can_be_cancelled_before_it_touches_the_live_tail(page):
+    watch_pages(page)
+    # Make the first detached render consume a frame, then cancel as a new navigation would.
+    page.eval('''(() => {
+      const live = view, visible = log, draw = show, now = performance.now.bind(performance);
+      const tail = log.querySelector('.you:last-of-type') || log.querySelector('.you');
+      show = event => {
+        draw(event);
+        if (log === visible) return;
+        show = draw;
+        window.rendered = visible.timelinePage.before.pending;
+        performance.now = () => now() + 100;
+        setTimeout(() => {
+          delete performance.now;
+          closeFind();
+          visible.timelinePage.cancel();
+          window.atCancel = [view === live, log === visible, visible.contains(tail), live.sent.length];
+        }, 0);
+      };
+      openFind(); $('findtext').value = 'Question'; findMatches();
+    })()''')
+    page.wait_for('!!window.atCancel')
+    assert page.eval('rendered.then(() => atCancel)') == [True, True, True, 3]
+    assert page.eval('log.querySelectorAll(".you").length') == 3
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    page.wait_for("$('findcount').textContent === '1 of 64'", timeout=20)
+    assert page.eval('view.sent.length') == 64

@@ -1,14 +1,13 @@
 """Reviewed transfers for the current branch when there is no separate local mainline."""
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target, remote_choices
 from freehand.git_executable import MAINLINE_FETCH, git_command
-from freehand.vcs import hg
+from freehand.vcs import HgError, hg
 from freehand.workbench import GIT, WorkbenchError, git, read_git, require, run
 
 
@@ -17,11 +16,11 @@ NETWORK = [*GIT, '-c', 'protocol.ext.allow=never']
 
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
-    state = merge_target.choices(c, cwd, menu=False, remote=True)
     action = data['action']
     try:
+        state = merge_target.choices(c, cwd, menu=False, remote=True)
         result = _operate(bench, c, cwd, data, state)
-    except WorkbenchError as exc:
+    except (WorkbenchError, HgError) as exc:
         if action in ('push', 'pull') and data.get('confirm') is True:
             # A rejected plan and command diagnostics can contain unverified addresses or credentials.
             status = 'changed' if str(exc) in (CHANGED, merge_target.STALE) else 'failed'
@@ -127,8 +126,15 @@ def _hg(bench, state: dict, data: dict) -> dict:
             _hg_checkout(state)
         request = dict(pull, action='incoming' if preview else 'pull', confirm=True, preview=data.get('preview'))
         result = hgremote.operate(owner, request, branch=branch)
+        if not result['total'] and result['heads']:
+            # A panel download or a blocked update can leave the checkout behind an already local remote head.
+            tips = ' or '.join(f'id("{head}")' for head in result['heads'])
+            base = f'id("{node}")'
+            template = f"{{revset('only({tips}, {base})')|count}}"
+            result['total'] = int(hg(root, 'log', '-r', base, '-T', template))
         if preview:
             return {'total': result['total'], 'preview': result['preview']}
+        require(result['total'], CHANGED, 409)
         bench.idle_folder(root, tree_action='merge')
         here = _hg_checkout(state)
         heads = result['heads']
@@ -158,11 +164,6 @@ def _git_checkout(root: Path, branch: str, node: str) -> None:
     except merge_target.MergeBlocked as exc:
         raise WorkbenchError(str(exc), 409) from None
     require(not git(root, 'ls-files', '--others', '--exclude-standard'), '请先处理未跟踪文件。', 409)
-
-
-def _endpoint(url: str) -> str:
-    # Never return a Git URL containing credentials or include it in diagnostics.
-    return hashlib.sha256(url.encode()).hexdigest()
 
 
 def _counts(root: Path, node: str, tip: str) -> tuple[int, int]:
@@ -208,15 +209,15 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
     for name in {remote, upstream} - {''}:
         gitflow.remote_name(name, remotes)
     require(gitflow._valid_branch(root, into), CHANGED, 409)
-    urls = read_git(root, 'remote', 'get-url', '--push', '--all', remote, names=[]).splitlines() if remote else ['']
-    require(len(urls) == 1, 'Choose a single push destination. 请配置唯一推送地址。')
+    push_url = gitflow.push_url(root, remote) if remote else ''
+    require(not remote or push_url, 'Choose a single push destination. 请配置唯一推送地址。', 409)
     tracking = gitflow._try(root, 'config', '--get', f'branch.{branch}.merge') or f'refs/heads/{into}'
     tracked = tracking.removeprefix('refs/heads/')
     require(upstream != '.' and tracked != tracking and gitflow._valid_branch(root, tracked),
             'Check the upstream branch. 请检查上游分支。', 409)
     fetch_url = read_git(root, 'remote', 'get-url', '--', upstream, names=[]).strip() if upstream else ''
-    plan = {'remote': f'{remote}/{into}' if remote else '', 'endpoint': _endpoint(urls[0]),
-            'pullRemote': f'{upstream}/{tracked}' if upstream else '', 'pullEndpoint': _endpoint(fetch_url)}
+    plan = {'remote': f'{remote}/{into}' if remote else '', 'endpoint': gitflow.endpoint(push_url),
+            'pullRemote': f'{upstream}/{tracked}' if upstream else '', 'pullEndpoint': gitflow.endpoint(fetch_url)}
     if action == 'push-info':
         for name in {plan['remote'], plan['pullRemote']} - {''}:
             tip = gitflow._try(root, 'rev-parse', '--verify', f'refs/remotes/{name}')
@@ -226,10 +227,10 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
                     plan['ahead'] = ahead
                 if name == plan['pullRemote']:
                     plan['behind'] = behind
-        return {**plan, **_display(remote or upstream, urls[0] or fetch_url, fetch_url)}
+        return {**plan, **_display(remote or upstream, push_url or fetch_url, fetch_url)}
     _check_plan(data, plan)
     pull = action.startswith('pull')
-    url, ref = (fetch_url, tracking) if pull else (urls[0], f'refs/heads/{into}')
+    url, ref = (fetch_url, tracking) if pull else (push_url, f'refs/heads/{into}')
     if action == 'pull':
         _git_checkout(root, branch, node)
     tip = _remote_tip(root, url, ref, plan['pullRemote'] if action == 'pull' else None)
@@ -253,9 +254,7 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
         _git_checkout(root, branch, node)
         git(root, 'merge', '--ff-only', '--no-overwrite-ignore', tip, timeout=120)
     else:
-        try:
-            run(root, [*NETWORK, 'push', '--no-follow-tags', '--recurse-submodules=no',
-                       '--receive-pack=git-receive-pack', '--', remote, f'{node}:{ref}'], timeout=120)
-        except WorkbenchError:
-            raise WorkbenchError('Push failed. Check remote access. 推送失败，请检查远端权限。', 409) from None
+        merge_target._check_head(root, branch, node)
+        require(gitflow.push_url(root, remote) == url, CHANGED, 409)
+        gitflow.send_push(root, url, node, remote, ref)
     return {'total': total}

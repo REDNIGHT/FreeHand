@@ -92,7 +92,8 @@ function harness(first) {
       if (name === "./recovery") return {
         ...require("../desktop/recovery"),
         fits: body => !h.serviceMax || JSON.stringify(body).length <= h.serviceMax,
-        read: () => h.recovery, ack: () => { h.recovery = {}; },
+        read: () => { if (h.unreadable) throw new Error("recovery"); return h.recovery; },
+        ack: () => { h.recovery = {}; },
         // As read back from the file: deepEqual() tells objects of the app's own context apart from these.
         preserve: (_, changes) => { h.backup = JSON.parse(JSON.stringify(changes)); return 'backup.json'; },
       };
@@ -157,6 +158,15 @@ async function check() {
     assert.deepEqual(h.backup, { 'freehand.draftImages': big });
     assert.equal(h.notices.length, 1);
     assert.deepEqual(h.loads, [NEW + '#session/s1']);
+  }
+  {
+    const h = harness({ url: NEW });
+    h.unreadable = true;
+    h.recovery = { "freehand.drafts": { a: "kept" } };
+    await h.launch();
+    assert.deepEqual(h.loads, [NEW + '#session/s1']);
+    assert.deepEqual(h.recovery, { "freehand.drafts": { a: "kept" } });
+    assert.equal(h.notices.length, 1);
   }
   for (const status of [400, 413]) {
     const h = harness({ url: NEW });

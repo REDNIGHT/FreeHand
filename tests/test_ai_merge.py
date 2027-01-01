@@ -211,3 +211,28 @@ def test_auto_merge_never_promotes_overrides_to_instructions(project, model, mon
     assert auto_merge.MANUAL not in prompt and usercommands.builtin('merge') in prompt
     monkeypatch.setattr(usercommands, 'BUILTIN_DIR', tmp_path / 'missing')
     assert auto_merge.SKIP in request(c, model, 'No packaged merge')
+
+
+def test_hg_switch_between_named_branch_and_initial_bookmark_revokes_permission(client, repo, model):
+    hg(repo, 'bookmark', 'release')
+    data = proposal(client, action='worktree', directory='feature', branch='feature')
+    code, made = submit(client, data | {'target': target(data, 'branch', 'default')})
+    assert code == 200, made
+    c = client.hub.controller(made['id'])
+    hg_targets.edit(c.cwd, 'feature')
+    state = hg_targets.info(client, c)
+    assert not state['destination']['bookmark'] and toggle(client, c, state, True)[0] == 200
+    hg(repo, 'bookmark', '--inactive')
+    hg_targets.edit(repo, 'advance default')
+    live = hg_targets.info(client, c)
+    assert live['targetId'] != state['targetId'] and live['aiMerge']
+    for bookmark in ('release', ''):
+        ref = next(row for row in live['targets'] if row['bookmark'] == bookmark)
+        code, changed = hg_targets.submit(client, c, live, ref)
+        assert code == 200 and not changed['aiMerge']
+        selected = hg_targets.info(client, c)
+        assert selected['targetId'] != live['targetId'] and not selected['aiMerge']
+        request(c, model, 'Check the selected destination', enabled=False)
+        assert toggle(client, c, selected, True)[0] == 200
+        assert hg_targets.submit(client, c, selected, ref)[1]['aiMerge']
+        live = selected

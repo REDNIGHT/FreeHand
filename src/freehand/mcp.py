@@ -350,7 +350,20 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
     short = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:20]
     path = root / f"{short}-{sig}.sock"
     if len(os.fsencode(path)) > 96:
-        path = Path(tempfile.gettempdir()) / f"fh-mcp-{os.getuid() if hasattr(os, 'getuid') else 0}-{sig}.sock"
+        uid = os.getuid() if hasattr(os, 'getuid') else 0
+        scope = hashlib.sha256(os.fsencode(root.resolve()) + b"\0" + name.encode()).hexdigest()[:12]
+        leaf = f"fh-mcp-{uid}-{scope}-{sig}.sock"
+        path = Path(tempfile.gettempdir()) / leaf
+        # TMPDIR can itself exceed the Unix socket limit, particularly on macOS.
+        if len(os.fsencode(path)) > 96 and os.name == "posix":
+            short_dir = Path("/tmp") / f"fh-mcp-{uid}"
+            short_dir.mkdir(mode=0o700, exist_ok=True)
+            info = short_dir.lstat()
+            if short_dir.is_symlink() or info.st_uid != uid or info.st_mode & 0o077:
+                raise McpError("A private directory is required for the MCP socket.")
+            path = short_dir / leaf
+        if len(os.fsencode(path)) > 96:
+            raise McpError("The temporary directory path is too long for the MCP socket.")
     return path
 
 

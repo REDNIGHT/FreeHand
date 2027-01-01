@@ -182,7 +182,8 @@ def test_drag_reference_keeps_draft_and_new_session_is_a_child(tmp_path, page):
         assert text.count('tree --help') == 1
         page.call('Page.reload')
         page.wait_for("typeof view !== 'undefined' && Boolean(document.querySelector('.you .conversation-chip'))")
-        page.eval("document.querySelector('.you .conversation-chip button').click()")
+        page.eval("document.querySelector('.you .conversation-chip .reference').focus()")
+        ui.key(page, 'Enter')
         page.wait_for(f"view.session === '{parent}'")
         assert not page.exceptions
     finally:
@@ -642,16 +643,17 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         check_line(page, failed, 'pencil')
         assert page.eval('input.value') == 'fix later'
 
-        def mark_unread(selector, label):
-            page.eval(f'''document.querySelector('{selector}').dispatchEvent(
-              new MouseEvent('contextmenu', {{bubbles:true, cancelable:true}}))''')
-            page.wait_for(f"[...document.querySelectorAll('.pop button')].some(b => b.textContent === '{label}')")
-            ui.click(page, '.pop button:nth-child(2)')
+        def mark_unread(selector):
+            ui.click(page, selector + ' .name', button='right')
+            index = page.wait_for('''[...document.querySelectorAll('.pop > button')].findIndex(
+              b => b.textContent === freehandI18n.tr('Mark as unread')) + 1''')
+            ui.click(page, f'.pop > button:nth-of-type({index})')
             page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
             page.eval('input.focus()')
 
         page.eval("freehandLanguage('zh')")
-        mark_unread(failed, '标记未读')
+        assert page.eval("freehandI18n.tr('Mark as unread')") != 'Mark as unread'
+        mark_unread(failed)
         check_line(page, failed, 'pencil failed')
         page.eval('loadOverview().then(() => true)')
         check_line(page, failed, 'pencil failed')
@@ -660,7 +662,8 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         check_line(page, root, 'meta pencil failed tree-new x')
         ui.key(page, 'ArrowRight')
         page.eval("freehandLanguage('en')")
-        mark_unread(root, 'Mark as unread')
+        assert page.eval("freehandI18n.tr('Mark as unread')") == 'Mark as unread'
+        mark_unread(root)
         check_line(page, root, 'checkCircle')
         assert page.eval('view.session') == child.name
         ui.click(page, failed + ' .name')
@@ -749,7 +752,7 @@ def test_list_project_headers_follow_visible_sections_and_stop_at_the_next_proje
         def check_stack(count):
             page.eval("side.scrollTop = 0; loadOverview().then(() => true)")
             page.eval('scrollIntoProject(0)')
-            assert page.eval('edge() - topOf(side)') == count * 40
+            assert page.eval('edge() - topOf(side)') == (count - 1) * 40 + 35
             assert page.eval('Math.abs(topOf(head(0)) - edge()) < 1')
             check_project_dividers(page)
 
@@ -808,17 +811,23 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
                 head.left === left + 12 && head.right === band.right - 12 &&
                 [...group.querySelectorAll('.row')].every(row => {
                   const r = row.getBoundingClientRect();
-                  return r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
+                  const aligned = [...row.querySelectorAll('.name, .meta, svg')].every(node => {
+                    const box = node.getBoundingClientRect();
+                    return !box.height || Math.abs(box.top + box.bottom - r.top - r.bottom) < 1;
+                  });
+                  return r.height === 30 && aligned &&
+                    getComputedStyle(row.querySelector('.name')).fontSize === '14px' &&
+                    r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
                 });
             })""".replace('GROUPS', json.dumps(groups)))
             head = f"document.querySelector('{groups} .proj-head')"
-            assert page.eval(f"{head}.offsetHeight") == 34
+            assert page.eval(f"{head}.offsetHeight") == 30
             page.eval(f"{head}.focus()")
             assert page.eval("""(() => {
               const head = document.activeElement, tools = [...head.querySelectorAll('.tools button')];
-              return head.offsetHeight === 34 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
+              return head.offsetHeight === 30 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
                 && head.querySelector('.fold-mark').getBoundingClientRect().width === 20 && tools.length >= 2
-                && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 34 &&
+                && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 30 &&
                     b.querySelector('svg').getBoundingClientRect().width === 20);
             })()""")
             ui.review_screenshots(page, f'{mode}-even-project-bands')
@@ -949,7 +958,8 @@ def test_drop_same_named_conversations_inline_preserves_order_and_targets(tmp_pa
         assert page.eval("log.querySelector('.you .sent-file').dataset.file") == '/tmp/example.py'
         assert page.eval("[...log.querySelector('.you .text').childNodes].map(n=>n.textContent)") == [
             '请比较🔍', title, ' 和', title, ' 的差异。结尾']
-        page.eval("log.querySelectorAll('.you .text .conversation-chip button')[1].click()")
+        page.eval("log.querySelectorAll('.you .text .conversation-chip .reference')[1].focus()")
+        ui.key(page, ' ')
         page.wait_for(f"view.session === '{a.name}'")
         assert not page.exceptions
     finally:
@@ -977,5 +987,34 @@ def test_text_and_conversation_quotes_can_be_edited_and_recalled_inline(tmp_path
         assert page.eval("draftQuotes(input.value).map(t => t.raw)") == ['界面调整', '验收记录']
         assert page.eval('input.value.endsWith("继续检查") && !input.value.includes("conversation_references")')
         assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_branch_once_without_overriding_a_new_selection(tmp_path, page):
+    model = FakeResponses([[say('answer')]])
+    other = saved(tmp_path, 'Other', 1)
+    httpd, _ = e2e.serve(tmp_path, model.url, page)
+    try:
+        e2e.send(page, 'source')
+        page.wait_for("!view.state?.busy && !!document.querySelector('.foot [data-action=branch]')")
+        source = page.eval('view.session')
+        page.eval("""const real = api;
+            let copies = 0;
+            api = async (...args) => {
+              if (!args[0].endsWith('/branch')) return real(...args);
+              copies++;
+              const data = await real(...args);
+              await new Promise(go => window.finishBranch = go);
+              return data;
+            };
+            const result = branch(0);""")
+        page.wait_for('!!window.finishBranch')
+        page.eval("document.querySelector('.foot [data-action=branch]').click()")
+        assert page.eval('copies') == 1
+        page.eval(f"openSession('{other.name}')")
+        page.eval("setInput('Keep here'); finishBranch(); result.then(() => true)")
+        assert page.eval('[view.session, draftText()]') == [other.name, 'Keep here']
+        assert [s['tree_parent'] for s in session.all_sessions() if s.get('tree_parent')] == [source]
     finally:
         e2e.stop(httpd, model)

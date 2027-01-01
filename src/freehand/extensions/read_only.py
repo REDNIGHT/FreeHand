@@ -35,6 +35,10 @@ def _writes(words: list[str]) -> bool:
         return blocked(args[1])
     if name == 'xargs':
         return _writes([a for a in args if not a.isdigit()])
+    if name.startswith('python') and args[:2] == ['-m', 'freehand']:
+        name, args = 'freehand', args[2:]
+    if name == 'freehand':
+        return args[:2] == ['worktree', 'start']
     if name == 'hg':
         return any(a in ('add', 'remove', 'commit', 'revert', 'update', 'merge', 'push', 'pull') for a in args)
     if name in ('sed', 'gsed', 'perl'):

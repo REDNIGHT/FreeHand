@@ -4,7 +4,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from freehand import checkout_activity, checkout_guard, conversation_branch, gitflow, hgflow, hgshares
+from freehand import checkout_guard, conversation_branch, gitflow, hgflow, hgshares
 from freehand import merge_target, session, vcs, workbench
 from freehand.workbench import git, registered_worktrees, require, same_repository
 
@@ -63,25 +63,6 @@ def choices(cwd: Path) -> dict:
         row['identity'] = _identity(Path(row['path']), data['vcs'])
     rows.sort(key=lambda w: not w.get('main'))
     return {'repo': True, 'cwd': str(cwd), 'root': str(root), **data}
-
-
-def activity(bench, cwd: Path) -> dict:
-    # Never accept client-provided paths for an occupancy lookup.
-    if root := vcs.hg_root(cwd):
-        rows = hgshares.locations(root, include_saved=True)['worktrees']
-        name = 'hg'
-    else:
-        rows = registered_worktrees(workbench.git_root(cwd))
-        name = 'git'
-    users = checkout_activity.occupancy([w['path'] for w in rows], ids_only=True)
-
-    def busy(sid):
-        c = bench.hub.controllers.get(sid)
-        return bool(c and c.busy) or workbench.locked(session.sessions_dir() / sid)
-
-    return {'worktrees': [{'path': raw, 'identity': _identity(Path(raw), name), 'count': len(group['users']),
-                           'recent': group.get('conversation', 0), 'busy': any(busy(u['id']) for u in group['users'])}
-                          for raw, group in users.items()]}
 
 
 def _git(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Path:

@@ -1725,6 +1725,12 @@ def test_flow_git_panel_locks_only_checkout_writes(board, chrome_page, delayed_i
     wait_until(lambda: not board.client.hub.controller(task).busy)
     page.wait_for("!!document.querySelector('.git-commit button:disabled')", timeout=4)
     assert page.eval("document.querySelectorAll('.git-selection button:disabled').length === 3")
+    hint = "document.querySelector('#drawer .git-content').previousElementSibling.textContent"
+    assert page.eval(hint) == '工作流运行中，暂停后可修改此工作树。'
+    page.eval("freehandLanguage('ja')")
+    assert page.eval(hint) == 'ワークフローの実行中です。このワークツリーを変更するには一時停止してください。'
+    review_screenshots(page, 'workflow-checkout-lock-ja')
+    page.eval("freehandLanguage('zh')")
     assert page.eval("document.querySelector('.git-message input').value === '保留提交说明'")
     click(page, '.git-files .file-name')
     page.wait_for("document.querySelector('.git-patch')?.textContent.includes('local change')")
@@ -2058,3 +2064,171 @@ def test_empty_flow_task_edits_execution_message_below_composer(board, chrome_pa
     page.wait_for("!!view.state.model_calls && !view.state.busy")
     assert not page.eval("!!document.querySelector('.wf-composer textarea')?.checkVisibility()")
     assert '只运行测试' not in str(board.fake.requests[0]['input']) and not page.exceptions
+
+
+@pytest.mark.parametrize('delay', ['request', 'response'])
+def test_execution_message_edits_share_pending_writes_and_dispatch_the_latest(board, chrome_page, delay):
+    page, sid, peer = chrome_page, board.create(), board.create()
+    start(page, board.client, sid)
+    page.set_viewport(1440, 900)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('flow')")
+    fields = "[...document.querySelectorAll('.wf-composer textarea, .wf-task textarea')].map(t => t.value)"
+    page.wait_for(f'{fields}.length === 2')
+    page.eval(f"window.delay = '{delay}'")
+    page.eval('''const sendFlow = window.fetch, holdEdit = () => new Promise(go => window.releaseEdit = go);
+        window.writes = [];
+        window.fetch = async (url, options) => {
+            if (!String(url).endsWith('/flows/edit')) return sendFlow(url, options);
+            const {run} = JSON.parse(options.body);
+            writes.push(run);
+            if (run === 'old plan' && delay === 'request') await holdEdit();
+            const response = await sendFlow(url, options);
+            if (run === 'old plan' && delay === 'response') await holdEdit();
+            return response;
+        }; void 0''')
+    for selector, run in [('.wf-composer textarea', 'old plan'), ('.wf-task textarea', 'review only')]:
+        click(page, selector)
+        page.eval('document.activeElement.select()')
+        page.call('Input.insertText', {'text': run})
+        page.eval('document.activeElement.blur()')
+        page.wait_for('!!window.releaseEdit')
+    pending = page.eval(f'[{fields}, writes]')
+    page.eval('releaseEdit()')
+    page.wait_for("writes.length === 2 && [...document.querySelectorAll('.wf-save')]"
+                  ".every(s => s.textContent === '已保存')")
+    assert page.eval(fields) == ['review only'] * 2
+    assert pending == [['review only'] * 2, ['old plan']]
+    assert board.task(sid)['run'] == 'review only' and board.task(peer)['run'] != 'review only'
+    page.eval(f"closeDrawer(); openSession('{peer}')")
+    page.wait_for(f"view.session === '{peer}'")
+    board.queue(sid)
+    page.eval(f"openSession('{sid}')")
+    page.wait_for(f"view.session === '{sid}'")
+    page.eval("freehandPanels.openPanel('flow')")
+    page.wait_for("document.querySelector('.wf-task textarea')?.value === 'review only'")
+    board.post('start')
+    page.wait_for("!!document.querySelector('.wf-task dd.done')")
+    assert len(board.fake.requests) == 1
+    assert board.fake.requests[0]['input'][-1]['content'][-1]['text'].endswith('review only')
+    assert not page.exceptions
+
+
+def test_workflow_press_survives_another_tasks_refresh(board, chrome_page):
+    page, target, other = chrome_page, board.create(), board.create()
+    show(board, page)
+    selector = f'.wf-dot[data-id="{target}"]'
+    x, y = page.eval(f'''window.opened = [];
+        document.addEventListener('click', e => opened.push(e.target.closest('.wf-dot')?.dataset.id), true);
+        ((r) => [r.x + r.width/2, r.y + r.height/2])(document.querySelector({selector!r}).getBoundingClientRect())''')
+    mouse = dict(x=x, y=y, button='left', clickCount=1)
+    page.call('Input.dispatchMouseEvent', dict(mouse, type='mousePressed'))
+    board.queue(other)
+    page.eval('freehandWorkflow.tasksChanged({project: view.cwd})')
+    page.call('Input.dispatchMouseEvent', dict(mouse, type='mouseReleased'))
+    assert page.eval('opened') == [target]
+    page.wait_for(f"view.session === '{target}' && document.querySelector('.wf-dot.queued')?.dataset.id === '{other}'")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_workflow_failed_project_load_can_refresh_and_late_failure_is_ignored(board, chrome_page, tmp_path):
+    other = tmp_path / 'other'
+    other.mkdir()
+    board.client.hub.list_project(str(other), True)
+    page = chrome_page
+    show(board, page)
+    page.eval('''const sendFlow = window.fetch;
+        window.fetch = async (url, options) => {
+            if (!String(url).startsWith('/api/workflow/flows?')) return sendFlow(url, options);
+            if (window.hold) await new Promise(go => window.releaseLoad = go);
+            return new Response(JSON.stringify({error: 'Synthetic flow read failed'}), {status: 503});
+        }; void 0''')
+    click(page, '.wf-project[aria-pressed=false]')
+    page.wait_for("$('notice').textContent.includes('Synthetic flow read failed')")
+    click(page, '#notice .close')
+    assert '请求失败' in page.eval("$('wf-board').textContent")
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for("!!document.querySelector('.wf-empty')")
+    page.eval('''window.hold = true;
+        window.oldLoad = document.querySelector('.wf-project[aria-pressed=false]').onclick(); void 0''')
+    page.wait_for('!!window.releaseLoad')
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for("!!document.querySelector('.wf-lane')")
+    page.eval('releaseLoad(); oldLoad')
+    assert page.eval("$('notice').hidden && !!document.querySelector('.wf-lane')")
+    assert not page.exceptions
+
+
+def test_broken_layout_keeps_a_visible_file_error_after_dismissing_notice(board, chrome_page, isolated_home):
+    page = chrome_page
+    board.queue(board.create())
+    show(board, page)
+    layout = isolated_home / 'conversation-tree.json'
+    original = layout.read_bytes()
+    layout.write_bytes(original + b'!')
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for("!$('notice').hidden")
+    click(page, '#notice .close')
+    assert page.eval("$('wf-board').textContent") == page.eval("freehandI18n.tr('Cannot read file: ')") + layout.name
+    assert page.eval("!document.querySelector('.wf-empty, .wf-control')")
+    layout.write_bytes(original)
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for("!!document.querySelector('.wf-dot.queued')")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_can_page_from_locked_draft_to_blocking_question(board, chrome_page):
+    from fakes import call
+
+    release = threading.Event()
+
+    def follow_up(_):
+        release.wait(20)
+        return [call('request_user_input', 2, questions=[{'title': '现在导出？', 'options': ['是', '否']}],
+                     append=True, wait=True)]
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    page = chrome_page
+    start(page, board.client, sid)
+    board.fake.script[:] = [[call('request_user_input', 1, questions=[{'title': '文件名？'}])],
+                            follow_up, [say('已确认。')]]
+    try:
+        c.send('确认导出格式。')
+        page.wait_for("view.state?.workflow_stage === 'prep' && !!document.querySelector('.custom-answer')")
+        click(page, '.custom-answer')
+        page.call('Input.insertText', {'text': 'draft.csv'})
+        release.set()
+        page.wait_for('view.state.questions.length === 2 && view.state.questions.some(q => q.wait)')
+        assert page.eval("document.querySelectorAll('.question-actions button:disabled').length") == 2
+        click(page, '.question-pager button:last-child')
+        assert page.eval("document.querySelector('.question-title').innerText") == '现在导出？'
+        click(page, '.question-body:not([hidden]) .answer-choice')
+        review_screenshots(page, 'flow-question-next')
+        click(page, '.question-actions .btn')
+        page.wait_for("!view.state.busy && view.state.questions.length === 1")
+        assert page.eval("document.querySelector('.custom-answer').value") == 'draft.csv'
+        assert len(board.fake.requests) == 3 and 'draft.csv' not in str(board.fake.requests)
+        assert not page.exceptions
+    finally:
+        release.set()
+        if c.busy:
+            c.interrupt()
+
+
+def test_phone_workflow_heading_never_covers_project_buttons(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    page.set_viewport(320, 660)
+    page.eval("$('menu').click()")
+    page.wait_for("$('side').getBoundingClientRect().left === 0")
+    for width in (320, 360, 390, 430):
+        page.set_viewport(width, 660)
+        page.eval("freehandLanguage('ru')")
+        assert page.eval("""(() => {
+            const title = document.querySelector('#workflow h2'), r = title.getBoundingClientRect();
+            const project = document.querySelector('.wf-project'), box = project.getBoundingClientRect();
+            return r.bottom <= box.top && r.height <= title.parentElement.clientHeight &&
+                title.title === freehandI18n.tr('Workflow') &&
+                project.contains(document.elementFromPoint(r.left + 3, box.top + box.height / 2));
+        })()"""), width
+    assert not page.exceptions

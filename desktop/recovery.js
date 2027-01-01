@@ -4,7 +4,14 @@ const path = require("node:path");
 const allowed = (key) => key.startsWith("freehand.") || ["folded", "next", "noside"].includes(key);
 const object = (value) => value && typeof value === "object" && !Array.isArray(value);
 function read(file) {
-  try { const data = JSON.parse(fs.readFileSync(file, "utf8")); return object(data) ? data : {}; } catch { return {}; }
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (object(data)) return data;
+  } catch (error) {
+    if (error.code === "ENOENT") return {};
+  }
+  // Never replace an unreadable draft or echo its JSON in a parse error.
+  throw new Error(`Cannot read draft recovery file: ${file}`);
 }
 function write(file, data) {
   const encoded = JSON.stringify(data);

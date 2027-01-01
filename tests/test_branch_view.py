@@ -82,7 +82,7 @@ def test_merge_rejects_changed_source_and_target_tips(client):
     sid = create(client)
     node = git(root, 'rev-parse', 'HEAD').strip()
     confirmed = dict(action='merge', branch='refs/heads/topic', source_node=node,
-                     expected_branch='main', expected_node=node)
+                     expected_branch='main', expected_node=node, expected_root=str(root), expected_cwd=str(root))
     git(root, 'commit', '--allow-empty', '-m', 'advanced target')
     assert post(client, 'git', sid, **confirmed)[0] == 409
     confirmed['expected_node'] = git(root, 'rev-parse', 'HEAD').strip()

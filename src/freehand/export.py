@@ -231,11 +231,13 @@ def stored_images(d: Path) -> list[Path]:
     return sorted(folder.iterdir()) if folder.is_dir() else []
 
 
-def store_image(d: Path, data: bytes) -> Path:
+def store_image(d: Path, data: bytes, *, number: int | None = None) -> Path:
     folder = d / "images"
     folder.mkdir(parents=True, exist_ok=True)
     ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}.get(image_mime(data), ".bin")
-    number = max((int(p.stem) for p in folder.iterdir() if p.stem.isdecimal()), default=0) + 1
+    numbered = number is not None
+    if number is None:
+        number = max((int(p.stem) for p in folder.iterdir() if p.stem.isdecimal()), default=0) + 1
     while True:
         path = folder / f"{number:04d}{ext}"
         try:
@@ -243,6 +245,8 @@ def store_image(d: Path, data: bytes) -> Path:
                 stream.write(data)
             return path
         except FileExistsError:                         # another writer may have chosen this number meanwhile
+            if numbered:
+                raise
             number += 1
 
 

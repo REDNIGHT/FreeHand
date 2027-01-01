@@ -11,7 +11,7 @@ def _key(path: Path) -> str:
     return unicodedata.normalize('NFC', str(path)).casefold()
 
 
-def occupancy(paths: list[str], *, ids_only: bool = False, running=None) -> dict:
+def occupancy(paths: list[str], *, running=None) -> dict:
     """Only called for rows already listed by the workbench, never for arbitrary client paths."""
     from freehand import checkout_guard, session
     from freehand.workbench import read_json
@@ -42,20 +42,16 @@ def occupancy(paths: list[str], *, ids_only: bool = False, running=None) -> dict
         if not matches[cwd]:
             continue
         user = {'id': d.name}
-        updated = 0
-        if ids_only or running is not None:
+        if running is not None:
             meta = d / '.state' / 'meta.json'
+            updated = 0
             with contextlib.suppress(OSError):
                 updated = (meta if meta.is_file() else d / 'session.json').stat().st_mtime
-        if running is not None:
             user.update(updated=updated, running=running(d))
-        if not ids_only:
-            title = info.get('title') or (session.first_user_text(d) if running is None else '') or d.name
-            user.update(title=title[:100], archived=False)
+        title = info.get('title') or (session.first_user_text(d) if running is None else '') or d.name
+        user.update(title=title[:100], archived=False)
         for raw in matches[cwd]:
             result[raw]['users'].append(user)
-            if ids_only and updated:
-                result[raw]['conversation'] = max(updated, result[raw].get('conversation', 0))
     return result
 
 

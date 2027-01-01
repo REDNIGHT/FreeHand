@@ -1,6 +1,7 @@
 """Import discovery replies and scope CLI updates to the task being executed."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import re
 
@@ -77,33 +78,34 @@ def start(hub, c, root, item, child, task_path, sources):
         c = hub.controller(d.name)
         session.set_title(c.dir, item['title'][:200])
 
+    execution = ExitStack()
+
+    def release():
+        c.listeners.remove(receive)
+        if item:
+            with panel.locked():
+                execution.close()
+
     def receive(event):
         if event.get('type') not in ('turn_end', 'idle'):
             return
         with c.lock:
-            c.listeners.remove(receive)
-        if item:
-            with panel.locked():
-                panel.clear_turn_state(c.dir)
-        else:
+            release()
+        if not item:
             finish_discovery(c, root, event)
 
     with c.lock:
-        panel.require(not c.busy, '请等待当前对话空闲')
-        if c.workflow_stage:
-            c.check_input()
+        panel.require(not c.busy and not c.locked_elsewhere(), '请等待当前对话空闲')
+        c.check_input()
         with panel.locked():
             panel.require(panel.current_root(c) == root, '目录绑定已改变')
             if item:
-                panel.write_turn_state(c.dir, {'root': str(root), 'id': item['id'], 'filename': task_path.name,
-                                               'version': panel.digest(item)})
-            else:
-                panel.clear_turn_state(c.dir)
+                state = {'root': str(root), 'id': item['id'], 'filename': task_path.name, 'version': panel.digest(item)}
+                execution.enter_context(panel.execution(c.dir, state))
         c.listeners.append(receive)
         try:
             c.send(message(root, item, task_path, sources), unattended=True)
         except Exception:
-            c.listeners.remove(receive)
-            panel.clear_turn_state(c.dir)
+            release()
             raise
     return {'session': c.dir.name}

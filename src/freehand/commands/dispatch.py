@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 from urllib.error import HTTPError
 import uuid
@@ -31,17 +32,28 @@ class Dispatch:
     members: dict[str, dict] = field(default_factory=dict)
     titles: dict[str, str] = field(default_factory=dict)
 
+    # Activity can change while the parent is blocked. Keep it separate from watch's last observation.
+    activity: dict[str, str] = field(default_factory=dict)
+    blocked: bool = False
+    watching: bool = False
+    clock: threading.RLock = field(default_factory=threading.RLock)
+
     def elapsed(self) -> float:
-        now = time.monotonic() if self.paused_at is None else self.paused_at
-        return now - self.started
+        with self.clock:
+            now = time.monotonic() if self.paused_at is None else self.paused_at
+            return now - self.started
 
     def remaining(self) -> float | None:
         return None if self.budget is None else max(0, self.budget - self.elapsed())
 
     def sync_wait(self, parent_blocked: bool, *, watching: bool = False) -> bool:
-        # An idle or questioning member alone says nothing about work still done by the parent.
-        states = {item['state'] for item in self.members.values()}
-        waiting = parent_blocked or (watching and 'waiting_input' in states)
+        with self.clock:
+            self.blocked, self.watching = parent_blocked, watching
+            return self._sync()
+
+    def _sync(self) -> bool:
+        states = set(self.activity.values())
+        waiting = self.blocked or (self.watching and 'waiting_input' in states)
         pause = waiting and states.isdisjoint(ACTIVE)
         if pause == (self.paused_at is not None):
             return False
@@ -58,8 +70,9 @@ class Dispatch:
         # Never expose questions or advance the parent's change cursor when a page opens.
         rows = [{'id': sid, 'title': self.titles.get(sid, ''), 'state': item['state']}
                 for sid, item in self.members.items()]
-        return {'id': key, 'elapsed': self.elapsed(), 'paused': self.paused_at is not None,
-                'budget': self.budget, 'members': rows}
+        with self.clock:
+            return {'id': key, 'elapsed': self.elapsed(), 'paused': self.paused_at is not None,
+                    'budget': self.budget, 'members': rows}
 
 
 def member(sid: str, project: str) -> dict:
@@ -74,21 +87,50 @@ def member(sid: str, project: str) -> dict:
     return {}
 
 
+def local_state(child, pending):
+    if child.stopping:
+        return 'stopping'
+    if pending and (not child.busy or any(q['wait'] for q in pending)):
+        return 'waiting_input'
+    if child.busy:
+        return 'running'
+    return 'queued' if child.wait_message else None
+
+
+def activity_changed(child):
+    if not child.workbench:
+        return
+    sid = child.dir.name
+    state = local_state(child, child.questions.snapshot()) or ('running' if child.elsewhere else 'idle')
+    for parent in list(child.workbench.hub.controllers.values()):
+        if not parent.dispatches:
+            continue
+        changed = False
+        for run in list(parent.dispatches.values()):
+            with run.clock:
+                if sid in run.activity:
+                    run.activity[sid] = state
+                    changed |= run._sync()
+        # A dispatch can already hold the parent's lock while sending to this child. Never invert that order.
+        if changed and parent.lock.acquire(blocking=False):
+            try:
+                parent.dispatch_changed()
+            finally:
+                parent.lock.release()
+
+
 def snapshot(hub, sid: str) -> dict:
     child = hub.controllers.get(sid)
     if child:
         with child.lock:
-            if child.stopping:
-                return {'state': 'stopping'}
-            if pending := child.questions.snapshot():
-                waiting = not child.busy or any(q['wait'] for q in pending)
+            pending = child.questions.snapshot()
+            state = local_state(child, pending)
+            if pending and not child.stopping:
                 # A withdrawn reply may carry a private draft. Only expose the original requests.
                 requests = [{k: q[k] for k in ('id', 'wait', 'questions')} for q in pending]
-                return {'state': 'waiting_input' if waiting else 'running', 'questions': requests}
-            if child.busy:
-                return {'state': 'running'}
-            if child.wait_message:
-                return {'state': 'queued'}
+                return {'state': state, 'questions': requests}
+            if state:
+                return {'state': state}
     path = session.sessions_dir() / sid
     state = conversation_tree.status({'path': path, 'meta': workbench.read_json(path / '.state' / 'meta.json')})
     if state == 'running':
@@ -169,7 +211,9 @@ def operate(hub, parent, data: dict) -> dict:
             else:
                 result = send_message(child, data.get('text'))
             run.members[sid] = {'state': 'running'}
-            run.sync_wait(False)
+            with run.clock:
+                run.activity[sid] = 'running'
+                run.sync_wait(False)
             parent.dispatch_changed()
             return {'id': key, 'sid': sid, 'result': result}
     else:
@@ -185,7 +229,9 @@ def operate(hub, parent, data: dict) -> dict:
         renamed = titles != run.titles
         run.members, run.titles = current, titles
         watching = data.get('watching') is True and not changed and not parent.waiting
-        timer_changed = run.sync_wait(any(q['wait'] for q in parent.questions.snapshot()), watching=watching)
+        with run.clock:
+            run.activity = {sid: item['state'] for sid, item in current.items()}
+            timer_changed = run.sync_wait(any(q['wait'] for q in parent.questions.snapshot()), watching=watching)
         if changed or renamed or timer_changed:
             parent.dispatch_changed()
         return {'id': key, 'members': current, 'changed': changed, 'remaining': run.remaining(),

@@ -116,6 +116,26 @@ def test_hg_other_share_with_equal_tip_cannot_push(client, repo, task):
     assert operation(client, c, state, 'push-info')[0] == 409
 
 
+def test_hg_push_leaves_matching_remote_bookmark_in_place(client, repo, tmp_path):
+    hg(repo, 'bookmark', 'release')
+    remote = tmp_path / 'remote'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    before = hg(remote, 'bookmarks', '-Tjson')
+    hg_targets.edit(repo, 'ready')
+    c = client.hub.controller(create(client))
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    code, review = operation(client, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1 and hg(remote, 'bookmarks', '-Tjson') == before
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    assert operation(client, c, state, 'push', **args) == (200, {'total': 1})
+    assert hg(remote, 'log', '-r', 'tip', '-T', '{node}') == state['sourceId']
+    assert hg(remote, 'bookmarks', '-Tjson') == before
+    assert hg(repo, 'log', '-r', 'release', '-T', '{node}') == state['sourceId']
+
+
 def test_hg_push_excludes_other_heads(client, repo, tmp_path):
     remote = tmp_path / 'remote'
     hg(repo, 'init', str(remote))
@@ -180,7 +200,11 @@ def test_hg_pull_updates_only_current_branch_and_bookmark(client, repo, tmp_path
     hg(repo, 'clone', str(repo), str(remote))
     session.set_trust(remote, True)
     hgremote.edit(repo, 'default', str(remote), True)
+    hg_targets.edit(repo, 'local sibling')
+    hg(repo, 'update', '-r', '0')
+    hg(repo, 'bookmark', 'private')
     hg(repo, 'bookmark', 'stable')
+    hg(remote, 'bookmark', 'private')
     hg_targets.edit(remote, 'main update')
     hg(remote, 'branch', 'other')
     hg_targets.edit(remote, 'unrelated')
@@ -195,6 +219,7 @@ def test_hg_pull_updates_only_current_branch_and_bookmark(client, repo, tmp_path
     assert operation(client, c, state, 'pull', **args) == (200, {'total': 1})
     assert (repo / 'code').read_text() == 'main update'
     assert hg(repo, 'log', '-r', 'wdir()', '-T', '{activebookmark}') == 'stable'
+    assert hg(repo, 'log', '-r', 'private', '-T', '{rev}') == '0'
     assert 'other' not in hg(repo, 'branches')
 
 
@@ -237,24 +262,34 @@ def test_pull_uses_upstream_not_publish_remote(project, tmp_path):
     assert operation(project, c, state, 'pull-preview', plan=plan, confirm=True)[0] == 409
 
 
-def test_hg_pull_multiple_remote_heads_does_not_choose_one(client, repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize('known', [0, 1, 2])
+def test_hg_pull_multiple_remote_heads_does_not_choose_one(client, repo, tmp_path, monkeypatch, known):
     remote = tmp_path / 'remote'
     hg(repo, 'clone', str(repo), str(remote))
     session.set_trust(remote, True)
     hgremote.edit(repo, 'default', str(remote), True)
+    hg(repo, 'bookmark', 'local')
+    before = hg(repo, 'bookmarks', '-Tjson')
     hg_targets.edit(remote, 'one')
+    if known == 1:
+        hg(repo, 'pull', str(remote))
     hg(remote, 'update', '-r', '0')
     hg_targets.edit(remote, 'two')
+    if known == 2:
+        hg(repo, 'pull', str(remote))
+    heads = hg(remote, 'heads', '-T', '{node} ').split()
     c = client.hub.controller(create(client))
     sent = []
     monkeypatch.setattr(c, 'send', lambda text, *, mode: sent.append(text) or 'started')
     state = hg_targets.info(client, c)
     plan = operation(client, c, state, 'push-info')[1]
     code, review = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)
-    assert code == 200 and review['total'] == 2
+    assert code == 200 and review['total'] == (1 if known == 1 else 2)
     args = dict(plan=plan, confirm=True, preview=review['preview'])
     assert operation(client, c, state, 'pull', **args) == (200, {'handoff': 'started'})
     assert len(sent) == 1 and '多个分支头' in sent[0] and (repo / 'code').read_text() == 'initial\n'
+    assert len(heads) == 2 and all(head in sent[0] for head in heads)
+    assert hg(repo, 'bookmarks', '-Tjson') == before and hg(repo, 'log', '-r', '.', '-T', '{rev}') == '0'
     assert len(hg(repo, 'heads', '-T', '{node} ').split()) == 2
 
 
@@ -388,3 +423,73 @@ def test_share_remote_wins_over_same_name_and_rechecks_before_transfer(client, r
     assert (root / 'code').read_text() == 'from private' and not sent
     assert (repo / 'code').read_text() == 'initial\n'
     assert hg(primary, 'log', '-r', 'tip', '-T', '{node}') == original
+
+
+@pytest.mark.parametrize('panel', [False, True])
+def test_hg_resume_downloaded_pull(client, repo, tmp_path, panel):
+    remote = tmp_path / 'remote'
+    (repo / '.hgignore').write_text('syntax: glob\nsettings.local\n')
+    hg(repo, 'commit', '-Am', 'ignore')
+    hg(repo, 'bookmark', 'stable')
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    (remote / 'settings.local').write_text('shared')
+    hg(remote, 'add', 'settings.local')
+    hg(remote, 'commit', '-m', 'settings')
+    tip = hg(remote, 'log', '-r', '.', '-T', '{node}')
+    c = client.hub.controller(create(client))
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    before = hg(repo, 'bookmarks', '-Tjson')
+    if panel:
+        path = dict(name='default', url=str(remote), confirm=True)
+        preview = post(client, 'git', c.dir.name, action='incoming', **path)[1]['preview']
+        assert post(client, 'git', c.dir.name, action='pull', preview=preview, **path)[0] == 200
+        assert not history(c.dir)
+    else:
+        (repo / 'settings.local').write_text('mine')
+        review = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)[1]
+        assert review['total'] == 1 and not history(c.dir)
+        assert operation(client, c, state, 'pull', plan=plan, preview=review['preview'], confirm=True)[0] == 400
+        (repo / 'settings.local').rename(tmp_path / 'saved')
+        assert (tmp_path / 'saved').read_text() == 'mine'
+        assert [e['transfer'] for e in history(c.dir)] == [{'action': 'pull', 'status': 'failed'}]
+    assert hg(repo, 'log', '-r', 'tip', '-T', '{node}') == tip and hg(repo, 'bookmarks', '-Tjson') == before
+    state = hg_targets.info(client, c)
+    assert state['sourceId'] != tip and state['bookmark'] == 'stable'
+    code, retry = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and retry['total'] == 1
+    args = dict(plan=plan, preview=retry['preview'], confirm=True)
+    assert operation(client, c, state, 'pull', **args) == (200, {'total': 1})
+    state = hg_targets.info(client, c)
+    assert state['sourceId'] == tip and state['bookmark'] == 'stable'
+    assert (repo / 'settings.local').read_text() == 'shared'
+    assert operation(client, c, state, 'pull-preview', plan=plan, confirm=True)[1]['total'] == 0
+    assert [e['transfer']['status'] for e in history(c.dir)] == (['ok'] if panel else ['failed', 'ok'])
+
+
+def test_hg_confirmed_native_push_failure_only_records_safe_status(client, repo, tmp_path):
+    remote = tmp_path / 'remote'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    hg_targets.edit(repo, 'publish')
+    c = client.hub.controller(create(client))
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    preview = operation(client, c, state, 'push-preview', plan=plan, confirm=True)[1]['preview']
+    remote.rename(tmp_path / 'original')
+    hg(repo, 'init', str(remote))
+    (remote / 'other').write_text('unrelated')
+    hg(remote, 'commit', '-Am', 'unrelated')
+    assert operation(client, c, state, 'push-preview', plan=plan, confirm=True)[0] == 400
+    assert not history(c.dir)
+    args = dict(plan=plan, confirm=True, preview=preview)
+    assert operation(client, c, state, 'push', **args)[0] == 400
+    assert [e['transfer'] for e in history(c.dir)] == [{'action': 'push', 'status': 'failed'}]
+    remote.rename(tmp_path / 'unrelated')
+    (tmp_path / 'original').rename(remote)
+    assert operation(client, c, state, 'push', **args) == (200, {'total': 1})
+    assert [e['transfer']['status'] for e in history(c.dir)] == ['failed', 'ok']

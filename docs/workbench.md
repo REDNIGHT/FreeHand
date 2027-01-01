@@ -1,9 +1,9 @@
 # Workbench
 
 The browser and desktop interfaces pair the conversation with a side workbench for files, changes, Git, web preview
-and an integrated terminal. Settings and workspace management are also available through **Cmd/Ctrl-K**. Every panel
-here serves the person using Freehand; none of them add model tools, alter the prompt, or introduce automatic planning
-or approval prompts.
+and an integrated terminal. Settings and workspace management are also available through **Cmd/Ctrl-K**.
+This build also supports Workflow, scheduled messages and optional per-turn instructions such as Bot memory.
+See [local features](local-features.md) for their scopes and execution rules.
 
 See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interactions, and
 [desktop/README.md](../desktop/README.md) for building and running the desktop app.
@@ -27,8 +27,9 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
   Finish the running turn and close this conversation’s terminals first. The conversation stays under its original
   project, with the same messages and draft. Files and uncommitted edits do not move. Undo applies only to changes
   recorded in the selected worktree; switch back to undo changes in the previous one. Earlier messages still refer
-  to the original paths. **Remove** dismisses the row until refresh. Checking **Delete worktree** removes
-  the clean linked worktree folder from disk, keeping its branch and history.
+  to the original paths. In the Git worktree panel, confirming **Remove** removes the clean linked worktree
+  directory from disk, keeping its branch and history. Deleting a conversation in the tree is separate:
+  it removes the associated worktree only if you explicitly select that option.
   **Merge into…** in the Git menu merges the branch back;
   creating a pull request uses `gh` when installed, otherwise opens GitHub's compare page.
 - **Settings:** one window grouped into General, Appearance, Shortcuts, Models, Context, Tools (MCP servers, Skills),
@@ -45,7 +46,9 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 | Diff review | Add file references, selected lines and review comments from Git or turn diffs into the composer draft; nothing is sent until you send it. |
 | External editors | Open a file (at line) or folder with VS Code, Cursor, Windsurf or Zed CLIs when the chosen editor's CLI is installed. |
 | Files and artifacts | Full project file tree and session data directory, modified filter, recent-modified sort, copy path, download, reveal/open in system app and Save As. |
-| Inline preview | Images, Markdown (source or rendered), UTF-8 text, PDF (up to 30 MB) and CSV/TSV (up to 2 MB, first 1,000 rows × 100 columns). HTML and SVG are shown as source text and never executed. |
+| Inline preview | Images, Markdown (source or rendered), UTF-8 text and PDF (up to 30 MB). |
+| CSV/TSV preview | Up to 2 MB, first 1,000 rows × 100 columns. Markdown and table contents are never translated. |
+| SVG preview | View static SVG or read its source. Active SVG is not rendered. |
 | Web preview | Connects to a local port you started in a terminal, with desktop/mobile widths and an open-in-browser link. Does not start servers automatically. |
 | Project migration | Copy or move files from a **No project** workspace into a project folder. The original conversation and context remain unchanged; the target project starts a fresh conversation. |
 | Storage and cleanup | Shows size, file count and owners (including empty chats, forks and Trash) for each workspace; only unreferenced directories can be removed. |

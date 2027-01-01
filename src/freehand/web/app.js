@@ -1958,7 +1958,6 @@ function showPictures(pictures, at) {
     close.append(icon("close"));
     header.append(heading, controls, actions, close);
     const stage = el("div", "picture-stage");
-    stage.title = "Scroll to zoom · Drag to pan · Double-click to fit";
     box.append(header, stage, source);
     const step = (cls, glyph, label, by) => {
       const b = button(`icon picture-step ${cls}`, "", label, () => show(at + by));
@@ -2257,7 +2256,6 @@ function bindReplyImages(node) {
     if (img.closest("a, button")) {
       for (const attr of ["title", "tabindex", "role", "aria-label"]) img.removeAttribute(attr);
     } else if (!img.hasAttribute("role")) {
-      img.title = img.dataset.path;
       img.tabIndex = 0;
       img.setAttribute("role", "button");
       img.setAttribute("aria-label", `Preview ${img.alt || baseName(img.dataset.path)}`);
@@ -2420,7 +2418,7 @@ function showEvent(ev) {
   if (ev.at) view.clock = ev.at * 1000; else if (!view.replaying) view.clock = Date.now();
   switch (ev.type) {
     case "deleted":                                   // in another tab or window
-      if (view.deleting === view.session) break;
+      if (deleting.has(view.session)) break;
       toast("this session was deleted (moved to Freehand's trash folder)");
       clearSession();
       pollOverview(true);
@@ -2446,7 +2444,6 @@ function showEvent(ev) {
       break;
     }
     case "user":
-      noticeArrival(ev);
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
       if (preview) preview.remove();
@@ -2527,11 +2524,11 @@ function showEvent(ev) {
     case "config_changed":
     case "questions_changed":
     case "queue_changed":
-      noticeArrival(ev);
+    case "unqueued":
       if (!view.replaying) setState(ev.state);
       break;
-    case "unqueued":
-      if (ev.state) setState(ev.state); else removeWaiting(ev);
+    case "message_accepted":
+      if (!view.replaying && pendingSendDraft?.id === ev.id) settleSend(ev.result);
       break;
     case "shared":
       closeBlocks();
@@ -2741,13 +2738,6 @@ function showEvent(ev) {
       if (view.tool) { endTool(view.tool, { ok: false, status: "stopped", output: view.tool.live }); view.tool = null; }
       endGroup();
       const good = ev.status === "replied" || ev.status === "done";
-      if (!view.replaying && !Array.isArray(view.state?.queued_messages)) {
-        view.waiting = view.waiting.filter((note) => {
-          if (good && note.dataset.mode === "queue") return true;
-          note.remove();
-          return false;
-        });
-      }
       if (!view.replaying) syncOutbox();
       // Measure the old positions before flushing the last text. Folding and the flush then share one layout.
       settle(() => {
@@ -2973,10 +2963,14 @@ function loadHistoryEdge(page, edge, searching = false) {
     }
     return { ...data, history: chunks.reverse().flat() };
   }
-  edge.pending = read().then((data) => {
-    if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
+  const current = () => !signal.aborted && edge.isConnected && page === log.timelinePage;
+  edge.pending = read().then(async (data) => {
+    if (!current()) return;
     if (!forward) data = recentPage(data, firstVisibleTurn(page.total));
     if (!data.history.length || (forward ? data.after : data.before) === boundary.cursor) throw new Error();
+    // A find can span most of the window. Finish its detached rendering before measuring the live anchor.
+    const found = searching ? await earlierNodes(data, view, false, !!boundary.question, current) : null;
+    if (!current()) return;
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
     followScroll();
     if (fromTail && (panelReading?.element !== target || fromBottom() >= 2)) {
@@ -2992,7 +2986,7 @@ function loadHistoryEdge(page, edge, searching = false) {
       : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
     const offset = log.scrollTop, top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
-    const nodes = earlierNodes(data, fromTail ? view : page.range || view, forward, !!boundary.question);
+    const nodes = found || earlierNodes(data, fromTail ? view : page.range || view, forward, !!boundary.question);
     if (forward) {
       appendHistory(page, nodes, data.after);
     } else {
@@ -3043,27 +3037,37 @@ function loadHistoryEdge(page, edge, searching = false) {
   return edge.pending;
 }
 
-// Replay this slice synchronously off-screen. Never rebuild the live tail: it owns streams, selections,
-// open disclosures and in-flight output requests.
-function earlierNodes(page, target, forward = false, continues = false) {
-  const live = view, current = log;
-  try {
-    log = el("div");
-    view = { ...live, replaying: true, phase: "Thinking", text: null, tool: null, group: null, working: null,
-      editing: null,
-      retry: null, state: null, clock: 0, asked: null, waiting: [], sent: [], sentPics: null, callNodes: new Set(),
-      userMessages: new Set(), paced: new Set() };
-    for (const event of page.history) show(event);
-    closeBlocks();
-    endGroup();
-    if (!continues) foldTurn();
-    log.querySelectorAll(".again").forEach((b) => b.remove());
-    log.beforeEdge = startHistory(page);
-    if (forward) target.sent.push(...view.sent);
-    else target.sent.unshift(...view.sent);
-    for (const key of view.userMessages) target.userMessages.add(key);
-    return log;
-  } finally { view = live; log = current; }
+// Between slices the stream and input must always see the live view, never the detached transcript.
+function earlierNodes(page, target, forward = false, continues = false, current = null) {
+  const detached = el("div");
+  const replay = { ...view, replaying: true, phase: "Thinking", text: null, tool: null, group: null, working: null,
+    editing: null, retry: null, state: null, clock: 0, asked: null, waiting: [], sent: [], sentPics: null,
+    callNodes: new Set(), userMessages: new Set(), paced: new Set() };
+  let i = 0;
+  function render() {
+    if (current && !current()) return;
+    const live = view, visible = log, start = performance.now();
+    try {
+      log = detached;
+      view = replay;
+      while (i < page.history.length) {
+        show(page.history[i++]);
+        if (current && i < page.history.length && performance.now() - start >= 12) {
+          return new Promise(resolve => setTimeout(resolve, 0)).then(render);
+        }
+      }
+      closeBlocks();
+      endGroup();
+      if (!continues) foldTurn();
+      log.querySelectorAll(".again").forEach((b) => b.remove());
+      log.beforeEdge = startHistory(page);
+      if (forward) target.sent.push(...view.sent);
+      else target.sent.unshift(...view.sent);
+      for (const key of view.userMessages) target.userMessages.add(key);
+      return log;
+    } finally { view = live; log = visible; }
+  }
+  return render();
 }
 
 function replayTail(history, busy, page) {
@@ -3467,7 +3471,7 @@ function drawFilePreview() {
       panel.classList.add("pdf-document");
       panel.append(frame);
     } else if (tab.data.kind === "csv") {
-      const table = el("table", "data-table");
+      const table = el("table", "data-table raw");
       for (const [i, row] of tab.data.rows.entries()) {
         const tr = el("tr");
         tr.append(el("th", "", i + 1), ...row.map((cell) => el(i === 0 ? "th" : "td", "", cell)));
@@ -3477,7 +3481,7 @@ function drawFilePreview() {
       if (tab.data.cut) panel.append(el("p", "lede", "More rows available in the downloaded file."));
     } else {
       const md = /\.(md|markdown)$/i.test(tab.data.name);
-      const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
+      const body = el("div", md && !tab.source ? "say preview-markdown raw" : "preview-source");
       if (md && !tab.source) {
         panelMarkdown(body, tab.data.text);
         resolveMarkdownLinks(body, fullPath);
@@ -3876,6 +3880,10 @@ function questionPage(q, index, draft, saved) {
 
 // Keep only the values of unmounted cards in this tab, separate from persisted chat drafts.
 const questionDrafts = new Map();
+const questionWindow = crypto.randomUUID();
+function parkQuestionDrafts(sid, ids) {
+  api(`/api/sessions/${sid}/question-draft`, { window: questionWindow, ids }).catch(err => notice(err.message));
+}
 function questionForm(sid) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.autocomplete = "off";
@@ -3931,7 +3939,8 @@ function questionForm(sid) {
     prev.disabled = group.sending || index === 0;
     next.disabled = group.sending || index === pages.length - 1;
     // A blocking answer belongs to this turn. A late answer (including Skip) sends a new message.
-    const locked = !group.wait && view.state?.workflow_stage && (atWork(view.state) || isSendLocked());
+    const flowBusy = view.state?.workflow_stage && atWork(view.state);
+    const locked = !group.wait && (isSendLocked() || view.savingMode || flowBusy);
     skip.disabled = group.sending || locked;
     skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
     sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
@@ -3961,7 +3970,7 @@ function questionForm(sid) {
   }
   function move(step) {
     const target = pages[pages.indexOf(current) + step];
-    if (skip.disabled || !target) return;
+    if (current.group.sending || !target) return;
     current = target;
     update();
     // Never focus an answer field on arrival or open the phone keyboard just to turn a page: the new question
@@ -4017,7 +4026,10 @@ function questionForm(sid) {
     for (const [id, group] of groups) {
       if (group.edited) drafts.set(id, group.pages.map((p) => p.snapshot()));
     }
-    if (drafts.size) questionDrafts.set(sid, drafts);
+    if (drafts.size) {
+      questionDrafts.set(sid, drafts);
+      parkQuestionDrafts(sid, form.drafted());
+    }
   };
   form.drafted = () => [...groups.values()].filter((g) => g.sending || g.pages.some((p) => p.read())).map((g) => g.id);
   async function respond(values) {
@@ -4048,7 +4060,11 @@ function syncQuestions(state) {
   // A null state means navigation, not that the questions were answered or expired.
   if (!state) box.firstElementChild?.keepDrafts();
   const drafts = questionDrafts.get(state?.id);
-  if (drafts) questionDrafts.delete(state.id);
+  // Until the new stream is live, an expiring question still needs the parked report.
+  if (drafts && (!state.busy || view.stream?.readyState === EventSource.OPEN)) {
+    questionDrafts.delete(state.id);
+    parkQuestionDrafts(state.id, []);
+  }
   box.hidden = !requests.length;
   if (!requests.length) {
     if (box.firstElementChild) box.replaceChildren();
@@ -4337,6 +4353,8 @@ function applyInputMode(state) {
   drawInputMode();
   drawSendButton();
   if (changed) {
+    syncQuestions(view.state);
+    window.freehandTaskPanel?.syncInput();
     window.freehandSuggestions?.sync();
     document.querySelector(".wake-panel")?.dispatchEvent(new Event("input-mode"));
   }
@@ -4347,6 +4365,7 @@ async function chooseInputMode(id, mode) {
   view.savingMode = true;
   drawInputMode();
   drawSendButton();
+  syncQuestions(view.state);
   try {
     const key = mode === "input_locked" ? mode : "read_only";
     const result = await api(at("config"), { key, value: mode !== "normal" });
@@ -4357,6 +4376,7 @@ async function chooseInputMode(id, mode) {
     view.savingMode = false;
     drawInputMode();
     drawSendButton();
+    syncQuestions(view.state);
   }
 }
 
@@ -4384,7 +4404,9 @@ function drawModel() {
   // what was chosen while the model works shows as what the next message gets
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = effortNow();
-  chip.replaceChildren(modelName(model, modelLabel(model)));
+  const name = modelName(model, modelLabel(model));
+  name.classList.add("raw");
+  chip.replaceChildren(name);
   const source = modelOrigin(model, pickerName(modelConnection()), hasMultipleSources(view.models));
   // with one connection saved, its name tells nothing apart; the tooltip still has it
   const shown = severalConnections() ? source
@@ -4403,9 +4425,11 @@ function drawModel() {
     }
     chip.append(label);
   }
-  chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
-    : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
-  view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
+  const hint = !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
+    : view.state ? "Set when the model is done, for your next message" : "For the session your message starts";
+  const account = view.state?.account?.replace(/^Using (https?:\/\/\S+)$/,
+    (_, url) => freehandI18n.tr("Using $1", url));
+  chip.title = [model, source, freehandI18n.tr(hint), account].filter(Boolean).join("\n");
   chip.append(icon("down"));
   chip.hidden = !from.model;
 }
@@ -4423,6 +4447,10 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
   if (view.tree) query.set("tree", "1");
+  else {
+    const reminders = Object.keys(seen).filter(id => seen[id] === MANUAL_UNREAD);
+    if (reminders.length) query.set("unread", reminders.join(","));
+  }
   const url = "/api/state" + (String(query) ? `?${query}` : "");
   // Switching projects or changing between tree and list invalidates all earlier answers, even on a switch back.
   if (loadOverview.url !== url) {
@@ -4513,46 +4541,57 @@ function noticeFinished(data) {
 }
 
 // The slash commands that are messages (the person's own, the project's, the skills), for the / menu.
-let commandRequest = 0;
+let commandRequest;
 async function loadCommands(cwd = view.cwd, refresh = false) {
-  const request = ++commandRequest;
   if (!refresh) view.commands = [];  // Do not offer skills from the previous checkout while loading.
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
-  const pending = refresh && view.session ? api(at("refresh-commands"), {}) : api(`/api/commands?${query}`);
-  const data = await pending.catch(e => {
-    if (refresh && request === commandRequest) throw e;
-    return null;
-  });
-  if (request !== commandRequest) return;
-  view.commands = data?.commands || [];
+  const request = refresh && view.session ? api(at("refresh-commands"), {}) : api(`/api/commands?${query}`);
+  commandRequest = request;
+  try {
+    const data = await request;
+    if (request !== commandRequest) return;
+    view.commands = data.commands;
+  } catch (err) {
+    if (refresh && request === commandRequest) throw err;
+    return;
+  } finally {
+    if (request === commandRequest) commandRequest = null;
+  }
   drawCommandMarks();
   if (view.state?.workflow_stage && view.state.busy) drawSendButton();
   // A person can already be filtering the menu while the new conversation's list is in flight.
-  if (data && !refresh) await updateOpenCommandMenu("/");
+  if (!refresh) await updateOpenCommandMenu("/");
   return true;
 }
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
-const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
+const seen = recall("freehand.seen", {});
+let seenChanges = null;
+function setSeen(id, at) {
+  if (seen[id] === at) return;
+  seen[id] = at;
+  // Batch a whole redraw, but only change our own IDs in the shared storage mirror.
+  if (!seenChanges) {
+    seenChanges = {};
+    queueMicrotask(() => {
+      const changes = seenChanges;
+      seenChanges = null;
+      keep("freehand.seen", { ...recall("freehand.seen", {}), ...changes });
+      if (!view.tree && Object.values(changes).includes(MANUAL_UNREAD)) pollOverview(true);
+    });
+  }
+  seenChanges[id] = at;
+}
+
 function markSeen(id, at) {
-  const updated = Math.max(seen[id] || 0, at || Date.now() / 1000);
-  if (seen[id] === updated) return;
-  seen[id] = updated;
-  // The storage mirror diffs the entire dictionary. Write once for all the rows drawn together.
-  if (markSeen.pending) return;
-  markSeen.pending = true;
-  queueMicrotask(() => {
-    markSeen.pending = false;
-    keep("freehand.seen", seen);
-  });
+  setSeen(id, Math.max(seen[id] || 0, at || Date.now() / 1000));
 }
 
 // Undoing "Mark reviewed" in Activity: the time it was seen goes back to what it was (0, never, makes it unread).
 function unmarkSeen(id, at) {
-  seen[id] = at || 0;
-  try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
+  setSeen(id, at || 0);
 }
 
 // A manual reminder, unlike a completion in the background, survives redraws of the open session.
@@ -4570,8 +4609,8 @@ function sessionTime(s) {
   return when(Math.max(since || 0, s.asked || 0) || s.updated);
 }
 
-const unreadRow = (s) => !rowBusy(s) && s.id in seen && !readingSession(s.id)
-  && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
+const unreadRow = (s) => !s.archived && !rowBusy(s) && s.id in seen && !readingSession(s.id)
+  && (seen[s.id] === MANUAL_UNREAD || (!s.no_messages && s.updated > seen[s.id] + 1));
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
 function hasDraft(id) {
@@ -4765,7 +4804,8 @@ function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
   head.tabIndex = 0;
-  head.title = (p.path ? short(p.path) : p.name) + (p.missing ? " (this folder is gone)" : "");
+  const name = p.path ? p.name : freehandI18n.tr("No project");
+  head.title = (p.path ? short(p.path) : name) + (p.missing ? " (this folder is gone)" : "");
   const tools = el("span", "tools");
   const tool = (name, label, action) => {
     const button = el("button", "icon");
@@ -4778,7 +4818,10 @@ function projectHead(p, open, toggle = null, browse = false) {
     return button;
   };
   const loadProject = guard(() => loadProjectFromSidebar(p));
-  if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  if (!p.missing && !p.unloaded) {
+    const label = p.path ? `New conversation in ${name}` : "New conversation without a project";
+    tool("plus", label, () => openFolder(p.path));
+  }
   const more = tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.unloaded ? [["Load project", pendingProjectLoads.has(p.path) ? null : loadProject]] : []),
     ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
@@ -4792,7 +4835,7 @@ function projectHead(p, open, toggle = null, browse = false) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open && !p.unloaded ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name raw", p.name), tools);
+  head.append(mark, el("span", "name raw", name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
@@ -5110,9 +5153,9 @@ function setupSection(id) {
     const where = stuck(id);
     if (where) {                                      // out of its place: bring its list into sight, unfolded
       if (box.classList.contains("folded")) fold(false);
-      const above = Number(box.style.getPropertyValue("--above") || 0);
+      const stickyTop = parseFloat(getComputedStyle(head).top);
       const offset = box.querySelector(".side-mark").getBoundingClientRect().bottom - root.getBoundingClientRect().top;
-      root.scrollTo({ top: root.scrollTop + offset - above * head.offsetHeight, behavior: "smooth" });
+      root.scrollTo({ top: root.scrollTop + offset - stickyTop, behavior: "smooth" });
     } else fold(!box.classList.contains("folded"));
     markStuck();
   };
@@ -5121,11 +5164,24 @@ function setupSection(id) {
   toggle.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
 }
 
+addEventListener("storage", (event) => {
+  if (event.key !== "freehand.seen") return;
+  try {
+    const before = JSON.parse(event.oldValue || "{}"), stored = JSON.parse(event.newValue || "{}");
+    for (const [id, at] of Object.entries(stored)) if (before[id] !== at) seen[id] = at;
+  } catch { return; }
+  if (view.overview) drawSessions();
+  dispatchEvent(new Event("freehand-read-change"));
+});
+
 // Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
   const counted = new Set();
   let answers = 0, running = 0, unread = 0;
-  for (const s of activityRows(view.overview)) {
+  const rows = activityRows(view.overview);
+  // Count a reminder on a later page immediately, before the next overview includes it.
+  if (view.sidebarPage?.group) rows.push(...view.sidebarPage.rows);
+  for (const s of rows) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
     // A conversation can still be working, or have finished with a question draft open.
@@ -5197,25 +5253,33 @@ const flagSession = guard(async (id, name, on, undone = false) => {
   name === "archived" && on && !undone ? ["Undo", () => flagSession(id, name, false, true)] : null);
 });
 
+async function saveSessionTitle(id, title) {
+  const { state } = await api(`/api/sessions/${id}/title`, { title });
+  if (id === view.session) setState(state);
+  // A body match may stay in the list. A second edit must not offer the old name while search refreshes.
+  const hit = view.found?.hits.find(s => s.id === id);
+  if (hit) Object.assign(hit, { title: state.title, quoted_title: false });
+  if (view.filter) find.dispatchEvent(new Event("input"));
+  await loadOverview();
+}
+
 const renameSession = guard(async (id, title) => {
   const name = await askText("Rename", "A title for this session.", title || "", { action: "Rename" });
-  if (!name) return;
-  const data = await api(`/api/sessions/${id}/title`, { title: name });
-  if (id === view.session) setState(data.state);
-  await loadOverview();
+  if (name && name !== title) await saveSessionTitle(id, name);
 });
 
+const deleting = new Set();
 const deleteSession = guard(async (id, title) => {
   const choice = view.tree ? await view.treeUI.confirmDelete(id, title)
     : await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
       + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
   if (!choice) return;
-  view.deleting = id;                                 // its "deleted" event is this tab's own doing
+  deleting.add(id);                                  // Only this removal is our own, not another after Undo.
   try {
     if (choice.confirmation) {
       await api(`/api/sessions/${id}/tree-delete`, { confirmation: choice.confirmation });
     } else await api(`/api/sessions/${id}/delete`, {});
-  } catch (err) { view.deleting = null; throw err; }
+  } finally { deleting.delete(id); }
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
   await loadOverview();
@@ -5434,15 +5498,9 @@ function stopListening() {
 
 // What is typed (and the images attached) belongs to the session it was typed in, a new session included: switching
 // keeps it there and brings back the other one's.
-const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
-const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
-// Unpack drafts saved before commands became part of the editable text.
-for (const [key, files] of Object.entries(draftFiles)) {
-  const old = files.find(f => f.command);
-  if (!old) continue;
-  drafts[key] = old.prefix + (drafts[key] || "");
-  draftFiles[key] = files.filter(f => !f.command);
-}
+const drafts = window.freehandStorage.readDrafts("freehand.drafts") || {};
+const draftImages = window.freehandStorage.readDrafts("freehand.draftImages") || {};
+const draftFiles = window.freehandStorage.readDrafts("freehand.draftFiles") || {};
 function restoreImageURLs(images) {
   for (const image of images) {
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
@@ -5468,9 +5526,10 @@ const sameAttachments = (a = [], b = []) => a.length === b.length
 function saveAttachments(name, all, accepted) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
   const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
-  attachmentsSaved[name] = now;
   if (!changed.length) return;
-  const stored = recall(name, {});
+  const stored = window.freehandStorage.readDrafts(name);
+  if (!stored) return;
+  attachmentsSaved[name] = now;
   for (const key of changed) {
     // Do not remove attachments another tab replaced while the send was pending.
     if (key === accepted?.key && !sameAttachments(stored[key], before[key])) continue;
@@ -5480,10 +5539,12 @@ function saveAttachments(name, all, accepted) {
 }
 function saveDrafts({ accepted } = {}) {
   clearTimeout(draftTimer);
+  if (window.freehandStorage.unreadable) return;
   try {
     const pending = pendingSendDraft;
     const edited = pending && draftsTouched.has(pending.key);
-    const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
+    const stored = window.freehandStorage.readDrafts("freehand.drafts");
+    if (!stored) return;
     for (const key of draftsTouched) {
       delete stored[key];  // Reinsert edits at the end: the cap below evicts in key order.
       if (key in drafts) stored[key] = drafts[key];
@@ -5505,9 +5566,10 @@ function saveDrafts({ accepted } = {}) {
   } catch { /* full or private */ }
 }
 // The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
-function settleSend() {
+function settleSend(result) {
   const accepted = pendingSendDraft;
   if (!accepted) return;
+  accepted.result = result;
   pendingSendDraft = null;
   // Only clear our own recovery text, not a newer draft from another tab.
   if (accepted.savedKey === accepted.key && recall("freehand.drafts", {})[accepted.key] === accepted.savedText) {
@@ -5515,13 +5577,18 @@ function settleSend() {
   }
   saveDrafts({ accepted });
 }
-// The event stream can show the message before the request that sent it is answered.
-function noticeArrival(ev) {
-  const pending = pendingSendDraft;
-  if (!pending || view.replaying || pending.key !== view.session) return;
-  const waiting = (ev.state?.queued_messages || []).filter((entry) => entry.text === pending.echo).length;
-  if (ev.type === "user" ? !ev.queued && !ev.queue_id && ev.text === pending.echo : waiting > pending.waiting) {
-    settleSend();
+// An acknowledged send stays accepted even if its HTTP response is lost or arrives after navigation.
+async function postComposerMessage(sid, body, draft) {
+  const path = `/api/sessions/${sid}/message`;
+  try {
+    return await api(path, { ...body, message_id: draft.id });
+  } catch (error) {
+    if (!draft.result && error.code === "gone") {
+      const receipt = await api(`${path}-status`, { id: draft.id }).catch(() => null);
+      if (receipt?.result) return receipt;
+    }
+    if (draft.result) return { result: draft.result };
+    throw error;
   }
 }
 const attachmentsToRefresh = { "freehand.draftImages": new Set(), "freehand.draftFiles": new Set() };
@@ -5549,6 +5616,7 @@ function syncAttachments(name, before, stored) {
 }
 addEventListener("storage", (event) => {               // edits in another tab: known here, for a switch to it
   if (event.key !== "freehand.drafts" && !Object.hasOwn(attachmentsSaved, event.key)) return;
+  if (window.freehandStorage.unreadable) return;
   try {
     const stored = JSON.parse(event.newValue || "{}");
     if (event.key !== "freehand.drafts") {
@@ -5675,29 +5743,54 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
 
 // A quick reopen can see the same return as the live stream while the draft is still saving.
 const restoredReturns = new Set();
-function restoreFollowups(events, opened = false) {
+function restoreFollowups(events, opened = false, withdrawnFrom = null) {
+  const sid = withdrawnFrom || view.session;
   const unseen = events.filter((ev) => !restoredReturns.has(ev.return_id));
   if (!unseen.length) return;
   // A live return can coincide with identical text in the active composer. Only a newly opened
   // background draft could have picked up another tab's save through a storage event.
-  const source = opened && !draftsTouched.has(view.session) ? view.session : null;
+  const active = sid === view.session;
+  const source = opened && !draftsTouched.has(sid) ? sid : null;
   const imported = (ev, key, value) => window.freehandStorage.importedReturn(ev.return_id, key, source, value);
-  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", draftText())).flatMap((ev) => ev.texts);
-  if (texts.length) restoreUserMessage(texts.join("\n\n"));
+  const texts = [], images = [], files = [];
   for (const ev of unseen) {
-    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images.map(storedAttachment))) continue;
-    for (const image of ev.images) {
-      view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
+    let text = ev.texts.join("\n\n");
+    // Only split off the exact attachment blocks we sent, never a code fence typed by the user.
+    const suffix = ev.files?.length && withFiles("", ev.files);
+    if (suffix && text.endsWith(suffix)) {
+      text = text.slice(0, -suffix.length).trimEnd();
+      if (!imported(ev, "freehand.draftFiles", view.files.map(storedAttachment))) files.push(...ev.files);
+    }
+    if (text && !imported(ev, "freehand.drafts", draftText())) texts.push(text);
+    if (ev.images?.length && !imported(ev, "freehand.draftImages", view.images.map(storedAttachment))) {
+      for (const image of ev.images) {
+        images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
+      }
     }
   }
-  drawThumbs();
+  const text = texts.join("\n\n");
+  if (active) {
+    view.images.unshift(...images);
+    view.files.unshift(...files);
+    if (text) restoreUserMessage(text); else drawThumbs();
+    if (view.images.length > IMAGES_MAX) notice("Eight images at most");
+    else if (!withdrawnFrom) notice("Queued messages were not sent; they are back in the input.");
+  } else {
+    // A withdrawal may finish after navigation. Save it in its own conversation, never the new composer.
+    const restored = restoredDraft(text, drafts[sid] || "", draftFiles[sid] || []);
+    if (restored.text) drafts[sid] = restored.text;
+    draftFiles[sid] = [...files, ...restored.files];
+    draftImages[sid] = [...images, ...(draftImages[sid] || [])];
+    draftsTouched.add(sid);
+    if (view.tree) view.treeUI.draftChanged(sid);
+  }
   const ids = unseen.map((ev) => ev.return_id);
   for (const id of ids) restoredReturns.add(id);
   saveDrafts();
-  window.freehandStorage.ackReturns(view.session, ids, {
-    "freehand.drafts": draftText(), "freehand.draftImages": view.images.map(storedAttachment),
+  window.freehandStorage.ackReturns(sid, ids, {
+    "freehand.drafts": drafts[sid] || "", "freehand.draftImages": (draftImages[sid] || []).map(storedAttachment),
+    "freehand.draftFiles": (draftFiles[sid] || []).map(storedAttachment),
   });
-  notice("Queued messages were not sent; they are back in the input.");
 }
 
 function drawOpening(data, opening, opened = false) {
@@ -5716,7 +5809,8 @@ function drawOpening(data, opening, opened = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function displaySession(id, data, carry, focusStart, onOpen) {
+// activityPanel: the Activity queue whose card asked for this; it stays open while it is beside the conversation
+async function displaySession(id, data, focusStart, { carry, onOpen, activityPanel }) {
   window.freehandSuggestions?.leave();
   const load = stopListening();
   const current = () => load === sessionLoad;
@@ -5724,8 +5818,12 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const opening = window.freehandCheckout?.beforeOpen();
   const switching = view.session !== id;
+  // The drawer may have changed while loading: another panel replaces the queue's own node, closing hides it.
+  // Element.checkVisibility would say the same, but WebKit before Safari 17.4 does not have it.
+  const reviewing = view.drawer === "workbench" && activityPanel?.getClientRects().length;
+  const keepActivity = reviewing && getComputedStyle($("drawer")).position !== "fixed";
+  if ((switching || reviewing) && !keepActivity) closeDrawer();
   if (switching) {
-    closeDrawer();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -5758,6 +5856,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
+  if (keepActivity) dispatchEvent(new Event("freehand-read-change"));
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
     // A new draft in this same project can take over the lookup, even on the fast path without view.opening.
@@ -5884,7 +5983,7 @@ async function ensureSession(useCheckout = false, { title, onOpen, selection } =
   if (sessionLoad !== load) return false;
   const id = await createSession(useCheckout, title, selection?.picker);
   if (!id || load !== sessionLoad) return false;
-  if (!(await openSession(id, true, onOpen))) return false;
+  if (!(await openSession(id, { carry: true, onOpen }))) return false;
   const chosen = selection?.next || view.next || {};
   view.next = null;
   keep("next", null);
@@ -6046,16 +6145,18 @@ function drawThumbs() {
   view.files.forEach((file, i) => {
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
-    chip.dataset.characters = file.text.length;
-    chip.title = fileTip(file.name, file.text.length);
+    const sub = el("small", "sub");
+    chip.describeRead = () => {
+      chip.title = fileTip(file.name, file.text.length);
+      const size = file.size ? fileSize(file.size) : freehandI18n.tr("$1 chars", file.text.length);
+      sub.textContent = freehandI18n.tr("Contents · $1", size);
+    };
     const type = el("span", "attachment-type");
     type.innerHTML = fileIcon(file.name);
-    chip.append(type, el("span", "file-name", file.name),
-                el("small", "sub", `Contents · ${file.size ? fileSize(file.size) : file.text.length + " chars"}`));
+    chip.append(type, el("span", "file-name", file.name), sub);
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = "Remove";
-    remove.setAttribute("aria-label", `Remove ${file.name}`);
     remove.append(icon("close"));
     remove.addEventListener("click", () => { view.files.splice(i, 1); drawThumbs(); input.focus(); });
     chip.append(remove);
@@ -6077,7 +6178,6 @@ function drawThumbs() {
     const remove = el("button", "icon image-remove");
     remove.type = "button";
     remove.title = "Remove";
-    remove.setAttribute("aria-label", `Remove the image ${image.name}`);
     remove.append(icon("close"));
     remove.addEventListener("click", () => {
       const [gone] = view.images.splice(i, 1);
@@ -6091,18 +6191,15 @@ function drawThumbs() {
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
     chip.append(el("span", "file-name", read.name), el("small"));
-    function describeRead() {
+    chip.describeRead = () => {
       const error = read.limit ? freehandI18n.tr("Too large · limit $1", fileSize(read.limit))
         : read.error && freehandI18n.translate(read.error);
       chip.title = read.name + (error ? " · " + error : "");
       chip.querySelector("small").textContent = error || freehandI18n.translate("Reading contents…");
-    }
-    describeRead();
-    chip.describeRead = describeRead;
+    };
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = "Remove";
-    remove.setAttribute("aria-label", `Remove ${read.name}`);
     remove.append(icon("close"));
     remove.addEventListener("click", () => {
       read.cancelled = true;
@@ -6111,6 +6208,17 @@ function drawThumbs() {
     });
     chip.append(remove);
     box.append(chip);
+  }
+  describeAttachments();
+}
+
+function describeAttachments() {
+  for (const chip of $("thumbs").children) {
+    const image = chip.querySelector(".image-preview img");
+    const label = image ? freehandI18n.tr("Remove the image $1", image.alt)
+      : freehandI18n.tr("Remove $1", chip.querySelector(".file-name").textContent);
+    chip.querySelector("button.icon").setAttribute("aria-label", label);
+    chip.describeRead?.();
   }
 }
 
@@ -6128,10 +6236,8 @@ addEventListener("freehand-language", () => {
     time.textContent = clockTime(date.getTime());
     time.title = date.toLocaleString(freehandI18n.dateLocale());
   }
-  for (const chip of document.querySelectorAll("#thumbs .file")) {
-    if (!chip.hasAttribute("data-characters")) { chip.describeRead?.(); continue; }
-    chip.title = fileTip(chip.querySelector(".file-name").textContent, Number(chip.dataset.characters));
-  }
+  drawModel();
+  describeAttachments();
 });
 
 // Local file cards keep paths out of the editable message. Only the path goes to the model, not the thumbnail;
@@ -6163,7 +6269,6 @@ function localFileCard(file, index) {
   const remove = el("button", "icon file-card-remove");
   remove.type = "button";
   remove.title = "Remove";
-  remove.setAttribute("aria-label", `Remove ${file.name}`);
   remove.append(icon("close"));
   remove.addEventListener("click", () => { view.files.splice(index, 1); drawThumbs(); input.focus(); });
   caption.append(type, info, remove);
@@ -6172,6 +6277,7 @@ function localFileCard(file, index) {
 }
 
 // A browser cannot tell the page where a binary file lives. Desktop references never read it as text or upload it.
+const IMAGES_MAX = 8;
 const TEXT_MAX = 200_000;
 const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|"
   + "scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|m|mm|php|pl|lua|r|sql|sh|bash|"
@@ -6289,7 +6395,7 @@ function attach(files, asPaths = false) {
     attachmentReads.push(read);
     const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
     if (file.size > limit) { read.limit = limit; read.error = "Too large · limit $1"; continue; }
-    if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
+    if (image && images.length + pendingAttachments().filter((r) => r.image).length > IMAGES_MAX) {
       read.error = "Eight images at most";
       continue;
     }
@@ -6399,13 +6505,9 @@ function removeWaiting(ev) {
   if (i !== -1) {
     const note = view.waiting.splice(i, 1)[0];
     note.remove();
-    if (view.state) {
-      const queued = [...(view.state.queued || [])], at = queued.indexOf(ev.text);
-      if (at !== -1) queued.splice(at, 1);
-      view.state = { ...view.state, queued };
-      if (view.state.queued_messages) {
-        view.state.queued_messages = view.state.queued_messages.filter((e) => e.id !== note.dataset.id);
-      }
+    if (view.state?.queued_messages) {
+      const remaining = view.state.queued_messages.filter(e => e.id !== note.dataset.id);
+      view.state = { ...view.state, queued_messages: remaining, queued: remaining.map(e => e.text) };
     }
   }
   syncOutbox();
@@ -6488,49 +6590,22 @@ function waitingNode(entry) {
   back.addEventListener("click", guard(async () => {
     back.disabled = true;
     try {
-      // Read attachments before withdrawing: a failed read must leave the message safely in the queue.
-      const images = await Promise.all((entry.images || []).map(async (image) => {
-        if (image.data) {
-          // A legacy queue uses the sent preview. A withdrawn draft must survive leaving this conversation.
-          const copy = { ...image };
-          restoreImageURLs([copy]);
-          return copy;
-        }
-        const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
-                                     { headers: window.freehandAuthHeaders() });
-        if (!response.ok) throw new Error("This image could not be read back");
-        const blob = await response.blob();
-        const url = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-        return { name: image.name, data: url.split(",")[1], url, size: blob.size };
-      }));
-      const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
-      const reopened = Boolean(answered) && (result.state?.questions || []).some((q) => q.id === answered);
+      const path = `/api/sessions/${sid}`;
+      const result = await api(`${path}/unqueue`, { text: entry.text, queue_id: entry.id }).catch(async error => {
+        if (error.code !== "gone") throw error;
+        const receipt = await api(`${path}/message-status`, { queue_id: entry.id });
+        if (!receipt.returned) throw error;
+        return receipt;
+      });
       if (view.session === sid) {
-        if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-        if (reopened) {
+        setState(result.state);
+        if (answered && result.state.questions.some(q => q.id === answered)) {
           $("questions").firstElementChild.reopen(answered);
           return;
         }
-        restoreUserMessage(entry.text);
-        view.images.push(...images);
-        drawThumbs();
-        keepDraft();
         input.focus();
-      } else if (!reopened) {
-        // A navigation during the request must return input to its own conversation, not discard it.
-        const restored = restoredDraft(entry.text, drafts[sid] || "", draftFiles[sid] || []);
-        drafts[sid] = restored.text;
-        draftFiles[sid] = restored.files;
-        draftImages[sid] = [...(draftImages[sid] || []), ...images];
-        draftsTouched.add(sid);
-        saveDrafts();
-        if (view.tree) view.treeUI.draftChanged(sid);
       }
+      if (result.returned) restoreFollowups([result.returned], false, sid);
     } finally { back.disabled = false; }
   }));
   if (entry.mode !== "wait") node.append(lead);
@@ -6583,13 +6658,12 @@ function syncQueueModel(node, entry, before) {
 }
 
 function syncWaiting(state) {
-  if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
-  const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
+  const entries = state?.queued_messages || [];
   const previous = [...view.waiting];
   let model = state?.model;
   let before = state?.turn_effort || state?.reasoning_effort;
   view.waiting = entries.map((entry) => {
-    const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
+    const i = previous.findIndex(n => n.dataset.id === entry.id);
     const node = i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
     node.updateWait?.(entry);
     syncQueueModel(node, entry, model);
@@ -6627,16 +6701,27 @@ async function createWithoutSending() {
 async function send(mode = "steer") {
   if (view.projectView || view.sending || view.savingMode || isSendLocked()) return;
   if (mergingHere()) return showMergeSendTip();
+  // A newly opened session can already show a withdrawn command before its own list arrives.
+  const command = input.value.match(/^\/[^/\s]+(?=\s|$)/)?.[0];
+  if (commandRequest && command && !COMMANDS.some(([name]) => name === command)) {
+    const load = sessionLoad, draft = draftText();
+    try { await commandRequest; }
+    catch (err) { if (load === sessionLoad) notice(err.message); return; }
+    if (load === sessionLoad && draft === draftText()) return send(mode);
+    return;
+  }
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
+  if (view.images.length > IMAGES_MAX) { notice("Eight images at most"); return; }
   const typed = draftText(), text = typed.trim();
   if (!text && !view.images.length && !view.files.length) return;
   if (flowDraftOnly()) return;
   // Other surrounding space would list the message twice: the session keeps it trimmed.
-  if (text) rememberSent(/^\s+\//.test(typed) ? typed.trimEnd() : text);
+  const literal = /^\s+\//.test(typed);
+  if (text) rememberSent(literal ? typed.trimEnd() : text);
   backlog.at = -1;
   notice("");
   hidePopup();
@@ -6700,6 +6785,7 @@ async function send(mode = "steer") {
   const message = withFiles(text, files);
   // Only the draft contains active references. Attached files can include literal reference markup.
   const payload = referencePayload(message, conversationRefs(text));
+  if (literal) payload.literal = true;
   const pics = images.length ? images.map(i => i.url) : null;
   // The service's echo owns the turn number and rewind action. Keep the draft's labels until then.
   let first, delay;
@@ -6744,9 +6830,7 @@ async function send(mode = "steer") {
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
   // The draft key moves from the welcome page to the new session as soon as it opens.
-  const echo = message.trim() || IMAGE_ONLY_TEXT;
-  pendingSendDraft = { get key() { return key; }, text: typed, images, files, echo,
-    waiting: view.waiting.filter((node) => node.dataset.text === echo).length };
+  pendingSendDraft = { id: crypto.randomUUID(), get key() { return key; }, text: typed, images, files };
   input.value = "";
   quoteLabels.clear();
   view.images = [];
@@ -6765,9 +6849,12 @@ async function send(mode = "steer") {
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
     const body = { mode, ...payload, images: images.map(({ name, data }) => ({ name, data })) };
+    if (files.some(f => !f.path)) {
+      body.draft_files = files.map(({ name, size, text, path }) => ({ name, size, text, path }));
+    }
     const sentSession = view.session, sentState = view.state;
     const previews = sentImageURLs;
-    const { result } = await api(at("message"), body);
+    const { result } = await postComposerMessage(sentSession, body, pendingSendDraft);
     // Wait for acceptance: giveBack() needs the original URLs on failure. Navigation can beat the reply.
     for (const url of pics || []) {
       if (!url.startsWith("blob:")) continue;
@@ -6779,13 +6866,6 @@ async function send(mode = "steer") {
       first?.remove();
       view.sentPics = null;
       if (/^\/wait(?:\s|$)/i.test(text)) loadOverview().catch(() => {});
-      // New services publish the authoritative queue over SSE, including to other tabs. Never add a
-      // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
-      if (!Array.isArray(view.state?.queued_messages)) {
-        const entry = { text: message || IMAGE_ONLY_TEXT, mode, images };
-        view.waiting.push(waitingNode(entry));
-        syncOutbox();
-      }
     } else {
       view.turnStart = Date.now();
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
@@ -7635,8 +7715,9 @@ function closeDrawer() {
   restoreReading(reading);
   drawSideButtons();
   if (returnFocus) {
-    const target = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
-      && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
+    // Not checkVisibility, which older WebKit lacks: a detached or hidden control has no client rects either.
+    const target = drawerFocusFrom?.getClientRects().length && drawerFocusFrom !== document.body
+      ? drawerFocusFrom : document.querySelector(".panel-toggle");
     target?.focus({ preventScroll: true });
   }
   drawerFocusFrom = null;
@@ -7848,7 +7929,7 @@ const undo = guard(async () => {
     + "The model is told with your next message.";
   const sure = await confirmDialog("Undo these changes?", about, "Yes, restore these files", { extra: listing });
   if (!sure || !current()) return;
-  const done = await api(`/api/sessions/${id}/undo`, { expected_cwd });
+  const done = await api(`/api/sessions/${id}/undo`, { expected_cwd, commit: data.commit });
   if (!current()) return;
   setState(done.state);
   toast(`${plural(done.files.length, "file")} restored`);
@@ -8053,6 +8134,7 @@ const rewind = guard(async (n, text) => {
   const done = await api(`/api/sessions/${id}/rewind`, {
     n, what: choice.what, force: choice.force, page: "recent", expected_cwd: latest.state.cwd,
   });
+  if (done.conversation) removeRewoundBookmarks(id, n);
   if (!current()) return;
   if (done.conversation) drawHistory(done.history, false, done);
   setState(done.state);
@@ -8095,12 +8177,18 @@ const tryAgain = guard(async (turn, button) => {
   }
 }, true);
 
+const branching = new Set();
 const branch = guard(async (n) => {
   if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
-  const done = await api(at("branch"), { n });
-  await openSession(done.id);
-  loadOverview();
-  toast("branched into a new chat");
+  const id = view.session, load = folderLoad, key = `${id}:${n}`;
+  if (branching.has(key)) return;
+  branching.add(key);
+  try {
+    const done = await api(at("branch"), { n });
+    if (view.session === id && load === folderLoad) await openSession(done.id);
+    loadOverview();
+    toast("branched into a new chat");
+  } finally { branching.delete(key); }
 });
 
 function pickRewind() {
@@ -9126,8 +9214,7 @@ $("title").addEventListener("click", () => {
     const cur = titlePreview(view.state);
     const name = title.textContent.trim();
     if (!save || !view.session || !name || name === cur) { title.textContent = conversationHeading(); return; }
-    setState((await api(at("title"), { title: name })).state);
-    loadOverview();
+    await saveSessionTitle(view.session, name);
   });
   const keys = (event) => {
     if (composing(event)) return;
@@ -9150,12 +9237,13 @@ $("title").addEventListener("click", () => {
 // the middle of a word being composed with an input method, which then entered it a second time.
 // A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
 // left open.
-let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
   if (view.overview?.unloaded?.includes(folder)) {
+    cancelSessionOpen();
+    const previous = sessionLoad;
     await setProjectLoaded(folder, true);
-    if (load !== folderLoad) return;
+    if (load !== folderLoad || previous !== sessionLoad) return;
   }
   // Already listed paths can restore their own draft immediately. The service still checks every checkout request.
   const known = view.overview && (folder === view.cwd || folder === null ||
@@ -9164,7 +9252,7 @@ const openFolder = guard(async (folder, parent = null) => {
   if (known) clearSession(false, parent, folder);
   else clearSession(false, parent, undefined, null, { cwd: folder });
   const generation = sessionLoad;
-  const current = () => load === folderLoad && generation === sessionLoad;
+  const current = () => generation === sessionLoad;
   if (pending) pending.generation = generation;
   if (known) {
     desktop?.rememberFolder?.(folder);
@@ -9577,7 +9665,7 @@ view.treeUI = initConversationTree();
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session || pendingSession) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted, false, null, true).catch(missing);
+    } else if (wanted) await openSession(wanted, { restoring: true }).catch(missing);
     else if (view.overview.unloaded?.includes(view.cwd)) await openFolder(null);
     else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.

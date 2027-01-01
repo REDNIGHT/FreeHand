@@ -2,11 +2,14 @@
 from browser_ui import click, key, refresh_worktrees, review_screenshots, save_worktrees
 from freehand import session
 from test_gitflow import client as git_client, linked
+from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
 from test_workbench import git
 
 client = git_client
+mercurial = hg_client
+repo = hg_repo
 chrome_page = browser
 
 
@@ -228,4 +231,41 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
     page.wait_for("document.querySelector('#drawer-tools .refresh')?.title === 'Refresh'")
     assert page.eval("!document.querySelector('#drawer-tools .refresh span')")
     assert page.eval("document.querySelectorAll('#drawer .refresh').length") == 1
+    assert not page.exceptions
+
+
+def test_hg_collect_during_refresh_finds_external_share(mercurial, repo, chrome_page, tmp_path, monkeypatch):
+    import threading
+    from freehand import worktree_snapshot
+    from freehand.vcs import hg
+    from test_workbench import create
+
+    other = tmp_path / 'fresh-share'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
+    session.set_trust(other, True)
+    page = chrome_page
+    start(page, mercurial, create(mercurial))
+    page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()", 30)
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .hg-discover')")
+    entered, release = threading.Event(), threading.Event()
+    info = worktree_snapshot._hg_info
+
+    def pause(*args):
+        entered.set()
+        assert release.wait(20)
+        return info(*args)
+
+    monkeypatch.setattr(worktree_snapshot, '_hg_info', pause)
+    click(page, '.worktrees-menu .tree-refresh')
+    try:
+        assert entered.wait(10)
+        assert page.eval("!!document.querySelector('.worktrees-menu .hg-discover:enabled')")
+        click(page, '.worktrees-menu .hg-discover')
+        assert page.eval("!!document.querySelector('.worktrees-menu .hg-discover:disabled')")
+    finally:
+        release.set()
+    page.wait_for("document.querySelector('.worktrees-menu .other-tree')?.textContent.includes('fresh-share')", 30)
+    page.wait_for("!!document.querySelector('.worktrees-menu .tree-refresh:enabled')", 30)
+    assert any(row['path'] == str(other) for row in worktree_snapshot.read(repo)['worktrees'])
     assert not page.exceptions

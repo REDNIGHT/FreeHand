@@ -156,7 +156,8 @@ def test_queue_is_returned_if_previous_turn_changes_branch(client, monkeypatch):
         return True
 
     monkeypatch.setattr(c, 'turn', turn)
-    c.deferred.append(('keep queued', []))
+    c.busy = True
+    c.send('keep queued', mode='queue')
     c.work('first', [])
     assert calls == ['first']
     assert any(event['type'] == 'returned' and event['texts'] == ['keep queued'] for event in c.buffer)

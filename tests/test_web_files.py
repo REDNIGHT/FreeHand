@@ -514,3 +514,27 @@ def test_about_keeps_draft_actions_and_descriptions_inside_a_narrow_page(client,
       return pane.scrollWidth <= pane.clientWidth && rows.some(r => r.querySelectorAll('button').length === 2)
         && rows.every(r => r.querySelector('.what').clientWidth >= 120 && r.scrollWidth <= r.clientWidth);
     })()""")
+
+
+def test_explicit_save_in_about_reports_the_actual_draft_status(client, chrome_page):
+    from browser_ui import review_screenshots
+
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('Boolean(view.overview)')
+    page.eval('''freehandLanguage('en'); void openSettings('about');
+        window.saveButton = () => [...document.querySelectorAll('[data-section=health] button')]
+          .find(button => button.textContent === 'Flush drafts');''')
+    page.wait_for('!!saveButton()')
+    page.eval('''window.saveFetch = window.fetch;
+        window.fetch = (url, options) => url === '/api/workbench/state' && options?.method === 'POST'
+          ? Promise.resolve(new Response('{"error":"Draft storage unavailable"}', {status: 503}))
+          : saveFetch(url, options);
+        setInput('remain in the draft'); keepDraft(); saveButton().click();''')
+    page.wait_for('!!freehandStorage.error && !saveButton().disabled')
+    assert not page.eval('$("toasts").textContent.includes("Drafts saved")')
+    page.wait_for("document.querySelector('[data-section=health] .warn')?.checkVisibility()")
+    review_screenshots(page, 'draft-save-failed')
+    page.eval('window.fetch = saveFetch; saveButton().click()')
+    page.wait_for('!freehandStorage.error && $("toasts").textContent.includes("Drafts saved")')
+    assert not page.eval("document.querySelector('[data-section=health] .warn')?.checkVisibility()")

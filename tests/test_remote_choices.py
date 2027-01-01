@@ -1,9 +1,9 @@
 """Branch-scoped choices and address changes use only disposable repositories."""
 import test_hg_merge_target as hg_targets
 import test_merge_target as git_targets
-from freehand import conversation_branch, gitflow, hgremote, remote_choices, session
+from freehand import conversation_branch, gitflow, hgremote, hgshares, remote_choices, session
 from test_mainline_push import operation
-from test_workbench import get, git, post
+from test_workbench import create, get, git, post
 
 project = git_targets.client
 checkout = git_targets.checkout
@@ -196,3 +196,64 @@ def test_hg_share_panel_scopes_choices_and_rejects_stale_addresses(client, repo,
     assert get(client, 'project-remotes', folder=repo)[1]['remotePanel']['items'][0]['url'] == str(main)
     (root / '.hg/hgrc').write_text('[paths]\ndefault = invalid-relative-address\n')
     assert not panel(client, c)['items']
+
+
+def test_git_remote_remove_rechecks_version_and_invalidates_partial_choice(project, tmp_path):
+    root = project.hub.cwd
+    git_targets.repo(root)
+    c = project.hub.controller(create(project))
+    for name in ('alpha', 'beta'):
+        git(root, 'remote', 'add', name, str(tmp_path / name))
+    args = dict(folder=str(root), expected_cwd=str(root), action='remote-remove', name='alpha', confirm=True)
+    for direction in ('push', 'pull'):
+        assert change(project, c, panel(project, c), 'alpha', direction) == 200
+        initial = get(project, 'project-remotes', folder=root)[1]['remotePanel']
+        git(root, 'remote', 'set-url', 'alpha', str(tmp_path / direction))
+        assert post(project, 'git', expected=initial, **args)[0] == 409
+        current = get(project, 'project-remotes', folder=root)[1]['remotePanel']
+        assert post(project, 'git', expected=current, **args)[0] == 200
+        choices = panel(project, c)
+        assert choices['push'] == choices['pull'] == ''
+        state = git_targets.status(project, c)
+        assert operation(project, c, state, 'push-info') == (200, {'chooseRemote': True})
+        git(root, 'remote', 'add', 'alpha', str(tmp_path / 'alpha'))
+        assert operation(project, c, state, 'push-info') == (200, {'chooseRemote': True})
+
+
+def test_hg_unreadable_choices_never_default_or_overwrite_other_branches(client, repo, tmp_path, monkeypatch):
+    c = client.hub.controller(create(client))
+    hg_remotes(repo, tmp_path)
+    assert change(client, c, panel(client, c), 'fork') == 200
+    before = panel(client, c)
+    state = hg_targets.info(client, c)
+    path = remote_choices._hg_settings(repo)
+    prefs = remote_choices._hg_preferences(path)
+    prefs['other'] = {'push': 'origin', 'pull': 'fork'}
+    session._atomic_write_json(path, prefs)
+    original = path.read_bytes()
+    for damaged in (original.rstrip()[:-1], b'[]', b'{"other":{"push":1,"pull":"fork"}}', b'\xff'):
+        path.write_bytes(damaged)
+        code, error = get(client, 'git-summary', c.dir.name, cwd=repo, tab='Remotes')
+        assert code == 409 and path.name in str(error)
+        assert operation(client, c, state, 'push-info')[0] == 409
+        assert change(client, c, before, 'origin') == 409
+        assert path.read_bytes() == damaged
+    path.write_bytes(original)
+    assert panel(client, c) == before
+    read = hgshares.osutil.read_text
+    reads = 0
+
+    def deny_save(file):
+        nonlocal reads
+        if file == path:
+            reads += 1
+            if reads == 2:
+                raise PermissionError
+        return read(file)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hgshares.osutil, 'read_text', deny_save)
+        assert change(client, c, before, 'origin') == 409
+    assert path.read_bytes() == original
+    assert change(client, c, before, 'origin') == 200
+    assert remote_choices._hg_preferences(path)['other'] == prefs['other']

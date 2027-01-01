@@ -1,8 +1,10 @@
 """Project workflow lanes: empty tree nodes own ordering; conversations own execution state."""
 from __future__ import annotations
 
-from contextlib import ExitStack
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+import hashlib
+import os
 from pathlib import Path
 import json
 import queue
@@ -13,7 +15,7 @@ import time
 from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
 from freehand import conflicts, project_access, session, tree_delete, vcs, workflow_checkout, workbench
 from freehand.extensions import flow_handoff, flow_memory
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from freehand.workbench import WorkbenchError, require
 
 RUN = '''开始执行。请按本对话中已经确认的方案动手实现，不再重新讨论方案。
@@ -54,10 +56,11 @@ def load_task(folder):
         state = json.loads((folder / FILE).read_text(encoding='utf-8'))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
     require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
-            and isinstance(state.get('run'), str) and 'queued_at' in state,
+            and isinstance(state.get('run'), str) and state['run'].strip() and 'queued_at' in state
+            and ('started_at' not in state or type(state['started_at']) in (int, float)),
             f'Invalid {FILE}: {folder.name}', 409)
     return task_state(state)
 
@@ -101,19 +104,20 @@ def set_archived(info, on, *, save_task=None):
 
 
 def sync_archive(c, info=None):
-    # The CLI can both archive and restore between two web requests. In either case the task is back in prep.
-    if not c.workflow_stage or c.busy or c.elsewhere or c.workflow_stage == 'running':
+    # A peer can move a task even when its controller was already open here.
+    if not c.workflow_stage or c.busy:
         return
-    if c.workflow_stage != 'prep' and (load_task(c.dir) or {}).get('stage') != 'prep':
+    stage = (load_task(c.dir) or {}).get('stage')
+    if not stage:
         return
     if info is None:
         info = workbench.read_json(c.dir / 'session.json')
     if not info:
         return
     archived = bool(info.get('archived'))
-    if c.workflow_stage != 'prep' or archived != bool(c.agent.cfg.get('input_locked')):
-        c.workflow_stage = 'prep'
-        c.agent.cfg.update(input_locked=archived, read_only=not archived)
+    if c.workflow_stage != stage or archived != bool(c.agent.cfg.get('input_locked')):
+        c.workflow_stage = stage
+        c.agent.cfg.update(input_locked=archived, read_only=not archived and stage in ('prep', 'queued'))
         c.agent.load_prompt()
 
 
@@ -156,11 +160,11 @@ def queue_reply(c, *, pending):
 
 
 def input_locked(c):
-    if c.workflow_stage == 'done' and c.workbench:
-        active = c.workbench.hub.workflow.active
-        return bool(active) and conversation_tree.task_flow(c.dir.name)['id'] in active
-    if c.workflow_stage == 'queued':
-        return not conversation_tree.task_flow(c.dir.name)['held']
+    if c.workflow_stage == 'queued' or (c.workflow_stage == 'done' and c.workbench):
+        flow = conversation_tree.task_flow(c.dir.name)
+        if c.workflow_stage == 'queued' and not flow['held']:
+            return True
+        return bool(c.workbench and c.workbench.hub.workflow.uses_worktree(Path(flow['worktree'])))
     return c.workflow_stage == 'running'
 
 
@@ -228,10 +232,26 @@ def add(root, data):
     return {'id': conversation_tree.layout(projects=[path], edit=register).created_id}
 
 
+@contextmanager
+def reservation(key, *, shared=False):
+    # A stable inode survives JSON replacement; closing the service or exiting releases the claim.
+    folder = auth.home() / 'locks'
+    folder.mkdir(exist_ok=True)
+    name = hashlib.sha256(os.fsencode(os.path.normcase(str(key)))).hexdigest()
+    with (folder / f'flow-{name}.lock').open('a+') as stream:
+        try:
+            osutil.lock(stream, exclusive=not shared, blocking=False)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
 @dataclass
 class ActiveFlow:
     worktree: Path
     sid: str | None = None  # The worktree stays in use while waiting for the queue head.
+    locks: ExitStack = field(default_factory=ExitStack)
 
 
 class Workflow:
@@ -243,29 +263,54 @@ class Workflow:
         self.problems = {}  # A scheduling error must remain visible even if writing the tree failed.
         self.listeners = set()
 
+    @contextmanager
+    def modifying(self, fid):
+        # Take the flow claim before reading the order. Only the owner can edit a live queue.
+        with ExitStack() as locks:
+            if fid and fid not in self.active:
+                require(locks.enter_context(reservation(fid)), STALE, 409)
+            yield locks
+
     def uses_worktree(self, root: Path) -> bool:
-        # Workbench callers already hold their own lock; do not take the scheduler lock in reverse order.
-        return any(run.worktree == root for run in list(self.active.values()))
+        # Workbench callers already hold their own lock; never wait for the scheduler in reverse order.
+        if any(run.worktree == root for run in list(self.active.values())):
+            return True
+        with reservation(root, shared=True) as free:
+            return not free
+
+    def release(self, fid):
+        run = self.active.pop(fid, None)
+        if run:
+            run.locks.close()
 
     def close(self):
         with self.lock:
-            self.active.clear()
+            for fid in list(self.active):
+                self.release(fid)
             self.pending.clear()
 
     def layout(self, *, background=False, **changes):
         # Explicit edits must never mistake filtered-out tasks for an empty flow.
         unloaded = session.unloaded_projects() if background else {}
         found = self.hub.sidebar_index.read(lambda s: s.get('interactive') and session.project_path(s) not in unloaded)
-        return conversation_tree.layout(found, **changes)
+        return conversation_tree.layout(found, require_flows=True, **changes)
 
     def recover(self):
         if not (auth.home() / 'conversation-tree.json').is_file():
             return
         with self.lock:
-            tree = self.layout(background=True)
+            try:
+                tree = self.layout(background=True)
+            except WorkbenchError:
+                return  # The board reports the unreadable layout; unrelated sessions can still open.
             for fid, node in tree.empty_nodes.items():
-                if 'flow' in node:
+                if 'flow' not in node:
+                    continue
+                try:
                     self.recover_running(tree, fid)
+                except WorkbenchError:
+                    # snapshot() reports the bad task on this lane until the user repairs it.
+                    continue
 
     def recover_running(self, tree, fid):
         rows = self.rows(tree, fid, archived=True)
@@ -283,10 +328,17 @@ class Workflow:
         rows = []
         for sid in tree.children.get(fid, []):
             info = tree.nodes.get(sid)
-            if not info or sid in tree.empty_nodes or (info.get('archived') and not archived):
+            if sid in tree.empty_nodes:
                 continue
-            state = load_task(info['path'])
+            state = load_task(info['path']) if info else None
             if state is None:
+                # Trash and unloaded projects keep their order. A missing task file in a live session is not trash.
+                if sid in order:
+                    folder = session.sessions_dir() / sid
+                    if info or (folder.is_dir() and not (folder / FILE).is_file()):
+                        raise WorkbenchError(f'Cannot read {folder / FILE}', 409)
+                continue
+            if info.get('archived') and not archived:
                 continue
             if state.get('awaiting_reply'):
                 c = self.hub.controllers.get(sid)
@@ -324,12 +376,17 @@ class Workflow:
             for fid, node in tree.empty_nodes.items():
                 if node['project'] != path or 'flow' not in node:
                     continue
-                flow = dict(id=fid, title=node['title'], **node['flow'], active=fid in self.active,
+                active = fid in self.active or self.uses_worktree(Path(node['flow']['worktree']))
+                flow = dict(id=fid, title=node['title'], **node['flow'], active=active,
                             problem=self.problems.get(fid), archived=[])
                 flow.pop('last_execution', None)
                 try:
                     rows = self.rows(tree, fid)
-                    if flow['active'] and self.active[fid].sid is None:
+                    if refresh and not active and any(r['stage'] == 'running' for r in rows):
+                        self.recover_running(tree, fid)
+                        flow.update(held=node['flow']['held'], order=node['flow']['order'])
+                        rows = self.rows(tree, fid)
+                    if active and not any(r['stage'] == 'running' for r in rows):
                         head = next((r for r in rows if r['stage'] == 'queued'), None)
                         if head and head.get('blocked') is False:
                             head['waiting'] = True
@@ -337,6 +394,8 @@ class Workflow:
                     flow['rows'] = [dict(r, stage='pinned') if pin_time(tree, r) else r for r in rows]
                 except WorkbenchError as exc:
                     flow.update(rows=[], problem=str(exc))
+                    if tree.parents.get(current) == fid:
+                        current = None  # state() would reread the bad task outside this lane's error boundary.
                 flow['watching'] = flow['active'] or any(
                     r['stage'] == 'running' or (r['stage'] == 'queued' and (flow['held'] or r.get('blocked') is False))
                     for r in flow['rows'])
@@ -384,14 +443,20 @@ class Workflow:
                 if c.listeners and session.project_path(tree.nodes.get(sid, {})) == path:
                     c.emit({'type': 'workflow_changed', 'project': path, 'client': client})
 
+    def write_task(self, c, state):
+        # A manual turn must not delay persisting a queue entry or edit.
+        if state is not None:
+            session._atomic_write_json(c.dir / FILE, state)
+        c.workflow_stage = state['stage'] if state else None
+        self.sync_mode(c)
+
+    def notify_stage(self, c):
+        c.emit({'type': 'workflow', 'stage': c.workflow_stage, 'locked': input_locked(c)})
+
     def save(self, c, state):
         with c.lock:
-            # Only the workflow writes this file. A manual turn must not delay persisting a queue entry or edit.
-            if state is not None:
-                session._atomic_write_json(c.dir / FILE, state)
-            c.workflow_stage = state['stage'] if state else None
-            self.sync_mode(c)
-            c.emit({'type': 'workflow', 'stage': c.workflow_stage, 'locked': input_locked(c)})
+            self.write_task(c, state)
+            self.notify_stage(c)
 
     def restore(self, source, target, state):
         metadata, config = source / 'session.json', source / 'config.json'
@@ -429,7 +494,7 @@ class Workflow:
             c.configure('input_locked' if on else 'read_only', True)
             self.save(c, state)
 
-        with self.lock, c.lock:
+        with self.lock, self.modifying(conversation_tree.task_flow(c.dir.name)['id']), c.lock:
             info = session.info(c.dir, with_title=False)
             set_archived(info, on, save_task=save_task)
             self.notify(session.project_path(info))
@@ -472,27 +537,9 @@ class Workflow:
 
     def change(self, tree, fid, rows, row, stage, *, held=None, stop=None, anchor=None, after=False):
         sid = row['id']
-        last_execution = None
         if anchor:
             require(anchor != sid and any(
                 r['id'] == anchor and STAGES[r['stage']] == STAGES[stage] for r in rows), STALE, 409)
-        if row['stage'] != stage:
-            state = dict(stage=stage, run=row['run'], queued_at=time.time() if stage == 'queued' else None)
-            if stop:
-                state['stop'] = stop
-            c = self.hub.controller(sid)
-            with c.lock:
-                if stage == 'running':
-                    state['started_at'] = c.asked_at if c.busy else time.time()
-                if row['stage'] == 'running' and stage == 'done':
-                    last_execution = flow_handoff.completed(c)
-                if stage == 'queued':
-                    require(not (c.stopping or c.elsewhere or c.locked_elsewhere() or c.wait_message
-                                 or c.shell_proc is not None),
-                            'Wait until idle. 仅空闲或正在处理对话时可以排队。', 409)
-                    if c.busy:
-                        state['awaiting_reply'] = True
-                self.save(c, state)
         # A handoff uses these rows again to select the new head.
         pos = rows.index(row)
         rows.pop(pos)
@@ -502,8 +549,51 @@ class Workflow:
             pos = sum(STAGES[r['stage']] <= STAGES[stage] for r in rows)
         rows.insert(pos, dict(row, stage=stage))
         node = tree.empty_nodes[fid]
-        node['flow'] = self.update_flow(node['project'], fid, held=held, order=[r['id'] for r in rows],
-                                        last_execution=last_execution, starting=sid if stage == 'running' else None)
+        changes = dict(held=held, order=[r['id'] for r in rows])
+        if row['stage'] == stage:
+            node['flow'] = self.update_flow(node['project'], fid, **changes)
+            return
+
+        state = dict(stage=stage, run=row['run'], queued_at=time.time() if stage == 'queued' else None)
+        if stop:
+            state['stop'] = stop
+        c = self.hub.controller(sid)
+        with c.lock:
+            if stage == 'running':
+                state['started_at'] = c.asked_at if c.busy else time.time()
+                changes['starting'] = sid
+            if row['stage'] == 'running' and stage == 'done':
+                changes['last_execution'] = flow_handoff.completed(c)
+            if stage == 'queued':
+                require(not (c.stopping or c.elsewhere or c.locked_elsewhere() or c.wait_message
+                             or c.shell_proc is not None),
+                        'Wait until idle. 仅空闲或正在处理对话时可以排队。', 409)
+                if c.busy:
+                    state['awaiting_reply'] = True
+            # The command may already have replaced row['run']. Roll back the actual saved task, not the request.
+            original = load_task(c.dir)
+            require(original and original['stage'] == row['stage'], STALE, 409)
+            try:
+                self.write_task(c, state)
+                node['flow'] = self.update_flow(node['project'], fid, **changes)
+            except Exception:
+                try:
+                    self.save(c, original)
+                except Exception as exc:
+                    self.fail(node['project'], fid, exc)
+                    raise
+                raise
+            self.notify_stage(c)
+
+    def move(self, tree, fid, rows, row, stage, *, anchor=None, after=False):
+        self.change(tree, fid, rows, row, stage, anchor=anchor, after=after)
+        active = self.active.get(fid)
+        if active and active.sid is None and 'queued' in (row['stage'], stage):
+            try:
+                self.advance(tree, fid, rows)
+            except Exception as exc:
+                if fid in self.active:
+                    self.fail(tree.empty_nodes[fid]['project'], fid, exc)
 
     def create(self, path, fid, flow, data, *, session_options=None, run=RUN):
         root = Path(path)
@@ -536,6 +626,7 @@ class Workflow:
                 return True
             c = self.hub.controller(sid)
         with c.lock:
+            sync_archive(c)
             sync_read_only(c)
             if member['stage'] in ('prep', 'done') and c.agent.cfg.get('read_only'):
                 return True
@@ -561,11 +652,10 @@ class Workflow:
         if not row:
             row = next((r for r in visible if r['stage'] == 'queued'), None)
         if not row:
-            self.active.pop(fid, None)
             if flow['held']:
-                self.update_flow(path, fid, held=False)
-            else:
-                self.notify_inputs(fid, tree.children.get(fid, []), flow)
+                flow = self.update_flow(path, fid, held=False)
+            self.release(fid)
+            self.notify_inputs(fid, tree.children.get(fid, []), flow)
             return
         resuming = row['stage'] == 'stopped'
         # Starting checks the whole flow; an automatic handoff only waits for the next task.
@@ -575,36 +665,41 @@ class Workflow:
                 return
         sid = row['id']
         c = self.hub.controller(sid)
+        # Never skip an interrupted head. It may have gone idle since the initial queue snapshot.
+        original = load_task(c.dir)
+        require(original and original['stage'] == row['stage'], STALE, 409)
+        if original.get('awaiting_reply'):
+            if not flow['held']:
+                self.update_flow(path, fid, held=True)
+            self.release(fid)
+            require(not start, 'Resolve this interrupted task first. 请先处理已中断的排队对话：'
+                    f"{row['title'] or sid}", 409)
+            return
+        # The checkout is reserved across both checks. Do not hold the controller during repository queries.
+        try:
+            conversation_branch.check_send(c, flow=flow)
+            unresolved = hgflow.unresolved(c.cwd) if flow['vcs'] == 'hg' else conflicts.unresolved(c.cwd)
+            require(not unresolved,
+                    'Unresolved merge conflicts. 请先解决当前工作树中的合并冲突，再继续工作流。', 409)
+        except Exception as exc:
+            self.fail(path, fid, exc)
+            raise
         with c.lock:
             require(not c.stopping, 'Wait for the turn to stop. 请等待当前回合停止后再继续。', 409)
             require((resuming or not c.busy) and not c.elsewhere, 'Conversation busy. 对话正忙。', 409)
-            # Never skip an interrupted head. It may have gone idle since the initial queue snapshot.
-            original = load_task(c.dir)
-            if original.get('awaiting_reply'):
-                if not flow['held']:
-                    self.update_flow(path, fid, held=True)
-                self.active.pop(fid, None)
-                require(not start, 'Resolve this interrupted task first. 请先处理已中断的排队对话：'
-                        f"{row['title'] or sid}", 409)
-                return
-            try:
-                conversation_branch.check_send(c, flow=flow)
-                unresolved = hgflow.unresolved(c.cwd) if flow['vcs'] == 'hg' else conflicts.unresolved(c.cwd)
-                require(not unresolved, 'Unresolved merge conflicts. 请先解决当前工作树中的合并冲突，再继续工作流。', 409)
-            except Exception as exc:
-                self.fail(path, fid, exc)
-                raise
             try:
                 self.change(tree, fid, rows, row, 'running', held=False)
                 if not c.busy:
                     handoff = flow_handoff.snapshot(visible, sid, flow.get('last_execution'))
                     c.send(RESUME if resuming else row['run'], unattended=True, flow_handoff=handoff)
             except Exception as exc:
-                # No turn started. Keep the original position, queue timestamp and message for a manual retry.
+                # A failed change already rolled back. Only undo a published dispatch that failed to send.
                 try:
-                    self.save(c, original)
+                    if c.workflow_stage == 'running':
+                        self.save(c, original)
                 finally:
-                    self.fail(path, fid, exc, order=flow['order'])
+                    if fid in self.active:
+                        self.fail(path, fid, exc, order=flow['order'])
                 raise
             self.active[fid].sid = sid
 
@@ -612,11 +707,18 @@ class Workflow:
         queued = any(r['stage'] == 'queued' for r in rows)
         held = bool(stop) or (pause and queued)
         if row['stage'] == 'running':
-            self.change(tree, fid, rows, row, 'stopped' if stop else 'done', held=held, stop=stop)
+            stage = 'stopped' if stop else 'done'
+            if fid not in self.active:
+                # Recovery may race the owner's idle callback, even after the session lock was released.
+                with reservation(fid) as acquired:
+                    if acquired and load_task(tree.nodes[row['id']]['path']) == task_state(row):
+                        self.change(tree, fid, rows, row, stage, held=held, stop=stop)
+                return
+            self.change(tree, fid, rows, row, stage, held=held, stop=stop)
         elif held:
             self.update_flow(tree.empty_nodes[fid]['project'], fid, held=True)
         if held or not queued:
-            self.active.pop(fid, None)
+            self.release(fid)
             if not held:
                 self.notify_inputs(fid, tree.children.get(fid, []), tree.empty_nodes[fid]['flow'])
         else:
@@ -677,7 +779,8 @@ class Workflow:
                 if changed:
                     self.notify(path)
             except Exception as exc:
-                self.fail(path, fid, exc)
+                if fid in self.active:
+                    self.fail(path, fid, exc)
 
     def refresh(self, tree, path):
         # A manual refresh may beat the idle callback. Settle now but leave dispatch to the callback.
@@ -698,7 +801,7 @@ class Workflow:
                     self.fail(path, fid, exc)
 
     def fail(self, path, fid, exc, *, order=None):
-        run = self.active.pop(fid, None)
+        run = self.active.get(fid)
         self.problems[fid] = str(exc) or type(exc).__name__
         try:
             self.update_flow(path, fid, held=True, order=order)
@@ -714,6 +817,7 @@ class Workflow:
                     self.save(c, state)
             except Exception as error:
                 self.problems[fid] += f'\n{error}'
+        self.release(fid)
         self.notify(path)
 
     def task_action(self, tree, fid, action, data):
@@ -737,7 +841,9 @@ class Workflow:
             require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
             c = self.hub.controller(sid)
             with c.lock:
-                self.save(c, dict(load_task(c.dir), run=run.strip()))
+                state = load_task(c.dir)
+                require(state and state['run'] == data.get('expected_run'), 'Conflict', 409)
+                self.save(c, dict(state, run=run.strip()))
         elif action == 'move':
             anchor = data.get('anchor')
             require(not pin_time(tree, row) and not (isinstance(anchor, str)
@@ -748,12 +854,7 @@ class Workflow:
             require(stage == 'prep' or not tree.nodes[sid].get('archived'), STALE, 409)
             require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                     'Invalid stage. 不能移到执行中。')
-            self.change(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
-            if row['stage'] == 'queued' and fid in self.active and self.active[fid].sid is None:
-                try:
-                    self.advance(tree, fid, rows)
-                except Exception as exc:
-                    self.fail(tree.empty_nodes[fid]['project'], fid, exc)
+            self.move(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
         else:
             raise WorkbenchError('Unknown workflow action.')
 
@@ -776,6 +877,33 @@ class Workflow:
             for c in controllers:
                 self.save(c, None)
             flow_memory.path(fid).unlink(missing_ok=True)
+
+    def control(self, tree, fid, action, locks, client=None):
+        node = tree.empty_nodes[fid]
+        path, flow = node['project'], node['flow']
+        if action == 'pause':
+            require(fid in self.active, STALE, 409)
+            sid = self.active[fid].sid
+            if sid:
+                self.settle(tree, fid, sid, pause=True)
+            else:
+                self.update_flow(path, fid, held=True)
+                self.release(fid)
+            return
+        require(fid not in self.active, 'Already running. 本流已在运行。', 409)
+        # Hold both claims through handoff and waiting, not just while a single session is busy.
+        checkout = Path(flow['worktree'])
+        require(locks.enter_context(reservation(checkout)), 'The worktree is busy. Please try again shortly.', 409)
+        self.active[fid] = ActiveFlow(checkout, locks=locks.pop_all())
+        try:
+            self.advance(tree, fid, self.rows(tree, fid, archived=True), start=True)
+        except Exception:
+            if fid in self.active:
+                self.release(fid)
+                self.notify_inputs(fid, tree.children.get(fid, []), flow)
+            self.notify(path, tree, client)
+            raise
+        self.problems.pop(fid, None)
 
     def action(self, action, data):
         root = self.hub.folder(data.get('path'))
@@ -802,8 +930,8 @@ class Workflow:
             require(session.trust(root) is True, 'Trust this project first. 请先信任该项目。', 409)
             with self.hub.workbench.lock:
                 return add(root, data)
-        with self.lock:
-            fid = data.get('flow')
+        fid = data.get('flow')
+        with self.lock, self.modifying(None if action in ('memory', 'preview') else fid) as locks:
             tree = self.layout()
             flow = node_for(tree, fid, path)['flow']
             if action == 'memory':
@@ -822,26 +950,8 @@ class Workflow:
                     workflow_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
             elif action == 'delete':
                 self.delete_flow(tree, fid, path, flow, data.get('confirmation'))
-            elif action == 'start':
-                require(fid not in self.active, 'Already running. 本流已在运行。', 409)
-                # Reserve before checking controllers: a concurrent send must either see the lock or be seen busy.
-                self.active[fid] = ActiveFlow(Path(flow['worktree']))
-                try:
-                    self.advance(tree, fid, self.rows(tree, fid, archived=True), start=True)
-                except Exception:
-                    if fid in self.active:
-                        del self.active[fid]
-                        self.notify_inputs(fid, tree.children.get(fid, []), flow)
-                    self.notify(path, tree, data.get('client'))
-                    raise
-                self.problems.pop(fid, None)
-            elif action == 'pause':
-                require(fid in self.active, STALE, 409)
-                sid = self.active.pop(fid).sid
-                if sid:
-                    self.settle(tree, fid, sid, pause=True)
-                else:
-                    self.update_flow(path, fid, held=True)
+            elif action in ('start', 'pause'):
+                self.control(tree, fid, action, locks, data.get('client'))
             else:
                 self.task_action(tree, fid, action, data)
             self.notify(path, tree if action != 'edit' else None, data.get('client'))

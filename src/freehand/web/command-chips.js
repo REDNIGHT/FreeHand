@@ -7,14 +7,14 @@ const commandNames = {
   "/pin": "Pin", "/archive": "Archive", "/mcp": "MCP", "/skills": "Skills", "/add-dir": "Add a folder",
   "/remove-dir": "Remove folder", "/login": "Sign in", "/settings": "Settings", "/help": "Help",
   "/acceptance": "Acceptance testing", "/architecture": "Architecture", "/cleanup": "Cleanup", "/commit": "Commit",
-  "/compare": "Compare", "/debug": "Debugging", "/dispatch": "Task dispatch", "/docs": "Documentation",
-  "/explore": "Project exploration", "/handoff": "Handoff", "/impact": "Impact analysis", "/init": "Initialization",
-  "/investigate": "Technical investigation",
+  "/debug": "Debugging", "/dispatch": "Task dispatch", "/docs": "Documentation",
+  "/handoff": "Handoff", "/impact": "Impact analysis", "/init": "Initialization",
+  "/investigate": "Investigation and analysis",
   "/logic-review": "Logic review", "/merge": "Merge", "/optimize": "Performance optimization", "/plan": "Plan",
-  "/qa": "Quality assurance", "/refactor": "Refactoring", "/regression": "Regression check",
+  "/qa": "Exploratory testing", "/refactor": "Refactoring", "/regression": "Regression check",
   "/release-check": "Release check", "/review": "Code review",
-  "/simple-design": "Simple design", "/simplify": "Code simplification", "/tdd": "Test-driven development",
-  "/test": "Testing", "/test-review": "Test review",
+  "/simple-design": "Simple design", "/simplify": "Code simplification", "/skill-create": "Skill creation",
+  "/tdd": "Test-driven development", "/test": "Testing", "/test-review": "Test review",
   "/ui-polish": "UI polish", "/verify": "Verification",
   "/wait": "Wait", "/worktree": "Worktree",
 };
@@ -91,7 +91,7 @@ function commandTokens(text, kinds) {
 }
 
 function draftCommands(text) {
-  if (!text.includes("/") || text.trimStart().startsWith("!")) return [];
+  if (!text.includes("/") || text.trimStart().startsWith("!") || /^\s+\//.test(text)) return [];
   const kinds = new Map(view.commands.map(c => [c.name, c.kind]));
   if (text.includes("//")) {
     for (const c of window.freehandNetSkills.commands || []) kinds.set("/" + c.name.toLowerCase(), "skill");

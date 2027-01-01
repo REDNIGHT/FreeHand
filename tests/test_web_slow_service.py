@@ -170,7 +170,7 @@ def test_a_message_the_chat_already_shows_is_not_offered_again_after_a_reload(pa
         page.eval(f"setState({{...view.state, queued_messages: [{json.dumps(twin)}]}})")
         page.wait_for("view.waiting.length === 1")
     page.eval("window.realApi = api; api = (path, body) => path.endsWith('/message') "
-              "? new Promise(() => { window.posted = true; }) : realApi(path, body)")
+              "? new Promise(() => { window.posted = body.message_id; }) : realApi(path, body)")
     page.eval("input.value = 'delivered'; grow(); void send()")
     page.wait_for("Boolean(window.posted)")
     if arrival == "turn":
@@ -179,6 +179,9 @@ def test_a_message_the_chat_already_shows_is_not_offered_again_after_a_reload(pa
         entry = {**twin, "id": "new"} if arrival == "queue" else twin
         page.eval(f"showEvent({{type: 'queue_changed', state: {{...view.state, queued_messages: "
                   f"[{json.dumps(entry)}]}}}})")
+    if arrival != "older-twin":
+        result = "started" if arrival == "turn" else "queued"
+        page.eval(f"showEvent({{type:'message_accepted', id:posted, result:'{result}'}})")
     assert page.eval("saveDrafts(); freehandStorage.flush()")
     page.call("Page.reload")
     page.wait_for("!window.realApi && typeof view !== 'undefined' && view.overview && view.stream?.readyState === 1 "
@@ -807,3 +810,30 @@ def test_activity_follows_a_turn_that_leaves_the_first_page(page):
       return [before, running, done, draw(), $('conversation-list').querySelector('.name').textContent];
     })()""")
     assert badges == [["Running: 1"], ["To answer: 1", "Running: 1"], ["Needs review: 1"], [], "Recent"]
+
+
+def test_search_rename_refreshes_name_and_body_matches_before_another_edit(page, tmp_path):
+    from test_conversation_tree import saved
+
+    folder = saved(tmp_path, 'AlphaOne', 1)
+    (folder / 'log').mkdir(exist_ok=True)
+    (folder / 'log/journal.jsonl').write_text('{"kind":"user","text":"Find this body"}\n')
+    page.eval('loadOverview().then(() => true)')
+    page.eval("search(true); find.value = 'AlphaOne'; find.dispatchEvent(new Event('input'))")
+    page.wait_for("view.found?.q === 'alphaone' && view.found.hits.length === 1")
+    page.eval("""const renameHit = () => {
+        const row = $('session-search').querySelector('.row');
+        row.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true}));
+        [...document.querySelectorAll('.pop button')].find(b => b.textContent === 'Rename').click();
+        return $('dialog').querySelector('input');
+    };
+    renameHit().value = 'AlphaNew'; $('dialog').querySelector('button.ink').click()""")
+    page.wait_for("view.found?.q === 'alphaone' && !view.found.hits.length")
+    assert page.eval("!$('session-search').querySelector('.row')")
+    page.eval("find.value = 'this body'; find.dispatchEvent(new Event('input'))")
+    page.wait_for("view.found?.q === 'this body' && view.found.hits.length === 1")
+    page.eval("renameHit().value = 'Final'; $('dialog').querySelector('button.ink').click()")
+    page.wait_for("view.found?.hits[0]?.title === 'Final'")
+    assert page.eval('renameHit().value') == 'Final'
+    page.eval("$('dialog').querySelector('button.ink').click()")
+    assert session.info(folder)['title'] == 'Final'

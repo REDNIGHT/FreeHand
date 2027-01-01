@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from freehand import connections, modelmetadata, session
-from freehand.runtime.agent import PRICING, base_model
+from freehand.runtime.agent import PRICING, base_model, catalog_pricing
 
 
 class SelectionError(ValueError):
@@ -71,8 +71,7 @@ def describe(cwd: Path, connection: str | None = None) -> dict:
         metadata = session.model_metadata(model, cache=known)
         metadata.update(defaults)
         metadata.update(modelmetadata.clean((cfg.get('model_options') or {}).get(model)))
-        entry = known.get(model) or {}
-        price = PRICING.get(base_model(model)) or entry.get('pricing')
+        price = PRICING.get(base_model(model)) or catalog_pricing(model, known)
         if isinstance(price, dict) and all(type(price.get(k)) in (int, float) and math.isfinite(price[k])
                                            and price[k] >= 0 for k in ('input', 'output')):
             metadata['estimated_usd_per_million'] = {k: price[k] * 1_000_000 for k in ('input', 'output')}

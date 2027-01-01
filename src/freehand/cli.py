@@ -759,6 +759,13 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
     from freehand import conversation_tree, session, ui
     d = pick_session(cwd, args.resume or None, args.cont) if (args.cont or args.resume is not None) else None
     resumed = d is not None
+    if d is not None:
+        # The terminal, project commands and hooks must use the same folder as the resumed conversation.
+        saved = session._header(d).get("cwd")
+        if not isinstance(saved, str) or not Path(saved).is_absolute() or not Path(saved).is_dir():
+            print("The session's working folder is missing or unavailable.", file=sys.stderr)
+            return 1
+        cwd = Path(saved)
     if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
         before = d.name
         try:

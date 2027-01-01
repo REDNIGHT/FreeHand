@@ -210,14 +210,6 @@ BRANCHES = Button('打开分支选择', '.chip.branch',
 SEARCH = '.targets-menu input[type=search]:not([readonly])'
 GIT_OTHER = '.targets-menu .branch-list button[title="feature/000"]'
 GIT_CHOICE = '.targets-menu .branch-list button[title="feature/001"]'
-# A pinned target is visible before other candidates. Measure a separate, selectable reference too.
-HG_CHOICE = '.targets-menu .branch-list button[title$="/stable"]:has(.hg-target .ref-bookmark)'
-TARGETS = Button('打开合并目标', '.merge-target',
-                 f"ready('{SEARCH}') && ready('{GIT_CHOICE}') && ready('{GIT_OTHER}')",
-                 "visible('.targets-menu')")
-HG_TARGETS = replace(TARGETS, done=f"ready('{SEARCH}') && ready('{HG_CHOICE}') && "
-                     f"q('{HG_CHOICE} .ref-bookmark').textContent === 'stable' && "
-                     "ready('.targets-menu button[title=release]')")
 PICK_TARGET = Button('选择合并目标', GIT_CHOICE,
                      "!q('.targets-menu') && ready('.merge-target') && "
                      "q('.merge-target').textContent === 'feature/001'",
@@ -226,13 +218,30 @@ PICK_TARGET = Button('选择合并目标', GIT_CHOICE,
 HG_PICK = replace(PICK_TARGET, selector='.targets-menu .branch-list button[title="release"]:has(.ref-bookmark)',
                   done="!q('.targets-menu') && ready('.merge-target') && "
                   "q('.merge-target .ref-bookmark')?.textContent === 'release'")
+GIT_CURRENT = '.targets-menu .ref-heading .ref-branch'
+HG_CURRENT = '.targets-menu .ref-heading .hg-target'
+
+
+def git_targets(current, choice):
+    # The selected branch is only in the heading, visible before the other choices are actionable.
+    return Button('打开合并目标', '.merge-target',
+                  f"visible('{GIT_CURRENT}') && q('{GIT_CURRENT}').textContent === '{current}' && "
+                  f"ready('{SEARCH}') && ready('{choice}')", "visible('.targets-menu')")
+
+
+PICKER_TARGETS = git_targets('feature/000', GIT_CHOICE)
+TARGETS = git_targets('feature/001', GIT_OTHER)
+HG_TARGETS = replace(TARGETS, done=f"visible('{HG_CURRENT} .ref-bookmark') && "
+                     f"q('{HG_CURRENT} .ref-bookmark').textContent === 'stable' && "
+                     f"q('{HG_CURRENT}').title.endsWith({json.dumps(os.sep + 'stable')}) && "
+                     f"ready('{SEARCH}') && ready('{HG_PICK.selector}')")
 CLOSE = Button('关闭', '.merge-target', "!q('.targets-menu') && ready('.merge-target')", "!q('.targets-menu')")
 PICK_MODEL = Button('选择模型', '.model-list button[title=button-model]',
                     "ready('.model-list button.current[title=button-model]') && modelNow() === 'button-model'")
 EFFORT = Button('切换推理强度', '.efforts button[aria-pressed=false]',
                 "ready('.efforts button.on') && q('.efforts button.on').textContent === window.nextEffort "
                 "&& effortNow() !== window.oldEffort")
-PICKERS = (WORKTREES, BRANCHES, TARGETS)
+PICKERS = (WORKTREES, BRANCHES, PICKER_TARGETS)
 COMPOSER = (*PICKERS, PICK_TARGET, EFFORT, PICK_MODEL)
 
 
@@ -332,7 +341,7 @@ def prepare(page, button, client, source, target, empty, arrived):
     if button in TREE:
         prepare_tree(page, button)
     elif button == PICK_TARGET:
-        click(page, TARGETS.selector)
+        click(page, PICKER_TARGETS.selector)
         page.wait_for(f"!!document.querySelector('{GIT_CHOICE}')")
     elif button in (PICK_MODEL, EFFORT):
         click(page, MODEL.selector)
@@ -378,18 +387,27 @@ def target_page(page, client, sid, pick):
     settle(page)
 
 
-def select_target(page, pick):
+def select_target(page, pick, controller):
     # Always measure a real change, even if the opening target is already selected.
+    hg = pick.selector == HG_PICK.selector
+    name = 'release' if hg else 'feature/001'
     click(page, '.targets-menu .no-mainline')
     page.wait_for("!!document.querySelector('.merge-target:enabled[data-status=\"\"]') && !view.menuFrom", 40)
+    assert conversation_branch.merge_prefs(controller.dir) == ({'hg': {}} if hg else {'target': ''})
     click(page, '.merge-target')
     page.wait_for(f"!!document.querySelector('{pick.selector}')", 40)
     click(page, SEARCH)
-    page.call('Input.insertText', {'text': 'release' if pick.selector == HG_PICK.selector else 'feature/001'})
+    page.call('Input.insertText', {'text': name})
     page.wait_for("!document.querySelector('.targets-menu .no-mainline') && "
                   f"!!document.querySelector('{pick.selector}')")
     settle(page)
-    return measure(page, pick, 40000)
+    row = measure(page, pick, 40000)
+    if not row['error']:
+        saved = conversation_branch.merge_prefs(controller.dir)
+        expected = {'path': str(controller.cwd), 'kind': 'bookmark', 'name': name} if hg else name
+        if saved.get('hgRef' if hg else 'target') != expected:
+            row.update(done=None, error='选择的主线未保存')
+    return row
 
 
 def observation_error(exc):
@@ -408,8 +426,16 @@ def target_round(page, client, sid, buttons, samples, screenshot, trace):
             try:
                 if button == opening:
                     target_page(page, client, sid, pick)
-                with trace if button == opening else nullcontext():
-                    row = select_target(page, pick) if button == pick else measure(page, button, 40000)
+                if button == pick:
+                    row = select_target(page, pick, client.hub.controller(sid))
+                else:
+                    with trace if button == opening else nullcontext() as access:
+                        row = measure(page, button, 40000)
+                        # Keep tracing the separate Share request without adding it to candidate readiness.
+                        if access and access.paths and not row['error']:
+                            page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false]')", 40)
+                            if page.eval("!!document.querySelector('.targets-retry')"):
+                                row['error'] = '书签补读失败'
             except (AssertionError, RuntimeError, OSError) as exc:
                 row = dict(first=None, done=None, error=observation_error(exc))
         samples[button].append(row)
@@ -447,7 +473,7 @@ def burst(page, patch, client, sid, opening, pick, response):
             page.wait_for("!document.querySelector('.targets-menu')")
         row = measure(page, opening, 40000)
         if not row['error']:
-            row = select_target(page, pick)
+            row = select_target(page, pick, client.hub.controller(sid))
         if row['error']:
             return f"{summary}；恢复失败：{row['error']}", False
         return f'{summary}；重新打开、搜索和选择成功', ok
@@ -534,17 +560,20 @@ def test_probe(chrome_page):
     assert not row['error'] and row['first'] is None and row['done'] is not None
 
 
-@pytest.mark.parametrize('button', [TARGETS, HG_TARGETS])
-def test_mainline_probe(chrome_page, button):
+@pytest.mark.parametrize('button, heading', [
+    (TARGETS, '<span class=ref-branch>feature/001</span>'),
+    (HG_TARGETS, f'<span class=hg-target title="{os.sep}repo{os.sep}stable">'
+                 '<span class=ref-bookmark>stable</span></span>'),
+])
+def test_mainline_probe(chrome_page, button, heading):
     page = chrome_page
     page.eval("""document.body.innerHTML = `<button class=merge-target>Open</button>
-      <section hidden class=targets-menu><input type=search><div class=branch-list>
+      <section hidden class=targets-menu><div class=ref-heading></div><input type=search><div class=branch-list>
         <button class=no-mainline>No mainline</button><button>Loading</button>
-        <button title="feature/001">feature/001</button><button disabled title="feature/000">feature/000</button>
-        <button disabled title="release">release</button>
-        <button title="/repo/stable"><span class=hg-target><span class=ref-bookmark>stable</span></span>
-        </button></div></section>`;
+        <button disabled title="feature/000">feature/000</button>
+        <button disabled title="release"><span class=ref-bookmark>release</span></button></div></section>`;
       document.querySelector('.merge-target').onclick = () => document.querySelector('section').hidden = false""")
+    page.eval(f"document.querySelector('.ref-heading').innerHTML = {json.dumps(heading)}")
     partial = measure(page, button, timeout=1000)
     assert not ready_now(page, button)
     assert partial['first'] is not None and partial['done'] is None and partial['error'] == '未达到完成状态'
@@ -555,6 +584,8 @@ def test_mainline_probe(chrome_page, button):
       }""")
     row = measure(page, button)
     assert ready_now(page, button) and not row['error'] and row['first'] < row['done']
+    page.eval("document.querySelector('.ref-heading :is(.ref-branch, .ref-bookmark)').textContent = 'wrong'")
+    assert not ready_now(page, button)
 
 
 def test_right_click_probe(chrome_page):

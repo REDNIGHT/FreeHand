@@ -64,6 +64,13 @@ def _restore(c, cwd, snaps, files):
         c._use_workdir(cwd, snaps)
 
 
+def _restore_plan(store, sid, original, paused):
+    # A later edit or wake belongs to the scheduler, not to this checkout switch.
+    with store._edit(sid) as current:
+        if current and current == paused and current['state'] == 'paused' and current['spec'] == original['spec']:
+            store._write(sid, original)
+
+
 def check_target(root, target, kind):
     require(target.resolve() == target and target.is_dir(), checkout_draft.STALE, 409)
     require(session.trust(root) is True and session.trust(target) in (None, True),
@@ -129,6 +136,14 @@ def switch(hub, tree, fid, flow, root, choices, data):
         def apply(_source, _target, branch):
             # A controller's normal switch emits immediately. Publish only after the tree write succeeds.
             with ExitStack() as undo:
+                store = hub.scheduler.store
+                for c in changed:
+                    sid = c.dir.name
+                    plan = store._read(sid)
+                    if plan:
+                        # The normal pause checks that this is still the plan we can restore.
+                        store.change(sid, 'pause', plan['revision'])
+                        undo.callback(_restore_plan, store, sid, plan, store._read(sid))
                 for c in changed:
                     files = {}
                     for name in ('session.json', 'config.json', conversation_branch.FILE):
@@ -148,5 +163,4 @@ def switch(hub, tree, fid, flow, root, choices, data):
         else:
             apply(Path(source), target, row['branch'])
         for c in changed:
-            hub.scheduler.revoke(c.dir.name)
             c.emit({'type': 'worktree', 'state': c.state()})

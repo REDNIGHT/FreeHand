@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unicodedata
 import uuid
 
-from freehand import checkout_guard, safepath, session
+from freehand import checkout_guard, safepath, session, workbench
 from freehand.runtime import osutil
 
 STATUSES = ('todo', 'in_progress', 'pending_confirmation', 'blocked', 'pending_review', 'completed',
@@ -401,9 +401,37 @@ def write_turn_state(c_dir, state):
     session._atomic_write_json(turn_state_file(c_dir), state)
 
 
-def clear_turn_state(c_dir):
-    with contextlib.suppress(OSError):
-        turn_state_file(c_dir).unlink(missing_ok=True)
+def turn_lock(c_dir):
+    # The version file is replaced after every progress update. The lock must stay on the same file.
+    path = turn_state_file(c_dir).with_suffix('.lock')
+    require(not osutil.is_link(path), f'不支持符号链接：{path.name}')
+    return path.open('a+')
+
+
+@contextlib.contextmanager
+def execution(c_dir, state):
+    with turn_lock(c_dir) as owner:
+        try:
+            osutil.lock(owner, blocking=False)
+        except BlockingIOError:
+            raise ValueError('请等待当前对话空闲') from None
+        write_turn_state(c_dir, state)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                turn_state_file(c_dir).unlink(missing_ok=True)
+
+
+def executing(c_dir):
+    # A later ordinary turn also holds the native session lock, but never the panel execution lock.
+    if workbench.locked(c_dir):
+        with turn_lock(c_dir) as probe:
+            try:
+                osutil.lock(probe, exclusive=False, blocking=False)
+            except BlockingIOError:
+                return True
+    return False
 
 
 def settings_file(c):
@@ -462,7 +490,7 @@ def update_execution_cli(c, key, patch):
     with locked():
         root = current_root(c)
         state = read_turn_state(c.dir) or {}
-        require(state.get('root') == str(root) and state.get('id') == key,
+        require(state.get('root') == str(root) and state.get('id') == key and executing(c.dir),
                 '当前对话没有在执行该任务，未更新任务文件')
         item, _ = update_task(root, key, patch, expected=state.get('version'), execution=True,
                               filename=state.get('filename'))

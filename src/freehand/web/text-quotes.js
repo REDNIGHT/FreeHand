@@ -134,32 +134,53 @@ function quoteImagePath(img) {
   return joinPath(view.state.workdir, path);
 }
 
-function selectedQuotes(sel, images, paths) {
-  if (!images.length) return rememberQuote(sel.toString());
-  const parts = [], rest = sel.getRangeAt(0).cloneRange();
-  // Read each stretch through Selection, not textContent: preserve visible line breaks and omit hidden UI.
-  const addText = range => {
-    sel.removeAllRanges();
-    sel.addRange(range);
-    const text = sel.toString();
-    if (text.trim()) parts.push(rememberQuote(text));
+function insertSelection({ sel, range, images }, paths) {
+  const root = range.commonAncestorContainer;
+  const element = root.nodeType === Node.TEXT_NODE ? root.parentElement : root;
+  const body = element.closest(".you")?.querySelector(":scope > .text");
+  const chips = body && [...body.querySelectorAll(".quote-chip, [data-conversation]")]
+    .filter(node => range.intersectsNode(node));
+  const parts = [], rest = range.cloneRange();
+  const takeBefore = node => {
+    const part = rest.cloneRange();
+    part.setEndBefore(node);
+    rest.setStartAfter(node);
+    return part;
   };
-  for (const [i, img] of images.entries()) {
-    const before = rest.cloneRange();
-    before.setEndBefore(img);
-    addText(before);
-    parts.push(rememberQuote(paths[i]));
-    rest.setStartAfter(img);
-  }
-  addText(rest);
-  return parts.join(" ");
+  if (chips?.length) {
+    // Keep the caption editable, without the timestamp or browser-added line breaks around chips.
+    if (!body.contains(rest.startContainer)) rest.setStart(body, 0);
+    if (!body.contains(rest.endContainer)) rest.setEnd(body, body.childNodes.length);
+    for (const path of paths) parts.push(rememberQuote(path));
+    let text = "";
+    for (const chip of chips) {
+      const id = chip.dataset.conversation;
+      text += takeBefore(chip).toString() + rememberQuote(id ? chip.textContent : chip.title, id);
+    }
+    parts.push(text + rest.toString());
+  } else if (images.length) {
+    // Selection keeps visible line breaks and omits hidden controls around images.
+    const addText = part => {
+      sel.removeAllRanges();
+      sel.addRange(part);
+      const text = sel.toString();
+      if (text.trim()) parts.push(rememberQuote(text));
+    };
+    for (const [i, img] of images.entries()) {
+      addText(takeBefore(img));
+      parts.push(rememberQuote(paths[i]));
+    }
+    addText(rest);
+  } else parts.push(rememberQuote(sel.toString()));
+  sel.removeAllRanges();
+  insertQuote(parts.join(" "), !chips?.length);
 }
 
-function insertQuote(label) {
+function insertQuote(label, pad = true) {
   const at = input.selectionEnd;
   const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
   input.focus({ preventScroll: true });
-  replaceInputRange(at, at, prefix + label + " ");
+  replaceInputRange(at, at, prefix + label + (pad ? " " : ""));
   revealLastLine();
 }
 
@@ -196,22 +217,17 @@ function initTextQuotes() {
     }
   });
   document.addEventListener("keyup", e => { if (e.key === " ") held = false; }, true);
-  const insert = (picked, paths) => {
-    const label = selectedQuotes(picked.sel, picked.images, paths);
-    picked.sel.removeAllRanges();
-    insertQuote(label);
-  };
   const quoteReplies = guard(async picked => {
     const load = sessionLoad, draft = input.value;
     const paths = await Promise.all(picked.images.map(quoteImagePath));
     // A late lookup must not insert a quote into a different selection, draft or conversation.
     if (load !== sessionLoad || input.value !== draft || input.disabled || dialog.open
         || picked.sel.isCollapsed || picked.sel.getRangeAt(0) !== picked.range) return;
-    insert(picked, paths);
+    insertSelection(picked, paths);
   }, true);
   const addSelection = picked => {
     if (picked.images.some(img => img.replyQuery)) void quoteReplies(picked);
-    else insert(picked, picked.images.map(quoteImagePath));
+    else insertSelection(picked, picked.images.map(quoteImagePath));
   };
   log.addEventListener("contextmenu", event => {
     if (event.defaultPrevented || event.target.closest("input, textarea, [contenteditable]")) return;

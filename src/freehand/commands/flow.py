@@ -74,7 +74,7 @@ def move_task(board, tree, fid, rows, row, data):
         require(stage == 'queued' and row['stage'] != 'queued', 'Use config --run for a task already queued.')
         # Save the next message with the stage, after the scheduler checks that the task may join the queue.
         row['run'] = flow_config.options(data)['run']
-    board.change(tree, fid, rows, row, stage, anchor=anchor, after=after)
+    board.move(tree, fid, rows, row, stage, anchor=anchor, after=after)
     return stage
 
 
@@ -90,20 +90,25 @@ def operate(hub, parent, data):
     require(session.trust(Path(project)) is True and project_access.listed(hub, Path(project), sid),
             'Choose a trusted project.', 409)
     board = hub.workflow
-    tree = board.layout()
-    fid = tree.parents.get(sid)
-    require(info.get('flow_pinned_at') and not info.get('archived') and parent.workflow_stage == 'prep'
-            and fid and data.get('flow', fid) == fid, 'Only a pinned conversation can manage its own flow.', 409)
-    flow = workflow.node_for(tree, fid, project)['flow']
-    with parent.lock:
-        require(parent.busy and parent.checkout_turn is not None and not parent.closed and not parent.stopping
-                and not parent.pending_checkout and not parent.waiting, 'Use an active desktop or web turn.', 409)
-        parent.check_input()
+    fid = info.get('tree_parent')
+    with board.modifying(fid) as locks:
+        tree = board.layout()
+        info = tree.nodes.get(sid, {})
+        require(info.get('flow_pinned_at') and not info.get('archived') and parent.workflow_stage == 'prep'
+                and fid and tree.parents.get(sid) == fid and data.get('flow', fid) == fid,
+                'Only a pinned conversation can manage its own flow.', 409)
+        flow = workflow.node_for(tree, fid, project)['flow']
+        with parent.lock:
+            require(parent.busy and parent.checkout_turn is not None and not parent.closed and not parent.stopping
+                    and not parent.pending_checkout and not parent.waiting, 'Use an active desktop or web turn.', 409)
+            parent.check_input()
         if op in CONTROLS:
             if op == 'resume':
                 require(flow['held'] or fid in board.problems, 'This flow is not paused.', 409)
-            board.action('pause' if op == 'pause' else 'start', dict(path=project, flow=fid))
-            return dict(flow=fid, active=fid in board.active, running=board.active.get(fid))
+            board.control(tree, fid, op, locks)
+            board.notify(project, tree)
+            active = board.active.get(fid)
+            return dict(flow=fid, active=active is not None, running=active.sid if active else None)
         if op == 'create':
             stage = 'prep'
             title = data.get('title')

@@ -288,6 +288,65 @@ def test_blocking_parent_question_freezes_only_dispatches_without_active_work(te
     assert not parent.state()['dispatches'][0]['paused']
 
 
+def test_member_work_during_parent_question_is_charged_without_polling(team, monkeypatch):
+    run, parent, a, b = team
+    now = 0
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now))
+    one, two = (run('start', '--budget', '10')['id'] for _ in range(2))
+    a.busy = b.busy = True
+    a.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    run('add', one, a.dir.name)
+    run('add', two, b.dir.name)
+    parent.questions({'questions': QUESTIONS}, lambda: None)
+    request, = parent.questions.snapshot()
+    with ThreadPoolExecutor(1) as executor:
+        waiting = executor.submit(parent.questions, {'request_id': request['id'], 'wait': True}, lambda: None)
+        try:
+            wait_until(lambda: parent.questions.snapshot()[0]['wait'])
+            now = 2
+            a.answer('q', ['CSV', 'first.csv'])
+            b.busy = False
+            now = 14
+            active, paused = parent.state()['dispatches']
+            assert not active['paused'] and active['elapsed'] == 12
+            assert paused['paused'] and paused['elapsed'] == 2
+            a.busy = False
+        finally:
+            parent.answer(request['id'], ['CSV', 'parent.csv'])
+        assert json.loads(waiting.result())['status'] == 'answered'
+    assert run('watch', one)['reason'] == 'budget'
+    result = run('watch', two)
+    assert result['changed'] == [b.dir.name] and result['remaining'] == 8
+    sent = []
+    for child in (a, b):
+        monkeypatch.setattr(child, 'send', lambda text: sent.append(text) or 'started')
+    run('send', one, a.dir.name, message='expired', success=False)
+    run('send', two, b.dir.name, message='in budget')
+    assert sent == ['in budget']
+
+
+def test_overlapping_member_work_is_counted_once_while_parent_waits(team, monkeypatch):
+    run, parent, a, b = team
+    now = 0
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now))
+    key = run('start', '--budget', '20')['id']
+    run('add', key, a.dir.name, b.dir.name)
+    parent.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    parent.questions_changed()
+    now = 3
+    a.busy = True
+    now = 6
+    b.busy = True
+    now = 8
+    a.busy = False
+    now = 12
+    b.busy = False
+    now = 40
+    parent.answer('q', None)
+    status = run('status', key)
+    assert status['remaining'] == 11 and not status['changed']
+
+
 def test_killed_watch_does_not_leave_the_clock_paused(team, monkeypatch):
     run, parent, a, _ = team
     now = [0]
@@ -315,14 +374,15 @@ def test_running_member_questions_change_without_leaking_withdrawn_drafts(team):
     first = run('watch', key)['members'][sid]
     assert first == {'state': 'running', 'questions': [request]}
     a.answer(request['id'], ['CSV', 'unpublished.csv'])
-    a.unqueue(a.queued[0])
+    a.unqueue('', a.state()['queued_messages'][0]['id'])
     assert 'draft' in a.questions.snapshot()[0]
     assert run('status', key)['members'][sid] == first
     a.questions({'questions': [{'title': 'New question?'}], 'append': True}, lambda: None)
     second = run('watch', key)['members'][sid]['questions']
     assert second[0] == request and len(second) == 2
     run('answer', key, sid, second[1]['id'], message='["second only"]')
-    assert len(a.queued) == 1 and 'second only' in a.queued[0]
+    queued, = a.state()['queued']
+    assert 'second only' in queued
     assert run('status', key)['members'][sid] == first
 
 

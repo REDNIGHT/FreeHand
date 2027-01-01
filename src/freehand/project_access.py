@@ -34,8 +34,9 @@ def listed(hub, folder: Path, hint: object = None) -> bool:
         # Like Hub.listed_sessions, include archived sessions and a first turn still starting up.
         record = session.info(d, with_title=False)
         controller = hub.controllers.get(d.name)
-        return bool(record.get('interactive') and matches(session.project_path(record)) and
-                    (record.get('turns') or record.get('has_messages') or (controller and controller.busy)))
+        starting = controller and (controller.busy or controller.wait_message)
+        return bool(record.get('id') == d.name and record.get('interactive') and matches(session.project_path(record))
+                    and (session.sidebar_visible(record) or starting))
 
     # The browser can suggest where to look first, never which project to authorize.
     if isinstance(hint, str) and hint not in ('', '.', '..') and Path(hint).name == hint and '\0' not in hint:

@@ -806,16 +806,17 @@
       }
       window.addEventListener("blur", release, { signal: hold.signal });
     });
-    const hint = text(document.documentElement.lang === "zh-CN"
-      ? "工作流运行中，暂停后可修改此工作树。" : "Workflow running. Pause it to change this worktree.", "sub");
+    const hint = text("", "sub");
     const panel = body.checkout = {
       tab,
       workflowCheckout(path, running) {
         if (!sid || root !== path) return;
         if (panel.locked !== running && body.contains(view.menuFrom)) closeMenus();
         panel.locked = running;
-        if (running) body.querySelector(".git-content").before(hint);
-        else hint.remove();
+        if (running) {
+          hint.textContent = tr("Workflow running. Pause it to change this worktree.");
+          body.querySelector(".git-content").before(hint);
+        } else hint.remove();
         for (const node of body.querySelectorAll(".checkout-write, .git-selection button, .git-commit button")) {
           if (running || node.classList.contains("workflow-locked")) node.disabled = running;
           node.classList.toggle("workflow-locked", running);
@@ -1439,8 +1440,9 @@
     },
     gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
-      const op = async (action, extra = {}) => {
-        const result = await worktreeAction(sid, data, action, extra);
+      const op = async (action, extra = {}, target = data) => {
+        const result = await worktreeAction(sid, target, action, { expected_root: target.root,
+          expected_branch: target.branch, expected_node: target.node ?? "", ...extra });
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ") + result.path);
@@ -1453,22 +1455,37 @@
       };
       const remote = async (action) => {
         const target = data;
-        const info = action === "push" && !target.remotes
-          ? await request("git-summary", { tab: "Remotes", cwd: target.cwd, pr: "0" }, sid) : target;
+        const load = action !== "fetch" && (!target.remotes ||
+          (action === "push" && !target.push_to && !target.remotePanel));
+        const info = load ? await request("git-summary", { tab: "Remotes", cwd: target.cwd, pr: "0" }, sid) : target;
         if (sid !== view.session || data !== target || !active(body)) return;
-        if (info.root !== target.root || info.branch !== target.branch || info.vcs !== target.vcs) {
+        if (info.root !== target.root || info.branch !== target.branch || info.vcs === "hg") {
           return toast(tr("Checkout changed. Refresh first."));
         }
-        const where = action === "push" && info.push_to ? ` Push goes to ${info.push_to}.` : "";
-        if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
-          + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
-          let upstream = "";
-          if (action === "push" && !info.upstream && !info.remotePanel?.push) {
-            upstream = await askText("Set upstream", "Remote name for this branch");
-            if (!upstream) return;
-          }
-          await op(action, { confirm: true, upstream,
-            ...(action === "push" && info.push_to && !upstream ? { expect: info.push_to } : {}) });
+        let upstream, expect = info.push_to, endpoint = info.push_endpoint, address = info.push_address;
+        if (action === "push" && !expect) {
+          upstream = await askText("Set upstream", "Remote name for this branch");
+          if (!upstream) return;
+          const item = info.remotePanel.items.find(row => row.name === upstream);
+          if (!item) return toast(tr("Choose a remote"));
+          expect = `${upstream}/${info.branch}`;
+          endpoint = item.pushEndpoint;
+          address = item.pushAddress;
+        }
+        const plan = { confirm: true };
+        let where = "";
+        if (action === "push") {
+          Object.assign(plan, { upstream, expect, endpoint });
+          where = `\n${tr("Push")}: ${expect}` + (address ? `\n${address}` : "");
+        } else if (action === "pull" && info.pull_source) {
+          const { remote, ref, address } = info.pull_source;
+          plan.pull_source = info.pull_source;
+          where = `\n${tr("Pull")}: ${remote}/${ref.slice("refs/heads/".length)}` + (address ? `\n${address}` : "");
+        }
+        const note = tr("Use this branch's configured remote? Git credentials and hooks are used. "
+          + "Pull is fast-forward only; push never force-pushes.");
+        if (await danger(cap(action), note + where, cap(action))) {
+          await op(action, plan, info);
         }
       };
       const summary = el("span", "git-branch");
@@ -1510,10 +1527,10 @@
       search.oninput = filterBranches;
       const stillHere = cwd => active(branchTools) && view.session === sid && view.state?.cwd === cwd;
       branchTools.append(searchField, ...checkoutActions("branch", "New branch", async () => {
-        const cwd = data.cwd;
+        const target = data;
         const name = await askText(tr("New branch"), tr("Branch name"), "",
           { action: tr("Create") });
-        if (name && stillHere(cwd)) await op("branch-new", { branch: name });
+        if (name && stillHere(target.cwd)) await op("branch-new", { branch: name }, target);
       }, () => addCleanupDraft(sid, branchTools, data.cwd, "git-cleanup-context", gitCleanupDraft)));
       let updateFiles;
       const views = {
@@ -1607,16 +1624,16 @@
           selection.append(panelAction("plus", "Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
             panelAction("minus", "Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
             panelAction("rewind", "Discard unstaged…", async () => {
-              const paths = selectedPaths("discard");
+              const target = data, paths = selectedPaths("discard");
               if (await danger("Discard unstaged changes?", paths.join("\n"), "Discard"))
-                await op("discard", { paths, confirm: true });
+                await op("discard", { paths, confirm: true }, target);
             }, "danger"));
           content.replaceChildren(list, selection, detail);
           const commit = panelAction("git", "Commit staged", async () => {
+            const target = data, said = message.input.value;
             if (!await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
               + "Only the index is committed.", "Commit")) return;
-            const said = message.input.value;
-            await op("commit", { message: said });
+            await op("commit", { message: said }, target);
             if (message.input.value === said) message.input.value = "";
           });
           const line = row(message.wrap, commit);
@@ -1665,17 +1682,18 @@
             }
             tools.append(
               iconButton("gitmerge", tr("Merge…"), async () => {
-                const { cwd, branch: target, node, branch_commits } = data;
-                const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
-                if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
-                  await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
-                    expected_branch: target, expected_node: node });
+                const target = data;
+                const question = tr("Merge $1 into $2?", branch, target.branch || tr("Detached HEAD"));
+                if (await danger("Merge branch?", question, "Merge") && stillHere(target.cwd)) {
+                  await op("merge", { branch: `refs/heads/${branch}`, source_node: target.branch_commits[branch] },
+                    target);
                 }
               }, "ref-merge checkout-write"),
               iconButton("trash", tr("Delete…"), async () => {
+                const target = data;
                 const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
                 if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
-                  await op("branch-delete", { branch, confirm: true });
+                  await op("branch-delete", { branch, confirm: true }, target);
                 }
               }, "ref-remove"));
           }
@@ -1790,12 +1808,10 @@
         more.hidden = matches.length <= limit;
       }, "act-more");
       bar.append(tabs, all);
-      const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
-      const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
       // failed ones wait here until looked at, as the unread do: reviewed, they leave, and All still lists them
       const tests = { answers: (s) => s.question_count > 0, running: (s) => s.busy,
-        failed: (s) => failed(s) && unread(s), unread, all: () => true };
+        failed: (s) => failed(s) && unreadRow(s), unread: unreadRow, all: () => true };
       const ago = (ts) => {
         const m = Math.round(Math.max(Date.now() / 1000 - ts, 0) / 60);
         return m < 1 ? tr("just now") : m < 60 ? tr("$1 min ago", m)
@@ -1846,7 +1862,7 @@
         const actions = el("div", "act-actions");
         main.append(title, sub, now);
         card.append(dot, main, side, actions);
-        const go = () => openSession(s.id);
+        const go = () => openSession(s.id, { activityPanel: body });
         card.addEventListener("click", (event) => { if (!event.target.closest("button")) go(); });
         card.addEventListener("keydown", (event) => {
           if (event.key === "Enter" && event.target === card) { event.preventDefault(); go(); }
@@ -1857,7 +1873,8 @@
         const [dot, main, side, actions] = card.children;
         const [title, sub, now] = main.children;
         const answering = filter === "answers";
-        const kind = answering ? "answers" : s.busy ? "working" : failed(s) ? "failed" : unread(s) ? "unread" : "idle";
+        const kind = answering ? "answers" : s.busy ? "working" : failed(s) ? "failed"
+          : unreadRow(s) ? "unread" : "idle";
         if (card.dataset.kind !== kind) {
           card.dataset.kind = kind;
           dot.className = `act-dot ${kind}`;
@@ -1939,7 +1956,7 @@
         // Prioritize questions on open, but never interrupt someone browsing another tab on a refresh.
         const answers = items.some(tests.answers);
         if (first || (filter === "answers" && !answers)) {
-          filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
+          filter = answers ? "answers" : !items.some(tests.running) && items.some(unreadRow) ? "unread" : "running";
         }
         if (first) body.replaceChildren(bar, list, more);
         first = false;
@@ -3533,11 +3550,14 @@
       name.setAttribute("aria-label", tr("Skill name"));
       content.input.rows = 14;
       content.input.placeholder = "---\nname: release-notes\ndescription: Write release notes from the git log\n---\n";
-      let editing = false;
-      const sheet = el("div", "settings-block skill-editor");
+      let originalName;
+      const sheet = el("div", "settings-block skill-editor"), problem = el("div");
       sheet.hidden = true;
       const edit = (skill) => {
-        name.value = skill ? skill.name : ""; content.input.value = skill ? skill.text : ""; editing = Boolean(skill);
+        problem.replaceChildren();
+        originalName = skill?.name || "";
+        name.value = originalName;
+        content.input.value = skill?.text || "";
         sheet.hidden = false;
         (skill ? content.input : name).focus();
       };
@@ -3561,14 +3581,16 @@
           }
         }, "danger")));
       const nameRow = card(tr("Name"), tr("Letters, digits and dashes"), name);
-      sheet.append(el("h3", "", tr("Write a skill")), nameRow, content.wrap,
+      sheet.append(el("h3", "", tr("Write a skill")), nameRow, content.wrap, problem,
         actions(tr("Review a skill before you save it: conversations follow it."),
           button(tr("Cancel"), () => { sheet.hidden = true; }, "quiet-btn"),
           button(tr("Save skill"), async () => {
-            const exists = data.items.some((s) => s.name === name.value.trim());
-            if (exists && !editing && !await danger("Replace skill?", "New conversations can discover these "
-              + "instructions.", "Replace")) return;
-            await post("skill", { name: name.value.trim(), text: content.input.value, replace: editing || exists });
+            const target = name.value.trim();
+            const exists = data.items.some((s) => s.name === target);
+            if (exists && target !== originalName && !await danger("Replace skill?",
+              "New conversations can discover these instructions.", "Replace")) return;
+            try { await post("skill", { name: target, text: content.input.value, replace: exists }); }
+            catch (error) { problem.replaceChildren(text(tr(error.message), "wb-error")); return; }
             await loadCommands(); await open("skills"); toast("Skill saved");
           }, "ink")));
       body.replaceChildren(heading(tr("Your skills"),
@@ -3615,11 +3637,9 @@
           seg([["comfortable", "Comfortable"], ["compact", "Compact"]], prefs.density,
             (v) => { change("density", v); open("appearance"); })),
         ...widthControls(change),
-        el("h3", "", tr("Conversation tree underlines")),
-        decay("treeMinutes", tr("Time decay"),
-          tr("Right line: time since the last reply ended"), tr("min")),
-        decay("treeClicks", tr("Click decay"),
-          tr("Left line: clicks on other conversations"), tr("clicks")),
+        el("h3", "", "Conversation tree underlines"),
+        decay("treeMinutes", "Time decay", "Right line: time since the last reply ended", "min"),
+        decay("treeClicks", "Click decay", "Left line: clicks on other conversations", "clicks"),
         el("h3", "", "Text"),
         card("Font", "Of conversations and the message box", font),
         card("Font size", "", fontSize),
@@ -3669,14 +3689,19 @@
     async health(body) {
       const data = await request("health");
       if (!active(body)) return;
-      const draftError = window.freehandStorage?.error;
+      const draftError = text(window.freehandStorage?.error || "", "lede warn");
+      draftError.hidden = !draftError.textContent;
       const help = [];
       help.push(card(tr("Diagnostics"), tr("The service's state for a bug report, without your files or "
         + "keys"), button(tr("Copy diagnostics"),
         () => copy(JSON.stringify({ ...data, home: "[local user directory]", origin: location.origin,
           draft_error: window.freehandStorage?.error || null }, null, 2)))));
       help.push(card(tr("The message box"), tr("What you are writing is saved as you type"), button(tr("Flush drafts"), async () => {
-        keepDraft(); saveDrafts(); await window.freehandStorage.flush(); toast(tr("Drafts saved"));
+        keepDraft(); saveDrafts();
+        const saved = await window.freehandStorage.flush();
+        draftError.textContent = window.freehandStorage.error;
+        draftError.hidden = !draftError.textContent;
+        if (saved) toast(tr("Drafts saved"));
       }), button(tr("Export current draft"), () => {
         const blob = new Blob([JSON.stringify({ text: draftText(), files: view.files, images: view.images },
           null, 2)], { type: "application/json" });
@@ -3717,7 +3742,7 @@
           size(data.ui_bytes), data.terminals), value(tr("$1 free",
             size(data.disk_free)))),
         config,
-        ...(draftError ? [text(draftError, "lede warn")] : []),
+        draftError,
         el("h3", "", tr("Help")), ...help);
     },
   };
@@ -3744,14 +3769,14 @@
     }
   }, true);
   function widthControls(change) {
-    const title = tr("Conversation width");
+    const title = "Conversation width";
     const current = conversationWidth();
     const custom = el("input");
     custom.type = "number";
     custom.min = "320";
     custom.max = "4096";
     custom.value = String(current === "full" ? defaultWidth : current);
-    const customTitle = tr("Custom width (px)");
+    const customTitle = "Custom width (px)";
     custom.setAttribute("aria-label", customTitle);
     const row = card(customTitle, "320–4096 px", custom);
     const apply = (value) => {
@@ -3767,8 +3792,8 @@
       if (validWidth(custom.valueAsNumber)) apply(custom.valueAsNumber);
     });
     custom.addEventListener("blur", () => { custom.value = String(conversationWidth()); });
-    const choices = widths.map((n) => [String(n), `${n} px` + (n === defaultWidth ? tr(" (default)") : "")]);
-    choices.push(["full", tr("Full width")], ["custom", tr("Custom")]);
+    const choices = widths.map((n) => [String(n), `${n} px`]);
+    choices.push(["full", "Full width"], ["custom", "Custom"]);
     const selected = current === "full" || widths.includes(current) ? String(current) : "custom";
     row.hidden = selected !== "custom";
     const picker = select(choices, selected, (value) => {
@@ -3776,8 +3801,10 @@
       if (row.hidden) apply(value === "full" ? value : Number(value));
       else { apply(custom.valueAsNumber); custom.focus(); custom.select(); }
     });
+    // A separate text node lets the language switch translate just the suffix.
+    picker.querySelector(`option[value="${defaultWidth}"]`).append(" (default)");
     picker.setAttribute("aria-label", title);
-    return [card(title, tr("Maximum width of messages and the message box"), picker), row];
+    return [card(title, "Maximum width of messages and the message box", picker), row];
   }
 
   function applyAppearance() {

@@ -117,6 +117,7 @@ def test_repeated_timeouts_disable_snapshots_permanently(tmp_path, monkeypatch):
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(snapshots.subprocess, "run", always_timeout)
+    (snaps.workdir / "a.txt").write_text("v2\n")  # Only changed files need git add.
     assert snaps.checkpoint("slow 1") is None
     assert snaps.disabled and "until the next checkpoint succeeds" in snaps.disabled
     assert snaps.checkpoint("slow 2") is None

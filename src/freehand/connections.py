@@ -402,9 +402,21 @@ def move_session(agent: Any, changes: dict, removed: list[str]) -> bool:
     context_limits.apply_override(agent.cfg, changes, removed)
     before, provider = agent.cfg.get("connection_id"), changes["provider"]
     converted = provider != agent.provider.name
+    # Keep the session lock across publication and activation. A failed config write must never route
+    # the next message to a connection that the user was told could not be selected.
+    path = agent.h / "config.json"
+    original = json.loads(osutil.read_text(path))
+    cfg = {**original, **changes}
+    for key in removed:
+        cfg.pop(key, None)
+    session._atomic_write_json(path, cfg)
     if converted:
-        agent.switch_api(changes["model"], provider,
-                         **{k: v for k, v in changes.items() if k not in ("model", "provider")})
+        try:
+            agent.switch_api(changes["model"], provider,
+                             **{k: v for k, v in changes.items() if k not in ("model", "provider")})
+        except (OSError, ValueError):
+            session._atomic_write_json(path, original)
+            raise
     else:
         if hasattr(agent.provider, "close"):
             agent.provider.close()                       # a connection kept open belongs to the old address
@@ -416,14 +428,6 @@ def move_session(agent: Any, changes: dict, removed: list[str]) -> bool:
         agent.cfg.pop(key, None)
     agent.journal("connection_switch", model=changes["model"], before=before, after=changes["connection_id"])
     return converted
-
-
-def write_session_route(path: Path, changes: dict, removed: list[str]) -> None:
-    cfg = json.loads(osutil.read_text(path))
-    cfg.update(changes)
-    for key in removed:
-        cfg.pop(key, None)
-    session._atomic_write_json(path, cfg)
 
 
 def models(request: dict, cwd: Path) -> dict:

@@ -13,7 +13,7 @@ import uuid
 import zipfile
 
 from freehand import session
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 
 
 _LOCK = threading.RLock()
@@ -112,18 +112,24 @@ def _sync(folder: Path, config: dict, adding: bool) -> None:
                 raise
 
 
-def _libraries():
+def _libraries(errors: list[dict] | None = None):
     for path in sorted(_root().glob('*/config.json')):
-        yield path.parent, _config(path.parent)
+        try:
+            config = _config(path.parent)
+        except (OSError, ValueError) as exc:
+            if errors is not None:
+                errors.append(dict(id=path.parent.name, error=str(exc)))
+            continue
+        yield path.parent, config
 
 
-def _list() -> list[dict]:
-    result = []
-    for folder, config in _libraries():
+def _list() -> dict:
+    result, errors = [], []
+    for folder, config in _libraries(errors):
         total = sum(1 for _ in session.skills_in(folder / 'skills', 'network'))
         result.append(dict(id=folder.name, name=config['name'], description=config['description'], url=config['url'],
                            total=total, enabled=config.get('enabled', True)))
-    return sorted(result, key=lambda lib: lib['name'].casefold())
+    return {'libraries': sorted(result, key=lambda lib: lib['name'].casefold()), 'errors': errors}
 
 
 def _change_library(action: str, data: dict) -> None:
@@ -156,11 +162,14 @@ def manage(data: dict) -> dict:
         _sync(_library(uuid.uuid4().hex), config, True)
     elif action == 'update':
         folder = _library(data.get('id'))
-        _sync(folder, _config(folder), False)
+        # The cache folder itself is swapped at publication. Serialize downloads on a stable sibling instead.
+        with folder.with_suffix('.lock').open('a+') as lock:
+            osutil.lock(lock)
+            _sync(folder, _config(folder), False)
     with _LOCK:
         if action not in ('list', 'add', 'update'):
             _change_library(action, data)
-        return {'libraries': _list()}
+        return _list()
 
 
 def commands(*, for_model: bool = False) -> list[dict]:
@@ -178,6 +187,7 @@ def commands(*, for_model: bool = False) -> list[dict]:
                     items.append((name, prefix, folder.name, skill, library))
     counts = Counter(name for name, *_ in items)
     qualified = Counter((prefix.lower(), name) for name, prefix, *_ in items)
+    packages = Counter((key, name) for name, _, key, *_ in items)
     result = []
     for name, prefix, key, skill, library in items:
         # Resolve collisions before filtering so references keep the same names as the composer.
@@ -185,6 +195,10 @@ def commands(*, for_model: bool = False) -> list[dict]:
             continue
         if qualified[prefix.lower(), name] > 1:
             prefix += '-' + key[:8]
+        if packages[key, name] > 1:
+            # Keep the package identity stable across updates and case-insensitive command lookup.
+            leaf = Path(skill['path']).parent.name
+            prefix += '-' + (leaf if re.fullmatch('[a-z0-9][a-z0-9_-]*', leaf) else '_' + leaf.encode().hex())
         token = f'{prefix}/{name}' if counts[name] > 1 else name
         result.append(dict(name=token, kind='skill', path=skill['path'],
                            description=f"[{library}] {skill['description']}"[:200]))

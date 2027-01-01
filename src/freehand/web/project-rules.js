@@ -74,7 +74,7 @@ function renderRules(section, controls, project, rules, current, tr) {
     if (file === target) targetText = error ? undefined : text;
     draw();
   }
-  function picker(selected = name, dirty) {
+  function picker(selected = name, field) {
     const select = el('select', 'raw');
     select.setAttribute('aria-label', tr('Rule file'));
     for (const file of new Set([...files, selected])) select.add(new Option(file, file));
@@ -82,9 +82,7 @@ function renderRules(section, controls, project, rules, current, tr) {
     select.onchange = guard(async () => {
       const next = select.value;
       select.value = selected;
-      if (dirty?.() && !await confirmDialog(tr('Discard changes?'),
-        tr('Switching files will discard your edits.'),
-        tr('Discard'), { danger: true })) return;
+      if (field && !await field.confirmDiscard(tr('Switching files will discard your edits.'))) return;
       if (current()) await busy(() => load(next));
     });
     return select;
@@ -94,12 +92,14 @@ function renderRules(section, controls, project, rules, current, tr) {
     field.setAttribute('aria-label', file);
     field.value = old ?? '';
     const initial = field.value;
+    field.confirmDiscard = (detail = file) => field.value === initial
+      || confirmDialog(tr('Discard unsaved changes?'), detail, tr('Discard'), { danger: true });
     const cancel = panelButton('close', tr('Cancel'));
     const submit = panelButton('save', tr('Save'), 'btn ink');
     cancel.onclick = draw;
     submit.onclick = guard(() => save({ name: file, text: field.value, previous: old }));
     add.hidden = true;
-    tools.replaceChildren(picker(file, () => field.value !== initial), cancel, submit);
+    tools.replaceChildren(picker(file, field), cancel, submit);
     content.className = 'wb-field';
     content.replaceChildren(field);
     field.focus();

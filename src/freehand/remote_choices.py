@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from freehand import gitflow, hgflow, hgremote, hgshares, session
 from freehand.vcs import hg_root
-from freehand.workbench import endpoint, git, git_root, push_target, read_git, read_json, require
+from freehand.workbench import endpoint, git, git_root, push_target, read_git, require
 
 
 STALE = 'Remote or branch changed. Refresh first. 远端或分支已改变，请刷新。'
@@ -42,6 +42,9 @@ def git_targets(root: Path, branch: str, remotes: list[str]) -> tuple[str, str, 
             # Native Git inherits a pull remote for pushes. Keep an incomplete pair separate until both are chosen.
             pending = gitflow._try(root, 'config', '--local', '--get', f'branch.{branch}.freehandRemote')
             direction, _, value = pending.partition(' ')
+            # A deleted choice is not consent to the only remaining remote.
+            if pending == 'none' or (value and value not in remotes):
+                return '', '', branch
             if value and direction in ('push', 'pull'):
                 return (value, '', branch) if direction == 'push' else ('', value, branch)
             remote = remotes[0] if len(remotes) == 1 else ''
@@ -54,9 +57,17 @@ def _hg_settings(main: Path) -> Path:
     return hgshares.registry(main).with_suffix('.remotes.json')
 
 
+def _hg_preferences(path: Path) -> dict:
+    def valid(branch, row):
+        return (branch and row.keys() == {'push', 'pull'}
+                and all(isinstance(v, str) and (not v or hgremote.NAME.fullmatch(v)) for v in row.values()))
+
+    return hgshares.read_records(path, valid)
+
+
 def hg_targets(main: Path, branch: str, paths: dict) -> tuple[str, str]:
     # Hg has no per-named-branch counterpart of Git's branch.remote.
-    choices = read_json(_hg_settings(main)).get(branch, {})
+    choices = _hg_preferences(_hg_settings(main)).get(branch, {})
     default = 'default' if 'default' in paths else next(iter(paths)) if len(paths) == 1 else ''
     push = 'default-push' if 'default-push' in paths else default
     return choices.get('push', push), choices.get('pull', default or push)
@@ -71,6 +82,7 @@ def _git_address(root: Path, name: str) -> dict:
     if re.fullmatch(r'git@[\w.-]+:[\w./-]+', url):
         safe = url
     return {'name': name, 'address': safe, 'pushAddress': display_address(push.split('\n')[0]),
+            'pushEndpoint': gitflow.endpoint(push) if '\n' not in push else '',
             'editable': editable and safe == url, 'version': hashlib.sha256(f'{url}\0{push}'.encode()).hexdigest()}
 
 
@@ -118,6 +130,14 @@ def configure(root: Path, data: dict, *, main: Path | None = None) -> dict:
     require(item, STALE, 409)
     if not main:
         gitflow.remote_name(name, [row['name'] for row in info['items']])
+        if data['action'] == 'remote-remove':
+            # Git removes its own branch tracking keys, but not our branch-local partial choices.
+            keys = gitflow._try(root, 'config', '--local', '--name-only', '--get-regexp',
+                                r'^branch\..*\.freehandremote$', rf'^(push|pull) {re.escape(name)}$')
+            out = git(root, 'remote', 'remove', '--', name)
+            for key in keys.splitlines():
+                git(root, 'config', '--local', key, 'none')
+            return {'output': out}
     if data['action'] == 'remote-edit':
         url = data.get('url')
         require(item['editable'], STALE, 409)
@@ -132,7 +152,7 @@ def configure(root: Path, data: dict, *, main: Path | None = None) -> dict:
     selected = {key: name if direction in (key, 'both') else info[key] for key in ('push', 'pull')}
     if main:
         path = _hg_settings(root if info['private'] else main)
-        prefs = read_json(path)
+        prefs = _hg_preferences(path)
         prefs[branch] = selected
         session._atomic_write_json(path, prefs)
     else:

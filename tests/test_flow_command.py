@@ -412,3 +412,83 @@ def test_manager_controls_flow_and_resumes_before_next_task(board, flow, manager
     wait_until(lambda: not board.state()['active'])
     assert workflow.RESUME in str(board.fake.requests[1]['input'])
     assert len(board.fake.requests) == 3 and board.task(a)['stage'] == board.task(b)['stage'] == 'done'
+
+
+def test_start_receipt_with_and_without_a_queue_head(board, manager):
+    def start():
+        return board.client.request('/api/workbench/flow', dict(session=manager, op='start'))
+
+    assert start() == (200, dict(flow=board.flow, active=False, running=None))
+    assert not board.fake.requests
+    task = board.create()
+    board.queue(task)
+    release = threading.Event()
+    board.fake.script[0] = lambda _: release.wait(20) and [say('done')]
+    try:
+        assert start() == (200, dict(flow=board.flow, active=True, running=task))
+        wait_until(lambda: board.fake.requests)
+        assert board.task(task)['stage'] == 'running' and start()[0] == 409
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(task)['stage'] == 'done' and len(board.fake.requests) == 1
+
+
+@pytest.mark.parametrize('operation', ['first', 'before', 'after', 'last', 'cancel', 'pause'])
+def test_manager_changes_waiting_head_before_its_reply(board, flow, manager, operation):
+    first, busy, next_task = [board.create() for _ in range(3)]
+    finish, reply, release = [threading.Event() for _ in range(3)]
+    board.fake.script[:] = [lambda _: finish.wait(20) and [say('first')],
+                            lambda _: reply.wait(20) and [say('prepared')],
+                            lambda _: release.wait(20) and [say('next')], [say('last')]]
+    board.queue(first)
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        flow(manager, 'send', busy, text='prepare the old head')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        board.queue(busy)
+        board.queue(next_task)
+        finish.set()
+        wait_until(lambda: any(r.get('waiting') for r in board.state()['rows']))
+        if operation == 'pause':
+            flow(manager, 'pause')
+            flow(manager, 'queue', next_task, '--first')
+            assert board.state()['held'] and board.task(next_task)['stage'] == 'queued'
+        else:
+            args = {'first': ('queue', next_task, '--first'), 'before': ('queue', next_task, '--before', busy),
+                    'after': ('queue', busy, '--after', next_task), 'last': ('queue', busy, '--last'),
+                    'cancel': ('move', busy, 'prep')}
+            flow(manager, *args[operation])
+            assert board.task(next_task)['stage'] == 'running'
+            wait_until(lambda: len(board.fake.requests) == 3)
+        reply.set()
+        board.client.hub.controller(busy).worker.join(5)
+    finally:
+        finish.set()
+        reply.set()
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    assert len(board.fake.requests) == (2 if operation == 'pause' else 3 if operation == 'cancel' else 4)
+
+
+def test_failed_queue_with_run_preserves_message_and_mode(board, manager, monkeypatch):
+    task = board.create()
+    board.post('move', id=task, stage='done')
+    before = board.task(task), board.config(task), board.state()['order']
+    write = session._atomic_write_json
+
+    def fail_order(path, data):
+        if path.name == 'conversation-tree.json':
+            raise OSError('queue unavailable')
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, '_atomic_write_json', fail_order)
+        code, _ = board.client.request('/api/workbench/flow', dict(session=manager, op='queue', target=task,
+                                                                  run='not accepted'))
+        assert code == 500
+    assert (board.task(task), board.config(task), board.state()['order']) == before
+    assert board.client.hub.controller(task).workflow_stage == 'done'
+    board.post('start')
+    assert not board.fake.requests

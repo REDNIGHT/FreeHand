@@ -323,10 +323,10 @@ A model may return nothing when no natural follow-up is implied; suggestions are
 
 ### Optional context compaction
 
-Context remains model-managed by default: Freehand does not summarize or remove history on a schedule. The one
-exception is a last-resort fallback, described below, for a context that would no longer fit the model's window.
-To opt into rolling automatic summaries, use **Settings → Context** in the browser or desktop app, or add this
-object to `~/.freehand/config.json` for new sessions:
+This build enables automatic compaction for new interactive conversations at 80% of the model window.
+Print mode defaults to off. **Settings → Context** controls defaults; the conversation panel changes only that
+conversation. A percentage is resolved once to a token count, not recalculated on each model switch. The last-resort
+fallback below also applies when automatic compaction is off. To set a fixed limit for new sessions, for example:
 
 ```json
 {
@@ -341,8 +341,9 @@ object to `~/.freehand/config.json` for new sessions:
 
 | Key inside `compaction` | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | opt into automatic summaries; `false` preserves model-managed context |
-| `threshold_tokens` | `null` | fixed absolute token threshold; `null` uses the model window minus reserve |
+| `enabled` | interactive `true`, print `false` | enable automatic summaries |
+| `threshold_percent` | interactive `80` | percentage (0, 100]; mutually exclusive with `threshold_tokens` |
+| `threshold_tokens` | not set | fixed token threshold; explicit `null` uses the model window minus reserve |
 | `reserve_tokens` | `16384` | headroom below the model's context window, not the summary's output length |
 | `keep_recent_tokens` | `20000` | recent tokens retained, rounded to safe message boundaries |
 | `model_overrides` | `{}` | token-budget overrides keyed by exact `provider/model` |

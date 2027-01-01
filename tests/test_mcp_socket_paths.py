@@ -21,3 +21,26 @@ def test_short_ascii_home_keeps_its_private_socket_directory(monkeypatch):
     monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
     path = mcp._socket_path("server", {"command": "fake"})
     assert path.parent == Path("/home/test/.freehand/mcp")
+
+
+def test_long_instance_and_temp_paths_support_a_real_unix_socket(tmp_path, monkeypatch):
+    import socket
+    import stat
+    import pytest
+
+    if os.name != 'posix' or not hasattr(socket, 'AF_UNIX'):
+        pytest.skip('requires a Unix socket')
+    folder = tmp_path / ('数据' * 20)
+    folder.mkdir()
+    monkeypatch.setattr(mcp.tempfile, 'gettempdir', lambda: str(folder))
+    monkeypatch.setattr(mcp.auth, 'home', lambda: folder / 'first')
+    spec = {'command': 'fake', 'cwd': str(tmp_path)}
+    path = mcp._socket_path('worker', spec)
+    assert len(os.fsencode(path)) <= 96
+    assert path == mcp._socket_path('worker', spec)
+    assert stat.S_IMODE(path.parent.stat().st_mode) & 0o077 == 0
+    monkeypatch.setattr(mcp.auth, 'home', lambda: folder / 'second')
+    assert path != mcp._socket_path('worker', spec)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(path))
+        path.unlink()

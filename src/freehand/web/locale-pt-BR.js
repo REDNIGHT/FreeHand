@@ -9,6 +9,10 @@ export default {
   "Comment on line $1": "Comentar na linha $1",
   "$1 · $2 characters, sent with the message": "$1 · $2 caracteres, enviados com a mensagem",
   "$1 · $2 character, sent with the message": "$1 · $2 caractere, enviado com a mensagem",
+  "Remove the image $1": "Remover a imagem $1",
+  "Contents · $1": "Conteúdo · $1",
+  "$1 chars": "$1 caracteres",
+  "Using $1": "Em uso: $1",
   "$1 model found.": "$1 modelo encontrado.",
   "Commit $1 changed file on $2": "Fazer commit de $1 arquivo alterado em $2",
   "Push $1 commit to $2": "Enviar $1 commit para $2",
@@ -1262,6 +1266,9 @@ export default {
   "Signed in with your Copilot subscription.": "Sessão iniciada com sua assinatura do Copilot.",
   "Silence before reconnecting": "Tempo sem atividade antes de reconectar",
   "Skill name": "Nome da habilidade",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Use um nome de habilidade não reservado de 1 a 40 caracteres (A–Z, a–z, 0–9, _, -), começando com "
+      + "uma letra ou um dígito.",
   "Skill saved": "Habilidade salva",
   "Skills": "Habilidades",
   "Skip": "Pular",
@@ -1335,6 +1342,12 @@ export default {
   "The $1 could not report your limits.": "Não foi possível obter seus limites por meio de $1.",
   "The $1 is installed but not signed in.": "$1 está instalado, mas nenhuma conta está conectada.",
   "The branch the work is on": "A branch em que o trabalho é feito",
+  "Cannot read $1. The index was not overwritten.": "Não foi possível ler $1. O índice não foi sobrescrito.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Reversão incompleta. Algumas alterações podem ter sido salvas. Verifique a conversa, os arquivos e "
+      + "o índice de reversão.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "A conversa foi revertida e salva, mas o índice não foi salvo. A restauração de arquivos está bloqueada.",
   "The checkpoint changed. Review the latest changes and try again.":
     "O ponto de verificação mudou. Revise as alterações mais recentes e tente novamente.",
   "The command that starts it, or its address": "O comando para iniciá-lo ou o endereço dele",
@@ -1736,24 +1749,23 @@ export default {
   "Acceptance testing": "Testes de aceitação",
   "Architecture": "Arquitetura",
   "Cleanup": "Limpeza",
-  "Compare": "Comparar",
   "Debugging": "Depuração",
   "Task dispatch": "Distribuição de tarefas",
   "Documentation": "Documentação",
-  "Project exploration": "Explorar projeto",
   "Handoff": "Transferência",
   "Impact analysis": "Análise de impacto",
   "Initialization": "Inicialização",
-  "Technical investigation": "Investigação técnica",
+  "Investigation and analysis": "Investigação e análise",
   "Logic review": "Revisão de lógica",
   "Performance optimization": "Otimização de desempenho",
-  "Quality assurance": "Garantia de qualidade",
+  "Exploratory testing": "Testes exploratórios",
   "Refactoring": "Refatoração",
   "Regression check": "Verificação de regressões",
   "Release check": "Verificação da versão",
   "Code review": "Revisão de código",
   "Simple design": "Design simples",
   "Code simplification": "Simplificar código",
+  "Skill creation": "Criar habilidade",
   "Test-driven development": "Desenvolvimento orientado a testes",
   "Testing": "Testes",
   "Test review": "Revisão de testes",
@@ -2042,7 +2054,7 @@ export default {
   "Choose another project to reorder.": "Escolha outro projeto para reordenar.",
   "Choose different names for the branch and bookmark.": "Escolha nomes diferentes para a branch e marcador.",
   "Clean working folder": "Limpar a pasta de trabalho",
-  "Click decay": "Clique em Decay",
+  "Click decay": "Cliques até desaparecer",
   "Close branch": "Fechar branch",
   "Close branch?": "Fechar branch?",
   "Close integrated terminals in this worktree first.":
@@ -2078,7 +2090,7 @@ export default {
   "Conversation info": "Informações da conversa",
   "Conversation mode": "Modo de conversa",
   "Conversation moved to trash and worktree removed": "Conversação movida para lixo e árvore de trabalho removida",
-  "Conversation tree underlines": "Árvore de conversa sublinha",
+  "Conversation tree underlines": "Sublinhados na árvore de conversas",
   "Conversation view": "Vista de conversação",
   "Conversation width": "Largura da conversa",
   "Copy source": "Copiar código-fonte",
@@ -2115,7 +2127,7 @@ export default {
   "Duties": "Funções",
   "Earlier turns": "Turnos anteriores",
   "Edit library": "Editar biblioteca",
-  "Effective threshold": "Limite efectivo",
+  "Effective threshold": "Limite efetivo",
   "Empty node": "Nó vazio",
   "Enable next-question suggestions?": "Ativar sugestões para a próxima pergunta?",
   "Enter 80% or a token count. Empty: window minus headroom.": "Escreva 80% ou uma contagem de tokens.",
@@ -2123,7 +2135,7 @@ export default {
   "Enter a token count or a percentage.": "Digite uma contagem de tokens ou uma percentagem.",
   "Expand child conversations": "Expanda sub-conversas",
   "External": "Externo",
-  "Fallback threshold": "Prazo de recuperação",
+  "Fallback threshold": "Limite de reserva",
   "Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.":
     "Avance rápido quando possível no mesmo ramo. Caso contrário, verifique e cometa a fusão você mesmo.",
   "Fast-forwarded": "Forward rápido",
@@ -2185,7 +2197,7 @@ export default {
   "Keep all files on disk. Verify and trust both folders before deleting.":
     "Mantenha todos os ficheiros no disco. Verifique e confie nas duas pastas antes de excluí-las.",
   "Keep bookmark": "Mantenha o marcador",
-  "Keep recent verbatim": "Manter o texto recente literal",
+  "Keep recent verbatim": "Manter as mensagens recentes sem alterações",
   "Last context usage": "Último uso do contexto",
   "Last refresh": "Última atualização",
   "Last refresh: ": "Última atualização: ",
@@ -2222,7 +2234,7 @@ export default {
   "Merging": "Mesclando",
   "Minutes": "Minutos",
   "Missing or invalid decision": "Decisão em falta ou inválida",
-  "Model threshold (tokens)": "Número de unidades de referência (tons)",
+  "Model threshold (tokens)": "Limite do modelo atual (tokens)",
   "Moving an Hg Share to the system Trash requires gio.": "Para mover um Hg Share para a lixeira, é necessário o gio.",
   "Moving an Hg Share to the system Trash requires macOS 15 or later.":
     "Para mover um Hg Share para a lixeira, é necessário o macOS 15+.",
@@ -2283,7 +2295,7 @@ export default {
   "Off: the fixed threshold is ignored. Compaction may still run near the limit.":
     "Desligado: o limite fixo é ignorado. A compressão de contexto pode ainda ser executada perto do limite.",
   "On conflict, ask AI in this chat to take over.": "Em caso de conflito, peça à IA nesta conversa para assumir.",
-  "On overflow": "Em desbordamento",
+  "On overflow": "Ao exceder o limite",
   "One loop, one bash tool, and a transcript the model edits itself.":
     "Um loop, uma ferramenta bash e uma transcrição que o modelo edita sozinho.",
   "One wake": "Uma vez",
@@ -2381,7 +2393,8 @@ export default {
     "Salvo em percentagem, recalculado na alteração do modelo se a janela for conhecida, limitado pelo "
       + "espaço para a cabeça.",
   "Saved as tokens. Leave blank for the window minus headroom.":
-    "Deixe em branco para a janela menos espaço para a cabeça.",
+    "Salvo como número de tokens. Deixe em branco para usar o tamanho da janela de contexto menos a "
+      + "margem de reserva.",
   "Saved duties, memory and eligible skill references are shared with AI each turn.":
     "As tarefas salvas, a memória e as referências de habilidades elegíveis são compartilhadas com a IA "
       + "a cada turno.",
@@ -2413,12 +2426,12 @@ export default {
     "Compartilhado por todas as árvores de trabalho do Git.",
   "Show project settings": "Mostrar configurações do projeto",
   "Show the side panel": "Mostrar o painel lateral",
-  "Show turns": "Mostrar voltas",
+  "Show turns": "Mostrar turnos",
   "Skip if busy": "Pular se ocupada",
   "Skip if the conversation is busy": "Pular se a conversa estiver ocupada",
   "Skip once, then pause.": "Salta uma vez e depois faz uma pausa.",
   "Sort": "Ordenar",
-  "Sources": "Fontes",
+  "Task folders": "Pastas de tarefas",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Começa uma conversa primeiro, e depois liga o modo Bot para aqui.",
   "Start a conversation to schedule a wake.": "Comece uma conversa para agendar uma mensagem agendada.",
@@ -2484,18 +2497,18 @@ export default {
     "Pode haver custos extras. Cada sugestão envia o texto recente ao modelo da conversa em uma "
       + "solicitação separada, fora do contador de custos. O cancelamento não reembolsa tokens já cobrados. "
       + "As sugestões nunca são enviadas automaticamente.",
-  "Threshold (% of context window)": "Janela de contexto (%)",
+  "Threshold (% of context window)": "Limite (% da janela de contexto)",
   "Temporarily unavailable": "Temporariamente indisponível",
   "This bookmarked turn has changed.": "O turno marcado mudou.",
-  "Time decay": "Decaimento do tempo",
+  "Time decay": "Tempo até desaparecer",
   "Title": "Título",
   "To do": "A fazer",
   "Too large to copy as PNG. Download the SVG instead.":
     "Muito grande para ser copiado como PNG. Baixe o SVG em vez disso.",
-  "Total turns": "Total de voltas",
+  "Total turns": "Total de turnos",
   "Tree": "Árvore",
   "Trigger": "Gatilho",
-  "Trigger threshold (tokens)": "Preço de transferência de fundos próprios (tons)",
+  "Trigger threshold (tokens)": "Limite de acionamento (tokens)",
   "Trust folder": "Carpeta de confiança",
   "Trust this Hg Share?": "Confiar neste Hg Share?",
   "Trust this Share to read its references": "Confie nesta Partilha para ler as referências",
@@ -2663,4 +2676,6 @@ export default {
       + "restaurado. Mova-os para outro local e tente novamente.",
   "Search sessions, projects and actions ($1)": "Pesquisar sessões, projetos e ações ($1)",
   "New conversation ($1)": "Nova conversa ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "O fluxo de trabalho está em execução. Pause-o para alterar esta worktree.",
 };

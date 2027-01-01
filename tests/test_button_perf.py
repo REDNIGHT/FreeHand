@@ -1,10 +1,17 @@
 """The ordinary suite checks the diagnostic tools only. The browser measurements are opt-in."""
+import shutil
+
+import pytest
+
+import button_perf as perf
 from button_perf import NEW, STOP, report, stats
+from freehand import conversation_branch
+
+chrome_page = perf.chrome_page
 
 
 def test_tree_probes_use_the_live_fold_and_conversation_controls(tmp_path, monkeypatch, chrome_binary):
     from contextlib import closing
-    import button_perf as perf
     from browser_ui import click
     from test_web_e2e import CDPPage
 
@@ -15,6 +22,32 @@ def test_tree_probes_use_the_live_fold_and_conversation_controls(tmp_path, monke
             click(page, button.selector)
             page.wait_for(f'({perf.PROBE})(null, null, null, {perf.check(button.done)})')
         assert not page.exceptions
+
+
+@pytest.mark.parametrize('vcs', ['git', 'hg'])
+def test_mainline_probe_recognizes_the_live_menu(tmp_path, monkeypatch, chrome_page, vcs):
+    if vcs == 'hg' and not shutil.which('hg'):
+        pytest.skip('Mercurial not installed')
+    root = tmp_path / vcs
+    scene = perf.scenario(root, monkeypatch, 3) if vcs == 'git' else perf.server_scene(root, monkeypatch)
+    with scene as setup:
+        client = setup[0]
+        if vcs == 'git':
+            perf.prepare(chrome_page, perf.PICKER_TARGETS, *setup)
+            assert not perf.measure(chrome_page, perf.PICKER_TARGETS)['error']
+            sid, opening, pick = setup[1], perf.TARGETS, perf.PICK_TARGET
+            prefs = {'target': 'feature/001'}
+        else:
+            share, = next(perf.mainline.hg_sizes(client))
+            sid = perf.history(client.hub.cwd, 'Source')
+            opening, pick = perf.HG_TARGETS, perf.HG_PICK
+            prefs = {'hg': dict(path=str(share), branch='default', bookmark='stable')}
+        controller = client.hub.controller(sid)
+        conversation_branch.save_merge(controller.dir, prefs)
+        perf.target_page(chrome_page, client, sid, pick)
+        assert not perf.measure(chrome_page, opening, 40000)['error']
+        assert not perf.select_target(chrome_page, pick, controller)['error']
+        assert not chrome_page.exceptions
 
 
 def test_nearest_rank_excludes_missing_but_keeps_zero():
@@ -37,7 +70,6 @@ def test_per_button_report_separates_same_frame_missed_feedback_and_incomplete_c
 
 
 def test_first_failure_keeps_partial_timing_and_all_later_attempts(monkeypatch):
-    import button_perf as perf
     from types import SimpleNamespace
 
     page = SimpleNamespace(call=lambda *_: None)
@@ -81,6 +113,9 @@ def test_share_check_records_even_validation_only_and_repeated_queries(tmp_path,
     monkeypatch.setattr(m.subprocess, 'run', lambda *args, **kw: None)
 
     def read(action, data):
+        if data['picker'] == 'hg-mainline-bookmarks':
+            (fourth / '.hg/sharedpath').exists()
+            return {'refs': []}
         assert action == 'checkout-picker' and data['picker'] == 'targets' and 'summary' not in data
         for path in (source, dest, dest):
             m.hgflow.current(path)
@@ -90,6 +125,9 @@ def test_share_check_records_even_validation_only_and_repeated_queries(tmp_path,
     bench = SimpleNamespace(get=read)
     with access.observe(monkeypatch, bench):
         assert bench.get('checkout-picker', dict(picker='targets'))['result']
+        bench.get('checkout-picker', dict(picker='hg-mainline-bookmarks'))
+        assert access.unrelated == [third] and access.bookmarks.touched == {fourth}
+        # The same path outside the explicit bookmark request still counts as an unrelated visit.
         assert not (fourth / '.hg/sharedpath').exists()
     assert access.requests == 1 and access.unrelated == [third, fourth]
     text = access.describe()
@@ -99,9 +137,6 @@ def test_share_check_records_even_validation_only_and_repeated_queries(tmp_path,
 
 
 def test_invalid_screenshot_destination_is_not_a_click_failure(tmp_path, monkeypatch):
-    import pytest
-    import button_perf as perf
-
     occupied = tmp_path / 'occupied'
     occupied.touch()
     monkeypatch.setenv('FREEHAND_UI_SCREENSHOTS', str(occupied))

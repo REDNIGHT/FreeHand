@@ -37,7 +37,8 @@ def send(hub, rid, spec):
             return
         c.listeners.remove(observe)
         status, reply = 'failed', ''
-        if event.get('not_sent'):
+        # Only a session-lock error returns the wake itself. Stop returns undelivered follow-ups.
+        if event.get('status') == 'error' and event.get('not_sent'):
             status = 'busy'
         elif event.get('status') in ('replied', 'done'):
             status = 'success'

@@ -125,7 +125,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   bar.append(quick, anchor);
   const remoteJobs = new Map();
   let actionsBusy = false;
-  let seq = 0, key = '', state, pending, summaryRead, showSummary;
+  let seq = 0, key = '', state, pending, bookmarkRead, summaryRead, showSummary;
   const name = () => state?.vcs === 'hg' ? tr('Mainline') : tr('Main branch');
   const none = () => tr('No mainline');
   const fallback = s => s?.pendingTarget || (s?.target === '' ? none() : tr('Mainline'));
@@ -234,6 +234,15 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     pending = { here, promise };
     return promise;
   }
+  function readBookmarks(here, data, force) {
+    // The main snapshot can finish before the menu is reopened. Share only its still-pending supplement.
+    const scope = JSON.stringify([here, data.root, data.mainRoot, data.refreshed]);
+    if (!force && bookmarkRead?.scope === scope) return bookmarkRead.promise;
+    const promise = get('checkout-picker', { cwd: data.cwd, picker: 'hg-mainline-bookmarks' },
+      AbortSignal.timeout(15000)).finally(() => { if (bookmarkRead?.promise === promise) bookmarkRead = null; });
+    bookmarkRead = { scope, promise };
+    return promise;
+  }
   async function update(s, apply) {
     const id = ++seq, here = placeKey(), cwd = view.state?.cwd;
     if (!view.session || (!apply && (!s?.repo || !s.branch))) return render(null);
@@ -310,10 +319,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           state.targets = data.refs.map(({ path, branch, bookmark }) => ({ path, branch, bookmark }));
           const summary = check || (moved && update(state));
           paint(true);
-          const extra = await get('checkout-picker', { cwd: data.cwd, picker: 'hg-mainline-bookmarks' },
-            AbortSignal.timeout(15000));
+          const extra = await readBookmarks(here, data, force);
           if (!current()) return;
-          if (extra.mainRoot !== data.mainRoot) throw new Error('Checkout changed');
+          if (extra.mainRoot !== data.mainRoot || data.mainRoot !== state.mainRoot || data.root !== state.root) {
+            throw new Error('Checkout changed');
+          }
           bookmarks = extra.refs;
           if (summary) {
             paint(true);
@@ -412,7 +422,6 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       const remote = pull ? plan.pullRemote : plan.remote;
       if (!remote) return control.remove();
       control.disabled = false;
-      const url = pull ? plan.pullUrl : plan.url;
       direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
       control.lastElementChild.before(icon('cloud'));
       const route = control.textContent;
@@ -449,6 +458,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
             : tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
               check.total, local, remote);
           const notice = pull ? `\n${tr('On conflict, ask AI in this chat to take over.')}` : '';
+          const url = s.vcs === 'hg' ? (pull ? plan.pullUrl : plan.url) : address;
           const message = detail + (url ? `\n${url}` : '') + notice;
           if (!await confirmDialog(pull ? tr('Pull?') : tr('Push?'), message, label) || here !== placeKey()) return;
           remoteJobs.set(here, pull ? 'Pulling…' : 'Pushing…');

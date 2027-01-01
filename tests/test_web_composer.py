@@ -3,14 +3,34 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 
 import pytest
 
 import browser_ui as ui
 import test_web_timeline as timeline
+from fakes import FakeResponses, say as reply
 from freehand import session, workbench_state
 
 page = timeline.page
+
+
+def test_new_session_carries_the_text_and_image_draft_and_calls_on_open_once(page, tmp_path):
+    session.set_trust(tmp_path, True)
+    page.eval("""
+        const originalDraft = draftKey(), openedIds = [];
+        const imageURL = document.createElement('canvas').toDataURL();
+        view.images = [{name: 'draft.png', url: imageURL, data: imageURL.split(',')[1]}];
+        setInput('Unsent draft'); grow();
+    """)
+    assert page.eval("!view.session && hasDraft(originalDraft)")
+    assert page.eval("ensureSession(false, { onOpen: id => openedIds.push(id) })")
+    sid = page.eval("view.session")
+    assert sid and page.eval("openedIds") == [sid]
+    assert page.eval("input.value") == "Unsent draft"
+    assert page.eval("view.images.length === 1 && view.images[0].url === imageURL")
+    assert page.eval("drafts[view.session] === input.value && draftImages[view.session][0].url === imageURL")
+    assert not page.eval("hasDraft(originalDraft)")
 
 
 @pytest.mark.parametrize("reload_before_save", [False, True])
@@ -889,6 +909,191 @@ def test_a_failed_shell_command_returns_only_to_its_own_chat(page, tmp_path, swi
     assert page.eval("input.value") == expected
     assert page.eval("view.files.map(f => f.name)") == (["doc.txt"] if newer in ("file", "reading") else [])
     assert page.eval("view.images.map(i => i.name)") == (["shot.png"] if newer == "image" else [])
+
+
+@pytest.fixture()
+def running_chat(page, tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(body):
+        entered.set()
+        release.wait(20)
+        return [reply("Finished")]
+
+    model = FakeResponses([hold, [reply("Received")]])
+    try:
+        session.save_setting("api_base", model.url)
+        session.set_trust(tmp_path, True)
+        sid = page.eval("api('/api/sessions', {}).then(made => made.id)")
+        page.eval(f"openSession('{sid}').then(() => api(at('message'), {{text:'Start'}}))")
+        assert entered.wait(10)
+        page.wait_for("view.state.busy")
+        yield sid, model, release
+    finally:
+        release.set()
+        model.close()
+
+
+def colored_draft(page, text, start, count):
+    return page.eval(f"""(() => {{
+        setInput({json.dumps(text)});
+        const canvas = document.createElement('canvas');
+        canvas.height = 8;
+        view.images = Array.from({{length:{count}}}, (_, i) => {{
+          canvas.width = {start} + i;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = {start} === 11 ? 'red' : 'blue';
+          ctx.fillRect(0, 0, canvas.width, 8);
+          const url = canvas.toDataURL();
+          return {{name:canvas.width + '.png', data:url.split(',')[1], url}};
+        }});
+        drawThumbs();
+        return view.images.map(i => i.data);
+    }})()""")
+
+
+@pytest.mark.parametrize("first,second,extra", [(1, 1, 0), (4, 3, 1), (5, 4, 0)])
+def test_mixed_stop_returns_images_in_text_order_and_never_truncates(page, running_chat, first, second, extra):
+    sid, model, release = running_chat
+    modes = ("steer", "queue") if extra else ("queue", "steer")
+    expected = colored_draft(page, "First", 11, first)
+    page.eval(f"send('{modes[0]}')")
+    expected += colored_draft(page, "Second", 21, second)
+    page.eval(f"send('{modes[1]}')")
+    page.wait_for("view.waiting.length === 2")
+    if extra:
+        expected += colored_draft(page, "Newer", 31, extra)
+    page.eval("api(at('interrupt'), {})")
+    release.set()
+    page.wait_for(f"!view.state.busy && view.images.length === {len(expected)}")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    reload_session(page, sid)
+    text = "First\n\nSecond" + ("\n\nNewer" if extra else "")
+    assert page.eval("input.value") == text
+    assert page.eval("view.images.map(i => i.data)") == expected
+    if len(expected) > 8:
+        page.eval("send('queue')")
+        assert page.eval("$('notice').textContent") == "Eight images at most"
+        assert len(model.requests) == 1
+        assert page.eval("saveDrafts(); freehandStorage.flush()")
+        reload_session(page, sid)
+        assert page.eval("input.value") == text
+        assert page.eval("view.images.map(i => i.data)") == expected
+        page.eval("view.images.pop(); drawThumbs()")
+        expected.pop()
+    page.eval("send()")
+    page.wait_for("!view.state.busy && log.textContent.includes('Received')")
+    assert len(model.requests) == 2
+    parts = model.requests[-1]["input"][-1]["content"]
+    assert parts[0]["text"] == text
+    assert [part["image_url"].split(",")[1] for part in parts[1:]] == expected
+
+
+@pytest.mark.parametrize("lost", ["request", "response", "response-before-event"])
+def test_send_transport_failure_restores_only_unaccepted_draft(page, running_chat, lost):
+    sid, model, release = running_chat
+    release.set()
+    page.wait_for("!view.state.busy && log.textContent.includes('Finished')")
+    original = colored_draft(page, "First", 11, 1)
+    page.eval("attach([new File(['body'], 'first.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1")
+    page.eval(f"window.lost = '{lost}'")
+    page.eval("""
+        window.actual = fetch;
+        fetch = async (path, options) => {
+          if (!path.endsWith('/message')) return actual(path, options);
+          if (lost === 'response-before-event') view.stream.close();
+          if (lost !== 'request') await actual(path, options);
+          await new Promise(go => window.drop = go);
+          throw new TypeError('offline');
+        };
+        void send()
+    """)
+    page.wait_for("!!window.drop")
+    if lost == "response":
+        page.wait_for("!pendingSendDraft && !view.state.busy && log.textContent.includes('Received')")
+    newer = colored_draft(page, "Newer", 21, 1)
+    page.eval("fetch = actual; drop()")
+    page.wait_for("!view.sending")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    reload_session(page, sid)
+    assert page.eval("input.value") == ("First\n\nNewer" if lost == "request" else "Newer")
+    assert page.eval("view.images.map(i => i.data)") == (original + newer if lost == "request" else newer)
+    assert page.eval("view.files.map(f => f.text)") == (["body"] if lost == "request" else [])
+    assert len(model.requests) == (1 if lost == "request" else 2)
+    if lost != "request":
+        parts = model.requests[1]["input"][-1]["content"]
+        assert "first.txt" in parts[0]["text"] and "body" in parts[0]["text"]
+        assert parts[1]["image_url"].endswith(original[0])
+
+
+def test_id_not_matching_text_confirms_a_queued_message(page, running_chat):
+    sid, model, release = running_chat
+    page.eval("""
+        window.actual = fetch;
+        fetch = async (path, opts) => {
+          if (!path.endsWith('/message')) return actual(path, opts);
+          await new Promise(go => window.drop = go);
+          throw new TypeError('offline');
+        };
+        setInput('Same'); grow(); void send('queue')
+    """)
+    page.wait_for("!!window.drop")
+    page.eval("fetch=actual; api(at('message'), {text:'Same', mode:'queue'})")
+    page.wait_for("view.waiting.length === 1")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    assert json.loads(workbench_state.read()["freehand.drafts"])[sid] == "Same"
+    page.eval("drop()")
+    page.wait_for("!view.sending")
+    assert page.eval("input.value") == "Same"
+    assert len(model.requests) == 1
+    page.eval("api(at('interrupt'), {})")
+    release.set()
+    page.wait_for("!view.state.busy")
+
+
+@pytest.mark.parametrize("lost", ["request", "response", "response-and-save"])
+def test_unqueue_lost_request_or_response_keeps_exactly_one_copy(page, running_chat, lost):
+    sid, model, release = running_chat
+    original = colored_draft(page, "First", 11, 1)
+    page.eval("attach([new File(['draft only'], 'note.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1")
+    page.eval("send('queue')")
+    page.wait_for("view.waiting.length === 1")
+    newer = colored_draft(page, "Newer", 21, 1)
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    page.eval(f"window.lost = '{lost}'")
+    page.eval("""
+        window.actual = fetch;
+        fetch = async (path, options) => {
+          if (path.endsWith('/unqueue')) {
+            if (lost !== 'request') await actual(path, options);
+            window.dropped = true;
+            throw new TypeError('offline');
+          }
+          if (lost === 'response-and-save' && path.endsWith('/workbench/state')) throw new TypeError('offline');
+          return actual(path, options);
+        }
+    """)
+    ui.click(page, "#outbox .link")
+    page.wait_for("window.dropped && (!view.waiting.length || !document.querySelector('#outbox .link').disabled)")
+    if lost == "request":
+        assert page.eval("view.waiting.length === 1 && input.value === 'Newer' && !view.files.length")
+        assert not page.eval(f"api('/api/sessions/{sid}').then(r => r.returned.length)")
+        page.eval("fetch=actual")
+        ui.click(page, "#outbox .link")
+    page.wait_for("!view.waiting.length && input.value.includes('First')")
+    assert page.eval("saveDrafts(); freehandStorage.flush()") == (lost != "response-and-save")
+    assert page.eval(f"api('/api/sessions/{sid}').then(r => r.returned.length)") == (lost == "response-and-save")
+    reload_session(page, sid)
+    assert page.eval("input.value") == "First\n\nNewer"
+    assert page.eval("view.images.map(i => i.data)") == original + newer
+    assert page.eval("view.files.map(f => [f.name,f.text])") == [["note.txt", "draft only"]]
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    assert not page.eval(f"api('/api/sessions/{sid}').then(r => r.returned.length)")
+    release.set()
+    page.wait_for("!view.state.busy")
+    assert len(model.requests) == 1
 
 
 def reload_session(page, sid):

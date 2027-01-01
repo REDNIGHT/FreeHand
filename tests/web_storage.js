@@ -17,7 +17,7 @@ function browser() {
   }
   const localStorage = new Storage();
   const context = vm.createContext({
-    Storage, localStorage, console, Blob, AbortController,
+    Storage, localStorage, console, Blob, AbortController, freehandSavedState: {},
     crypto: { randomUUID: () => "test-window" },
     CustomEvent: class { constructor(type, data) { this.type = type; this.detail = data.detail; } },
     setTimeout(fn, ms) { const id = ++count; timers.set(id, { fn, ms }); return id; },

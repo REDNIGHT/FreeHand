@@ -25,8 +25,11 @@ def test_desktop_service_recovery(script):
     if not node:
         pytest.skip("Node is not installed")
     result = subprocess.run([node, str(Path(__file__).with_name(script))], capture_output=True,
-      text=True, timeout=15)
+                            text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+    if script == "desktop_service.js":
+        # Node can exit successfully with a pending Promise and no active handles.
+        assert result.stdout == "ok\n"
 
 
 def test_packaging_includes_cli_and_signed_release_configuration():

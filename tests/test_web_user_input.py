@@ -504,3 +504,116 @@ def test_expiry_preserves_the_page_and_selection_in_another_window(tmp_path, iso
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_locked_input_keeps_late_answer_editable_but_cannot_send_or_skip(tmp_path, isolated_home, chrome_page):
+    from browser_ui import click, review_screenshots
+
+    page = chrome_page
+    finish = Finish()
+    srv = FakeResponses([[call("request_user_input", 1, questions=[{"title": "File name?"}])], finish,
+                         [say("Saved.")]])
+    httpd = serve(tmp_path, srv, page)
+    try:
+        e2e._type(page, "Export")
+        e2e._press(page, "Enter", 13)
+        page.wait_for("!$('questions').hidden")
+        click(page, '.custom-answer')
+        page.call('Input.insertText', {'text': 'report'})
+        finish.after_edit(page)
+        click(page, '#read-only')
+        click(page, '.input-modes .input_locked')
+        page.wait_for('view.state.input_locked && !view.savingMode')
+        assert page.eval("document.querySelectorAll('.question-actions button:disabled').length") == 2
+        assert 'Sending disabled' in page.eval("document.querySelector('.question-label').innerText")
+        page.eval("document.querySelector('.custom-answer').focus()")
+        page.call('Input.insertText', {'text': '.csv'})
+        e2e._press(page, 'Enter', 13)
+        page.eval("document.querySelector('.question-actions .quiet').click()")
+        review_screenshots(page, 'late-answer-locked')
+        assert page.eval('view.state.questions.length') == 1 and len(srv.requests) == 2
+        click(page, '#read-only')
+        click(page, '.input-modes .normal')
+        page.wait_for('!view.state.input_locked && !view.savingMode')
+        assert page.eval("!document.querySelector('.question-actions button:disabled')")
+        click(page, '.question-actions .btn')
+        page.wait_for("$('questions').hidden && log.innerText.includes('Saved.')")
+        assert len(srv.requests) == 3 and str(srv.requests[-1]['input']).count('report.csv') == 1
+        assert not page.exceptions
+    finally:
+        finish.release.set()
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
+def test_late_draft_survives_parent_finishing_while_viewing_member(tmp_path, isolated_home, chrome_page):
+    from browser_ui import click, review_screenshots
+    from repl_driver import wait_until
+    import test_web_e2e_more as web
+
+    page = chrome_page
+    finish = Finish()
+    srv = FakeResponses([[call('request_user_input', 1, questions=[{'title': 'File name?'}])],
+                         [call('request_user_input', 2, questions=[{'title': 'Extra?'}], append=True)],
+                         finish, [say('Saved.')]])
+    httpd, hub = web.serve(tmp_path, srv.url, page)
+    try:
+        page.wait_for("view.commands.some(c => c.name === 'dispatch')")
+        web.send(page, '/dispatch Export')
+        page.wait_for('view.state?.questions.length === 2')
+        parent = page.eval('view.session')
+        ctl = hub.controller(parent)
+        member = hub.create(tmp_path).dir.name
+        run = hub.workbench.post('dispatch', dict(session=parent, op='start'))
+        hub.workbench.post('dispatch', dict(session=parent, op='add', id=run['id'], targets=[member]))
+        page.wait_for("!!document.querySelector('.dispatch-member')")
+        page.eval('''window.posts = []; const post = window.fetch;
+            window.fetch = (url, opts) => {
+              if (opts?.body) posts.push(opts.body);
+              return post(url, opts);
+            }''')
+        click(page, '.custom-answer')
+        page.call('Input.insertText', {'text': 'local.csv'})
+        click(page, '.question-pager button:last-child')
+        click(page, '.question-body:not([hidden]) .custom-answer')
+        page.call('Input.insertText', {'text': 'temporary'})
+        for complete in (False, True):
+            click(page, '.dispatch-member')
+            page.wait_for(f"view.state?.id === '{member}' && $('questions').hidden")
+            if complete:
+                finish.release.set()
+                wait_until(lambda: not ctl.busy)
+            page.eval(f"openSession('{parent}')")
+            assert page.eval("document.querySelector('.custom-answer')?.value") == 'local.csv'
+            if not complete:
+                click(page, '.question-pager button:last-child')
+                page.eval("document.querySelector('.question-body:not([hidden]) .custom-answer').select()")
+                e2e._press(page, 'Backspace', 8)
+        assert len(ctl.questions.snapshot()) == 1
+        assert 'local.csv' not in str(ctl.state()) + str(srv.requests) + str(page.eval('posts'))
+        review_screenshots(page, 'member-return-draft')
+        click(page, '.question-actions .btn')
+        page.wait_for("$('questions').hidden && log.innerText.includes('Saved.')")
+        assert len(srv.requests) == 4 and str(srv.requests[-1]['input']).count('local.csv') == 1
+        assert not page.exceptions
+    finally:
+        finish.release.set()
+        web.stop(httpd, srv)
+
+
+def test_one_window_returning_does_not_release_another_windows_question_draft(tmp_path, isolated_home):
+    from contextlib import closing
+    from test_server import Client
+
+    with closing(Client(tmp_path)) as client:
+        session.set_trust(tmp_path, True)
+        ctl = client.hub.create(tmp_path)
+        for title in ('Keep?', 'Clear?'):
+            ctl.questions({'questions': [{'title': title}], 'append': True}, lambda: None)
+        keep, clear = ctl.questions.snapshot()
+        path = f'/api/sessions/{ctl.dir.name}/question-draft'
+        for window, ids in [('first', [keep['id'], clear['id']]), ('second', [keep['id']]), ('first', [])]:
+            assert client.request(path, dict(window=window, ids=ids))[0] == 200
+        ctl.questions.finish_turn(True)
+        assert ctl.questions.snapshot() == [keep]
