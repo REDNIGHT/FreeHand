@@ -18,6 +18,7 @@ from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
 from freehand import control, export, server, session
+from freehand.extensions import history as history_api
 
 
 def node(script):
@@ -2380,9 +2381,12 @@ def test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay(
     c = client.hub.controller(sid)
     c.observe("model_call", {"turn": 1})
     c.observe("stream", {"event": "response.output_text.delta", "data": {"delta": "Complete answer"}})
-    target, name = (c.history_index, "page") if query else (control, "history")
     if query == "?page=recent":
-        target, name = control, "history_page"
+        target, name = history_api, "history_page"
+    elif query == "?history=recent":
+        target, name = c.history_index, "page"
+    else:
+        target, name = control, "history"
     read = getattr(target, name)
 
     def finish_after_read(*args, **kwargs):
