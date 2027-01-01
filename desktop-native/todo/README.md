@@ -638,6 +638,23 @@
 
 说明：Unicode `title_key`/`task_name`/`casefold`、SHA-256 `digest`、文件锁与原子/硬链接写入仍由调用方注入或后续 IO 层承接。
 
+## 2027-01-02 04:33 拉取批次差异复刻记录（任务值规范化、任务文件存储与资料目录设置）
+
+- [x] **F1** 对齐 `task_panel.py` 任务值：新增 `task_values.rs` / `task_casefold.rs`，复刻排序 JSON 的
+  SHA-256 `digest`（Python `ensure_ascii` 转义、浮点/分隔符格式）、NFKC + 完整 Unicode casefold 的
+  `title_key` / `title_hint`、NFC + 非法字符替换 + UTF-8 200 字节截断的 `task_name`，以及任务文件
+  `indent=1` JSON 文本；开启已在本地锁文件中的 `sha2`、`icu_normalizer`（仅 `compiled_data`）依赖。
+- [x] **F2** 对齐 `task_panel.Board` / 任务文件 IO：新增 `task_store.rs`，复刻根目录与符号链接校验、
+  活动/归档文件收集与问题归类、归档文件名与重复编号处理、`snapshot` 的版本与 `duplicates`、
+  `workflow_summary`、`_matching_archive_titles`、`refresh` 硬链接归档与 suspect 标记、`create_task`
+  硬链接发布、`update_task` 原子写/仅大小写重命名/先建后删、`reopen_task` 归档恢复、
+  `list_archived` 时间倒序与 `listing` 状态消息加载。
+- [x] **F3** 对齐资料目录持久化：新增 `task_settings.rs`，复刻 `project_settings` / `flow_settings` /
+  `settings_file` 的 SHA-256 路径选择、`location` 读取与 `bind` 更新原子写入、并发目录列表守卫及
+  符号链接/非普通文件错误。
+
+说明：执行态 OS 文件锁与状态文件读写、`task_panel.files`/`discover` 完整 IO 路由接线仍待后续批次。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
