@@ -587,6 +587,18 @@
 - [x] **A3** 对齐 `text-quotes.js` / `command-chips.js`：`quoteLabel` 支持区域/帧、已保存回复图片与本地图片名；
   共享点击详情支持会话打开与图片预览及区域缩放百分比。
 
+## 2027-01-02 00:41 拉取批次差异复刻记录（任务面板摘要、任务发现与流程文档）
+
+- [x] **B1** 对齐 `task_panel.py` / `task-panel.js` / `workflow.js`：新增未完成任务计数与最高优先级
+  `todo` 摘要、任务徽标状态（0 仍显示但弱化、右键打开面板）、当前对话/置顶管理/执行区草稿文案与追加去重、
+  工作流任务面板请求体和 `draft` 预检；`applyUpdates` 仅在实时流合并时提示问题，并补流程信息页签模型。
+- [x] **B2** 对齐 `commands/flow_doc.py` / `project_rules.py`：新增 `flow_doc.rs`，复刻任务资料目录 Markdown
+  文档路径校验（规则/任务数据排除、配置目录匹配、普通子目录、嵌套版本库、符号链接与普通文件）、冲突/版本
+  守卫与 CRLF 保持逻辑。
+- [x] **B3** 对齐 `extensions/task_turn.py` / `extensions/turn_prompt.py`：新增 `task_turn.rs`，复刻 AI 任务
+  发现消息、末尾 JSON 代码块提取与完成状态/目录绑定守卫；`workflow.rs` 补置顶管理对话的 `flow doc`
+  单例外提示与普通流会话提示。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

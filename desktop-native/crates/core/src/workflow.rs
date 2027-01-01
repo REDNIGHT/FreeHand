@@ -7,6 +7,7 @@ pub const FOLDER_ICON: &str = "worktree";
 /// Mainline glyph shown on flow cards and the info drawer (`mainlineIcon` → `switchRef`).
 pub const MAINLINE_ICON: &str = "switchRef";
 
+use crate::tasks::WorkflowTaskSummary;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,14 +109,14 @@ pub struct ApplyUpdates {
 
 /// `applyUpdates(flows)`: rebuilds lanes in the server order, merges existing lanes, logs new
 /// lanes and finished running rows for version refresh, and reports problem toasts.
-pub fn apply_updates(lanes: &mut Vec<FlowLane>, flows: &[Value]) -> ApplyUpdates {
+pub fn apply_updates(lanes: &mut Vec<FlowLane>, flows: &[Value], live: bool) -> ApplyUpdates {
     let mut previous: std::collections::HashMap<String, FlowLane> =
         lanes.drain(..).map(|lane| (lane.id.clone(), lane)).collect();
     let mut result = ApplyUpdates::default();
     for value in flows {
         let next = FlowLane::from_json(value);
         if let Some(lane) = previous.remove(&next.id) {
-            if !next.problem.is_empty() && next.problem != lane.problem {
+            if live && !next.problem.is_empty() && next.problem != lane.problem {
                 result.toasts.push(format!("{}: {}", lane.title, next.problem));
             }
             let finished = lane.rows.iter().find(|row| row.stage == "running").is_some_and(|running| {
@@ -131,6 +132,61 @@ pub fn apply_updates(lanes: &mut Vec<FlowLane>, flows: &[Value]) -> ApplyUpdates
         lanes.push(next);
     }
     result
+}
+
+/// Badge beside each flow's new-conversation button (`taskBadge` in `workflow.js`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskBadge {
+    pub count: u64,
+    pub text: String,
+    pub muted: bool,
+    pub zero: bool,
+    pub hint: Vec<String>,
+    pub title: String,
+    pub click_enabled: bool,
+    pub context_menu: bool,
+}
+
+/// `taskBadge(flow, summary)`: zero counts stay visible but muted; only a pinned manager plus an
+/// unstarted todo enables click-to-draft, while right-click always opens the workflow task panel.
+pub fn task_badge(summary: Option<&WorkflowTaskSummary>, manager: Option<&FlowRow>) -> TaskBadge {
+    let count = summary.map(|value| value.count).unwrap_or(0);
+    let todo = summary.and_then(|value| value.todo.as_ref());
+    let mut hint = vec![format!("Task panel: {count} unfinished")];
+    if todo.is_none() {
+        hint.push("No tasks to start.".into());
+    } else if let (Some(todo), Some(manager)) = (todo, manager) {
+        hint.push(format!(
+            "{} · {}",
+            todo.priority.as_deref().unwrap_or("Not set"),
+            todo.title
+        ));
+        hint.push(format!("Add to the draft in “{}”", manager.title));
+    }
+    hint.push("Right-click to open the task panel".into());
+    TaskBadge {
+        count,
+        text: if count > 99 { "99+".into() } else { count.to_string() },
+        muted: manager.is_none() || todo.is_none(),
+        zero: count == 0,
+        title: hint.join("\n"),
+        hint,
+        click_enabled: manager.is_some() && todo.is_some(),
+        context_menu: true,
+    }
+}
+
+/// Panel tabs available in the flow info drawer.
+pub const FLOW_PANEL_TABS: [(&str, &str); 2] = [("flowInfo", "Flow info"), ("taskPanel", "Task panel")];
+
+pub fn flow_panel_tab_title(tab: &str) -> &'static str {
+    if tab == "taskPanel" { "Task panel" } else { "Flow info" }
+}
+
+pub fn flow_panel_tabs(active: &str) -> (Vec<(&'static str, &'static str)>, bool) {
+    let tabs = FLOW_PANEL_TABS.to_vec();
+    let hidden = !tabs.iter().any(|(key, _)| *key == active);
+    (tabs, hidden)
 }
 
 /// Split an NDJSON event stream chunk, keeping the trailing partial line in `buffer`.
@@ -510,6 +566,22 @@ pub fn flow_info_rows(info: &FlowTaskInfo, pinned: bool) -> Vec<(String, String)
         rows.push(("Purpose".into(), "Manual chat only; not queued.".into()));
     }
     rows
+}
+
+/// `turn_prompt._flow_hint`: the per-turn workflow note; pinned prep managers get the single
+/// exception for `flow doc` Markdown edits in their configured task source folders.
+pub fn flow_prompt_hint(workflow_stage: Option<&str>, pinned: bool, command: &str) -> String {
+    if workflow_stage.unwrap_or("").is_empty() {
+        return String::new();
+    }
+    if pinned {
+        return format!(
+            "\n\n当前对话是工作流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。\
+工作树只读，唯一例外是按用户明确要求通过 `{command} flow doc --help` 所述命令，在本流工作树已配置的任务资料目录中创建或修改普通 .md 文档。\
+流运行时也立即写入。不得修改项目规则、任务数据文件或版本库状态，不得通过其他命令或脚本写入。"
+        );
+    }
+    format!("\n\n当前对话属于工作流，可通过 `{command} flow --help` 查询相关流和对话信息。")
 }
 
 /// Inline execution-message editor: tracks saved text and dirty state; edits are ignored while pinned.
@@ -1192,7 +1264,7 @@ mod tests {
             json!({"id": "f1", "title": "Flow", "problem": "stopped here", "rows": []}),
             json!({"id": "f2", "title": "New", "rows": []}),
         ];
-        let result = apply_updates(&mut lanes, &flows);
+        let result = apply_updates(&mut lanes, &flows, true);
         assert_eq!(result.finished, vec!["f1"]);
         assert_eq!(result.toasts, vec!["Flow: stopped here"]);
         assert_eq!(result.version_changes, vec!["f1", "f2"]);
@@ -1200,7 +1272,7 @@ mod tests {
         assert_eq!(lanes[0].id, "f1");
         assert!(lanes[0].rows.is_empty());
         // A dropping stream removes missing lanes; an unchanged running lane needs no version refresh.
-        let update = apply_updates(&mut lanes, &[json!({"id": "f2", "title": "New", "rows": []})]);
+        let update = apply_updates(&mut lanes, &[json!({"id": "f2", "title": "New", "rows": []})], true);
         assert_eq!(lanes.len(), 1);
         assert!(update.version_changes.is_empty());
         let mut buffer = String::new();
@@ -1735,4 +1807,73 @@ mod tests {
         assert_eq!(move_pinned_guard(false, true), Err(PINNED_MOVE_ERROR));
         assert_eq!(move_pinned_guard(false, false), Ok(()));
     }
+    #[test]
+    fn task_badge_keeps_zero_visible_and_only_enables_pinned_draft() {
+        let summary = WorkflowTaskSummary {
+            count: 3,
+            todo: Some(crate::tasks::TaskSummaryTodo {
+                id: "T-1".into(),
+                title: "Sort".into(),
+                priority: Some("P1".into()),
+                filename: "Sort-1.json".into(),
+            }),
+        };
+        let manager = FlowRow { id: "m".into(), stage: "pinned".into(), title: "Planner".into() };
+        let badge = task_badge(Some(&summary), Some(&manager));
+        assert_eq!(badge.text, "3");
+        assert!(!badge.muted && !badge.zero && badge.click_enabled && badge.context_menu);
+        assert_eq!(badge.hint[1], "P1 · Sort");
+        assert_eq!(badge.hint[2], "Add to the draft in “Planner”");
+        assert!(badge.title.ends_with("Right-click to open the task panel"));
+        let no_manager = task_badge(Some(&summary), None);
+        assert!(no_manager.muted && !no_manager.click_enabled);
+        assert!(!no_manager.hint.iter().any(|line| line.contains("Sort")));
+        let zero = task_badge(None, Some(&manager));
+        assert!(zero.zero && zero.muted && zero.text == "0" && !zero.click_enabled);
+        assert_eq!(zero.hint[1], "No tasks to start.");
+        let big = WorkflowTaskSummary { count: 120, todo: None };
+        assert_eq!(task_badge(Some(&big), None).text, "99+");
+    }
+
+    #[test]
+    fn task_badge_and_live_updates_models() {
+        assert_eq!(flow_panel_tab_title("taskPanel"), "Task panel");
+        assert_eq!(flow_panel_tab_title("flowInfo"), "Flow info");
+        let (tabs, hidden) = flow_panel_tabs("taskPanel");
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[1], ("taskPanel", "Task panel"));
+        assert!(!hidden);
+        assert!(flow_panel_tabs("versions").1);
+        let mut lanes = vec![FlowLane {
+            id: "f1".into(),
+            title: "Flow".into(),
+            problem: String::new(),
+            rows: vec![],
+            ..Default::default()
+        }];
+        let flows = vec![json!({"id": "f1", "title": "Flow", "problem": "bad", "rows": []})];
+        let loaded = apply_updates(&mut lanes, &flows, false);
+        assert!(loaded.toasts.is_empty());
+        let live = apply_updates(&mut lanes, &flows, true);
+        assert!(live.toasts.is_empty(), "problem already merged by the load update");
+        let mut other = vec![FlowLane { id: "f1".into(), title: "Flow".into(), ..Default::default() }];
+        let live = apply_updates(&mut other, &flows, true);
+        assert_eq!(live.toasts, vec!["Flow: bad"]);
+    }
+
+    #[test]
+    fn flow_prompt_hint_matches_workflow_and_pinned_manager_rules() {
+        assert_eq!(flow_prompt_hint(None, false, "fh"), "");
+        assert_eq!(
+            flow_prompt_hint(Some("prep"), false, "fh"),
+            "\n\n当前对话属于工作流，可通过 `fh flow --help` 查询相关流和对话信息。"
+        );
+        let pinned = flow_prompt_hint(Some("prep"), true, "fh");
+        assert!(pinned.contains("置顶管理对话"));
+        assert!(pinned.contains("`fh flow doc --help`"));
+        assert!(pinned.contains("唯一例外"));
+        assert!(pinned.contains("流运行时也立即写入"));
+        assert!(pinned.contains("不得修改项目规则"));
+    }
+
 }

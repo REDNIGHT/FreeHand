@@ -337,6 +337,238 @@ impl TaskBoard {
     }
 }
 
+/// Summary shown beside a workflow's new-conversation button (`Board.workflow_summary`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowTaskSummary {
+    pub count: u64,
+    pub todo: Option<TaskSummaryTodo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSummaryTodo {
+    pub id: String,
+    pub title: String,
+    pub priority: Option<String>,
+    pub filename: String,
+}
+
+impl WorkflowTaskSummary {
+    pub fn to_value(&self) -> Value {
+        let todo = self.todo.as_ref().map(|todo| {
+            json!({
+                "id": todo.id,
+                "title": todo.title,
+                "priority": todo.priority,
+                "filename": todo.filename,
+            })
+        });
+        json!({"count": self.count, "todo": todo})
+    }
+}
+
+/// `Board.workflow_summary`: active, non-cancelled tasks whose active filename is not also archived;
+/// the next todo is the lowest priority (missing -> `Z`) then earliest `created_at` (string order).
+pub fn workflow_task_summary(
+    tasks: &[TaskRecord],
+    filenames: &BTreeMap<String, String>,
+    archived_files: &BTreeSet<String>,
+) -> WorkflowTaskSummary {
+    let mut count = 0u64;
+    let mut best: Option<(&TaskRecord, &str)> = None;
+    for task in tasks {
+        if matches!(task.status.as_str(), "completed" | "cancelled") {
+            continue;
+        }
+        let Some(filename) = filenames.get(&task.id).map(String::as_str) else { continue };
+        if archived_files.contains(filename) {
+            continue;
+        }
+        count += 1;
+        if task.status != "todo" {
+            continue;
+        }
+        let priority = task.priority.as_deref().filter(|value| !value.is_empty()).unwrap_or("Z");
+        let created = task.created_at.as_str().unwrap_or("");
+        let better = match best {
+            None => true,
+            Some((current, _)) => {
+                let current_priority =
+                    current.priority.as_deref().filter(|value| !value.is_empty()).unwrap_or("Z");
+                let current_created = current.created_at.as_str().unwrap_or("");
+                (priority, created) < (current_priority, current_created)
+            }
+        };
+        if better {
+            best = Some((task, filename));
+        }
+    }
+    let todo = best.map(|(task, filename)| TaskSummaryTodo {
+        id: task.id.clone(),
+        title: task.title.clone(),
+        priority: task.priority.clone().filter(|value| !value.is_empty()),
+        filename: filename.to_string(),
+    });
+    WorkflowTaskSummary { count, todo }
+}
+
+/// Response of the `draft` task-panel action (`draft_item` plus status and configured folders).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskDraft {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub directories: Vec<String>,
+}
+
+impl TaskDraft {
+    pub fn from_json(value: &Value) -> Self {
+        serde_json::from_value(value.clone()).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskDraftContext {
+    Conversation,
+    WorkflowPinned,
+    WorkflowUnpinned,
+}
+
+pub fn task_draft_context(flow: bool, workflow_pinned: bool) -> TaskDraftContext {
+    if !flow {
+        TaskDraftContext::Conversation
+    } else if workflow_pinned {
+        TaskDraftContext::WorkflowPinned
+    } else {
+        TaskDraftContext::WorkflowUnpinned
+    }
+}
+
+pub fn task_draft_instruction(context: TaskDraftContext) -> &'static str {
+    match context {
+        TaskDraftContext::Conversation => {
+            "Read the task details, user notes, acceptance criteria and references, then continue the work."
+        }
+        TaskDraftContext::WorkflowPinned => {
+            "As the pinned manager, plan this task and reuse existing conversations. Only the assigned \
+conversation may implement it, once in the execution area and instructed to start."
+        }
+        TaskDraftContext::WorkflowUnpinned => {
+            "Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this \
+conversation enters the execution area and receives the execution instruction."
+        }
+    }
+}
+
+/// Composer text built by the task panel's `draft` action.
+pub fn task_draft_text(draft: &TaskDraft, context: TaskDraftContext) -> String {
+    let priority = draft.priority.as_deref().unwrap_or("Not set");
+    let status = status_label(&draft.status);
+    let folders = if draft.directories.is_empty() {
+        "Not set".to_string()
+    } else {
+        draft.directories.join("; ")
+    };
+    format!(
+        "Title: {}\nPriority: {priority}\nStatus: {status}\nTask ID: {}\nTask file: .tasks/active/{}\n\
+Task folders: {folders}\n\n{}",
+        draft.title,
+        draft.id,
+        draft.filename,
+        task_draft_instruction(context),
+    )
+}
+
+/// `task-panel.js::appendDraft`: skip when the task ID is already present, otherwise append after a blank line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftAppend {
+    Filled(String),
+    Appended(String),
+    AlreadyPresent,
+}
+
+impl DraftAppend {
+    pub fn value(&self) -> Option<&str> {
+        match self {
+            DraftAppend::Filled(value) | DraftAppend::Appended(value) => Some(value),
+            DraftAppend::AlreadyPresent => None,
+        }
+    }
+}
+
+pub fn append_task_draft(current: &str, id: &str, draft: &str) -> DraftAppend {
+    if current.contains(id) {
+        return DraftAppend::AlreadyPresent;
+    }
+    if current.is_empty() {
+        DraftAppend::Filled(draft.to_string())
+    } else {
+        DraftAppend::Appended(format!("{current}\n\n{draft}"))
+    }
+}
+
+/// `draft()` preconditions before requesting a task draft; text matches the toast/notice.
+pub fn task_draft_guard(
+    flow: bool,
+    workflow_stage: Option<&str>,
+    state_cwd: &str,
+    panel_cwd: &str,
+    input_disabled: bool,
+) -> Result<(), &'static str> {
+    if flow && (workflow_stage.unwrap_or("").is_empty() || state_cwd != panel_cwd) {
+        return Err("Open a conversation in this workflow first.");
+    }
+    if input_disabled {
+        return Err("Input is disabled.");
+    }
+    Ok(())
+}
+
+/// Request body for `POST /api/workflow/flows/task-panel`.
+pub fn workflow_task_panel_payload(
+    project: &str,
+    flow: &str,
+    manager: Option<&str>,
+    cwd: &str,
+    directories: &[String],
+    action: &str,
+    extra: Value,
+) -> Value {
+    let mut body = task_panel_payload(cwd, directories, action, extra);
+    if let Some(object) = body.as_object_mut() {
+        object.insert("path".into(), Value::String(project.to_string()));
+        object.insert("flow".into(), Value::String(flow.to_string()));
+        if let Some(manager) = manager {
+            object.insert("manager".into(), Value::String(manager.to_string()));
+        }
+    }
+    body
+}
+
+/// `draft` request body with the card identity, current session and configured folders.
+pub fn task_draft_payload(
+    cwd: &str,
+    directories: &[String],
+    id: &str,
+    version: &str,
+    filename: &str,
+    session: &str,
+) -> Value {
+    task_panel_payload(
+        cwd,
+        directories,
+        "draft",
+        json!({"id": id, "version": version, "filename": filename, "session": session}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,4 +651,115 @@ mod tests {
         assert_eq!(status_label("blocked"), "Blocked");
         assert_eq!(timestamp_ms(&json!("2026-01-02T03:04:05Z")), (days_from_civil(2026, 1, 2) * 86_400 + 3 * 3600 + 4 * 60 + 5) * 1000);
     }
+    #[test]
+    fn workflow_summary_picks_stable_highest_priority_todo_and_excludes_archived() {
+        let mut tasks = vec![
+            task("T-000000000001", "todo", None),
+            task("T-000000000002", "blocked", Some("P0")),
+            task("T-000000000003", "todo", Some("P1")),
+            task("T-000000000004", "todo", Some("P0")),
+            task("T-000000000005", "todo", Some("P0")),
+            task("T-000000000006", "cancelled", Some("P0")),
+        ];
+        tasks[3].created_at = json!("2026-01-01T00:00:00.100Z");
+        tasks[4].created_at = json!("2026-01-01T00:00:00.200Z");
+        let names: BTreeMap<String, String> =
+            tasks.iter().map(|t| (t.id.clone(), format!("{}.json", t.id))).collect();
+        let archived: BTreeSet<String> = ["T-000000000003.json".to_string()].into_iter().collect();
+        let summary = workflow_task_summary(&tasks, &names, &archived);
+        assert_eq!(summary.count, 4);
+        assert_eq!(summary.todo.as_ref().unwrap().id, "T-000000000004");
+        assert_eq!(
+            summary.to_value(),
+            json!({"count": 4, "todo": {"id": "T-000000000004", "title": "Task T-000000000004",
+                "priority": "P0", "filename": "T-000000000004.json"}})
+        );
+        for index in [0, 2, 3, 4] {
+            tasks[index].status = "in_progress".into();
+        }
+        let empty = workflow_task_summary(&tasks, &names, &archived);
+        assert_eq!(empty.to_value()["todo"], Value::Null);
+        let none = workflow_task_summary(&[], &BTreeMap::new(), &BTreeSet::new());
+        assert_eq!(none.to_value(), json!({"count": 0, "todo": null}));
+    }
+
+    #[test]
+    fn task_draft_text_and_append_follow_context_and_duplicate_id() {
+        let draft = TaskDraft {
+            id: "T-abcdef123456".into(),
+            title: "Sort".into(),
+            priority: Some("P1".into()),
+            filename: "Sort-abcdef12.json".into(),
+            status: "todo".into(),
+            directories: vec!["docs".into(), "plan".into()],
+        };
+        let pinned = task_draft_text(&draft, task_draft_context(true, true));
+        assert!(pinned.starts_with(
+            "Title: Sort\nPriority: P1\nStatus: To do\nTask ID: T-abcdef123456\n\
+Task file: .tasks/active/Sort-abcdef12.json\nTask folders: docs; plan\n\n"
+        ));
+        assert!(pinned.contains("As the pinned manager"));
+        let unpinned = task_draft_text(&draft, task_draft_context(true, false));
+        assert!(unpinned.contains("Only analyze, discuss and plan."));
+        let conversation = task_draft_text(
+            &TaskDraft { priority: None, directories: vec![], ..draft.clone() },
+            task_draft_context(false, true),
+        );
+        assert!(conversation.contains("Priority: Not set"));
+        assert!(conversation.contains("Task folders: Not set"));
+        assert!(conversation.contains("acceptance criteria"));
+        assert_eq!(append_task_draft("", "T-1", "draft"), DraftAppend::Filled("draft".into()));
+        assert_eq!(
+            append_task_draft("old", "T-1", "draft"),
+            DraftAppend::Appended("old\n\ndraft".into())
+        );
+        assert_eq!(append_task_draft("has T-1", "T-1", "draft"), DraftAppend::AlreadyPresent);
+        assert_eq!(
+            task_draft_guard(true, Some("prep"), "/other", "/w", false),
+            Err("Open a conversation in this workflow first.")
+        );
+        assert_eq!(task_draft_guard(false, None, "/w", "/w", true), Err("Input is disabled."));
+        assert_eq!(task_draft_guard(true, Some("queued"), "/w", "/w", false), Ok(()));
+        assert_eq!(
+            TaskDraft::from_json(&json!({"id": "T-1", "title": "T", "priority": null, "filename": "T.json",
+                "status": "todo", "directories": ["docs"]})),
+            TaskDraft {
+                id: "T-1".into(),
+                title: "T".into(),
+                priority: None,
+                filename: "T.json".into(),
+                status: "todo".into(),
+                directories: vec!["docs".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn workflow_panel_request_carries_flow_manager_and_draft_session() {
+        let draft = task_draft_payload("/w", &["docs".into()], "T-1", "v1", "T-1.json", "s1");
+        let body = workflow_task_panel_payload(
+            "/p",
+            "f1",
+            Some("m1"),
+            "/w",
+            &["docs".into()],
+            "draft",
+            json!({"id": "T-1", "version": "v1", "filename": "T-1.json", "session": "s1"}),
+        );
+        assert_eq!(body["path"], "/p");
+        assert_eq!(body["flow"], "f1");
+        assert_eq!(body["manager"], "m1");
+        assert_eq!(body["action"], "draft");
+        assert_eq!(body["session"], "s1");
+        let ordinary = task_panel_payload("/w", &["docs".into()], "binding", json!({}));
+        assert_eq!(
+            workflow_task_panel_payload("/p", "f1", None, "/w", &["docs".into()], "binding", json!({}))["manager"],
+            Value::Null
+        );
+        assert!(!body.as_object().unwrap().contains_key("unused"));
+        assert_eq!(draft["action"], "draft");
+        assert_eq!(draft["session"], "s1");
+        assert_eq!(ordinary["action"], "binding");
+    }
+
 }
