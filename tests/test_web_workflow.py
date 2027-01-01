@@ -710,7 +710,8 @@ def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
-def test_create_and_execute(board, chrome_page):
+@pytest.mark.parametrize('auto_commit', [True, False])
+def test_create_and_execute(board, chrome_page, auto_commit):
     page = chrome_page
     show(board, page)
     lane = f'.wf-lane[data-flow="{board.flow}"]'
@@ -719,13 +720,15 @@ def test_create_and_execute(board, chrome_page):
     page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'false'")
     page.wait_for("!!document.querySelector('.wf-info .flow-memory')")
     assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 独立工作树开发'
-    assert page.eval("document.querySelector('.wf-auto-worktree .bot-hint').textContent.includes('AI 自动提交')")
+    assert page.eval("document.querySelector('.wf-auto-worktree .bot-hint').textContent.includes('提交并合回')")
     click(page, switch)
     page.wait_for(f"document.querySelector('{switch}').ariaChecked === 'true'")
     assert board.state()['aiWorktree'] is True
     review_screenshots(page, 'workflow-auto-worktree')
     click(page, '.wf-plus')
     page.wait_for("view.state?.workflow_stage === 'prep' && !!document.querySelector('.wf-dot')")
+    if not auto_commit:
+        board.post('edit', id=page.eval('view.session'), auto_commit=False)
     click(page, '.wf-dot', button='right')
     page.wait_for("!!document.querySelector('.wf-menu')")
     assert not page.eval("document.querySelector('.wf-menu').textContent.includes('编辑执行消息')")
@@ -751,9 +754,11 @@ def test_create_and_execute(board, chrome_page):
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
             .every(el => getComputedStyle(el).transform === 'none')""")
         assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
-        page.wait_for(f'!!{mark}?.checkVisibility() && !!{tree_mark}?.checkVisibility()')
+        page.wait_for(f'!!{tree_mark}?.checkVisibility()')
+        assert page.eval(f'!!{mark}?.checkVisibility()') is auto_commit
+        assert page.eval("document.querySelector('.wf-auto-commit .switch').ariaChecked") == str(auto_commit).lower()
         assert page.eval("document.querySelector('.wf-auto-commit .switch').disabled")
-        review_screenshots(page, 'workflow-running')
+        review_screenshots(page, 'workflow-running' if auto_commit else 'workflow-worktree-only')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
         })

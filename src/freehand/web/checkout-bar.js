@@ -350,9 +350,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   }
   function autoOption(footer, s, kind, field, name, hint) {
     const key = placeKey();
-    const needsCommit = field === 'aiWorktree' && !s?.aiCommit;
-    const disabled = needsCommit || !s?.branch || s.preview || s.branch_error || s.assigned_branch !== s.branch;
-    if (needsCommit) hint = tr('Enable AI auto-commit in the branch menu first.');
+    const disabled = !s?.branch || s.preview || s.branch_error || s.assigned_branch !== s.branch;
     footer.replaceChildren(aiCheckoutOption(kind, name, hint, Boolean(s?.[field]), disabled, async enabled => {
       if (!footer.isConnected || key !== placeKey()) throw new Error(tr('Reopen the menu.'));
       const saved = await post(`ai-${kind}`, { [field]: enabled, expected_cwd: s.cwd,

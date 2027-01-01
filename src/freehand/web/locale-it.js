@@ -2006,9 +2006,9 @@ export default {
     "Suggerisce il messaggio successivo. Tab o → per accettare. Nessun invio automatico. Disattivato per "
       + "default.",
   "AI Cleanup": "Pulizia con IA",
-  "Enable AI auto-commit in the branch menu first.": "Attiva prima il commit automatico IA nel menu dei rami.",
-  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
-    "Solo per attività con commit automatico IA. Si disattiva al termine dell’esecuzione.",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Durante l’esecuzione, l’IA esegue il commit in un albero temporaneo e lo integra in quello "
+      + "originale anche se il commit automatico è disattivato.",
   "AI development in a separate worktree": "Sviluppo IA in un albero di lavoro separato",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Chiedi all’IA di lavorare in una copia temporanea, verificare le modifiche, integrarle qui ed "

@@ -1964,9 +1964,9 @@ export default {
     "Після відповіді пропонує наступне повідомлення. Tab або → приймає пропозицію. Без автоматичного "
       + "надсилання. Типово вимкнено.",
   "AI Cleanup": "Очищення з ШІ",
-  "Enable AI auto-commit in the branch menu first.": "Спочатку ввімкніть автоматичні коміти ШІ в меню гілок.",
-  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
-    "Лише для завдань з автоматичними комітами ШІ. Вимикається після завершення виконання.",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Під час виконання ШІ робить коміт у тимчасовому дереві та зливає його з початковим, навіть якщо "
+      + "автокоміт завдання вимкнено.",
   "AI development in a separate worktree": "Розробка з ШІ в окремому робочому дереві",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Попросити ШІ працювати в тимчасовому дереві, перевірити зміни, злити їх із поточним деревом і "

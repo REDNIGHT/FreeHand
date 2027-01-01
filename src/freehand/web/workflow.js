@@ -776,7 +776,7 @@ window.freehandWorkflow = (() => {
     const toggle = freehandBotPanel.modeSwitch(title, false, false);
     head.append(el('h3', '', title), toggle);
     section.append(head, el('div', 'bot-hint',
-      tr('Only for tasks with AI auto-commit enabled. Turns off when execution ends.')));
+      tr('During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.')));
     panel.append(body);
     detail = {path: project, id, body, toggle};
     openDrawer('flowInfo', tr('Flow info'), [], [panel]);

@@ -1781,8 +1781,8 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "답변 후 다음 메시지를 제안합니다. Tab 또는 →로 수락하며 자동 전송되지 않습니다. 기본값은 꺼짐입니다.",
   "AI Cleanup": "AI 정리",
-  "Enable AI auto-commit in the branch menu first.": "먼저 브랜치 메뉴에서 AI 자동 커밋을 켜세요.",
-  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.": "AI 자동 커밋이 켜진 작업에만 적용되며 실행이 끝나면 꺼집니다.",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "작업의 자동 커밋이 꺼져 있어도 실행 시 AI가 임시 작업 트리에서 커밋한 후 원래 작업 트리로 병합합니다.",
   "AI development in a separate worktree": "별도 작업 트리에서 AI 개발",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "AI가 임시 작업 트리에서 작업하고 검증한 뒤 현재 작업 트리로 병합하고 임시 작업 트리를 정리하도록 합니다.",

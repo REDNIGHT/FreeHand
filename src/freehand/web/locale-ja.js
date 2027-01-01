@@ -1776,9 +1776,8 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "返信後に次の質問を提案します。Tab または → で採用。自動送信はしません。既定ではオフです。",
   "AI Cleanup": "AI クリーンアップ",
-  "Enable AI auto-commit in the branch menu first.": "先にブランチメニューで AI 自動コミットを有効にしてください。",
-  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
-    "AI 自動コミットが有効なタスクにのみ適用され、実行終了時に無効になります。",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "タスクの自動コミットがオフでも、実行時に AI が一時ワークツリーでコミットし、元のワークツリーにマージします。",
   "AI development in a separate worktree": "独立したワークツリーで AI 開発",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "AI に一時ワークツリーで作業させ、検証後に現在のワークツリーへマージし、一時ワークツリーを削除させます。",

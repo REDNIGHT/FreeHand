@@ -1951,9 +1951,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Yanıt sonrası mesaj önerir. Tab veya → ile kabul edilir. Otomatik gönderilmez. Varsayılan olarak kapalı.",
   "AI Cleanup": "YZ ile temizle",
-  "Enable AI auto-commit in the branch menu first.": "Önce dal menüsünde otomatik yapay zekâ commit’ini etkinleştirin.",
-  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
-    "Yalnızca otomatik yapay zekâ commit’i etkin görevlerde çalışır. Görev bitince kapanır.",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Görevin otomatik commit ayarı kapalı olsa bile yapay zekâ geçici çalışma ağacında commit yapıp asıl "
+      + "ağaçla birleştirir.",
   "AI development in a separate worktree": "Ayrı çalışma ağacında yapay zekâ ile geliştirme",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Yapay zekâdan geçici bir çalışma ağacında çalışmasını, değişiklikleri doğrulayıp buraya "

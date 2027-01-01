@@ -55,14 +55,9 @@ def set_enabled(c, cwd: Path, data: dict, key: str) -> dict:
             requested_source = conversation_branch.commit_source(data)
             branch = data.get('branch')
             workbench.require(branch and branch == saved['branch'] and live_source == requested_source, STALE, 409)
-            if key == 'aiWorktree':
-                workbench.require(saved.get('aiCommit') == live_source,
-                                  'Enable AI auto-commit in the branch menu first.', 409)
             saved[key] = live_source
         else:
             saved.pop(key, None)
-            if key == 'aiCommit':
-                saved.pop('aiWorktree', None)
         session._atomic_write_json(c.dir / conversation_branch.FILE, saved)
     return {key: enabled}
 
@@ -72,16 +67,20 @@ def prompt_suffix(c, *, allow_worktree: bool = True) -> str:
         return ''
     try:
         saved = conversation_branch.read(c.dir, c.cwd)
-        commit = c.flow_auto_commit if c.flow_handoff is not None else saved.get('aiCommit')
-        if not commit:
+        handoff = c.flow_handoff
+        if handoff is not None:
+            commit, worktree = c.flow_auto_commit, handoff.get('aiWorktree')
+        else:
+            commit, worktree = saved.get('aiCommit'), not c.workflow_stage and saved.get('aiWorktree')
+        if not commit and not (allow_worktree and worktree):
             return ''
         if Path(c.agent.cfg.get('workdir') or c.cwd) != c.cwd:
             return ''
         live_source = _source(c.cwd)
         commit, temporary = conversation_branch.checkout_permissions(c, saved, live_source)
-        if not commit:
-            return ''
         temporary = allow_worktree and temporary
+        if not temporary and not commit:
+            return ''
         root, branch, bookmark = live_source
         body = usercommands.builtin('commit')
         if not body:

@@ -114,16 +114,13 @@ def test_temporary_worktree_targets_the_original_checkout_and_only_instructs(pro
     before = git(main, 'worktree', 'list', '--porcelain')
     assert not choices(project, c)['aiWorktree']
     assert toggle(project, c, 'true', worktree=True)[0] == 400
-    assert toggle(project, c, True, worktree=True)[0] == 409
-    assert 'aiWorktree' not in conversation_branch.read(c.dir)
-    assert toggle(project, c, True)[0] == 200
     assert toggle(project, c, True, worktree=True, branch='main')[0] == 409
     assert toggle(project, c, True, worktree=True) == (200, {'aiWorktree': True})
     assert choices(project, c)['aiWorktree'] and not choices(project, other)['aiWorktree']
-    assert choices(project, c)['aiCommit'] and not model.requests
+    assert not choices(project, c)['aiCommit'] and not model.requests
     with monkeypatch.context() as patch:
         patch.setattr(c, 'workflow_stage', 'running')
-        assert '<ai_worktree>' not in auto_commit.prompt_suffix(c)
+        assert not auto_commit.prompt_suffix(c)
         assert post(project, 'ai-worktree', c.dir.name, aiWorktree=True, expected_cwd=str(origin))[0] == 409
     base = c.agent.prompt
     prompt, message = send_command(project, c, model, 'Implement a change')
@@ -133,6 +130,7 @@ def test_temporary_worktree_targets_the_original_checkout_and_only_instructs(pro
     assert '合回目标是原工作树' in prompt and '禁止强删' in prompt and '仅清理本轮创建' in prompt
     assert '<ai_worktree>' not in message and c.agent.prompt == base
     assert '<ai_worktree>' not in (c.dir / 'transcript.json').read_text()
+    assert toggle(project, c, True)[0] == 200
     assert toggle_merge(project, c, status(project, c), True)[0] == 200
     prompt, _ = send_command(project, c, model, 'Another change')
     assert prompt.index('<ai_worktree>') < prompt.index('<ai_merge>')
@@ -142,27 +140,24 @@ def test_temporary_worktree_targets_the_original_checkout_and_only_instructs(pro
     c.configure('read_only', True)
     assert not auto_commit.prompt_suffix(c)
     c.configure('read_only', False)
+    assert toggle(project, c, False)[0] == 200
+    flags = choices(project, c)
+    assert flags['aiWorktree'] and not flags['aiCommit']
+    prompt = auto_commit.prompt_suffix(c)
+    assert '<ai_worktree>' in prompt and '<ai_commit>' not in prompt and usercommands.builtin('commit') in prompt
+    assert toggle(project, c, True)[0] == 200
     assert toggle(project, c, False, worktree=True)[0] == 200
     assert '<ai_commit>' in auto_commit.prompt_suffix(c) and '<ai_worktree>' not in auto_commit.prompt_suffix(c)
-    assert toggle(project, c, True, worktree=True)[0] == 200
-    assert toggle(project, c, False)[0] == 200
-    saved = conversation_branch.read(c.dir)
-    assert 'aiCommit' not in saved and 'aiWorktree' not in saved and saved['merge']['aiMerge']
-    assert not auto_commit.prompt_suffix(c)
-    assert toggle(project, c, True)[0] == 200
-    assert not choices(project, c)['aiWorktree']
     assert c.cwd == origin and git(main, 'worktree', 'list', '--porcelain') == before
 
 
 def test_hg_temporary_worktree_permission_disallows_changed_bookmark(mercurial, repo):
     hg(repo, 'bookmark', 'work')
     c = mercurial.hub.controller(create(mercurial))
-    assert toggle(mercurial, c, True)[0] == 200
     assert toggle(mercurial, c, True, worktree=True)[0] == 200
     assert '<ai_worktree>' in auto_commit.prompt_suffix(c)
     hg(repo, 'bookmark', 'other')
     assert not auto_commit.prompt_suffix(c) and not choices(mercurial, c)['aiWorktree']
-    assert toggle(mercurial, c, True, worktree=True)[0] == 409
     assert toggle(mercurial, c, True)[0] == 200
     assert '<ai_commit>' in auto_commit.prompt_suffix(c)
 
@@ -254,7 +249,7 @@ def test_workflow_auto_commit_switch_is_per_task(board):
     assert board.fake.requests[2]['instructions'].count('<ai_commit>') == 1
 
 
-def test_task_auto_commit_off_overrides_flow_worktree(board):
+def test_flow_worktree_includes_its_own_commit_when_task_auto_commit_is_off(board):
     first, second = board.create(), board.create()
     c = board.client.hub.controller(first)
     assert toggle(board.client, c, True)[0] == 200
@@ -268,11 +263,13 @@ def test_task_auto_commit_off_overrides_flow_worktree(board):
         board.post('start')
         wait_until(lambda: board.fake.requests)
         flags = choices(board.client, c)
-        assert not flags['aiCommit'] and not flags['aiWorktree']
+        assert not flags['aiCommit'] and flags['aiWorktree']
         prompt = board.fake.requests[0]['instructions']
-        assert '<ai_commit>' not in prompt and '<ai_worktree>' not in prompt
+        assert '<ai_commit>' not in prompt and prompt.count('<ai_worktree>') == 1
+        assert prompt.count(usercommands.builtin('commit')) == 1 and '合回原分支' in prompt
     finally:
         release.set()
     wait_until(lambda: not board.state()['active'])
     assert '<ai_worktree>' in board.fake.requests[1]['instructions']
+    assert board.task(first)['auto_commit'] is False
     assert board.state()['aiWorktree'] and choices(board.client, c)['aiCommit']

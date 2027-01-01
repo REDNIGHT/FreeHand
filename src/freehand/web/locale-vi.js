@@ -1948,10 +1948,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Gợi ý tin nhắn sau câu trả lời. Nhấn Tab hoặc → để chấp nhận. Không tự gửi. Mặc định tắt.",
   "AI Cleanup": "Dọn dẹp bằng AI",
-  "Enable AI auto-commit in the branch menu first.":
-    "Trước tiên, hãy bật tính năng tự động commit bằng AI trong menu nhánh.",
-  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
-    "Chỉ áp dụng cho tác vụ đã bật tự động commit bằng AI. Tự tắt khi thực thi xong.",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Khi chạy, AI thực hiện commit trong cây làm việc tạm rồi hợp nhất vào cây gốc, ngay cả khi tác vụ "
+      + "đã tắt tự động commit.",
   "AI development in a separate worktree": "Phát triển bằng AI trong cây làm việc riêng",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Yêu cầu AI làm việc trong cây tạm, kiểm tra thay đổi, hợp nhất vào cây hiện tại rồi dọn dẹp cây tạm.",
