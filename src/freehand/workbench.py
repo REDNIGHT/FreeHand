@@ -760,12 +760,10 @@ class Workbench:
             if data.get('picker') == 'hg-mainline-bookmarks':
                 from freehand import hg_merge_target
                 return hg_merge_target.mainline_bookmarks(cwd, draft=not controller)
-            if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
+            if not controller and data.get('picker') in ('draft', 'hg-refs'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':
                     return checkout_draft.hg_refs(cwd, data)
-                if data['picker'] == 'draft-activity':
-                    return checkout_draft.activity(self, cwd)
                 return checkout_draft.choices(cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target

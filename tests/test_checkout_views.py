@@ -161,7 +161,7 @@ def test_worktree_users_include_enclosing_directories_but_skip_archived_aliases(
     session.set_flag(d, 'archived', True)
     empty = {path: {'users': []} for path in paths}
     assert checkout_activity.occupancy(paths) == empty
-    assert checkout_activity.occupancy(paths, ids_only=True) == empty
+    assert checkout_activity.occupancy(paths, running=lambda _: False) == empty
     session.set_flag(d, 'archived', False)
     rows = checkout_activity.occupancy(paths)
     for path in (root, nested):
@@ -196,7 +196,7 @@ def test_draft_recency_is_independent_of_worktree_panel(tmp_path, isolated_home,
     folder = tmp_path / 'repo'
     folder.mkdir()
     paths = [str(folder)]
-    assert checkout_activity.occupancy(paths, ids_only=True) == {str(folder): {'users': []}}
+    assert checkout_activity.occupancy(paths, running=lambda _: False) == {str(folder): {'users': []}}
     d = session.create(folder, interactive=True)
     meta = d / '.state' / 'meta.json'
     meta.parent.mkdir(exist_ok=True)
@@ -208,8 +208,9 @@ def test_draft_recency_is_independent_of_worktree_panel(tmp_path, isolated_home,
 
     with monkeypatch.context() as patch:
         patch.setattr(session, 'first_user_text', no_title)
-        draft = checkout_activity.occupancy(paths, ids_only=True)[str(folder)]
-        assert draft == {'users': [{'id': d.name}], 'conversation': 1700000200}
+        draft = checkout_activity.occupancy(paths, running=lambda _: False)[str(folder)]
+        user, = draft['users']
+        assert user['id'] == d.name and user['updated'] == 1700000200 and not user['running']
     session.set_title(d, 'Worktree test')
     panel = checkout_activity.occupancy(paths)[str(folder)]
     assert panel == {'users': [{'id': d.name, 'title': 'Worktree test', 'archived': False}]}
@@ -231,11 +232,12 @@ def test_occupancy_matches_repeated_folders_once_per_request(tmp_path, isolated_
     monkeypatch.setattr(checkout_guard, 'within', counted)
     for _ in range(2):
         calls.clear()
-        groups = checkout_activity.occupancy([str(root), str(folder)], ids_only=True)
+        groups = checkout_activity.occupancy([str(root), str(folder)], running=lambda _: False)
         assert calls == [folder, root]
         for group in groups.values():
             assert {u['id'] for u in group['users']} == {d.name for d in sessions}
-            assert group['conversation'] == max((d / 'session.json').stat().st_mtime for d in sessions)
+            assert {u['id']: u['updated'] for u in group['users']} == {
+                d.name: (d / 'session.json').stat().st_mtime for d in sessions}
 
 
 def test_git_worktree_paths_use_server_separators(monkeypatch, tmp_path):
