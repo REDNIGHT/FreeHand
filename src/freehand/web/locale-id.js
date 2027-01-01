@@ -2461,6 +2461,12 @@ export default {
   "Synchronized $1 changesets": "Kumpulan perubahan tersinkron: $1",
   "Task data": "Data tugas",
   "Task panel: $1 unfinished": "Panel tugas: $1 belum selesai",
+  "No tasks to start.": "Tidak ada tugas untuk dimulai.",
+  "Add to the draft in “$1”": "Tambahkan ke draf di “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Tolong atur tugas berikut:\n\nJudul: $1\nPrioritas: $2\nID tugas: $3\nFile tugas: $4\n\nBaca detail tugas "
+      + "dan catatan pengguna, lalu rencanakan pekerjaan dalam alur kerja saat ini.",
   "Task panel": "Tugas",
   "Task saved": "Tugas yang disimpan",
   "Task source folders": "Folder sumber tugas",

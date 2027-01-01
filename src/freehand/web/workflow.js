@@ -115,13 +115,41 @@ window.freehandWorkflow = (() => {
     for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
-  function taskBadge(flow, count = flow.todoCount) {
-    flow.todoCount = count;
-    const badge = flow.badge ??= el('span', 'wf-todos');
+  function taskBadge(flow, summary = flow.taskSummary) {
+    flow.taskSummary = summary;
+    const {count, todo} = summary || {};
+    const manager = flow.rows.find(row => row.stage === 'pinned');
+    const badge = flow.badge ??= button('wf-todos raw', '');
     badge.hidden = !count;
+    badge.disabled = !manager || !todo;
     badge.textContent = count > 99 ? '99+' : String(count || '');
-    badge.title = count ? tr('Task panel: $1 unfinished', count) : '';
+    if (!count) return badge;
+    const hint = [tr('Task panel: $1 unfinished', count)];
+    if (!todo) hint.push(tr('No tasks to start.'));
+    else if (manager) {
+      hint.push(`${todo.priority || tr('Not set')} · ${todo.title}`, tr('Add to the draft in “$1”', name(manager)));
+    }
+    badge.title = hint.join('\n');
+    badge.setAttribute('aria-label', badge.title);
+    badge.onclick = badge.disabled ? null : guard(() => draftTask(flow, manager.id));
     return badge;
+  }
+  async function draftTask(flow, sid) {
+    // The task may have started in another window since the badge was drawn.
+    const from = view.session;
+    if (!await refreshCounts([flow]) || from !== view.session || !path || !lanes.includes(flow)) return;
+    const todo = flow.taskSummary?.todo;
+    if (!todo || flow.rows.find(row => row.stage === 'pinned')?.id !== sid) return;
+    if (from === sid) await open(sid);
+    else await freehandTaskPanel.leave(() => open(sid));
+    if (view.session !== sid || !view.state?.workflow_pinned || input.disabled) return;
+    if (input.value.includes(todo.id)) return input.focus();
+    const draft = tr("Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\n"
+      + "Read the task details and user notes, then plan the work in the current workflow.",
+      todo.title, todo.priority || tr('Not set'), todo.id, `.tasks/active/${todo.filename}`);
+    setInput(input.value ? `${input.value}\n\n${draft}` : draft);
+    grow();
+    saveDrafts();
   }
   const refreshCounts = guard(async flows => {
     if (!flows.length) return;
@@ -131,15 +159,16 @@ window.freehandWorkflow = (() => {
     for (const f of flows) {
       if (f.countRequest !== pending) continue;
       f.countRequest = null;
-      taskBadge(f, counts[f.id] ?? 0);
+      taskBadge(f, counts[f.id] ?? null);
     }
+    return true;
   });
-  function panelTasksChanged(cwd, count) {
+  function panelTasksChanged(cwd, summary) {
     const flow = path && lanes.find(f => f.worktree === cwd);
     if (!flow) return;
-    if (count === undefined) return refreshCounts([flow]);
+    if (summary === undefined) return refreshCounts([flow]);
     flow.countRequest = null;
-    taskBadge(flow, count);
+    taskBadge(flow, summary);
   }
   function applyUpdates(flows, live = false) {
     // A peer may add or remove a lane while another one is executing.

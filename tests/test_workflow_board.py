@@ -33,10 +33,37 @@ def test_task_counts_follow_each_checkout_without_archiving(board, monkeypatch):
         return read(path, *args, **kwargs)
 
     monkeypatch.setattr(task_panel, 'load_task', active_only)
-    assert board.post('task-counts', flows=[board.flow, side]) == {board.flow: 5, side: 0}
+    assert board.post('task-counts', flows=[board.flow, side]) == {
+        board.flow: {'count': 5, 'todo': None}, side: {'count': 0, 'todo': None}}
     assert not other.exists() and before == {p: p.read_bytes() for p in tasks.directory.iterdir()}
-    task_panel.Board(other).add([dict(title='side task')])
-    assert board.post('task-counts', flows=[side]) == {side: 1}
+    task = task_panel.Board(other).add([dict(title='side task')])[0]
+    todo = dict(id=task['id'], title=task['title'], filename=task_panel.task_name(task), priority=None)
+    assert board.post('task-counts', flows=[side]) == {side: {'count': 1, 'todo': todo}}
+    assert not board.fake.requests
+
+
+def test_next_todo_is_stable_until_started_and_uses_the_stored_filename(board):
+    from freehand import task_panel
+
+    root = Path(board.path) / '.tasks'
+    tasks = task_panel.Board(root)
+    items = tasks.add([dict(title='未评级'), dict(title='需要等待', priority='P0', status='blocked'),
+                       dict(title='稍后', priority='P1'), dict(title='先创建', priority='P0'),
+                       dict(title='后创建', priority='P0')])
+    first = items[3]
+    filename = f"原任务名-{first['id'][2:10]}.json"
+    (tasks.directory / tasks.names[first['id']]).rename(tasks.directory / filename)
+
+    def summary():
+        return board.post('task-counts', flows=[board.flow])[board.flow]
+
+    expected = dict(id=first['id'], title='先创建', priority='P0', filename=filename)
+    assert summary() == summary() == {'count': 5, 'todo': expected}
+    for index in (3, 4, 2, 0):
+        item = items[index]
+        assert summary()['todo']['id'] == item['id']
+        task_panel.update_task(root, item['id'], {'status': 'in_progress'}, expected=task_panel.digest(item))
+    assert summary() == {'count': 5, 'todo': None}
     assert not board.fake.requests
 
 

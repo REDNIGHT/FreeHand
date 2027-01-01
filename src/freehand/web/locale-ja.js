@@ -2241,6 +2241,11 @@ export default {
   "Synchronized $1 changesets": "同期した変更セット：$1",
   "Task data": "タスクデータ",
   "Task panel: $1 unfinished": "タスクパネル：未完了 $1 件",
+  "No tasks to start.": "未着手のタスクはありません。",
+  "Add to the draft in “$1”": "「$1」の下書きに追加",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "次のタスクを手配してください。\n\nタスク名：$1\n優先度：$2\nタスク ID：$3\nタスクファイル：$4\n\nタスクの詳細とユーザーのメモを読み、現在のワークフローに合わせて作業を計画してください。",
   "Task panel": "タスク",
   "Task saved": "タスクを保存しました",
   "Task source folders": "タスクの参照元フォルダー",

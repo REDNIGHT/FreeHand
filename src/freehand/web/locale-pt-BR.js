@@ -2460,6 +2460,12 @@ export default {
   "Synchronized $1 changesets": "Conjuntos de alterações sincronizados: $1",
   "Task data": "Dados das tarefas",
   "Task panel: $1 unfinished": "Painel de tarefas: $1 por concluir",
+  "No tasks to start.": "Não há tarefas para iniciar.",
+  "Add to the draft in “$1”": "Adicionar ao rascunho em “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Organize a seguinte tarefa:\n\nTítulo: $1\nPrioridade: $2\nID da tarefa: $3\nArquivo da tarefa: "
+      + "$4\n\nLeia os detalhes da tarefa e as notas do usuário e planeje o trabalho no fluxo atual.",
   "Task panel": "Tarefas",
   "Task saved": "Tarefa guardada",
   "Task source folders": "Pastas de origem da tarefa",

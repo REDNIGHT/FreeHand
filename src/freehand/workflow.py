@@ -1001,7 +1001,7 @@ class Workflow:
             ids = data.get('flows')
             require(isinstance(ids, list), STALE)
             bindings = conversation_tree.flow_worktrees(path)
-            return {fid: task_panel.unfinished_count(Path(cwd)) for fid, cwd in bindings.items() if fid in ids}
+            return {fid: task_panel.workflow_summary(Path(cwd)) for fid, cwd in bindings.items() if fid in ids}
         if action == 'versions':
             heads = data.get('heads')
             require(isinstance(heads, dict), STALE)

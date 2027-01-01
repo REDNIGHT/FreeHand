@@ -2173,6 +2173,11 @@
     "Synchronized $1 changesets": "已同步 $1 个变更集",
     "Task data": "任务数据",
     "Task panel: $1 unfinished": "任务面板：$1 项未完成",
+    "No tasks to start.": "暂无待开始任务。",
+    "Add to the draft in “$1”": "添加到「$1」的草稿",
+    ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+      + "and user notes, then plan the work in the current workflow."]:
+      "请安排以下任务：\n\n任务名称：$1\n优先级：$2\n任务编号：$3\n任务文件：$4\n\n请读取任务详情及用户备注，根据当前工作流情况安排处理。",
     "Task panel": "任务面板",
     "Task saved": "任务已保存",
     "Task source folders": "任务资料目录",

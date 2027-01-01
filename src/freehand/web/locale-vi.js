@@ -2442,6 +2442,12 @@ export default {
   "Synchronized $1 changesets": "Số bộ thay đổi đã đồng bộ: $1",
   "Task data": "Dữ liệu tác vụ",
   "Task panel: $1 unfinished": "Bảng nhiệm vụ: $1 chưa hoàn thành",
+  "No tasks to start.": "Không có nhiệm vụ nào để bắt đầu.",
+  "Add to the draft in “$1”": "Thêm vào bản nháp trong “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Hãy sắp xếp nhiệm vụ sau:\n\nTên nhiệm vụ: $1\nĐộ ưu tiên: $2\nMã nhiệm vụ: $3\nTệp nhiệm vụ: $4\n\nĐọc "
+      + "chi tiết nhiệm vụ và ghi chú của người dùng, sau đó lên kế hoạch theo quy trình hiện tại.",
   "Task panel": "Tác vụ",
   "Task saved": "Nhiệm vụ được lưu",
   "Task source folders": "Các thư mục nguồn nhiệm vụ",

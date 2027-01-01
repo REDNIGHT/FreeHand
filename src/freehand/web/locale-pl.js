@@ -2461,6 +2461,13 @@ export default {
   "Synchronized $1 changesets": "Zsynchronizowane zestawy zmian: $1",
   "Task data": "Dane zadań",
   "Task panel: $1 unfinished": "Panel zadań: do ukończenia: $1",
+  "No tasks to start.": "Brak zadań do rozpoczęcia.",
+  "Add to the draft in “$1”": "Dodaj do wersji roboczej w rozmowie „$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Zaplanuj następujące zadanie:\n\nTytuł: $1\nPriorytet: $2\nIdentyfikator zadania: $3\nPlik zadania: "
+      + "$4\n\nPrzeczytaj szczegóły zadania i notatki użytkownika, a następnie zaplanuj pracę w bieżącym "
+      + "przepływie.",
   "Task panel": "Zadania",
   "Task saved": "Zadanie zapisane",
   "Task source folders": "Foldery źródła zadań",

@@ -170,6 +170,88 @@ def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
     assert len(board.fake.requests) == 1 and not page.exceptions
 
 
+def test_todo_badge_opens_first_pin_and_only_appends_a_draft(board, chrome_page, monkeypatch):
+    from freehand import task_panel
+
+    page = chrome_page
+    task_panel.Board(Path(board.path) / '.tasks').add([dict(title='其他工作树', priority='P0')])
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    older, manager, task = board.create(), board.create(), board.create()
+    for sid, title in [(older, '项目计划'), (manager, '管理对话'), (task, '搜索排序')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.post('pin', id=older)
+    board.post('pin', id=manager)
+    tasks = task_panel.Board(board.client.hub.controller(manager).cwd / '.tasks')
+    # Batch imports can create same-priority tasks within one millisecond, in reverse filename order.
+    with monkeypatch.context() as patch:
+        stamps = iter(f'2026-10-12T11:22:33.12300{i}+00:00' for i in range(4))
+        patch.setattr(task_panel, 'now', lambda: next(stamps))
+        first, second = tasks.add([dict(title='修复排序', priority='P0'), dict(title='优化高亮', priority='P0')])
+    show(board, page)
+    badge = '.wf-top-cell:last-child .wf-todos'
+    page.wait_for(f"document.querySelector('{badge}').textContent === '2'")
+    assert page.eval("document.querySelector('.wf-todos').disabled")
+    assert '管理对话' in page.eval(f"document.querySelector('{badge}').title")
+    click(page, f'.wf-dot[data-id="{manager}"]')
+    page.wait_for(f"view.session === '{manager}'")
+    page.call('Input.insertText', {'text': '管理草稿'})
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{task}'")
+    page.call('Input.insertText', {'text': '原对话草稿'})
+    page.eval("freehandPanels.openPanel('taskPanel')")
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    click(page, '.tp-refresh')
+    page.wait_for("!!document.querySelector('.tp-card')")
+    assert page.eval("document.querySelector('.tp-card').dataset.task") == first['id']
+    click(page, badge)
+    page.wait_for(f"view.session === '{manager}' && input.value.includes('{first['id']}')")
+    draft = page.eval('input.value')
+    assert draft.startswith('管理草稿\n\n') and '修复排序' in draft and 'P0' in draft
+    assert '.tasks/active/' + tasks.names[first['id']] in draft
+    assert second['id'] not in draft and '其他工作树' not in draft
+    assert page.eval('document.activeElement === input')
+    page.call('Input.insertText', {'text': '（先讨论）'})
+    click(page, badge)
+    page.wait_for('document.activeElement === input')
+    assert page.eval('input.value') == draft + '（先讨论）'
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{task}' && input.value === '原对话草稿'")
+    # The displayed summary can still refer to the previous item when another client changes its state.
+    task_panel.update_task(tasks.root, first['id'], {'status': 'in_progress'}, expected=task_panel.digest(first))
+    click(page, badge)
+    page.wait_for(f"view.session === '{manager}' && input.value.includes('{second['id']}')")
+    assert page.eval('input.value').startswith(draft + '（先讨论）')
+    task_panel.update_task(tasks.root, second['id'], {'status': 'paused'}, expected=task_panel.digest(second))
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for(f"document.querySelector('{badge}').disabled")
+    assert page.eval(f"document.querySelector('{badge}').textContent") == '2'
+    assert not page.eval("!!document.querySelector('.wf-dot.queued,.wf-dot.running')")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_todo_badge_can_draft_while_pinned_conversation_is_busy(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    manager = board.create()
+    board.post('pin', id=manager)
+    task = task_panel.Board(Path(board.path) / '.tasks').add([dict(title='检查库存')])[0]
+    release = threading.Event()
+    board.fake.script[0] = lambda _: release.wait(20) and [say('已查看')]
+    try:
+        board.client.hub.controller(manager).send('先检查上一项')
+        show(board, page)
+        page.wait_for("!!document.querySelector('.wf-todos:enabled:not([hidden])')")
+        click(page, '.wf-todos')
+        page.wait_for(f"view.state?.busy && input.value.includes('{task['id']}')")
+        assert page.eval("$('send').classList.contains('stop') && !input.disabled")
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    assert task['id'] in page.eval('input.value') and len(board.fake.requests) == 1
+    assert not page.exceptions
+
+
 def test_background_flow_completion_recounts_only_that_checkout(board, chrome_page, monkeypatch):
     from freehand import task_panel
 
@@ -184,13 +266,13 @@ def test_background_flow_completion_recounts_only_that_checkout(board, chrome_pa
     click(page, '.wf-dot.prep')
     page.wait_for(f"view.session === '{open_task}' && "
                   "document.querySelector('.wf-todos:not([hidden])')?.textContent === '1'")
-    reads, original = [], task_panel.unfinished_count
+    reads, original = [], task_panel.workflow_summary
 
     def count(cwd):
         reads.append(cwd)
         return original(cwd)
 
-    monkeypatch.setattr(task_panel, 'unfinished_count', count)
+    monkeypatch.setattr(task_panel, 'workflow_summary', count)
     release = threading.Event()
     board.fake.script[0] = lambda _: release.wait(15) and [say('已完成')]
     try:

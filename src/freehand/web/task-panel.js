@@ -200,7 +200,9 @@
       if (sort === "created") return stamp(b.created_at) - stamp(a.created_at);
       if (sort === "time") return stamp(modified(b)) - stamp(modified(a));
       return (a.priority || "Z").localeCompare(b.priority || "Z")
-        || stamp(a.created_at) - stamp(b.created_at);
+        || stamp(a.created_at) - stamp(b.created_at)
+        // Tasks from a single import can be microseconds apart, below Date.parse's resolution.
+        || (a.created_at || "").localeCompare(b.created_at || "");
     }
     async function save(action, extra, source) {
       const current = data;
@@ -429,8 +431,7 @@
         data = {...next, time: new Date().toLocaleTimeString()};
         cache = {sid, cwd, data};
         draw();
-        const {valid, done} = completionStats(data);
-        freehandWorkflow.panelTasksChanged(cwd, valid - done);
+        freehandWorkflow.panelTasksChanged(cwd, next.workflow);
       } finally {
         if (live()) body.inert = false;
       }

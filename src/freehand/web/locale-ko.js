@@ -2247,6 +2247,12 @@ export default {
   "Synchronized $1 changesets": "동기화된 변경 세트: $1",
   "Task data": "작업 데이터",
   "Task panel: $1 unfinished": "작업 패널: 미완료 $1개",
+  "No tasks to start.": "시작할 작업이 없습니다.",
+  "Add to the draft in “$1”": "‘$1’의 초안에 추가",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "다음 작업을 배정해 주세요.\n\n작업 이름: $1\n우선순위: $2\n작업 ID: $3\n작업 파일: $4\n\n작업 세부 정보와 사용자 메모를 읽고 현재 워크플로에 맞게 작업을 계획해 "
+      + "주세요.",
   "Task panel": "작업",
   "Task saved": "작업 저장",
   "Task source folders": "작업 소스 폴더",

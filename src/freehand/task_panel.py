@@ -327,6 +327,17 @@ class Board:
                       if k in self.suspects or name in self.files]
         return {**snapshot(self.items, self.files, self.issues, self.names), 'duplicates': duplicates}
 
+    def workflow_summary(self):
+        unfinished = [item for key, item in self.active.items()
+                      if item['status'] not in ('completed', 'cancelled') and self.names[key] not in self.files]
+        first = min((item for item in unfinished if item['status'] == 'todo'), default=None,
+                    key=lambda item: (item.get('priority') or 'Z', item.get('created_at') or ''))
+        todo = None
+        if first:
+            todo = dict(id=first['id'], title=first['title'], priority=first.get('priority'),
+                        filename=self.names[first['id']])
+        return {'count': len(unfinished), 'todo': todo}
+
     def _matching_archive_titles(self, rows):
         # Filenames are only a prefilter: sanitizing or truncating a title can lose information.
         candidates = {title_hint(row['title']) for row in rows
@@ -471,14 +482,12 @@ def current_root(c):
     return folder(c.cwd, '.tasks')
 
 
-def unfinished_count(cwd: Path) -> int | None:
+def workflow_summary(cwd: Path) -> dict | None:
     # A read-only count must not run Board.refresh(), which archives completed files.
     try:
-        board = Board(folder(cwd, '.tasks'))
+        return Board(folder(cwd, '.tasks')).workflow_summary()
     except (OSError, ValueError):
         return None  # One unavailable checkout must not hide the other flows' counts.
-    return sum(item['status'] not in ('completed', 'cancelled') and board.names[key] not in board.files
-               for key, item in board.active.items())
 
 
 def source_directory(cwd, raw, *, picker=False):
@@ -573,7 +582,7 @@ def api(hub, c, data):
             board.refresh()
             last = read(state_file(c), {})
             note = last.get('message', '') if last.get('root') == str(root) else ''
-            return {**board.snapshot(), 'message': note}
+            return {**board.snapshot(), 'message': note, 'workflow': board.workflow_summary()}
         if action == 'completed':
             return list_archived(root)
         filename = data.get('filename')

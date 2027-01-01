@@ -2450,6 +2450,12 @@ export default {
   "Synchronized $1 changesets": "Синхронизировано наборов изменений: $1",
   "Task data": "Данные задач",
   "Task panel: $1 unfinished": "Панель задач: не завершено — $1",
+  "No tasks to start.": "Нет задач для запуска.",
+  "Add to the draft in “$1”": "Добавить в черновик в чате «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Распланируй следующую задачу:\n\nНазвание: $1\nПриоритет: $2\nНомер задачи: $3\nФайл задачи: "
+      + "$4\n\nПрочитай описание задачи и заметки пользователя, затем спланируй работу в текущем процессе.",
   "Task panel": "Задачи",
   "Task saved": "Сохранение задачи",
   "Task source folders": "Папки источника задачи",

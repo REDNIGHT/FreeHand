@@ -2500,6 +2500,12 @@ export default {
   "Synchronized $1 changesets": "Gruppi di modifiche sincronizzati: $1",
   "Task data": "Dati attività",
   "Task panel: $1 unfinished": "Pannello attività: $1 da completare",
+  "No tasks to start.": "Nessuna attività da avviare.",
+  "Add to the draft in “$1”": "Aggiungi alla bozza in «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Organizza questa attività:\n\nTitolo: $1\nPriorità: $2\nID attività: $3\nFile attività: $4\n\nLeggi i "
+      + "dettagli e le note dell’utente, poi pianifica il lavoro nel flusso di lavoro corrente.",
   "Task panel": "Attività",
   "Task saved": "Operazione salvata",
   "Task source folders": "Cartelle sorgente attività",

@@ -2438,6 +2438,12 @@ export default {
   "Synchronized $1 changesets": "Eşitlenen değişiklik kümeleri: $1",
   "Task data": "Görev verileri",
   "Task panel: $1 unfinished": "Görev paneli: $1 tamamlanmamış görev",
+  "No tasks to start.": "Başlatılacak görev yok.",
+  "Add to the draft in “$1”": "“$1” sohbetindeki taslağa ekle",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Lütfen şu görevi planla:\n\nBaşlık: $1\nÖncelik: $2\nGörev kimliği: $3\nGörev dosyası: $4\n\nGörev "
+      + "ayrıntılarını ve kullanıcı notlarını oku, ardından işi mevcut iş akışına göre planla.",
   "Task panel": "Görevler",
   "Task saved": "Görev kaydedildi",
   "Task source folders": "Görev kaynağı klasörleri",
