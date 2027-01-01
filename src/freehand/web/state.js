@@ -6,6 +6,7 @@
   const draftKeys = new Set(["freehand.drafts", "freehand.draftImages", "freehand.draftFiles"]);
   const dictionary = new Set([...draftKeys, "freehand.seen", "freehand.commitDrafts", "freehand.treePendingMerge",
     "freehand.hgMainlines"]);
+  const isDictionary = key => dictionary.has(key) || key.startsWith("freehand.turnBookmarks.");
   const saved = window.freehandSavedState || {};
   const values = { ...saved };
   let pending = {}, timer = 0, flight = null, sending = null, lastError = "", seq = 0;
@@ -39,7 +40,7 @@
   }
   const enqueue = (key, value, old) => {
     if (!known(key) || old === value) return;
-    if (dictionary.has(key)) {
+    if (isDictionary(key)) {
       try {
         const decode = raw => draftKeys.has(key) ? draftMap(key, raw) : JSON.parse(raw || "{}");
         const before = decode(old), after = decode(value);
@@ -63,7 +64,7 @@
   const merge = (older, newer) => {
     const result = { ...older };
     for (const [key, value] of Object.entries(newer)) {
-      if (dictionary.has(key) && value && typeof value === "object" && result[key]) {
+      if (isDictionary(key) && value && typeof value === "object" && result[key]) {
         let previous = result[key];
         if (key === "freehand.drafts") {
           // Spread replaces values in place. Reinsert edits last on retry and pagehide, as in enqueue.
@@ -170,7 +171,7 @@
     if (known(event.key || "")) {
       if (draftKeys.has(event.key) && !draftMap(event.key, event.newValue)) return;
       imported.delete(event.key);
-      if (dictionary.has(event.key)) received.add(event.key);
+      if (isDictionary(event.key)) received.add(event.key);
       if (event.newValue === null) delete values[event.key]; else values[event.key] = event.newValue;
     }
   });

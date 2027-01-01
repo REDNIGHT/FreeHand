@@ -2174,3 +2174,42 @@ def test_broken_layout_keeps_a_visible_file_error_after_dismissing_notice(board,
     click(page, '#workflow .side-tools > button:last-child')
     page.wait_for("!!document.querySelector('.wf-dot.queued')")
     assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_can_page_from_locked_draft_to_blocking_question(board, chrome_page):
+    from fakes import call
+
+    release = threading.Event()
+
+    def follow_up(_):
+        release.wait(20)
+        return [call('request_user_input', 2, questions=[{'title': '现在导出？', 'options': ['是', '否']}],
+                     append=True, wait=True)]
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    page = chrome_page
+    start(page, board.client, sid)
+    board.fake.script[:] = [[call('request_user_input', 1, questions=[{'title': '文件名？'}])],
+                            follow_up, [say('已确认。')]]
+    try:
+        c.send('确认导出格式。')
+        page.wait_for("view.state?.workflow_stage === 'prep' && !!document.querySelector('.custom-answer')")
+        click(page, '.custom-answer')
+        page.call('Input.insertText', {'text': 'draft.csv'})
+        release.set()
+        page.wait_for('view.state.questions.length === 2 && view.state.questions.some(q => q.wait)')
+        assert page.eval("document.querySelectorAll('.question-actions button:disabled').length") == 2
+        click(page, '.question-pager button:last-child')
+        assert page.eval("document.querySelector('.question-title').innerText") == '现在导出？'
+        click(page, '.question-body:not([hidden]) .answer-choice')
+        review_screenshots(page, 'flow-question-next')
+        click(page, '.question-actions .btn')
+        page.wait_for("!view.state.busy && view.state.questions.length === 1")
+        assert page.eval("document.querySelector('.custom-answer').value") == 'draft.csv'
+        assert len(board.fake.requests) == 3 and 'draft.csv' not in str(board.fake.requests)
+        assert not page.exceptions
+    finally:
+        release.set()
+        if c.busy:
+            c.interrupt()

@@ -3891,6 +3891,10 @@ function questionPage(q, index, draft, saved) {
 
 // Keep only the values of unmounted cards in this tab, separate from persisted chat drafts.
 const questionDrafts = new Map();
+const questionWindow = crypto.randomUUID();
+function parkQuestionDrafts(sid, ids) {
+  api(`/api/sessions/${sid}/question-draft`, { window: questionWindow, ids }).catch(err => notice(err.message));
+}
 function questionForm(sid) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.autocomplete = "off";
@@ -3946,7 +3950,8 @@ function questionForm(sid) {
     prev.disabled = group.sending || index === 0;
     next.disabled = group.sending || index === pages.length - 1;
     // A blocking answer belongs to this turn. A late answer (including Skip) sends a new message.
-    const locked = !group.wait && view.state?.workflow_stage && (atWork(view.state) || isSendLocked());
+    const flowBusy = view.state?.workflow_stage && atWork(view.state);
+    const locked = !group.wait && (isSendLocked() || view.savingMode || flowBusy);
     skip.disabled = group.sending || locked;
     skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
     sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
@@ -3976,7 +3981,7 @@ function questionForm(sid) {
   }
   function move(step) {
     const target = pages[pages.indexOf(current) + step];
-    if (skip.disabled || !target) return;
+    if (current.group.sending || !target) return;
     current = target;
     update();
     // Never focus an answer field on arrival or open the phone keyboard just to turn a page: the new question
@@ -4032,7 +4037,10 @@ function questionForm(sid) {
     for (const [id, group] of groups) {
       if (group.edited) drafts.set(id, group.pages.map((p) => p.snapshot()));
     }
-    if (drafts.size) questionDrafts.set(sid, drafts);
+    if (drafts.size) {
+      questionDrafts.set(sid, drafts);
+      parkQuestionDrafts(sid, form.drafted());
+    }
   };
   form.drafted = () => [...groups.values()].filter((g) => g.sending || g.pages.some((p) => p.read())).map((g) => g.id);
   async function respond(values) {
@@ -4063,7 +4071,11 @@ function syncQuestions(state) {
   // A null state means navigation, not that the questions were answered or expired.
   if (!state) box.firstElementChild?.keepDrafts();
   const drafts = questionDrafts.get(state?.id);
-  if (drafts) questionDrafts.delete(state.id);
+  // Until the new stream is live, an expiring question still needs the parked report.
+  if (drafts && (!state.busy || view.stream?.readyState === EventSource.OPEN)) {
+    questionDrafts.delete(state.id);
+    parkQuestionDrafts(state.id, []);
+  }
   box.hidden = !requests.length;
   if (!requests.length) {
     if (box.firstElementChild) box.replaceChildren();
@@ -4352,6 +4364,7 @@ function applyInputMode(state) {
   drawInputMode();
   drawSendButton();
   if (changed) {
+    syncQuestions(view.state);
     window.freehandTaskPanel?.syncInput();
     window.freehandSuggestions?.sync();
     document.querySelector(".wake-panel")?.dispatchEvent(new Event("input-mode"));
@@ -4363,6 +4376,7 @@ async function chooseInputMode(id, mode) {
   view.savingMode = true;
   drawInputMode();
   drawSendButton();
+  syncQuestions(view.state);
   try {
     const key = mode === "input_locked" ? mode : "read_only";
     const result = await api(at("config"), { key, value: mode !== "normal" });
@@ -4373,6 +4387,7 @@ async function chooseInputMode(id, mode) {
     view.savingMode = false;
     drawInputMode();
     drawSendButton();
+    syncQuestions(view.state);
   }
 }
 
@@ -4533,23 +4548,27 @@ function noticeFinished(data) {
 }
 
 // The slash commands that are messages (the person's own, the project's, the skills), for the / menu.
-let commandRequest = 0;
+let commandRequest;
 async function loadCommands(cwd = view.cwd, refresh = false) {
-  const request = ++commandRequest;
   if (!refresh) view.commands = [];  // Do not offer skills from the previous checkout while loading.
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
-  const pending = refresh && view.session ? api(at("refresh-commands"), {}) : api(`/api/commands?${query}`);
-  const data = await pending.catch(e => {
-    if (refresh && request === commandRequest) throw e;
-    return null;
-  });
-  if (request !== commandRequest) return;
-  view.commands = data?.commands || [];
+  const request = refresh && view.session ? api(at("refresh-commands"), {}) : api(`/api/commands?${query}`);
+  commandRequest = request;
+  try {
+    const data = await request;
+    if (request !== commandRequest) return;
+    view.commands = data.commands;
+  } catch (err) {
+    if (refresh && request === commandRequest) throw err;
+    return;
+  } finally {
+    if (request === commandRequest) commandRequest = null;
+  }
   drawCommandMarks();
   if (view.state?.workflow_stage && view.state.busy) drawSendButton();
   // A person can already be filtering the menu while the new conversation's list is in flight.
-  if (data && !refresh) await updateOpenCommandMenu("/");
+  if (!refresh) await updateOpenCommandMenu("/");
   return true;
 }
 
@@ -5727,7 +5746,8 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
 
 // A quick reopen can see the same return as the live stream while the draft is still saving.
 const restoredReturns = new Set();
-function restoreFollowups(events, opened = false, sid = view.session) {
+function restoreFollowups(events, opened = false, withdrawnFrom = null) {
+  const sid = withdrawnFrom || view.session;
   const unseen = events.filter((ev) => !restoredReturns.has(ev.return_id));
   if (!unseen.length) return;
   // A live return can coincide with identical text in the active composer. Only a newly opened
@@ -5756,8 +5776,8 @@ function restoreFollowups(events, opened = false, sid = view.session) {
     view.images.unshift(...images);
     view.files.unshift(...files);
     if (text) restoreUserMessage(text); else drawThumbs();
-    notice(view.images.length > IMAGES_MAX ? "Eight images at most"
-      : "Queued messages were not sent; they are back in the input.");
+    if (view.images.length > IMAGES_MAX) notice("Eight images at most");
+    else if (!withdrawnFrom) notice("Queued messages were not sent; they are back in the input.");
   } else {
     // A withdrawal may finish after navigation. Save it in its own conversation, never the new composer.
     const restored = restoredDraft(text, drafts[sid] || "", draftFiles[sid] || []);
@@ -6677,6 +6697,15 @@ async function createWithoutSending() {
 async function send(mode = "steer") {
   if (view.projectView || view.sending || view.savingMode || isSendLocked()) return;
   if (mergingHere()) return showMergeSendTip();
+  // A newly opened session can already show a withdrawn command before its own list arrives.
+  const command = input.value.match(/^\/[^/\s]+(?=\s|$)/)?.[0];
+  if (commandRequest && command && !COMMANDS.some(([name]) => name === command)) {
+    const load = sessionLoad, draft = draftText();
+    try { await commandRequest; }
+    catch (err) { if (load === sessionLoad) notice(err.message); return; }
+    if (load === sessionLoad && draft === draftText()) return send(mode);
+    return;
+  }
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -8107,6 +8136,7 @@ const rewind = guard(async (n, text) => {
   const done = await api(`/api/sessions/${id}/rewind`, {
     n, what: choice.what, force: choice.force, page: "recent", expected_cwd: latest.state.cwd,
   });
+  if (done.conversation) removeRewoundBookmarks(id, n);
   if (!current()) return;
   if (done.conversation) drawHistory(done.history, false, done);
   setState(done.state);

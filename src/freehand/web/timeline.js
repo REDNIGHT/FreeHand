@@ -255,7 +255,8 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
       mounted = nodes.map((node, i) => {
         const n = Number(node.dataset.n ?? i);
         const turn = { node, n, text: node.querySelector(".text")?.textContent.trim().replace(/\s+/g, " ")
-          .slice(0, 150) || "Attached image", at: Number(node.dataset.at) || 0 };
+          .slice(0, 150) || "Attached image", at: node.journalAt || Number(node.dataset.at) || 0,
+          live: node.liveEcho && !node.journalAt };
         turns[n] = turn;
         return turn;
       });

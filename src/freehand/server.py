@@ -46,6 +46,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
 from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, workflow
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import wait
+from freehand.extensions import compaction_settings
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -1161,6 +1162,42 @@ def unexpected(exc: Exception) -> dict[str, Any]:
             "detail": f"{exc.__class__.__name__}: {exc}"[:2000], "code": "error"}
 
 
+def _edit_compaction(c: Controller, changes: Any, threshold_model: str | None) -> None:
+    """Apply only the edited budgets to this session, including changes waiting for the next turn."""
+    try:
+        changes = compaction_settings.validate(changes)
+    except ValueError as exc:
+        raise ControlError(str(exc)) from None
+    with c.lock:
+        cfg = c.agent.cfg
+        saved = c.pending.get("session_compaction", c.pending.get("compaction", cfg.get("compaction"))) or {}
+        value = {**saved, **changes}
+        overrides = {model: dict(fields) for model, fields in saved.get("model_overrides", {}).items()}
+        for model, fields in changes.get("model_overrides", {}).items():
+            overrides.setdefault(model, {}).update(fields)
+        if "threshold_percent" in changes:
+            value.pop("threshold_tokens", None)
+        elif "threshold_tokens" in changes:
+            value.pop("threshold_percent", None)
+        # The model picker sets a conversation-wide threshold, unlike the drawer's scoped edit.
+        if isinstance(threshold_model, str) and ("threshold_percent" in changes or "threshold_tokens" in changes):
+            overrides.get(threshold_model, {}).pop("threshold_tokens", None)
+        if overrides:
+            value["model_overrides"] = overrides
+        # Enabling seeds only a missing threshold, never another tab's fixed value.
+        if changes.get("enabled"):
+            model = f"{cfg.get('provider') or 'openai-responses'}/{cfg['model']}"
+            local = overrides.get(model, {})
+            target = local if "threshold_tokens" in local else value
+            if target.get("threshold_tokens") is None and "threshold_percent" not in target:
+                defaults = compaction_settings.defaults(session.read_settings())
+                native = compaction_settings.for_window(defaults, cfg.get("context_window"))
+                initial = compaction.settings({**cfg, "compaction": native})["threshold_tokens"]
+                if initial is not None:
+                    target["threshold_tokens"] = initial
+        c.configure("session_compaction", value)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "freehand"
     protocol_version = "HTTP/1.1"
@@ -1957,9 +1994,14 @@ class Handler(BaseHTTPRequestHandler):
                 return {"ok": True}
             if action == "question-draft":
                 check, ids = data.get("check"), data.get("ids")
-                if not isinstance(check, str) or not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+                if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
                     raise ControlError("Invalid question draft report.")
-                c.questions.report_drafts(check, ids)
+                if isinstance(check, str):
+                    c.questions.report_drafts(check, ids)
+                elif isinstance(window := data.get("window"), str):
+                    c.park_question_drafts(window, ids)
+                else:
+                    raise ControlError("Invalid question draft report.")
                 return {"ok": True}
             if action == "answer":
                 if "answers" not in data:
@@ -1977,7 +2019,10 @@ class Handler(BaseHTTPRequestHandler):
                 key = str(data.get("key"))
                 if key in ("read_only", "input_locked") and c.workflow_stage:
                     raise ControlError("The flow controls the input mode. 流内对话的输入模式由流管理。")
-                c.configure(key, data.get("value"), data.get("connection"))
+                if key == "session_compaction":
+                    _edit_compaction(c, data.get("value"), data.get("threshold_model"))
+                else:
+                    c.configure(key, data.get("value"), data.get("connection"))
                 if key in session.CONVERSATION_DEFAULTS:
                     hub.refresh_conversation_settings()
                 return {"state": c.state()}

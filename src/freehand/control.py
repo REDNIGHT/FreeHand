@@ -167,6 +167,7 @@ class Controller:
         self.lock = threading.RLock()
         self.agent = _WebAgent(session_dir)
         self.interactive_questions = user_input
+        self.question_drafts: dict[str, set[str]] = {}
         self.questions = questions.Questions(self.lock, self.questions_changed, self.send)
         if user_input:
             self.agent.user_input = self.questions
@@ -419,7 +420,20 @@ class Controller:
                 "questions": self.questions.snapshot(), "dispatches": dispatches,
                 "queued_messages": waiting, "pending": dict(self.pending)}
 
+    def park_question_drafts(self, window: str, ids: list[str]) -> None:
+        # An unmounted form cannot answer the end-of-turn check. Only the IDs leave the window.
+        with self.lock:
+            for key in self.questions.pending:
+                if key in ids:
+                    self.question_drafts.setdefault(key, set()).add(window)
+                    self.questions.draft(key, True)
+                elif window in self.question_drafts.get(key, ()):
+                    self.question_drafts[key].remove(window)
+                    self.questions.draft(key, bool(self.question_drafts[key]))
+
     def questions_changed(self) -> None:
+        for key in self.question_drafts.keys() - self.questions.pending.keys():
+            del self.question_drafts[key]
         if self.dispatches:
             blocked = any(q["wait"] for q in self.questions.snapshot())
             for run in self.dispatches.values():
