@@ -322,10 +322,15 @@ def test_narrow_panel_preserves_task_actions_and_full_expanded_title(client, chr
         page.eval(f"$('app').style.setProperty('--drawer-width', '{width}px')")
         assert page.eval("""(() => {
           const card = qp('.tp-card'), name = card.querySelector('strong');
-          const field = qp('.tp-folders input'), choose = qp('.tp-folders .tp-row:last-child button');
+          const field = qp('.tp-folders input'), row = field.parentElement;
+          const buttons = [...row.querySelectorAll('button')];
           return card.scrollWidth <= card.clientWidth && name.scrollWidth > name.clientWidth &&
             qp('.tp-accept').getBoundingClientRect().right <= card.getBoundingClientRect().right &&
-            Math.abs(field.offsetHeight - choose.offsetHeight) <= 1 &&
+            buttons.length === 3 && buttons[1] === qp('.tp-send') && buttons[2] === qp('.tp-refresh') &&
+            buttons.every(b => Math.abs(b.offsetTop - field.offsetTop) <= 1 &&
+              Math.abs(b.offsetHeight - field.offsetHeight) <= 1) &&
+            row.scrollWidth <= row.clientWidth &&
+            Math.abs(buttons[2].getBoundingClientRect().right - row.getBoundingClientRect().right) <= 1 &&
             getComputedStyle(qp('select')).backgroundImage !== 'none';
         })()"""), width
     page.eval("qp('.tp-card summary').click()")

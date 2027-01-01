@@ -407,8 +407,9 @@
         if (e.key === "Enter" && !e.isComposing) await bind(folder.value);
       });
       const top = el("div", "tp-folders");
-      top.append(storage, row(el("span", "", tr("Sources")), folder, choose));
-      body.replaceChildren(top, row(discover, button("refresh", tr("Refresh"), refresh, "tp-refresh")));
+      const reload = button("refresh", tr("Refresh"), refresh, "tp-refresh");
+      top.append(storage, row(el("span", "", tr("Sources")), folder, choose, discover, reload));
+      body.replaceChildren(top);
       sync();
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();
