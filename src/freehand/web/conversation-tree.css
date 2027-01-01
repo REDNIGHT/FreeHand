@@ -2,6 +2,11 @@
 .session-views [aria-pressed=false] { color: var(--faint); }
 .session-views [aria-pressed=false] .i { opacity: .5; }
 .session-views [aria-pressed=true] { color: light-dark(#000, #fff); }
+/* Keep the switch at the same height in all views, trimming only the space below it in Projects. */
+:is(#projects, #conversation-tree) {
+  --project-toolbar-height: 37px;
+  & > .side-head { height: var(--project-toolbar-height); padding-top: 3px; }
+}
 #conversation-tree .side-head, #workflow .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
@@ -16,7 +21,7 @@
 #pinned-list, #conversation-list, #project-list { padding-inline: 12px; }
 #project-list > .proj { margin-inline: -12px; }
 :is(#tree-groups, #project-list) > .proj {
-  --project-top: calc((var(--above, 0) + 1) * var(--side-heading-height));
+  --project-top: calc(var(--above, 0) * var(--side-heading-height) + var(--project-toolbar-height));
   padding-inline: 12px;
 }
 /* The project bounds the sticky bar. Its opaque backing stays behind the button's hover and drag highlights. */

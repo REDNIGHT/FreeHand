@@ -5110,9 +5110,9 @@ function setupSection(id) {
     const where = stuck(id);
     if (where) {                                      // out of its place: bring its list into sight, unfolded
       if (box.classList.contains("folded")) fold(false);
-      const above = Number(box.style.getPropertyValue("--above") || 0);
+      const stickyTop = parseFloat(getComputedStyle(head).top);
       const offset = box.querySelector(".side-mark").getBoundingClientRect().bottom - root.getBoundingClientRect().top;
-      root.scrollTo({ top: root.scrollTop + offset - above * head.offsetHeight, behavior: "smooth" });
+      root.scrollTo({ top: root.scrollTop + offset - stickyTop, behavior: "smooth" });
     } else fold(!box.classList.contains("folded"));
     markStuck();
   };

@@ -444,6 +444,7 @@ def assert_sidebar_controls(page, tree):
         && buttons.map(b => b.id).join() === 'list-view,tree-view,workflow-view,' + add.id
         && getComputedStyle(views).backgroundColor === 'rgba(0, 0, 0, 0)'
         && buttons.every(b => getComputedStyle(b).boxShadow === 'none')
+        && boxes[0].bottom === bounds.bottom
         && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
         && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
         && boxes.every((b, i) => buttons[i].offsetWidth === 34 && buttons[i].offsetHeight === 34
@@ -506,7 +507,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         page.wait_for("getComputedStyle($('side')).paddingTop === '24px'")
         assert page.eval("document.querySelector('.drag').offsetHeight") == 24
         assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
-        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 40
+        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 37
     assert page.eval("!!document.querySelector('.brand #service') && !document.querySelector('.side-foot')")
     assert page.eval("$('service').getBoundingClientRect().bottom <= "
                      "$('list-view').getBoundingClientRect().top")

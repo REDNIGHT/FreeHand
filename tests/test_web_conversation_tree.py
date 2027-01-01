@@ -749,7 +749,7 @@ def test_list_project_headers_follow_visible_sections_and_stop_at_the_next_proje
         def check_stack(count):
             page.eval("side.scrollTop = 0; loadOverview().then(() => true)")
             page.eval('scrollIntoProject(0)')
-            assert page.eval('edge() - topOf(side)') == count * 40
+            assert page.eval('edge() - topOf(side)') == (count - 1) * 40 + 37
             assert page.eval('Math.abs(topOf(head(0)) - edge()) < 1')
             check_project_dividers(page)
 
