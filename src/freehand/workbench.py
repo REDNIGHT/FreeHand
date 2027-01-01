@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Iterator, Literal
 from urllib.parse import urlsplit
 
 from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
@@ -72,10 +72,15 @@ def inventory(root: Path) -> tuple[int, int, bool]:
     return size, count, False
 
 
-def all_records(trash: bool = False) -> list[dict]:
+def _session_folders(trash: bool = False) -> Iterator[Path]:
     root = auth.home() / ("trash" if trash else "sessions")
-    return [{**session.info(p), "id": p.name, "trash": trash} for p in root.glob("*")
-            if p.is_dir() and not p.is_symlink() and (p / "session.json").is_file()]
+    for folder in root.glob("*"):
+        if folder.is_dir() and not folder.is_symlink() and (folder / "session.json").is_file():
+            yield folder
+
+
+def all_records(trash: bool = False) -> list[dict]:
+    return [{**session.info(p), "id": p.name, "trash": trash} for p in _session_folders(trash)]
 
 
 def windows_editor_command(editor: str, path: Path, line: int | None = None) -> list[str] | str:
@@ -590,15 +595,14 @@ class Workbench:
         for c in list(self.hub.controllers.values()):
             if matches(c.agent.cfg.get("workdir") or c.cwd):
                 c.idle()
-        for record in all_records():
-            if record["id"] == exclude:
+        for folder in _session_folders():
+            # Removal needs every binding, even idle and archived ones. Other operations only need live owners.
+            if folder.name == exclude or (not removing and not locked(folder)):
                 continue
-            # A command directory override can point inside the tree even when the session was created elsewhere.
-            if not matches(record.get("cwd")):
-                if not tree_action or not matches(read_json(record["path"] / "config.json").get("workdir")):
-                    continue
-            require(not removing, "Move active conversations to Trash before removing their worktree.", 409)
-            require(not locked(record["path"]), "A session is working in this folder.", 409)
+            if matches(session._header(folder).get("cwd")) or (
+                    tree_action and matches(read_json(folder / "config.json").get("workdir"))):
+                require(not removing, "Move active conversations to Trash before removing their worktree.", 409)
+                raise WorkbenchError("A session is working in this folder.", 409)
 
     def remove_git_worktree(self, root: Path, target: Path, *, exclude: str | None = None, verify) -> str:
         require(target != root, "Cannot remove the current worktree.")
@@ -1318,7 +1322,10 @@ class Workbench:
                     worktree_snapshot.removed(cwd, data, result)
                 return result
             from freehand import gitflow
-            self.idle_folder(root, tree_action="merge")
+            if operation in address_actions or operation in ("remote-select", "fetch"):
+                self.idle_folder(cwd)
+            else:
+                self.idle_folder(root, tree_action="merge")
             message = data.get("message")
             committing = operation in ("commit", "commit-all", "commit-push") or (
                 operation == "create-pr" and isinstance(message, str) and message.strip())

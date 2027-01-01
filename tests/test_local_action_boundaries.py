@@ -13,6 +13,7 @@ from freehand import gitflow, safepath, workbench
 from freehand.runtime import osutil, pylaunch
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.workbench import WorkbenchError
+from test_workbench import checkout_review
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -155,22 +156,26 @@ def test_push_goes_only_to_the_confirmed_target(tmp_path):
     git(cwd, "switch", "-q", "main")
     git(cwd, "commit", "-q", "--allow-empty", "-m", "local main only")
     git(cwd, "switch", "-q", "feature")
-    gitflow.push(cwd, expect="origin/feature")
+    review = checkout_review(gitflow.summary(cwd, pr=False))
+    assert review["expect"] == "origin/feature"
+    gitflow.push(cwd, review=review)
     assert git(remote, "rev-parse", "feature").strip() == git(cwd, "rev-parse", "feature").strip()
     assert git(remote, "rev-parse", "main").strip() != git(cwd, "rev-parse", "main").strip()
 
 
 def test_push_refuses_a_target_that_changed_after_confirming(tmp_path):
     cwd, remote = pushable(tmp_path)
-    gitflow.push(cwd)                                     # sets the upstream
+    gitflow.push(cwd, review=checkout_review(gitflow.summary(cwd, pr=False)))  # sets the upstream
     git(cwd, "commit", "-q", "--allow-empty", "-m", "more")
+    review = checkout_review(gitflow.summary(cwd, pr=False))
+    assert review["expect"] == "origin/feature"
     other = tmp_path / "other.git"
     other.mkdir()
     git(other, "init", "-q", "--bare")
     git(cwd, "remote", "add", "elsewhere", str(other))
     git(cwd, "config", "branch.feature.pushRemote", "elsewhere")     # changed after the person confirmed
-    with pytest.raises(WorkbenchError, match="changed to elsewhere/feature"):
-        gitflow.push(cwd, expect="origin/feature")
+    with pytest.raises(WorkbenchError, match="Remote target changed"):
+        gitflow.push(cwd, review=review)
     assert git(other, "for-each-ref").strip() == ""                    # nothing was pushed anywhere
 
 
@@ -178,7 +183,7 @@ def test_push_refuses_a_target_that_changed_after_confirming(tmp_path):
 def test_push_upstream_must_be_a_configured_remote_by_exact_name(tmp_path, name):
     cwd, _ = pushable(tmp_path)
     with pytest.raises(WorkbenchError):
-        gitflow.push(cwd, upstream=name)
+        gitflow.push(cwd, upstream=name, review=checkout_review(gitflow.summary(cwd, pr=False)))
 
 
 def test_push_ignores_a_receive_pack_the_repository_configures(tmp_path):
@@ -188,7 +193,7 @@ def test_push_ignores_a_receive_pack_the_repository_configures(tmp_path):
     evil.write_bytes(f"#!/bin/sh\ntouch '{marker.as_posix()}'\nexec git-receive-pack \"$@\"\n".encode())
     evil.chmod(0o755)
     git(cwd, "config", "remote.origin.receivepack", evil.as_posix())
-    gitflow.push(cwd)
+    gitflow.push(cwd, review=checkout_review(gitflow.summary(cwd, pr=False)))
     assert not marker.exists()
     assert git(remote, "rev-parse", "feature").strip() == git(cwd, "rev-parse", "feature").strip()
 
@@ -196,7 +201,7 @@ def test_push_ignores_a_receive_pack_the_repository_configures(tmp_path):
 def test_summary_reports_where_a_push_goes(tmp_path):
     cwd, _ = pushable(tmp_path)
     assert gitflow.summary(cwd, pr=False)["push_to"] == "origin/feature"
-    gitflow.push(cwd)
+    gitflow.push(cwd, review=checkout_review(gitflow.summary(cwd, pr=False)))
     assert gitflow.summary(cwd, pr=False)["push_to"] == "origin/feature"
     assert workbench.git_status(cwd)["push_to"] == "origin/feature"
 
