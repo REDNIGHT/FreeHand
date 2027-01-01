@@ -28,8 +28,8 @@ def service(tmp_path, monkeypatch):
     client = Client(tmp_path / 'server')
     received = []
 
-    def send(controller, text, images, mode, *, display=None):
-        assert display is None
+    def send(controller, text, images, mode, *, display=None, draft_files=None):
+        assert display is None and not draft_files
         received.append((controller.dir, text))
         return 'started'
 
