@@ -2417,8 +2417,7 @@ export default {
   "Collapse versions": "バージョンを折りたたむ",
   "Expand versions": "バージョンを展開",
   "Add first flow": "最初のフローを追加",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "アーカイブ済みの会話を含むすべての下位の会話も切り替わります。ファイルは移動しません。",
+  "Workflows cannot switch worktrees or branches.": "ワークフローでは作業ツリーやブランチを切り替えられません。",
   "Execution message": "実行メッセージ",
   "Stage": "ステージ",
   "Reason": "理由",

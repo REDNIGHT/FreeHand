@@ -33,18 +33,9 @@ window.freehandWorkflow = (() => {
   refresh.onclick = guard(() => load(path, true));
   $('workflow').querySelector('.side-tools').append(refresh);
   const client = crypto.randomUUID();  // Local actions already refresh the board after the response.
-  async function act(action, data, project = path) {
-    // Retrying this task must not dismiss another lane's error or an unrelated conversation notice.
-    const key = op => `workflow:${data.flow || project}:${data.id || ''}:${op}`;
-    try {
-      const result = await api(`${url}/${action}`, {path: project, client, ...data});
-      const shown = $('notice').noticeKey;
-      if (shown === key(action) || (result.cleared_checkout_problem && shown === key('start'))) notice('');
-      return result;
-    } catch (err) {
-      err.noticeKey = key(action);
-      throw err;
-    }
+  function act(action, data, project = path) {
+    const key = `workflow:${data.flow || project}:${data.id || ''}:${action}`;
+    return apiWithNotice(`${url}/${action}`, {path: project, client, ...data}, key);
   }
   const select = id => {
     selected = {path, id};
@@ -125,12 +116,12 @@ window.freehandWorkflow = (() => {
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
   function applyUpdates(flows) {
-    // A peer may add, remove or rebind a lane while another one is executing.
+    // A peer may add or remove a lane while another one is executing.
     const previous = new Map(lanes.map(f => [f.id, f]));
     const versionChanges = [];
     lanes = flows.map(next => {
       const lane = previous.get(next.id);
-      if (!lane || lane.worktree !== next.worktree) {
+      if (!lane) {
         versionChanges.push(next);
         return next;
       }
@@ -608,29 +599,6 @@ window.freehandWorkflow = (() => {
     if (reveal) revealSelected();
     if (expanded === 'versions') requestAnimationFrame(() => connect(track.querySelector('[data-stage=versions]')));
   }
-  async function switchMenu(anchor, project, flow) {
-    const result = await act('switch-options', {flow: flow.id}, project);
-    if (!anchor.isConnected) return;
-    const change = guard(async tree => {
-      if (tree.path === flow.worktree) return;
-      const note = tr('All descendant conversations, including archived ones, will move. Files stay in place.');
-      const message = `${flow.worktree} → ${tree.path}\n${note}`;
-      if (!await confirmDialog(tr('Switch worktree?'), message, tr('Switch'))) return;
-      await act('switch', {flow: flow.id, source: flow.worktree, target: tree.path,
-        identity: tree.identity}, project);
-      await loadOverview();
-      if (path === project) await load(project);
-      if (detail?.id === flow.id && detail.body.isConnected) {
-        await info(project, flow.id, path === project ? lanes : null);
-      }
-    });
-    const items = result.worktrees.map(tree => ({
-      title: tree.path, match: `${tree.path} ${tree.branch}`, selected: tree.path === flow.worktree,
-      label: el('bdi', 'menu-label raw', `${baseName(tree.path)} / ${tree.branch || 'HEAD'}`),
-      run: () => change(tree),
-    }));
-    freehandPanels.checkoutPicker(anchor, tr('Switch worktree'), items, {trees: true});
-  }
   function refreshTask(event = 'refresh') {
     document.querySelectorAll('.wf-task, .wf-composer').forEach(node => node.dispatchEvent(new Event(event)));
   }
@@ -715,7 +683,7 @@ window.freehandWorkflow = (() => {
       edit.saving = true;
       report(tr('Saving…'));
       try {
-        await act('edit', {id: sid, flow: data.flow, run, expected_run: edit.saved}, project);
+        await act('edit', {id: sid, flow: data.flow, run}, project);
       } catch (err) {
         edit.saving = false;
         const message = tr('Not saved: ') + tr(err.message);
@@ -751,10 +719,6 @@ window.freehandWorkflow = (() => {
     const details = el('dl', 'project-info');
     const field = (key, value) => details.append(el('dt', '', key), el('dd', 'raw', value || '—'));
     field(tr('Worktree'), f.worktree);
-    const project = detail.path;
-    const change = button('icon wf-switch', tr('Switch worktree'), icon('switchRef'));
-    change.onclick = guard(() => switchMenu(change, project, f));
-    details.lastChild.append(change);
     field(tr('Branch'), f.branch);
     field(tr('Mainline'), main?.branch);
     if (f.problem) field(tr('Flow stopped'), f.problem);

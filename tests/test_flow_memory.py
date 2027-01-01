@@ -23,7 +23,7 @@ def memory(board, action='get', status=200, **data):
     return result
 
 
-def test_memory_stays_with_the_flow_not_the_checkout(board, tmp_path):
+def test_memory_stays_with_the_flow_not_the_checkout(board):
     sid = board.create()
     empty = {'enabled': False, 'memory': '', 'memoryPromptMax': 2000}
     assert memory(board) == empty
@@ -35,7 +35,6 @@ def test_memory_stays_with_the_flow_not_the_checkout(board, tmp_path):
     conversation_tree.layout(node=dict(action='rename', project=board.path, id=board.flow,
                                        title='改名', revision=tree.revision))
     board.client.hub.flag(sid, 'archived', True)
-    board.post('switch', **workflow.switch_target(board, tmp_path / 'next'))
     board.client.hub.flag(sid, 'archived', False)
     assert memory(board) == dict(empty, enabled=True, memory='保留队首顺序')
     c = board.client.hub.controller(sid)

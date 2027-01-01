@@ -2650,8 +2650,8 @@ export default {
   "Collapse versions": "Zwiń wersje",
   "Expand versions": "Rozwiń wersje",
   "Add first flow": "Dodaj pierwszy przepływ",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Wszystkie rozmowy podrzędne, także zarchiwizowane, zostaną przeniesione. Pliki pozostaną na miejscu.",
+  "Workflows cannot switch worktrees or branches.":
+    "W przepływie pracy nie można przełączać drzew roboczych ani gałęzi.",
   "Execution message": "Wiadomość do wykonania",
   "Stage": "Etap",
   "Reason": "Przyczyna",

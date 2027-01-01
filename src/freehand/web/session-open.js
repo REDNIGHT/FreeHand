@@ -26,19 +26,47 @@ function reloadCurrentSession(id) {
   else guard(openSession)(id);
 }
 
+function focusSessionInput(id, fromClick, start = document.activeElement) {
+  // Leave keyboard navigation in the tree, unless the sidebar closed over the conversation.
+  if (input.disabled || (!fromClick && start?.matches(".tree-row") && !sideOver())) return;
+  const active = document.activeElement;
+  // A refresh can replace the clicked row. Don't take focus from a different control chosen meanwhile.
+  const sameRow = fromClick && active?.matches(".row")
+    && active.querySelector("[data-menu]")?.dataset.menu === `session:${id}`;
+  if (active !== start && active !== document.body && !sameRow) return;
+  input.focus({ preventScroll: true });
+  if (fromClick) {
+    input.setSelectionRange(input.value.length, input.value.length);
+    revealLastLine();
+  }
+}
+
 function openSession(id, options = {}) {
-  if (pendingSession?.id === id) return pendingSession.promise;
+  if (pendingSession?.id === id) {
+    if (options.fromClick !== undefined) pendingSession.options.fromClick = options.fromClick;
+    return pendingSession.promise;
+  }
   ++folderLoad;
+  // Re-selecting the visible conversation cancels a slower switch without replacing its live stream.
+  if (options.fromClick && view.session === id && !view.reconnecting && !pendingSession?.reload) {
+    cancelSessionOpen();
+    focusSessionInput(id, true);
+    if (seen[id] === MANUAL_UNREAD) {
+      markSeen(id);
+      drawSessions();
+    }
+    return Promise.resolve(true);
+  }
   clearTimeout(changedTimer);  // Cancel the old file refresh without disconnecting the displayed conversation.
-  const request = { id, controller: new AbortController(), reload: pendingSession?.reload };
+  const request = { id, options, controller: new AbortController(), reload: pendingSession?.reload };
   pendingSession?.controller.abort();
   markOpening(request);
-  request.promise = fetchSession(request, options);
+  request.promise = fetchSession(request);
   return request.promise;
 }
 
-async function fetchSession(request, options) {
-  const { id, controller } = request;
+async function fetchSession(request) {
+  const { id, controller, options } = request;
   const focusStart = document.activeElement;
   const timer = setTimeout(() => controller.abort(), 30000);
   try {

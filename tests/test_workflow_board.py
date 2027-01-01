@@ -13,9 +13,8 @@ board = fixture
 delayed_idle = idle_fixture
 
 
-def test_run_edit_rejects_an_older_view_after_a_manager_change(board):
+def test_last_saved_run_wins_between_manager_and_board(board):
     sid, manager = board.create(), board.create()
-    original = board.task(sid)['run']
     board.post('pin', id=manager)
     hub = board.client.hub
     parent = hub.controller(manager)
@@ -24,12 +23,14 @@ def test_run_edit_rejects_an_older_view_after_a_manager_change(board):
     hub.workbench.post('flow', dict(session=manager, op='config', target=sid, run='review only'))
     parent.busy = False
     board.queue(sid)
-    board.post('edit', id=sid, expected_run=original, run='old plan', status=409)
-    assert board.task(sid)['run'] == 'review only'
+    queued = board.task(sid)
+    assert queued['run'] == 'review only'
+    board.post('edit', id=sid, run='check inventory')
+    assert board.task(sid) == dict(queued, run='check inventory')
     board.post('start')
     wait_until(lambda: not board.state()['active'])
     assert len(board.fake.requests) == 1
-    assert board.fake.requests[0]['input'][-1]['content'][-1]['text'].endswith('review only')
+    assert board.fake.requests[0]['input'][-1]['content'][-1]['text'].endswith('check inventory')
 
 
 @pytest.mark.parametrize('kind', ['empty', 'answered', 'queued', 'running', 'done'])
@@ -212,9 +213,60 @@ def test_handoff_never_passes_a_damaged_queue_head(board, delayed_idle, damage):
         board.queue(sid)
     board.post('start')
     board.client.hub.controller(running).worker.join(10)
+    path = session.sessions_dir() / head / workflow.FILE
+    original = path.read_bytes()
     damage_task(head, damage)
     delayed_idle()
     state = board.state()
     assert state['held'] and not state['active'] and head in state['problem']
     assert board.task(tail)['stage'] == 'queued' and len(board.fake.requests) == 1
     board.post('start', status=409)
+    assert board.task(running)['stage'] == 'done'
+    path.write_bytes(original)
+    repaired = board.post('refresh')['flows'][0]
+    assert not repaired['active'] and repaired['held'] and not repaired['problem']
+    board.post('start')
+    assert board.task(head)['stage'] == 'running' and board.task(tail)['stage'] == 'queued'
+    board.client.hub.controller(head).worker.join(10)
+    assert len(board.fake.requests) == 2
+    assert workflow.RESUME not in str(board.fake.requests[1]['input'])
+
+
+@pytest.mark.parametrize('damage', ['truncated', 'missing'])
+@pytest.mark.parametrize('refresh', [False, True])
+def test_unreadable_running_task_releases_flow_and_recovers_from_reply(board, damage, refresh):
+    from threading import Event
+    from fakes import say
+
+    running, head = board.create(), board.create()
+    board.queue(running)
+    board.queue(head)
+    release = Event()
+    board.fake.script[0] = lambda body: release.wait(10) and [say('已完成第一条')]
+    c = board.client.hub.controller(running)
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        task = c.dir / workflow.FILE
+        original = task.read_bytes()
+        damage_task(running, damage)
+    finally:
+        release.set()
+    c.worker.join(10)
+    state = board.state()
+    assert not c.busy and not state['active'] and state['held'] and running in state['problem']
+    assert any(e['type'] == 'idle' and not e['state']['busy'] for e in c.buffer)
+    assert board.task(head)['stage'] == 'queued' and len(board.fake.requests) == 1
+    if damage == 'missing':
+        assert not task.exists()
+    else:
+        assert task.read_bytes() == b'{'
+    task.write_bytes(original)
+    if refresh:
+        repaired = board.post('refresh')['flows'][0]
+        assert board.task(running)['stage'] == 'done' and len(board.fake.requests) == 1
+        assert repaired['held'] and not repaired['active'] and not repaired['problem']
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(running)['stage'] == board.task(head)['stage'] == 'done'
+    assert len(board.fake.requests) == 2 and workflow.RESUME not in str(board.fake.requests[1]['input'])

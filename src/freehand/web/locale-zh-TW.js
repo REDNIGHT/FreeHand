@@ -2349,8 +2349,7 @@ export default {
   "Collapse versions": "收合版本",
   "Expand versions": "展開版本",
   "Add first flow": "新增第一個流程",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "所有下層對話（含已封存的對話）都會一起切換。檔案保留在原處。",
+  "Workflows cannot switch worktrees or branches.": "工作流程不能切換工作樹或分支。",
   "Execution message": "執行訊息",
   "Stage": "目前階段",
   "Reason": "原因",

@@ -211,7 +211,7 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.flows()[1]['worktree'], 'feature/search', 'main']
     page.wait_for("!!document.querySelector('.wf-info .flow-memory .bot-switch')")
-    assert page.eval("!document.querySelector('.wf-info button:not(.wf-switch,.bot-switch), #drawer-tools button')")
+    assert page.eval("!document.querySelector('.wf-info button:not(.bot-switch), #drawer-tools button')")
     assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
@@ -1331,7 +1331,7 @@ def test_flow_archive_requires_idle_then_locks_the_composer(board, chrome_page):
     archive()
     page.wait_for('view.state.archived && view.state.input_locked && !document.querySelector(".wf-dot.done")')
     assert page.eval("$('input').disabled && $('send').disabled && $('attach').disabled && $('read-only').disabled")
-    assert page.eval("$('input').value === '补充排序示例'")
+    assert page.eval("$('input').value === '补充排序示例' && $('notice').hidden")
     assert len(board.fake.requests) == 1 and not page.exceptions
 
 
@@ -1910,49 +1910,31 @@ def test_flow_task_checkout_panel_keeps_inspection_but_not_switches(board, chrom
     assert not page.exceptions
 
 
-def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
-    from test_workbench import git
-
+def test_fixed_flow_worktree_from_board_and_tree(board, chrome_page):
     page = chrome_page
     flow = board.post('add', directory='review', branch='feature/review', **board.source)['id']
     original = board.flows()[1]['worktree']
     sid = board.post('create', flow=flow)['id']
-    target = tmp_path / 'review-next'
-    git(board.path, 'worktree', 'add', '-b', 'feature/next', str(target))
     show(board, page)
-    click(page, f'.wf-lane[data-flow="{flow}"]')
-    page.wait_for("!!document.querySelector('.wf-switch')")
-    assert page.eval("document.querySelector('.wf-switch path').getAttribute('d') === ICONS.switchRef")
-    review_screenshots(page, 'flow-switch-icon')
-    click(page, '.wf-switch')
-    page.wait_for("document.querySelectorAll('.worktree-list button').length === 2")
-    assert page.eval("document.querySelector('.worktree-list button:has(svg)').title") == original
-    review_screenshots(page, 'flow-worktree-picker')
-    page.call('Input.insertText', {'text': 'feature/next'})
-    page.wait_for("document.querySelectorAll('.worktree-list button').length === 1")
-    click(page, '.worktree-list button')
-    page.wait_for("$('dialog').innerText.includes('含归档')")
-    click(page, '#dialog .ink')
     fields = "[...document.querySelectorAll('.wf-info dd')].map(e => e.textContent)"
-    page.wait_for(f"{fields}[1] === 'feature/next'")
-    assert page.eval(fields) == [str(target), 'feature/next', 'main']
-    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+
+    def check_info():
+        page.wait_for(f"{fields}[1] === 'feature/review'")
+        assert page.eval(fields) == [original, 'feature/review', 'main']
+        assert not page.eval("!!document.querySelector('.wf-info dd button, .wf-switch')")
+        assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    check_info()
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
-    assert page.eval(f"{lane}.textContent") == target.name
-    assert page.eval(f"{lane}.title") == f"工作树: {target}\n分支: feature/next"
-    review_screenshots(page, 'workflow-switched-worktree')
-    assert board.config(sid)['workdir'] == str(target)
+    assert page.eval(f"{lane}.textContent") == 'review'
+    assert page.eval(f"{lane}.title") == f"工作树: {original}\n分支: feature/review"
+    review_screenshots(page, 'flow-fixed-worktree')
     click(page, '#tree-view')
     selector = f'.tree-empty[data-sid="{flow}"] .name'
     page.wait_for(f"!!document.querySelector('{selector}')")
     click(page, selector)
-    page.wait_for(f"{fields}[1] === 'feature/next'")
-    review_screenshots(page, 'flow-worktree-changed')
-    click(page, '.wf-switch')
-    page.wait_for("!!document.querySelector('.worktree-list button:not(:has(svg))')")
-    click(page, '.worktree-list button:not(:has(svg))')
-    click(page, '#dialog .ink')
-    page.wait_for(f"{fields}[1] === 'feature/review'")
+    check_info()
     assert board.config(sid)['workdir'] == original
     assert not board.fake.requests and not page.exceptions
 
@@ -2206,6 +2188,8 @@ def test_execution_message_edits_share_pending_writes_and_dispatch_the_latest(bo
         page.eval('document.activeElement.blur()')
         page.wait_for('!!window.releaseEdit')
     pending = page.eval(f'[{fields}, writes]')
+    # Another window saves while this one still has a newer unsent edit.
+    board.post('edit', id=sid, run='other window')
     page.eval('releaseEdit()')
     page.wait_for("writes.length === 2 && [...document.querySelectorAll('.wf-save')]"
                   ".every(s => s.textContent === '已保存')")

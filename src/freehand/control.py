@@ -370,14 +370,15 @@ class Controller:
         state['checkoutPreview'] = conversation_branch.preview(self.dir, Path(state['cwd']))
         return state
 
-    def state(self) -> dict[str, Any]:
+    def state(self, *, sync_workflow: bool = True) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
         opts = compaction.settings(cfg)
         limit = compaction.threshold(cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
         with self.lock:
             info = session.info(self.dir)
-            workflow.sync_archive(self, info)
+            if sync_workflow:
+                workflow.sync_archive(self, info)
             dispatches = self.dispatch_state()
             # The formatted text already contains the file contents. Only withdrawal needs the recovery copy.
             waiting = []
@@ -1074,7 +1075,8 @@ class Controller:
         self.waiting.clear()
         self.deferred.clear()
         problem = self.apply_pending() or branch_problem
-        state = self.state()
+        # A bad task file must not prevent idle delivery. The flow reads it after we release the controller lock.
+        state = self.state(sync_workflow=False)
         # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
         stopped, self._interrupted_event = self._interrupted_event, None
         if stopped is not None:

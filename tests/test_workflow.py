@@ -30,8 +30,6 @@ class Board:
         self.flow = self.post('add', **self.source)['id']
 
     def post(self, action, status=200, **kw):
-        if action == 'edit' and 'expected_run' not in kw:
-            kw['expected_run'] = workbench.read_json(session.sessions_dir() / kw['id'] / workflow.FILE).get('run')
         code, result = self.client.request(f'{self.url}/{action}', {'path': self.path, 'flow': self.flow, **kw})
         assert code == status, result
         return result
@@ -392,7 +390,20 @@ def test_restore_after_flow_removal_opens_ordinary_conversation(board):
     assert not board.client.hub.controller(sid).state()['workflow_locked'] and not board.fake.requests
 
 
-def test_restore_after_flow_switch_follows_binding_before_requeue(board, tmp_path):
+def set_restore_target(board, target):
+    # The trashed task may have been saved with a different binding from its parent.
+    from test_workbench import git
+
+    git(board.path, 'worktree', 'add', '-b', 'next', str(target))
+
+    def seed(tree):
+        tree.empty_nodes[board.flow]['flow'].update(worktree=str(target), branch='next')
+        tree.dirty = True
+
+    conversation_tree.layout(edit=seed)
+
+
+def test_restore_uses_fixed_flow_binding_before_requeue(board, tmp_path):
     from freehand import conversation_branch
 
     sid = board.create()
@@ -401,7 +412,7 @@ def test_restore_after_flow_switch_follows_binding_before_requeue(board, tmp_pat
     board.queue(sid)
     board.client.hub.remove(sid)
     target = tmp_path / 'next'
-    board.post('switch', **switch_target(board, target))
+    set_restore_target(board, target)
     restore_from_trash(board, sid)
     assert session.info(folder)['cwd'] == board.config(sid)['workdir'] == str(target)
     assert conversation_branch.assigned(folder, target) == 'next'
@@ -415,14 +426,14 @@ def test_restore_after_flow_switch_follows_binding_before_requeue(board, tmp_pat
 
 
 @pytest.mark.parametrize('failure', ['missing', 'branch', 'move'])
-def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, monkeypatch, failure):
+def test_failed_restore_keeps_original_in_trash(board, tmp_path, monkeypatch, failure):
     from test_workbench import git
 
     sid = board.create()
     board.queue(sid)
     board.client.hub.remove(sid)
     target = tmp_path / 'next'
-    board.post('switch', **switch_target(board, target))
+    set_restore_target(board, target)
     trash = session.sessions_dir().parent / 'trash' / sid
     original = {p: p.read_bytes() for p in trash.glob('*.json')}
     if failure == 'move':
@@ -1544,20 +1555,15 @@ def test_hg_board(hg_repo):
         deleted = board.post('create', flow=share['id'])['id']
         client.hub.remove(deleted)
         board.post('delete')
-        target = next(w for w in board.post('switch-options', flow=share['id'])['worktrees'] if w['main'])
-        board.post('switch', flow=share['id'], source=share['worktree'], target=target['path'],
-                   identity=target['identity'], node=target['node'], branch=target['branch'])
-        assert board.config(sid)['workdir'] == main['worktree']
         restore_from_trash(board, deleted)
-        assert board.config(deleted)['workdir'] == main['worktree']
-        assert 'worktree' not in session.info(session.sessions_dir() / deleted)
+        assert board.config(deleted)['workdir'] == share['worktree']
+        assert board.state()['worktree'] == share['worktree'] != main['worktree']
         assert board.task(deleted)['stage'] == 'prep'
     finally:
         client.close()
 
 
-def test_interrupted_turn_stops_only_its_flow(board, tmp_path):
-    change = switch_target(board, tmp_path / 'next')
+def test_interrupted_turn_stops_only_its_flow(board):
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(10) and [say('interrupted')]
     a, b = board.create(), board.create()
@@ -1566,7 +1572,6 @@ def test_interrupted_turn_stops_only_its_flow(board, tmp_path):
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
-        board.post('switch', **change, status=409)
         assert board.state()['active'] and board.config(a)['workdir'] == board.path
         board.client.hub.controller(a).interrupt()
     finally:
@@ -1630,8 +1635,7 @@ def test_manual_and_task_panel_turns_require_the_flow_checkout(board, tmp_path, 
     c = board.client.hub.controller(sid)
     # The conversation agrees with the checkout, but neither matches the flow.
     if mismatch == 'worktree':
-        target = tmp_path / 'next'
-        switch_target(board, target)
+        target = another_checkout(board, tmp_path)
         c.switch_worktree(c.cwd, target, 'next')
         hint = '恢复流绑定的工作树'
     else:
@@ -1661,8 +1665,7 @@ def test_checkout_mismatch_holds_before_entering_execution(board, mismatch, tmp_
     c = board.client.hub.controller(sid)
     original = board.task(sid)
     if mismatch == 'worktree':
-        target = tmp_path / 'next'
-        switch_target(board, target)
+        target = another_checkout(board, tmp_path)
         c.switch_worktree(c.cwd, target, 'next')
     else:
         git(board.path, 'switch', '-c', 'changed')
@@ -1938,63 +1941,30 @@ def test_archive_hidden_without_matching_flow(board):
     assert code == 200 and [row['id'] for row in archived['hits']] == [sid]
 
 
-def switch_target(board, target):
+def another_checkout(board, tmp_path):
     if board.state()['vcs'] == 'hg':
         from test_hgshares import share
-        target = share(board.client, mode='branch', branch='next').cwd
-    else:
-        from test_workbench import git
-        git(board.path, 'worktree', 'add', '-b', 'next', str(target))
-    rows = board.post('switch-options')['worktrees']
-    row = next(w for w in rows if w['path'] == str(target))
-    return dict(source=board.path, target=str(target), identity=row['identity'], node=row['node'], branch=row['branch'])
-
-
-def test_switch_clears_only_the_previous_checkout_problem(board, tmp_path):
-    from test_vcs_review import git_conflict
-
-    sid = board.create()
-    board.queue(sid)
-    target = switch_target(board, tmp_path / 'clean')
-    git_conflict(board.client.hub.cwd)
-    board.post('start', status=409)
-    assert '合并冲突' in board.state()['problem']
-    board.post('switch', status=409, **dict(target, identity='stale'))
-    assert '合并冲突' in board.state()['problem']
-    board.post('switch', **target)
-    state = board.state()
-    assert not state['problem'] and state['held'] and not state['active']
-    assert board.task(sid)['stage'] == 'queued' and not board.fake.requests
-
-
-def test_switch_keeps_unrelated_dispatch_failure(board, tmp_path):
-    target = switch_target(board, tmp_path / 'clean')
-    board.client.hub.workflow.fail(board.path, board.flow, OSError('cannot save result'))
-    board.post('switch', **target)
-    assert board.state()['problem'] == 'cannot save result'
+        return share(board.client, mode='branch', branch='next').cwd
+    from test_workbench import git
+    target = tmp_path / 'next'
+    git(board.path, 'worktree', 'add', '-b', 'next', str(target))
+    return target
 
 
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
-def test_flow_switch_requires_withdrawing_wait_message(board, tmp_path):
-    other, sid = board.create(), board.create()
-    board.post('pin', id=sid)
-    c = board.client.hub.controller(sid)
-    dependency = board.client.hub.create(Path(board.path))
-    change = switch_target(board, tmp_path / 'next')
-    url = f'/api/sessions/{sid}/'
-    dependency.busy = True
-    try:
-        message = with_references('/wait use this checkout ', dependency)
-        assert board.client.request(url + 'message', message) == (200, {'result': 'queued'})
-        pending = c.wait_message
-        board.post('switch', status=409, **change)
-        assert c.wait_message is pending and board.state()['worktree'] == board.path
-        assert all(board.config(s)['workdir'] == board.path for s in (other, sid))
-        assert board.client.request(url + 'unqueue', {'queue_id': pending.entry['id']})[0] == 200
-    finally:
-        dependency.busy = False
-    board.post('switch', **change)
-    assert str(c.cwd) == change['target'] and not board.fake.requests
+def test_workflow_checkout_is_fixed_even_with_an_available_target(board, tmp_path):
+    sid, archived = board.create(), board.create()
+    board.queue(sid)
+    board.client.hub.flag(archived, 'archived', True)
+    target = another_checkout(board, tmp_path)
+    row = next(w for w in board.post('options')['worktrees'] if w['path'] == str(target))
+    before = board.state()
+    board.post('switch-options', status=400)
+    board.post('switch', source=board.path, target=str(target), identity=row['identity'], status=400)
+    assert board.state() == before and all(board.config(s)['workdir'] == board.path for s in (sid, archived))
+    board.post('add', source=str(target), identity=row['identity'], node=row['node'])
+    assert {f['worktree'] for f in board.flows()} == {str(target), board.path}
+    assert not board.fake.requests
 
 
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
@@ -2003,96 +1973,17 @@ def test_task_rejects_individual_checkout_or_branch_change(board, tmp_path):
 
     sid = board.create()
     board.queue(sid)
-    target = switch_target(board, tmp_path / 'next')
+    target = str(another_checkout(board, tmp_path))
     before = board.state()
     for route, data in [
-        ('switch-worktree', {'from': board.path, 'path': target['target']}),
+        ('switch-worktree', {'from': board.path, 'path': target}),
         ('git', dict(action='switch', branch='next')),
         ('git', dict(action='use-current-branch', branch=before['branch'], assigned_branch=before['branch'])),
         ('worktree-after-turn', dict(name='deferred', bookmark=False)),
     ]:
         status, error = post(board.client, route, sid, expected_cwd=board.path, **data)
-        assert status == 409 and '流信息' in error['error']
+        assert status == 409 and 'cannot switch worktrees' in error['error']
     assert board.config(sid)['workdir'] == board.path and board.state() == before
-
-
-def test_switch_whole_flow(board, tmp_path):
-    from test_workbench import git
-    hub = board.client.hub
-    prep, queued, done, archived = [board.create() for _ in range(4)]
-    board.queue(queued)
-    board.post('move', id=done, stage='done')
-    hub.flag(archived, 'archived', True)
-    inner = existing_nested_node(board)
-    plain = session.create(hub.cwd, interactive=True, metadata={'tree_parent': inner}).name
-    nested = session.create(hub.cwd, interactive=True, metadata={'tree_parent': plain}).name
-    hidden = session.create(hub.cwd, interactive=True, metadata={'tree_parent': archived}).name
-    other = hub.create(hub.cwd).dir.name
-    dest = tmp_path / 'next'
-    change = switch_target(board, dest)
-    ids = [prep, queued, done, archived, plain, nested, hidden]
-    original = [board.task(s) for s in ids]
-    hub.controller(nested).busy = True
-    try:
-        board.post('switch', **change, status=409)
-        assert all(board.config(s)['workdir'] == board.path for s in ids)
-    finally:
-        hub.controller(nested).busy = False
-    git(dest, 'switch', '-c', 'updated')
-    git(dest, 'commit', '--allow-empty', '-m', 'after opening the switch menu')
-    board.post('switch', **change)
-    flow = board.state()
-    assert flow['worktree'] == str(dest) and flow['branch'] == 'updated' and flow['title'] == 'project'
-    assert all(hub.controller(s).cwd == dest and board.config(s)['workdir'] == str(dest) for s in ids)
-    assert [board.task(s) for s in ids] == original
-    assert session.info(hub.controller(archived).dir)['archived']
-    assert board.config(other)['workdir'] == board.path and not board.fake.requests
-    board.post('switch', **change, status=409)
-
-
-@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
-def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
-    ids = [board.create(), board.create()]
-    for sid in ids:
-        board.queue(sid)
-    before = board.state()
-    change = switch_target(board, tmp_path / 'next')
-    with board.client.hub.controller(ids[-1]).session_lock():
-        assert '被占用' in board.post('switch', **change, status=409)['error']
-    assert board.state() == before
-    assert all(board.config(s)['workdir'] == board.path for s in ids)
-    write = session._atomic_write_json
-
-    def fail_layout(path, value):
-        if path.name == 'conversation-tree.json':
-            raise OSError('write failed')
-        write(path, value)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(session, '_atomic_write_json', fail_layout)
-        with pytest.raises(OSError, match='write failed'):
-            board.client.hub.workflow.action('switch', dict(path=board.path, flow=board.flow, **change))
-    assert board.state() == before
-    for sid in ids:
-        c = board.client.hub.controller(sid)
-        assert c.cwd == c.snaps.workdir == Path(board.path)
-        assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
-        assert workbench.read_json(c.dir / 'worktree.json')['branch'] == before['branch']
-    board.post('switch', **change)
-    after = board.state()
-    assert after['worktree'] == change['target'] and after['branch'] == 'next'
-    assert after['order'] == before['order'] and not board.fake.requests
-    assert all(board.config(s)['workdir'] == change['target'] for s in ids)
-
-
-def test_switch_rejects_stale_or_already_bound_target(board, tmp_path):
-    sid = board.create()
-    change = switch_target(board, tmp_path / 'next')
-    board.post('switch', **dict(change, identity='changed'), status=409)
-    board.post('add', source=change['target'], identity=change['identity'], node=change['node'])
-    assert [w['path'] for w in board.post('switch-options')['worktrees']] == [board.path]
-    board.post('switch', **change, status=409)
-    assert board.config(sid)['workdir'] == board.path
 
 
 def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch):
@@ -2199,54 +2090,3 @@ def test_failed_order_publication_keeps_queue_and_prevents_wrong_handoff(board, 
         expected.append('EXEC_C')
     assert [r['input'][-1]['content'][-1]['text'][-6:] for r in board.fake.requests] == expected
     assert board.task(extra)['stage'] == ('done' if operation == 'reorder' else 'prep')
-
-
-@pytest.mark.parametrize('fault', ['first', 'last', 'layout'])
-def test_switch_restores_schedules_and_all_bindings_before_retry(board, tmp_path, monkeypatch, fault):
-    managers = sorted([board.create(), board.create()])
-    queued = board.create()
-    board.queue(queued)
-    hub = board.client.hub
-    store = hub.scheduler.store
-    for sid in managers:
-        board.post('pin', id=sid)
-        hub.scheduler.api('save', dict(session=sid, kind='delay', interval=900, prompt='later', confirm='conversation'))
-    before = board.state()
-    plans = {sid: store._read(sid) for sid in managers}
-    change = switch_target(board, tmp_path / 'next')
-    events = []
-    for sid in [*managers, queued]:
-        hub.controller(sid).listeners.append(lambda event: events.append(event['type']))
-    write = session._atomic_write_json
-
-    def fail(path, value):
-        if fault == 'layout' and path.name == 'conversation-tree.json':
-            raise OSError('layout unavailable')
-        if fault != 'layout' and path == store._file(managers[0 if fault == 'first' else -1]):
-            raise OSError('schedule unavailable')
-        write(path, value)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(session, '_atomic_write_json', fail)
-        board.post('switch', status=500, **change)
-    assert 'worktree' not in events
-    for reopen in (False, True):
-        if reopen:
-            board.client.close()
-            board.client = Client(Path(board.path))
-            hub = board.client.hub
-            store = hub.scheduler.store
-        assert board.state() == before
-        for sid in [*managers, queued]:
-            c = hub.controller(sid)
-            assert c.cwd == c.snaps.workdir == Path(board.path)
-            assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
-            assert workbench.read_json(c.dir / 'worktree.json')['cwd'] == board.path
-        assert {sid: store._read(sid) for sid in managers} == plans
-    board.post('switch', **change)
-    assert board.state()['worktree'] == change['target'] and board.state()['order'] == before['order']
-    for sid in managers:
-        plan = store.get(sid)
-        assert plan['state'] == 'paused' and plan['due'] is None and plan['spec'] == plans[sid]['spec']
-        assert board.client.request('/api/scheduler/run', dict(session=sid, revision=plan['revision']))[0] == 409
-    assert board.task(queued)['stage'] == 'queued' and not board.fake.requests

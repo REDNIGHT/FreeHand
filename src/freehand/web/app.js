@@ -413,6 +413,18 @@ function notice(text, { copyDiag = false, key } = {}) {
   box.hidden = false;
 }
 
+// A successful retry only dismisses the notice for this operation on this object.
+async function apiWithNotice(path, body, key) {
+  try {
+    const result = await api(path, body);
+    if ($("notice").noticeKey === key) notice("");
+    return result;
+  } catch (err) {
+    err.noticeKey = key;
+    throw err;
+  }
+}
+
 const guard = (fn, scoped = false) => async (...args) => {
   const load = sessionLoad;
   try {
@@ -4676,13 +4688,13 @@ function sessionRow(s, meta = sessionTime(s), onSelect, project = false) {
     info.classList.add("asks");
   } else if (project && meta !== "No project") info.classList.add("raw");
   row.append(name, info, more);
-  const open = () => {
+  const open = (fromClick = false) => {
     onSelect?.(s.id);
     $("app").classList.remove("nav");
     drawSideButtons();
-    guard(openSession)(s.id);
+    guard(openSession)(s.id, { fromClick });
   };
-  row.addEventListener("click", open);
+  row.addEventListener("click", () => open(true));
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
   row.addEventListener("contextmenu", (event) => {
     event.preventDefault();
@@ -5244,7 +5256,8 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
 }
 
 const flagSession = guard(async (id, name, on, undone = false) => {
-  const data = await api(`/api/sessions/${id}/flag`, { name, on, client: freehandWorkflow.client });
+  const path = `/api/sessions/${id}/flag`, body = { name, on, client: freehandWorkflow.client };
+  const data = name === "archived" ? await apiWithNotice(path, body, `archive:${id}:${on}`) : await api(path, body);
   if (id === view.session) setState(data.state);
   await loadOverview();
   if (name === "archived" && data.state.workflow_stage) await window.freehandWorkflow.tasksChanged(data.state);
@@ -5816,7 +5829,7 @@ function drawOpening(data, opening, opened = false) {
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
 // activityPanel: the Activity queue whose card asked for this; it stays open while it is beside the conversation
-async function displaySession(id, data, focusStart, { carry, onOpen, activityPanel }) {
+async function displaySession(id, data, focusStart, { carry, onOpen, activityPanel, fromClick }) {
   window.freehandSuggestions?.leave();
   const load = stopListening();
   const current = () => load === sessionLoad;
@@ -5855,10 +5868,7 @@ async function displaySession(id, data, focusStart, { carry, onOpen, activityPan
   window.readingBookmark?.restore(data);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
-  // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
-  const inTree = focusStart?.matches(".tree-row") && !sideOver();
-  if (!inTree && (typeof document === "undefined" || document.activeElement === focusStart
-    || document.activeElement === document.body)) $("input").focus();
+  focusSessionInput(id, fromClick, focusStart);
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
