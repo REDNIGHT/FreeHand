@@ -184,6 +184,8 @@ def test_drag_reference_keeps_draft_and_new_session_is_a_child(tmp_path, page):
         page.wait_for("typeof view !== 'undefined' && Boolean(document.querySelector('.you .conversation-chip'))")
         page.eval("document.querySelector('.you .conversation-chip .reference').focus()")
         ui.key(page, 'Enter')
+        page.wait_for("!!document.querySelector('.draft-quote-detail button')")
+        ui.key(page, 'Enter')
         page.wait_for(f"view.session === '{parent}'")
         assert not page.exceptions
     finally:
@@ -961,6 +963,8 @@ def test_drop_same_named_conversations_inline_preserves_order_and_targets(tmp_pa
             '请比较🔍', title, ' 和', title, ' 的差异。结尾']
         page.eval("log.querySelectorAll('.you .text .conversation-chip .reference')[1].focus()")
         ui.key(page, ' ')
+        page.wait_for("!!document.querySelector('.draft-quote-detail button')")
+        ui.key(page, 'Enter')
         page.wait_for(f"view.session === '{a.name}'")
         assert not page.exceptions
     finally:
