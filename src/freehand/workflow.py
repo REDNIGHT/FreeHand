@@ -56,10 +56,11 @@ def load_task(folder):
         state = json.loads((folder / FILE).read_text(encoding='utf-8'))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
     require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
-            and isinstance(state.get('run'), str) and 'queued_at' in state,
+            and isinstance(state.get('run'), str) and state['run'].strip() and 'queued_at' in state
+            and ('started_at' not in state or type(state['started_at']) in (int, float)),
             f'Invalid {FILE}: {folder.name}', 409)
     return task_state(state)
 
@@ -292,16 +293,24 @@ class Workflow:
         # Explicit edits must never mistake filtered-out tasks for an empty flow.
         unloaded = session.unloaded_projects() if background else {}
         found = self.hub.sidebar_index.read(lambda s: s.get('interactive') and session.project_path(s) not in unloaded)
-        return conversation_tree.layout(found, **changes)
+        return conversation_tree.layout(found, require_flows=True, **changes)
 
     def recover(self):
         if not (auth.home() / 'conversation-tree.json').is_file():
             return
         with self.lock:
-            tree = self.layout(background=True)
+            try:
+                tree = self.layout(background=True)
+            except WorkbenchError:
+                return  # The board reports the unreadable layout; unrelated sessions can still open.
             for fid, node in tree.empty_nodes.items():
-                if 'flow' in node:
+                if 'flow' not in node:
+                    continue
+                try:
                     self.recover_running(tree, fid)
+                except WorkbenchError:
+                    # snapshot() reports the bad task on this lane until the user repairs it.
+                    continue
 
     def recover_running(self, tree, fid):
         rows = self.rows(tree, fid, archived=True)
@@ -319,10 +328,17 @@ class Workflow:
         rows = []
         for sid in tree.children.get(fid, []):
             info = tree.nodes.get(sid)
-            if not info or sid in tree.empty_nodes or (info.get('archived') and not archived):
+            if sid in tree.empty_nodes:
                 continue
-            state = load_task(info['path'])
+            state = load_task(info['path']) if info else None
             if state is None:
+                # Trash and unloaded projects keep their order. A missing task file in a live session is not trash.
+                if sid in order:
+                    folder = session.sessions_dir() / sid
+                    if info or (folder.is_dir() and not (folder / FILE).is_file()):
+                        raise WorkbenchError(f'Cannot read {folder / FILE}', 409)
+                continue
+            if info.get('archived') and not archived:
                 continue
             if state.get('awaiting_reply'):
                 c = self.hub.controllers.get(sid)
@@ -378,6 +394,8 @@ class Workflow:
                     flow['rows'] = [dict(r, stage='pinned') if pin_time(tree, r) else r for r in rows]
                 except WorkbenchError as exc:
                     flow.update(rows=[], problem=str(exc))
+                    if tree.parents.get(current) == fid:
+                        current = None  # state() would reread the bad task outside this lane's error boundary.
                 flow['watching'] = flow['active'] or any(
                     r['stage'] == 'running' or (r['stage'] == 'queued' and (flow['held'] or r.get('blocked') is False))
                     for r in flow['rows'])
@@ -823,7 +841,9 @@ class Workflow:
             require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
             c = self.hub.controller(sid)
             with c.lock:
-                self.save(c, dict(load_task(c.dir), run=run.strip()))
+                state = load_task(c.dir)
+                require(state and state['run'] == data.get('expected_run'), 'Conflict', 409)
+                self.save(c, dict(state, run=run.strip()))
         elif action == 'move':
             anchor = data.get('anchor')
             require(not pin_time(tree, row) and not (isinstance(anchor, str)

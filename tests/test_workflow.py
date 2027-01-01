@@ -30,6 +30,8 @@ class Board:
         self.flow = self.post('add', **self.source)['id']
 
     def post(self, action, status=200, **kw):
+        if action == 'edit' and 'expected_run' not in kw:
+            kw['expected_run'] = workbench.read_json(session.sessions_dir() / kw['id'] / workflow.FILE).get('run')
         code, result = self.client.request(f'{self.url}/{action}', {'path': self.path, 'flow': self.flow, **kw})
         assert code == status, result
         return result

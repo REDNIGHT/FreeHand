@@ -411,7 +411,7 @@ class Tree:
 
 def layout(found: list[dict] | None = None, projects: list[str] | None = None, *,
            move: dict | None = None, node: dict | None = None,
-           edit: Callable[[Tree], None] | None = None) -> Tree:
+           edit: Callable[[Tree], None] | None = None, require_flows: bool = False) -> Tree:
     change = node if node is not None else move
     path = auth.home() / 'conversation-tree.json'
     if found is None:
@@ -422,7 +422,14 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
             saved = _load(path)
             if saved is None:
                 path.rename(path.with_name(f'{path.name}.corrupt-{time.time_ns()}'))
+            if not saved:
+                from freehand.workflow import FILE
+                # A session header cannot reconstruct a flow or its queue. Include unloaded projects and trash.
+                if any(session.sessions_dir().glob(f'*/{FILE}')) or any(path.parent.glob(f'trash/*/{FILE}')):
+                    raise FileNotFoundError(path)
         except OSError as exc:
+            if require_flows:
+                raise workbench.WorkbenchError(f'Cannot read file: {path.name}', 409, code='flow_layout') from exc
             if change is not None or edit:
                 raise TreeError('Cannot read the saved conversation tree.') from exc
             return Tree(found, projects or [], {})  # read-only fallback, never overwrite an unreadable original

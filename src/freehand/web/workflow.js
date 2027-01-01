@@ -79,7 +79,18 @@ window.freehandWorkflow = (() => {
     if (!project) return;
     // Only an explicit refresh settles finished turns and rechecks the open task's input mode.
     const session = view.state?.workflow_stage && view.state.project === path ? view.session : null;
-    const data = manual ? await act('refresh', {session}, project) : await api(url + query(path));
+    let data;
+    try {
+      data = manual ? await act('refresh', {session}, project) : await api(url + query(project));
+    } catch (err) {
+      if (ticket !== request) return;
+      lanes = [];
+      addFlow.remove();
+      let message = tr('The request failed.');
+      if (err.code === 'flow_layout') message = err.message = tr('Cannot read file: ') + 'conversation-tree.json';
+      board.replaceChildren(el('p', 'empty wb-error', message));
+      throw err;
+    }
     if (ticket !== request) return;
     if (data.state && data.state.id === view.session) {
       setState(data.state);
@@ -543,8 +554,26 @@ window.freehandWorkflow = (() => {
     track.append(laneFooter(views));
     return track;
   }
+  // Keep the pressed task in the DOM through the click following pointerup, as in the conversation tree.
+  let pressed = null, deferred = false;
+  board.addEventListener('pointerdown', e => {
+    if (e.isPrimary && e.button === 0 && e.target.closest('.wf-dot')) pressed = e.pointerId;
+  });
+  function release(e) {
+    if (pressed === null || (e.pointerId != null && pressed !== e.pointerId)) return;
+    pressed = null;
+    if (deferred) {
+      deferred = false;
+      setTimeout(() => { if (viewport.isConnected) paint(); }, 0);
+    }
+  }
+  addEventListener('pointerup', release, true);
+  addEventListener('pointercancel', release, true);
+  addEventListener('blur', release);
+  board.addEventListener('dragstart', release);
   function paint(reveal = false) {
     if (!path) return;
+    if (pressed !== null) { deferred = true; return; }
     if (detail?.path === path && detail.body.isConnected) {
       const lane = lanes.find(f => f.id === detail.id);
       if (lane) describe(detail.body, lane, lanes);
@@ -594,7 +623,12 @@ window.freehandWorkflow = (() => {
     if (viewport.isConnected) paint();
     refreshTask('freehand-language');
   });
+  // The composer and drawer can mount independently, even while the previous write is in flight.
+  const edits = new Map();
   function syncComposer() {
+    for (const [id, edit] of edits) {
+      if (id !== view.session && !edit.saving && !edit.timer) edits.delete(id);
+    }
     const st = view.state, current = document.querySelector('.wf-composer');
     const sid = st?.workflow_stage === 'prep' && !st.archived && log.querySelector('.welcome') ? st.id : null;
     if (current && current.dataset.sid !== sid) current.remove();
@@ -614,15 +648,29 @@ window.freehandWorkflow = (() => {
     status.setAttribute('role', 'status');
     const heading = el('div', 'wf-heading');
     heading.append(title, status);
-    let data, saved, timer, saving = false, dirty = false, seq = 0;
+    const edit = edits.get(sid) || {version: 0};
+    edits.set(sid, edit);
+    let data, seq = 0;
+    function display() {
+      if (edit.value !== undefined && text.value !== edit.value) text.value = edit.value;
+      status.textContent = edit.status || '';
+    }
+    function report(message) {
+      edit.status = message;
+      if (view.session === sid) refreshTask('message');
+      else if (!edit.saving && !edit.timer) edits.delete(sid);
+    }
     const field = (key, value, cls = '') => fields.append(el('dt', '', key), el('dd', 'raw ' + cls, value));
     async function update() {
-      const ticket = ++seq;
+      const ticket = ++seq, version = edit.version;
       const next = await api(`/api/sessions/${sid}/flow`);
       if (ticket !== seq || !body.isConnected || view.session !== sid) return;
       data = next;
       text.readOnly = data.stage === 'pinned';
-      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
+      if (!edit.dirty && !edit.saving && edit.version === version && edit.saved !== data.run) {
+        edit.value = edit.saved = data.run;
+        report('');
+      } else display();
       if (inline) body.hidden = data.stage !== 'prep';
       render();
     }
@@ -644,33 +692,39 @@ window.freehandWorkflow = (() => {
       if (text.readOnly) field(tr('Purpose'), tr('Manual chat only; not queued.'));
     }
     async function save() {
-      clearTimeout(timer);
-      if (saving || !dirty || text.readOnly) return;
-      const run = text.value.trim();
-      if (!run) { status.textContent = tr('Enter a message'); return; }
-      saving = true;
-      status.textContent = tr('Saving…');
+      clearTimeout(edit.timer);
+      edit.timer = null;
+      if (edit.saving || !edit.dirty || text.readOnly) return;
+      const run = edit.value.trim();
+      if (!run) return report(tr('Enter a message'));
+      edit.saving = true;
+      report(tr('Saving…'));
       try {
-        await act('edit', {id: sid, flow: data.flow, run}, project);
-        saved = run;
-        dirty = text.value.trim() !== saved;
-        status.textContent = tr('Saved');
+        await act('edit', {id: sid, flow: data.flow, run, expected_run: edit.saved}, project);
       } catch (err) {
-        status.textContent = err.message;
-        if (!body.isConnected) toast(err.message);
-      } finally {
-        saving = false;
-        if (dirty && text.value.trim() !== run) save();
+        edit.saving = false;
+        const message = tr('Not saved: ') + tr(err.message);
+        report(message);
+        if (!body.isConnected || view.session !== sid) toast(message);
+        return;
       }
+      edit.saving = false;
+      edit.version++;
+      edit.saved = run;
+      edit.dirty = edit.value.trim() !== run;
+      if (edit.dirty) return save();
+      report(tr('Saved'));
     }
     text.oninput = () => {
-      dirty = text.value.trim() !== saved;
-      status.textContent = dirty ? tr('Unsaved') : '';
-      clearTimeout(timer);
-      if (dirty) timer = setTimeout(save, 400);
+      edit.value = text.value;
+      edit.dirty = edit.saving || edit.value.trim() !== edit.saved;
+      clearTimeout(edit.timer);
+      edit.timer = edit.dirty ? setTimeout(save, 400) : null;
+      report(edit.dirty ? tr('Unsaved') : '');
     };
     text.onblur = save;
     if (!inline) body.classList.add('wf-task');
+    body.addEventListener('message', display);
     body.addEventListener('refresh', guard(update));
     body.addEventListener('freehand-language', render);
     await update();

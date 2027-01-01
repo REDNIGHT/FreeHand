@@ -1011,7 +1011,7 @@ def _visible(s: dict[str, Any]) -> bool:
         return True
     if str(s.get("tree_parent")).startswith("empty-"):
         from freehand import workflow
-        return workflow.load_task(s["path"]) is not None
+        return (s["path"] / workflow.FILE).exists()
     return False
 
 
