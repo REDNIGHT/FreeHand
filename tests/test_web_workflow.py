@@ -840,6 +840,7 @@ def test_create_and_execute(board, chrome_page, auto_commit):
         assert page.eval(f'!!{mark}?.checkVisibility()') is auto_commit
         assert page.eval("document.querySelector('.wf-auto-commit .switch').ariaChecked") == str(auto_commit).lower()
         assert page.eval("document.querySelector('.wf-auto-commit .switch').disabled")
+        assert page.eval("document.querySelector('.wf-task .wf-auto-worktree .switch:disabled').ariaChecked") == 'true'
         review_screenshots(page, 'workflow-running' if auto_commit else 'workflow-worktree-only')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
@@ -1256,6 +1257,7 @@ def test_pinned_management_area(board, chrome_page):
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
     assert page.eval("!document.querySelector('.wf-auto-commit').checkVisibility()")
+    assert page.eval("!document.querySelector('.wf-task .wf-auto-worktree').checkVisibility()")
     assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
     review_screenshots(page, 'workflow-pinned')
     click(page, '.wf-archive')
@@ -2154,6 +2156,11 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     checked = f"document.querySelector('{switch}')?.getAttribute('aria-checked')"
     assert page.eval(checked) == 'true'
     assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 自动提交'
+    worktree = '.wf-task .wf-auto-worktree [role=switch]'
+    enabled = f"document.querySelector('{worktree}')?.ariaChecked"
+    assert page.eval(f"document.querySelector('{worktree}').ariaLabel") == 'AI 独立工作树开发'
+    assert page.eval(enabled) == 'false'
+    assert page.eval("document.querySelector('.wf-task .wf-auto-worktree').title") == '此设置对本流的所有任务生效。'
     field = "document.querySelector('.wf-message')"
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
@@ -2165,6 +2172,14 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     click(page, switch)
     page.wait_for(f"{checked} === 'false' && !document.querySelector('{switch}').disabled")
     assert board.task(sid)['auto_commit'] is False
+    click(page, worktree)
+    page.wait_for(f"{enabled} === 'true' && !document.querySelector('{worktree}').disabled")
+    assert board.state()['aiWorktree'] and page.eval(checked) == 'false'
+    assert board.task(sid)['auto_commit'] is False and board.task(sid)['run'] == state['run']
+    review_screenshots(page, 'flow-tab-worktree-only')
+    click(page, '.drawer-tabs [data-panel=files]')
+    click(page, tab)
+    page.wait_for(f"{enabled} === 'true' && {checked} === 'false'")
     board.post('move', id=sid, stage='queued', anchor=first, after=False)
     page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
     board.post('move', id=sid, stage='queued', anchor=first, after=True)
@@ -2177,7 +2192,10 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     review_screenshots(page, 'flow-auto-commit-off')
     click(page, switch)
     page.wait_for(f"{checked} === 'true' && !document.querySelector('{switch}').disabled")
-    assert board.task(sid)['auto_commit'] is True
+    assert board.task(sid)['auto_commit'] is True and page.eval(enabled) == 'true'
+    click(page, worktree)
+    page.wait_for(f"{enabled} === 'false' && !document.querySelector('{worktree}').disabled")
+    assert not board.state()['aiWorktree'] and page.eval(checked) == 'true'
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '离开分页保存'})
     click(page, '.drawer-tabs [data-panel=files]')

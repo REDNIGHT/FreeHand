@@ -2009,6 +2009,7 @@ export default {
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "Durante l’esecuzione, l’IA esegue il commit in un albero temporaneo e lo integra in quello "
       + "originale anche se il commit automatico è disattivato.",
+  "Applies to all tasks in this flow.": "Si applica a tutte le attività di questo flusso.",
   "AI development in a separate worktree": "Sviluppo IA in un albero di lavoro separato",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Chiedi all’IA di lavorare in una copia temporanea, verificare le modifiche, integrarle qui ed "

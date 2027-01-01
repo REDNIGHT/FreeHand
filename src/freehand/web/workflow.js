@@ -288,6 +288,9 @@ window.freehandWorkflow = (() => {
   }
   function tasksChanged({id, project, client: sender}) {
     if (id === view.session) refreshTask();
+    else if (!id && sender !== client && project === view.state?.project) {
+      document.querySelector('.wf-task')?.dispatchEvent(new Event('refresh'));
+    }
     if (project !== path || sender === client) return;
     if (!id && lanes.some(f => f.watching)) return;  // The running board already has a stream.
     return load(path);
@@ -680,13 +683,19 @@ window.freehandWorkflow = (() => {
     guard(taskPanel)(body, sid, true);
   }
   addEventListener('freehand-state', syncComposer);
+  async function setFlowWorktree(project, flow, enabled) {
+    await act('ai-worktree', {flow, enabled}, project);
+    const lane = path === project && lanes.find(item => item.id === flow);
+    if (lane) lane.aiWorktree = enabled;
+  }
   async function taskPanel(body, sid, inline = false) {
     const project = view.state.project;
     const fields = el('dl', 'project-info'), text = el('textarea', inline ? 'raw' : 'wf-message raw');
     if (inline) text.rows = 3;
     const title = el('span'), status = el('small', 'wf-save');
     status.setAttribute('role', 'status');
-    const heading = el('div', 'wf-heading'), option = el('div', 'wf-heading wf-auto-commit');
+    const heading = el('div', 'wf-heading'), commit = el('div', 'wf-heading wf-auto-commit');
+    const worktree = el('div', 'wf-heading wf-auto-worktree');
     heading.append(title, status);
     const edit = edits.get(sid) || {version: 0};
     edits.set(sid, edit);
@@ -731,20 +740,26 @@ window.freehandWorkflow = (() => {
       body.toggleAttribute('data-pinned', text.readOnly);
       if (text.readOnly) field(tr('Purpose'), tr('Manual chat only; not queued.'));
       else {
-        const name = tr('AI auto-commit');
-        const commit = toggle(data.auto_commit, guard(async enabled => {
-          commit.disabled = true;
-          try {
-            await act('edit', {id: sid, flow: data.flow, auto_commit: enabled}, project);
-            data.auto_commit = enabled;
-          } finally {
-            commit.setAttribute('aria-checked', String(data.auto_commit));
-            commit.disabled = data.stage === 'running';
-          }
-        }), name);
-        commit.disabled = data.stage === 'running';
-        option.replaceChildren(el('span', '', name), commit);
+        option(commit, 'auto_commit', tr('AI auto-commit'), enabled =>
+          act('edit', {id: sid, flow: data.flow, auto_commit: enabled}, project));
+        option(worktree, 'aiWorktree', tr('AI development in a separate worktree'), enabled =>
+          setFlowWorktree(project, data.flow, enabled));
+        worktree.title = tr('Applies to all tasks in this flow.');
       }
+    }
+    function option(row, key, name, saveValue) {
+      const control = toggle(data[key], guard(async enabled => {
+        control.disabled = true;
+        try {
+          await saveValue(enabled);
+          data[key] = enabled;
+        } finally {
+          control.setAttribute('aria-checked', String(data[key]));
+          control.disabled = data.stage === 'running';
+        }
+      }), name);
+      control.disabled = data.stage === 'running';
+      row.replaceChildren(el('span', '', name), control);
     }
     async function save() {
       clearTimeout(edit.timer);
@@ -784,7 +799,7 @@ window.freehandWorkflow = (() => {
     body.addEventListener('freehand-language', render);
     await update();
     if (inline) body.replaceChildren(heading, text);
-    else body.replaceChildren(fields, option, heading, text);
+    else body.replaceChildren(fields, commit, worktree, heading, text);
   }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);
@@ -819,12 +834,8 @@ window.freehandWorkflow = (() => {
         const enabled = toggle.getAttribute('aria-checked') !== 'true';
         toggle.disabled = true;
         try {
-          await act('ai-worktree', {flow: id, enabled}, project);
+          await setFlowWorktree(project, id, enabled);
           toggle.setAttribute('aria-checked', String(enabled));
-          if (path === project) {
-            const lane = lanes.find(item => item.id === id);
-            if (lane) lane.aiWorktree = enabled;
-          }
         } finally { toggle.disabled = false; }
       });
       panel.append(section);

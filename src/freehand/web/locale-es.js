@@ -1986,6 +1986,7 @@ export default {
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "La IA confirma los cambios en un árbol temporal y los fusiona con el original, aunque el commit "
       + "automático de la tarea esté desactivado.",
+  "Applies to all tasks in this flow.": "Se aplica a todas las tareas de este flujo.",
   "AI development in a separate worktree": "Desarrollo con IA en un árbol de trabajo independiente",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Pide a la IA que trabaje en un árbol temporal, verifique los cambios, los fusione aquí y elimine el "

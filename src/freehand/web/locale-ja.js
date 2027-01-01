@@ -1778,6 +1778,7 @@ export default {
   "AI Cleanup": "AI クリーンアップ",
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "タスクの自動コミットがオフでも、実行時に AI が一時ワークツリーでコミットし、元のワークツリーにマージします。",
+  "Applies to all tasks in this flow.": "このフローのすべてのタスクに適用されます。",
   "AI development in a separate worktree": "独立したワークツリーで AI 開発",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "AI に一時ワークツリーで作業させ、検証後に現在のワークツリーへマージし、一時ワークツリーを削除させます。",
