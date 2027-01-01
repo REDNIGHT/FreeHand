@@ -135,8 +135,10 @@ function messageText(cls, text, command) {
     if (token.items) {
       for (const item of token.items) node.append(view.treeUI.chip(item));
     } else if (token.raw !== undefined) {
-      const quote = el("span", "quote-chip raw", quoteLabel(token.raw));
-      quote.title = token.raw;
+      const quote = el("span", "quote-chip");
+      quote.append(el("span", "raw", quoteLabel(token.raw)));
+      quote.dataset.quote = token.raw;
+      bindQuote(quote, token.raw);
       node.append(quote);
     } else {
       const chip = el("span", "conversation-chip command-chip");
@@ -152,21 +154,55 @@ function messageText(cls, text, command) {
   return node;
 }
 
-function showDraftQuote(anchor, raw) {
+// Selectable spans keep the drag-to-quote gesture available in sent messages.
+function bindQuote(label, raw, conversation, caret) {
+  label.tabIndex = 0;
+  label.setAttribute("role", "button");
+  label.setAttribute("aria-expanded", "false");
+  if (caret !== undefined) label.onmousedown = event => event.preventDefault();
+  label.onclick = event => {
+    const sel = getSelection();
+    if (event.detail && !sel.isCollapsed && sel.containsNode(label, true)) return;
+    event.preventDefault();
+    if (caret !== undefined) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(caret, caret);
+    }
+    showQuoteDetail(label, raw, conversation, !event.detail);
+  };
+  label.onkeydown = event => {
+    if (event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    label.click();
+  };
+}
+
+function showQuoteDetail(anchor, raw, conversation, keyboard) {
   if (toggleMenuClosed(anchor)) return;
   closeMenus();
   view.menuFrom = anchor;
   anchor.setAttribute("aria-expanded", "true");
-  const card = el("div", "pop draft-quote-detail raw", raw);
+  const card = el("div", "pop draft-quote-detail");
+  card.append(el("div", "raw", raw));
+  if (conversation) {
+    const open = el("button", "quote-open", freehandI18n.tr("Open"));
+    open.type = "button";
+    open.append(icon("chev"));
+    open.onclick = guard(() => { closeMenus(); return openSession(conversation); });
+    card.append(open);
+  } else previewQuoteImage(card, raw);
   document.body.append(card);
   const box = anchor.getBoundingClientRect();
   const above = box.top >= innerHeight - box.bottom;
-  card.style.maxHeight = `${Math.min(320, (above ? box.top : innerHeight - box.bottom) - 16)}px`;
+  card.style.maxHeight = `${Math.min(360, (above ? box.top : innerHeight - box.bottom) - 16)}px`;
   const left = Math.min(Math.max(8, box.left), innerWidth - card.offsetWidth - 8);
   card.style.left = `${left}px`;
-  card.style.top = `${above ? box.top - card.offsetHeight - 8 : box.bottom + 8}px`;
+  // Anchor the near edge so an image finishing its load grows away from the label.
+  if (above) card.style.bottom = `${innerHeight - box.top + 8}px`;
+  else card.style.top = `${box.bottom + 8}px`;
   growFrom(card, box, left, !above);
   watchMenu(card, anchor);
+  if (keyboard) card.querySelector("button")?.focus({ preventScroll: true });
 }
 
 // The textarea owns the selection, clipboard, IME and undo stack. Only paint backgrounds over its tokens.
@@ -190,18 +226,7 @@ function drawCommandMarks() {
     if (token.raw) {
       if (token.conversation) mark.dataset.conversation = token.conversation;
       const label = el("span", "", name);
-      label.tabIndex = 0;
-      label.setAttribute("role", "button");
-      label.setAttribute("aria-expanded", "false");
-      label.onmousedown = event => event.preventDefault();
-      label.onclick = () => {
-        input.focus({ preventScroll: true });
-        input.setSelectionRange(token.end, token.end);
-        showDraftQuote(label, token.raw);
-      };
-      label.onkeydown = event => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); label.click(); }
-      };
+      bindQuote(label, token.raw, token.conversation, token.end);
       mark.append(label);
     } else mark.textContent = name;
     const remove = el("button", "icon");

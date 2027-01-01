@@ -28,6 +28,8 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         raise
     if 'handoff' in result or 'deliveryError' in result:
         status = 'handoff' if result.get('handoff') else 'deliveryError'
+    elif action in ('push-preview', 'pull-preview') and result.get('total') == 0:
+        status = 'unchanged'
     elif action in ('push', 'pull') and result.get('total'):
         status = 'ok'
     else:
@@ -36,8 +38,9 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
     transfer = {'action': 'pull' if pull else 'push', 'status': status,
                 'local': state.get('bookmark') or state['branch'],
                 'remote': data['plan']['pullRemote' if pull else 'remote']}
-    if status == 'ok':
+    if status in ('ok', 'unchanged'):
         transfer['total'] = result['total']
+    if status == 'ok':
         details = {'branch': state['branch'], 'bookmark': state.get('bookmark'),
                    'remote': transfer['remote'], 'total': transfer['total']}
         merge_target.record_success(c, 'remote_result', '拉取' if pull else '推送', details, transfer=transfer)

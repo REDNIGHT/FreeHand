@@ -68,7 +68,8 @@ def prompt_suffix(c, *, allow_worktree: bool = True) -> str:
     try:
         saved = conversation_branch.read(c.dir, c.cwd)
         worktree = allow_worktree and not c.workflow_stage and saved.get('aiWorktree')
-        if not worktree and not saved.get('aiCommit') and c.flow_handoff is None:
+        commit = c.flow_auto_commit if c.flow_handoff is not None else saved.get('aiCommit')
+        if not worktree and not commit:
             return ''
         if Path(c.agent.cfg.get('workdir') or c.cwd) != c.cwd:
             return ''

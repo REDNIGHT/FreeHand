@@ -132,14 +132,11 @@ def checkout_permissions(c, saved: dict, source: list) -> tuple[bool, bool]:
     root, branch, _ = source
     if not branch or branch != saved.get('branch'):
         return False, False
-    commit = source == saved.get('aiCommit')
-    if not c.workflow_stage:
-        return commit, source == saved.get('aiWorktree')
-    # Continuing a flow may adopt a manual turn. Only a new dispatch has a handoff.
-    handoff = c.flow_handoff
-    dispatched = (c.workflow_stage == 'running' and handoff is not None
-                  and root == str(c.cwd) and not c.agent.cfg.get('read_only'))
-    return commit or dispatched, dispatched and handoff.get('aiWorktree') is True
+    # Only a new dispatch has a handoff. Its task can opt out of both commit and worktree delivery.
+    if c.workflow_stage == 'running' and c.flow_handoff is not None:
+        commit = c.flow_auto_commit and root == str(c.cwd) and not c.agent.cfg.get('read_only')
+        return commit, commit and c.flow_handoff.get('aiWorktree') is True
+    return source == saved.get('aiCommit'), not c.workflow_stage and source == saved.get('aiWorktree')
 
 
 def describe(c, cwd: Path, data: dict) -> dict:

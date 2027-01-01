@@ -2623,6 +2623,8 @@ export default {
   "Queued for AI in the original conversation.": "En cola para la IA en la conversación original.",
   "Sent to AI in the original conversation.": "Enviado a la IA en la conversación original.",
   "AI handoff failed: ": "Error al transferir a la IA: ",
+  "Nothing to push: ": "Nada que enviar: ",
+  "Nothing to pull: ": "Nada que traer: ",
   "Push successful: ": "Envío correcto: ",
   "Pull successful: ": "Recepción correcta: ",
   "Push failed: ": "Error al enviar: ",

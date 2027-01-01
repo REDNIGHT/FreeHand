@@ -2371,6 +2371,8 @@ export default {
   "Queued for AI in the original conversation.": "원래 대화에서 AI 처리 대기열에 추가했습니다.",
   "Sent to AI in the original conversation.": "원래 대화의 AI에 보냈습니다.",
   "AI handoff failed: ": "AI 인계 실패: ",
+  "Nothing to push: ": "푸시할 커밋 없음: ",
+  "Nothing to pull: ": "풀할 커밋 없음: ",
   "Push successful: ": "푸시 성공: ",
   "Pull successful: ": "가져오기 성공: ",
   "Push failed: ": "푸시 실패: ",

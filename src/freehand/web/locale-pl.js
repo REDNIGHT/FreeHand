@@ -2598,6 +2598,8 @@ export default {
   "Queued for AI in the original conversation.": "Dodano do kolejki AI w pierwotnej rozmowie.",
   "Sent to AI in the original conversation.": "Wysłano do AI w pierwotnej rozmowie.",
   "AI handoff failed: ": "Nie udało się przekazać do AI: ",
+  "Nothing to push: ": "Brak zmian do wysłania: ",
+  "Nothing to pull: ": "Brak zmian do pobrania: ",
   "Push successful: ": "Wysłano zmiany: ",
   "Pull successful: ": "Pobrano zmiany: ",
   "Push failed: ": "Błąd wysyłania zmian: ",

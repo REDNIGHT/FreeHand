@@ -2574,6 +2574,8 @@ export default {
   "Queued for AI in the original conversation.": "İlk sohbette YZ için kuyruğa alındı.",
   "Sent to AI in the original conversation.": "İlk sohbette YZ’ye gönderildi.",
   "AI handoff failed: ": "YZ’ye aktarılamadı: ",
+  "Nothing to push: ": "Gönderilecek değişiklik yok: ",
+  "Nothing to pull: ": "Alınacak değişiklik yok: ",
   "Push successful: ": "Gönderme başarılı: ",
   "Pull successful: ": "Çekme başarılı: ",
   "Push failed: ": "Gönderme başarısız: ",

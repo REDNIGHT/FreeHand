@@ -2591,6 +2591,8 @@ export default {
   "Queued for AI in the original conversation.": "У черзі на обробку ШІ в початковій розмові.",
   "Sent to AI in the original conversation.": "Надіслано ШІ в початковій розмові.",
   "AI handoff failed: ": "Не вдалося передати ШІ: ",
+  "Nothing to push: ": "Немає змін для надсилання: ",
+  "Nothing to pull: ": "Немає змін для отримання: ",
   "Push successful: ": "Зміни надіслано: ",
   "Pull successful: ": "Зміни отримано: ",
   "Push failed: ": "Помилка надсилання змін: ",
