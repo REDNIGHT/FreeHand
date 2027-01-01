@@ -22,7 +22,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch",
+    assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch", "build",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
                           "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
                           "handoff", "cleanup", "docs", "investigate", "regression", "release-check", "skill-create"}
@@ -112,6 +112,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "regression": ("本次任务", "不修改实现、测试或配置", "不自动修复", "用户指定的基准", "未提交", "下游功能",
                        "可比的输入", "隔离工作副本", "不切换或回退", "跳过不能算通过", "削弱断言", "预期变化", "新增回归",
                        "已有问题", "偶发失败", "证据不足", "未验证", "复现方式"),
+        "build": ("实际构建", "只读", "仅改版本时不构建", "默认不修改软件版本号", "构建号", "预发布标识",
+                  "构建不代表授权安装、合并、提交、打标签、推送、部署或发布", "明确授权", "项目已有",
+                  "工作目录", "未提交", "版本来源", "同渠道", "不自创编号规则", "不重复递增", "退出状态", "产物路径",
+                  "构建记录", "上游", "重试", "旧产物", "同一批次", "平台", "架构", "签名", "启动", "未验证"),
         "release-check": ("只读检查", "不修改文件", "不自动合并、构建、打包、安装、推送、打标签、部署或发布",
                           "发布规划", "候选版本", "实际发布", "提交", "版本号", "发布说明", "构建产物",
                           "全新安装", "升级", "更新来源", "部分成功", "复用", "目标环境", "草稿",

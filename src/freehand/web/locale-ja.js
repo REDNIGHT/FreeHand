@@ -1578,6 +1578,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "受け入れテスト",
   "Architecture": "アーキテクチャ",
+  "Build and versioning": "ビルドとバージョン管理",
   "Cleanup": "クリーンアップ",
   "Debugging": "デバッグ",
   "Task dispatch": "タスクの割り当て",

@@ -1518,6 +1518,7 @@
     "MCP": "MCP",
     "Acceptance testing": "验收测试",
     "Architecture": "架构设计",
+    "Build and versioning": "构建与版本管理",
     "Cleanup": "清理",
     "Debugging": "调试",
     "Task dispatch": "任务调度",
