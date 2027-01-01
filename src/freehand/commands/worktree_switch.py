@@ -71,6 +71,7 @@ def active(c, source: Path) -> bool:
 def queue(bench, c, cwd: Path, data: dict) -> dict:
     """The service, not a path supplied by a caller, creates the checkout it will later bind."""
     with c.lock:
+        check(not c.workflow_stage, conversation_branch.FLOW_CHECKOUT)
         check(active(c, cwd), 'Use an active web/desktop turn without queued messages or pending switches.')
         check(str(cwd) == data.get('expected_cwd'), STALE)
         turn = c.checkout_turn

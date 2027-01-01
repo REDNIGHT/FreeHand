@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import attachments, modelmetadata, safepath, vcs
-from freehand.extensions import compaction_settings
+from freehand.extensions import compaction_settings, context_limits
 from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent
 
@@ -337,35 +337,6 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
-def window_key(config: dict[str, Any], model: str) -> str:
-    return f"{config.get('connection_id') or 'current'}/{model}"
-
-
-def _model_window(config: dict[str, Any], model: str) -> int | None:
-    """Use the conversation override, then the connection's model and default limits, then the catalog."""
-    manual = (config.get("session_windows") or {}).get(window_key(config, model))
-    options = (config.get("model_options") or {}).get(model) or {}
-    defaults = config.get("model_defaults") or {}
-    window = manual or options.get("context_window") or defaults.get("context_window")
-    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
-    if window or (config.get("provider") == providers.COPILOT and model == "auto"):
-        return window
-    return context_window(model)
-
-
-def set_window(config: dict[str, Any], value: int | None) -> dict[str, Any]:
-    """A conversation override must not replace the connection's model options or its automatic limits."""
-    model = config["model"]
-    windows = dict(config.get("session_windows") or {})
-    key = window_key(config, model)
-    if value is None:
-        windows.pop(key, None)
-    else:
-        windows[key] = value
-    window = _model_window({**config, "session_windows": windows}, model)
-    return {"session_windows": windows, "context_window": window}
-
-
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
@@ -377,7 +348,7 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
             changed[key] = defaults.get(key)
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-    changed["context_window"] = _model_window(config, model)
+    changed["context_window"] = context_limits.resolve(config, model, context_window)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     # A deliberate model switch can refit the effort. Reopening the same configuration must not
     # silently downgrade Persistent if the connection no longer supports it.
@@ -387,16 +358,6 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     if fitted != effort:
         changed["reasoning_effort"] = fitted
     return changed
-
-
-def fill_missing_window(config: dict[str, Any]) -> None:
-    """Resolve a previously unknown window in memory without reapplying unrelated model defaults."""
-    model = config.get("model")
-    if config.get("context_window") is not None or not model:
-        return
-    window = _model_window(config, model)
-    if window:
-        config["context_window"] = window
 
 
 def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
@@ -1046,8 +1007,8 @@ def _visible(s: dict[str, Any]) -> bool:
     if s.get("turns") or s.get("has_messages") or s.get("keep_empty"):
         return True
     if str(s.get("tree_parent")).startswith("empty-"):
-        from freehand import waterfall
-        return waterfall.load_task(s["path"]) is not None
+        from freehand import workflow
+        return workflow.load_task(s["path"]) is not None
     return False
 
 
@@ -1198,7 +1159,6 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     except (FileNotFoundError, ValueError):
         pass
     if rewind_users is not None:                    # what came after, taken back as a rewind takes it back
-        meta.pop("workspace", None)
         with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": round(time.time(), 3), "turn": meta.get("turn", 0), "kind": "rewind",
                                 "users": rewind_users}) + "\n")

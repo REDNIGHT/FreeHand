@@ -1,10 +1,11 @@
 #log.in-flow .foot [data-action="branch"] { display: none; }
-#waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
-#waterfall { height: 100%; font-size: 12px; color: var(--soft); }
-#sessions:has(#waterfall:not([hidden]))::after { display: none; }
-/* With both flow actions present, leave room for the title in the narrowest sidebar. */
-#waterfall .side-tools:has(.wf-add) { max-width: calc(100% - 3em); }
-#waterfall .side-tools :is(.session-views, .icon) { flex-shrink: 1; }
+#workflow:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
+#workflow { height: 100%; font-size: 12px; color: var(--soft); }
+#sessions:has(#workflow:not([hidden]))::after { display: none; }
+/* Keep all five icons reachable while longer translations wrap in a narrow sidebar. */
+#workflow .side-head h2 { flex-shrink: 0; max-width: calc(100% - 120px); white-space: normal;
+  overflow-wrap: anywhere; line-height: 1.15; }
+#workflow :is(.side-tools, .session-views, .side-tools .icon) { min-width: 0; flex-shrink: 1; }
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
   margin-bottom: 11px; padding-block: 2px;
   background: light-dark(#e6e6ea, #242428); border-radius: 9px; }
@@ -13,11 +14,11 @@
   color: var(--muted); font-weight: 500; }
 .wf-project .i, .wf-lane .i { width: 14px; height: 14px; flex: none; }
 .wf-project { flex: 1 0 auto; padding: 5px 13px; max-width: 100%; border-radius: 7px; }
-#waterfall button:hover:not(:disabled, .wf-control, .wf-pin, .wf-lane, .wf-project[aria-pressed=true]) {
+#workflow button:hover:not(:disabled, .wf-control, .wf-pin, .wf-lane, .wf-project[aria-pressed=true]) {
   background-color: var(--press); }
 .wf-project[aria-pressed=true] { background: light-dark(#fff, #414148); color: var(--ink); font-weight: 600;
   box-shadow: 0 1px 3px #0002, inset 0 0 0 1px light-dark(#0000000a, #ffffff0e); }
-#waterfall button.wf-toggle[aria-expanded=true] {
+#workflow button.wf-toggle[aria-expanded=true] {
   color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }

@@ -1,4 +1,4 @@
-"""On-demand project waterfall queries and task handoff from a pinned conversation."""
+"""On-demand project workflow queries and task handoff from a pinned conversation."""
 from __future__ import annotations
 
 import argparse
@@ -9,13 +9,13 @@ from pathlib import Path
 import sys
 from urllib.error import HTTPError
 
-from freehand import daemon, project_access, session, waterfall, workbench
+from freehand import daemon, project_access, session, workflow, workbench
 from freehand.commands import dispatch, flow_config, worktree
 from freehand.workbench import require
 
 
 def inspect(hub, project, sid, data):
-    flows = hub.waterfall.snapshot(project)['flows']
+    flows = hub.workflow.snapshot(project)['flows']
     current = {'id': sid, 'flow': None, 'stage': None}
     for flow in flows:
         for row in flow['rows'] + flow['archived']:
@@ -79,7 +79,7 @@ def move_task(board, tree, fid, rows, row, data):
 
 
 def operate(hub, parent, data):
-    """Workbench holds the waterfall lock across membership checks and the requested change."""
+    """Workbench holds the workflow lock across membership checks and the requested change."""
     op, sid = data.get('op'), parent.dir.name
     info = session._header(parent.dir)
     project = session.project_path(info)
@@ -89,12 +89,12 @@ def operate(hub, parent, data):
     require(op in ('create', 'config', 'send', 'queue', 'move', *CONTROLS), 'Unknown flow operation.')
     require(session.trust(Path(project)) is True and project_access.listed(hub, Path(project), sid),
             'Choose a trusted project.', 409)
-    board = hub.waterfall
+    board = hub.workflow
     tree = board.layout()
     fid = tree.parents.get(sid)
-    require(info.get('flow_pinned_at') and not info.get('archived') and parent.waterfall_stage == 'prep'
+    require(info.get('flow_pinned_at') and not info.get('archived') and parent.workflow_stage == 'prep'
             and fid and data.get('flow', fid) == fid, 'Only a pinned conversation can manage its own flow.', 409)
-    flow = waterfall.node_for(tree, fid, project)['flow']
+    flow = workflow.node_for(tree, fid, project)['flow']
     with parent.lock:
         require(parent.busy and parent.checkout_turn is not None and not parent.closed and not parent.stopping
                 and not parent.pending_checkout and not parent.waiting, 'Use an active desktop or web turn.', 409)
@@ -102,10 +102,7 @@ def operate(hub, parent, data):
         if op in CONTROLS:
             if op == 'resume':
                 require(flow['held'] or fid in board.problems, 'This flow is not paused.', 409)
-            try:
-                board.action('pause' if op == 'pause' else 'start', dict(path=project, flow=fid))
-            finally:
-                parent.emit({'type': 'waterfall_changed', 'project': project})
+            board.action('pause' if op == 'pause' else 'start', dict(path=project, flow=fid))
             return dict(flow=fid, active=fid in board.active, running=board.active.get(fid))
         if op == 'create':
             stage = 'prep'
@@ -114,13 +111,13 @@ def operate(hub, parent, data):
             opts = flow_config.options(data)
             settings = flow_config.create(Path(flow['worktree']), parent.agent.cfg, opts)
             task = board.create(project, fid, flow, {}, session_options=settings,
-                                run=opts.get('run', waterfall.RUN))['id']
+                                run=opts.get('run', workflow.RUN))['id']
             session.set_title(session.sessions_dir() / task, ' '.join(title.split()))
         else:
             task = data.get('target')
             rows = board.rows(tree, fid, archived=True)
             row = next((r for r in rows if r['id'] == task), None)
-            require(row and not tree.nodes[task].get('archived') and not waterfall.pin_time(tree, row),
+            require(row and not tree.nodes[task].get('archived') and not workflow.pin_time(tree, row),
                     'Choose an unpinned, non-archived task in your flow.', 409)
             if op in ('send', 'config'):
                 child = hub.controller(task)
@@ -131,8 +128,7 @@ def operate(hub, parent, data):
                     require(not child.stopping, 'Wait for the task to stop.', 409)
                     return dict(id=task, result=dispatch.send_message(child, data.get('text')))
             stage = move_task(board, tree, fid, rows, row, data)
-        board.notify(project)
-        parent.emit({'type': 'waterfall_changed', 'project': project})
+        board.notify(project, tree)
         return dict(id=task, stage=stage)
 
 

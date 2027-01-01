@@ -550,6 +550,10 @@ class Workbench:
             raise WorkbenchError("That folder is not a project of the sidebar.", 404, code="unlisted_project")
         return None, folder, str(folder)
 
+    def check_checkout_write(self, root: Path) -> None:
+        require(not self.hub.workflow.uses_worktree(root),
+                "Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。", 409)
+
     def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None,
                     tree_action: Literal["merge", "remove"] | None = None) -> None:
         root = cwd.resolve()
@@ -737,7 +741,10 @@ class Workbench:
             controller, cwd, _ = self.place(data)
             require(not controller or data.get('cwd') == str(cwd), worktree_snapshot.STALE, 409)
             if controller:
-                return worktree_snapshot.read(cwd)
+                snapshot = worktree_snapshot.read(cwd)
+                if snapshot.get("root"):
+                    snapshot["workflow_active"] = self.hub.workflow.uses_worktree(Path(snapshot["root"]))
+                return snapshot
             result = worktree_snapshot.draft(cwd)
             if data.get('parent') and result['repo']:
                 from freehand import child_checkout
@@ -788,6 +795,12 @@ class Workbench:
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
             from freehand import conversation_branch
+
+            def describe(result):
+                if tab and result.get("root"):
+                    result["workflow_active"] = self.hub.workflow.uses_worktree(Path(result["root"]))
+                return conversation_branch.describe(controller, cwd, result)
+
             # Reuse the composer's status read. Only a session can request details of its visible tab.
             tab = data.get("tab", "") if controller else ""
             if tab:
@@ -798,12 +811,12 @@ class Workbench:
                 from freehand import hgflow, hgshares
                 if tab == "Branches":
                     result = {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
-                    return conversation_branch.describe(controller, cwd, result)
+                    return describe(result)
                 if tab == "Worktrees":
                     result = hgshares.locations(root, panel=True)
                     result["occupancy"] = checkout_activity.occupancy([w["path"] for w in result["worktrees"]])
                     page = {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **result}
-                    return conversation_branch.describe(controller, cwd, page)
+                    return describe(page)
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
                 if result.get("error"):
                     return result
@@ -818,7 +831,7 @@ class Workbench:
                 if not controller:
                     # A new conversation can have a Share selected before it has a bound directory.
                     result.update(hgshares.locations(root, include_saved=True))
-                return conversation_branch.describe(controller, cwd, result)
+                return describe(result)
             from freehand import gitflow
             result = gitflow.summary(cwd, pr=tab != 'Remotes' and data.get("pr") != "0", tab=tab)
             if tab == 'Remotes' and result['repo']:
@@ -830,7 +843,7 @@ class Workbench:
                 if tab == "Worktrees":
                     paths = [w["worktree"] for w in result["trees"]]
                     result["occupancy"] = checkout_activity.occupancy(paths)
-            return conversation_branch.describe(controller, cwd, result)
+            return describe(result)
         c, cwd = self.context(data)
         if action == "worktree-cleanup-preview":
             from freehand import tree_delete
@@ -979,7 +992,7 @@ class Workbench:
             return self._post(action, data)
         if action in ("restore", "flow"):
             # Like a flow checkout switch, take the scheduler lock before the workbench lock.
-            with self.hub.waterfall.lock, self.lock:
+            with self.hub.workflow.lock, self.lock:
                 return self._post(action, data)
         with self.lock:
             if action == "git" and data.get("action") in (
@@ -1018,10 +1031,10 @@ class Workbench:
             require(source.is_dir() and (source / "session.json").is_file(), "Not a session.")
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
-            from freehand import waterfall
-            task = waterfall.load_task(source)
+            from freehand import workflow
+            task = workflow.load_task(source)
             if task:
-                self.hub.waterfall.restore(source, target, task)
+                self.hub.workflow.restore(source, target, task)
             else:
                 cwd = Path(read_json(source / "config.json").get("workdir") or source)
                 with checkout_guard.binding(cwd, restore=True):
@@ -1167,7 +1180,8 @@ class Workbench:
             from freehand.commands import worktree_switch
             return worktree_switch.queue(self, c, cwd, data)
         if action == "switch-worktree":
-            from freehand import worktree_snapshot
+            from freehand import conversation_branch, worktree_snapshot
+            require(not c.workflow_stage, conversation_branch.FLOW_CHECKOUT, 409)
             worktree_snapshot.verify_selection(cwd, data)
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             return {"state": self._switch(c, cwd, data)}
@@ -1263,15 +1277,23 @@ class Workbench:
                 require(data.get("session") and data.get("expected_cwd") == str(cwd), tree_delete.CHANGED, 409)
                 # Only the target is retired; the requesting conversation may be running in another checkout.
                 return tree_delete.retire_confirmed_share(self.hub, c, cwd, data)
+            operation = data.get("action")
+            hg_root = vcs.hg_root(cwd)
+            root = hg_root or git_root(cwd)
+            if (operation in ("stage", "unstage", "discard", "resolve-file", "stash", "stash-pop", "add",
+                              "commit", "commit-all", "commit-push", "merge", "merge-ref", "switch", "branch",
+                              "branch-create", "branch-close", "bookmark-activate", "bookmark-deactivate")
+                    or (operation == "create-pr" and data.get("message"))
+                    or (operation == "pull" and not hg_root)
+                    or (operation == "merge-back" and hg_root)):
+                self.check_checkout_write(root)
             self.idle_folder(cwd)
-            if root := vcs.hg_root(cwd):
+            if hg_root:
                 from freehand import hgshares
                 result = hgshares.operate(self, root, data)
                 if data.get("action") in ("worktree-remove", "worktree-dismiss", "worktree-forget"):
                     worktree_snapshot.removed(cwd, data, result)
                 return result
-            root = git_root(cwd)
-            operation = data.get("action")
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
             paths = [str(git_entry(root, p).relative_to(root)) for p in paths]
@@ -1307,6 +1329,8 @@ class Workbench:
                                                 expect=data.get("expect")),
                             "commit": out}
                 if operation == "merge-back":
+                    if self.hub.workflow.active:
+                        self.check_checkout_write(gitflow.main_worktree(root))
                     return gitflow.merge_back(root)
                 return {"output": out}
             elif operation == "commit":

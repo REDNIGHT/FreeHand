@@ -39,13 +39,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.providers
-    from . import auth as _auth, imagefiles, osutil as _osutil, toolpairs
+    from . import auth as _auth, imagefiles, osutil as _osutil
     from .calltrace import mark_cache_points
 except ImportError:                    # run as a script (container mode)
     import auth as _auth  # noqa: E402
     import imagefiles  # noqa: E402
     import osutil as _osutil  # noqa: E402
-    import toolpairs  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
 COPILOT = "copilot"
@@ -251,10 +250,23 @@ class Responses:
     def add_note(self, agent: Any, text: str) -> None:
         agent.items.append(self.note(text))
 
-    unmatched = staticmethod(toolpairs.unmatched)
-
     def pair_calls(self, items: list[dict[str, Any]], text: str) -> int:
-        return toolpairs.pair_calls(items, text, self.tool_result)
+        """Each output goes after the run of calls and outputs its call belongs to."""
+        have = {it.get("call_id") for it in items if it.get("type") == "function_call_output"}
+        out: list[dict[str, Any]] = []
+        pending: list[Any] = []
+        added = 0
+        for it in items + [{}]:
+            if pending and it.get("type") not in ("function_call", "function_call_output"):
+                out += [{"type": "function_call_output", "call_id": c, "output": text} for c in pending]
+                added += len(pending)
+                pending = []
+            if it:
+                out.append(it)
+            if it.get("type") == "function_call" and it.get("call_id") not in have:
+                pending.append(it.get("call_id"))
+        items[:] = out
+        return added
 
     def tool_result(self, call_id: str, output: str) -> dict[str, Any]:
         return {"type": "function_call_output", "call_id": call_id, "output": output}

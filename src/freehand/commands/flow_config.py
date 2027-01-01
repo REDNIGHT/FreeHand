@@ -1,7 +1,7 @@
 """Per-task choices made by a pinned conversation, never changes to saved connection defaults."""
 from __future__ import annotations
 
-from freehand import session, waterfall
+from freehand import session, workflow
 from freehand.commands import model_selection
 from freehand.extensions import compaction_settings
 from freehand.workbench import WorkbenchError, require
@@ -74,7 +74,7 @@ def create(cwd, parent, opts):
 
 def describe(child):
     cfg = child.agent.cfg
-    task = waterfall.load_task(child.dir)
+    task = workflow.load_task(child.dir)
     result = dict(id=child.dir.name, title=session.info(child.dir).get('title'), stage=task['stage'],
                   connection=cfg['connection_id'], model=cfg['model'], run=task['run'],
                   effort=cfg.get('reasoning_effort') if session.model_efforts(cfg) else None,
@@ -117,5 +117,5 @@ def update(board, child, opts):
             child.configure('session_compaction', compact)
         child.emit({'type': 'config_changed', 'state': child.state()})
     if 'run' in opts:
-        board.save(child, dict(waterfall.load_task(child.dir), run=opts['run']))
-    return dict(id=child.dir.name, stage=child.waterfall_stage, pending=bool(pending))
+        board.save(child, dict(workflow.load_task(child.dir), run=opts['run']))
+    return dict(id=child.dir.name, stage=child.workflow_stage, pending=bool(pending))

@@ -59,8 +59,6 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
             out.append({"type": "thought", "text": e["text"], "at": e.get("ts")})
         elif k == "finish":
             out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
-        elif k == "tool_pair_warning":
-            out.append({"type": "tool_pair_warning", "note": e["notice"]})
         elif k == "edit":
             keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
             out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
@@ -79,6 +77,8 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
                         "turn": e.get("turn")})
         elif k == "merge_success":
             out.append({"type": k, "merge": e["merge"], "at": e["ts"]})
+        elif k == "remote_result":
+            out.append({"type": k, "transfer": e["transfer"], "at": e["ts"]})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
         elif k in ("bash", "switch_worktree", "apply_patch", "view_image", "request_user_input"):

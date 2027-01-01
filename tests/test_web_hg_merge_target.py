@@ -405,6 +405,7 @@ def test_push_mainline_active_bookmark(client, repo, chrome_page, tmp_path):
     assert page.eval("dialog.textContent.includes('stable') && dialog.textContent.includes('default')")
     click(page, 'dialog[open] .ink')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 35)
+    page.wait_for("log.querySelector('.remote-result.ok')?.textContent.startsWith('推送成功：stable → default')")
     assert targets.hg(remote, 'log', '-r', 'tip', '-T', '{node}') == hgflow.current(repo)['node']
     assert hgflow.current(repo)['bookmark'] == 'stable' and not page.exceptions
 
@@ -431,6 +432,7 @@ def test_hg_remote_pull_confirmation_keeps_active_bookmark(client, repo, chrome_
     assert page.eval("dialog.textContent.includes('default')")
     click(page, 'dialog[open] .ink')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 35)
+    page.wait_for("log.querySelector('.remote-result.ok')?.textContent === '拉取成功：stable ← default（1 个提交）'")
     assert (repo / 'code').read_text() == 'new'
     assert hgflow.current(repo)['bookmark'] == 'stable' and not page.exceptions
 

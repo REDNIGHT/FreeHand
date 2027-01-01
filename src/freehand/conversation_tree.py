@@ -41,7 +41,7 @@ def _in_flow(sid: str, parents: dict, empty_nodes: dict) -> bool:
 
 def _require_ordinary_parent(parent: str, parents: dict, empty_nodes: dict) -> None:
     if _in_flow(parent, parents, empty_nodes):
-        raise TreeError('Use the waterfall panel or flow create from a pinned conversation. '
+        raise TreeError('Use the workflow panel or flow create from a pinned conversation. '
                         '流内不能添加普通对话或空节点。')
 
 
@@ -156,7 +156,7 @@ def task_flow(sid: str) -> dict:
         for fid, node in data.get('empty_nodes', {}).items():
             if 'flow' in node and sid in data['children'].get(fid, []):
                 return dict(node['flow'], id=fid)
-    raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
+    raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新工作流。')
 
 
 def flow_for_restore(info: dict) -> dict | None:
@@ -174,7 +174,8 @@ def flow_for_restore(info: dict) -> dict | None:
 
 
 def update_flow(project: str, fid: str, *, held: bool | None = None,
-                order: list[str] | None = None, last_execution: dict | None = None) -> tuple[dict, list[str]]:
+                order: list[str] | None = None, last_execution: dict | None = None,
+                starting: str | None = None) -> tuple[dict, list[str]]:
     # Scheduling does not change tree edges. Patch the latest layout under the same lock as tree edits.
     path = auth.home() / 'conversation-tree.json'
     with _lock, session._settings_lock():
@@ -183,7 +184,7 @@ def update_flow(project: str, fid: str, *, held: bool | None = None,
             raise TreeError('Cannot read the saved conversation tree.')
         node = data.get('empty_nodes', {}).get(fid)
         if not node or node['project'] != project or 'flow' not in node:
-            raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
+            raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新工作流。')
         flow = node['flow']
         if held is not None:
             flow['held'] = held
@@ -191,6 +192,9 @@ def update_flow(project: str, fid: str, *, held: bool | None = None,
             flow['order'] = order
         if last_execution is not None:
             flow['last_execution'] = last_execution
+        elif starting and flow.get('last_execution', {}).get('id') == starting:
+            # A failed rerun must not resurrect this task's older reply when marked done manually.
+            del flow['last_execution']
         data['revision'] += 1
         session._atomic_write_json(path, data)
         return flow, data['children'].get(fid, [])
@@ -450,7 +454,7 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
 def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser('tree', help='inspect this project’s conversation tree',
                        description='List IDs and parents. Use freehand conversation --help for messages. '
-                       'Use freehand flow --help for waterfall stages and queues. '
+                       'Use freehand flow --help for workflow stages and queues. '
                        'Only change the tree at the user’s explicit request.')
     p.set_defaults(func=command)
     focus = p.add_mutually_exclusive_group()
@@ -524,7 +528,7 @@ def _conversation(args: argparse.Namespace, info: dict) -> None:
     if args.action == 'rename':
         session.set_title(path, ' '.join(value.split())[:200])
     elif args.action in ('archive', 'unarchive'):
-        from freehand.waterfall import set_archived
+        from freehand.workflow import set_archived
         set_archived(info, args.action == 'archive')
     else:
         if args.last <= 0 or args.skip < 0:

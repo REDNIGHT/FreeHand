@@ -84,7 +84,7 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   running: "M21 12a9 9 0 1 1-9-9",
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M9 15l6-6",
-  waterfall: "M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
+  workflow: "M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
     + "M12 1.8a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM12 17.2a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
   tree: "M5 4v14h5M5 7h5M10 4h10v6H10zM10 15h10v6H10z",
   questionCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.4 9.4a2.7 2.5 0 1 1 4 2.2Q12 12.4 12 13.7M12 17h.01",
@@ -99,7 +99,7 @@ const icon = (name) => {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", ICONS[name]);
   if (name === "more" || name === "moreVertical") path.setAttribute("stroke-width", "2.6");
-  if (name === "waterfall") {
+  if (name === "workflow") {
     const sides = path.cloneNode();
     sides.setAttribute("d", "M3 7q1.5 1.75 0 3.5t0 3.5M21 11q1.5 2 0 4t0 4");
     sides.setAttribute("stroke-width", "2.4");
@@ -554,6 +554,7 @@ function toggleMenuClosed(anchor) {
 function leaveMenu() {
   const from = view.menuFrom;
   closeMenus();
+  if ($("command-marks").contains(from)) return input.focus({ preventScroll: true });
   const again = from && !from.isConnected && from.dataset.menu
     ? document.querySelector(`[data-menu="${CSS.escape(from.dataset.menu)}"]`) : from;
   // a row's button shows only while the row is hovered or focused: shown for the focus to land, then kept by it
@@ -2376,9 +2377,10 @@ function show(ev) {
   }
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
   if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
-    // A merge receipt is already journaled verbatim. Keep it in the overlap for the next external page.
-    if (ev.type === "merge_success") {
-      log.timelinePage.replayed?.push({ type: ev.type, merge: ev.merge, at: ev.at });
+    // Workspace receipts are journaled verbatim. Keep them in the overlap for the next external page.
+    if (ev.type === "merge_success" || ev.type === "remote_result") {
+      const field = ev.type === "merge_success" ? "merge" : "transfer";
+      log.timelinePage.replayed?.push({ type: ev.type, [field]: ev[field], at: ev.at });
     } else log.timelinePage.replayed = null;  // Other live events can change the tail independently of the journal.
   }
   // Continuing text only buffers data. The frame that actually draws it checks for a wheel or scrollbar move.
@@ -2495,25 +2497,29 @@ function showEvent(ev) {
       syncOutbox();
       break;
     }
-    case "waterfall":
+    case "workflow":
       if (view.state) {
-        view.state.waterfall_stage = ev.stage;
-        view.state.waterfall_locked = ev.locked;
+        view.state.workflow_stage = ev.stage;
+        view.state.workflow_locked = ev.locked;
         drawStopping(); drawInputMode();
         if (view.drawer) window.freehandPanels.drawTabs(view.drawer);
+        if (!ev.stage) workflowPermissionsChanged();
         if (!ev.stage && document.querySelector('.wf-task')) closeDrawer();
-        else window.freehandWaterfall.refreshTask();
+        else window.freehandWorkflow.refreshTask();
       }
       break;
-    case "waterfall_changed":
-      if (!view.replaying) guard(window.freehandWaterfall.tasksChanged)(ev);
+    case "workflow_checkout":
+      window.freehandPanels.workflowCheckout(ev.root, ev.active);
       break;
-    case "waterfall_queue":
-      if (view.state?.waterfall_stage === "queued") {
-        view.state.waterfall_locked = ev.locked;
+    case "workflow_changed":
+      if (!view.replaying) guard(window.freehandWorkflow.tasksChanged)(ev);
+      break;
+    case "workflow_queue":
+      if (view.state?.workflow_stage === "queued") {
+        view.state.workflow_locked = ev.locked;
         drawStopping();
       }
-      window.freehandWaterfall.refreshTask();
+      window.freehandWorkflow.refreshTask();
       break;
     case "input_mode":
       applyInputMode(ev);
@@ -2641,7 +2647,6 @@ function showEvent(ev) {
       closeBlocks();
       add(el("div", "note", "Compacting context…"));
       break;
-    case "tool_pair_warning":
     case "compaction":
       closeBlocks();
       endGroup();
@@ -2672,8 +2677,9 @@ function showEvent(ev) {
       if (ev.summary.trim()) add(sayNode(ev.summary, "say finish"));
       break;
     case "merge_success":
+    case "remote_result":
       if (!view.replaying) log.querySelector(".welcome")?.remove();
-      add(mergeSuccessNote(ev.merge));
+      add(ev.type === "merge_success" ? mergeSuccessNote(ev.merge) : remoteResultNote(ev.transfer));
       break;
     case "changes":
       closeBlocks();
@@ -2683,11 +2689,7 @@ function showEvent(ev) {
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
-      if (ev.trimmed) {
-        trimPreview = null;
-        drawHistory(ev.history, false, ev);
-        trimNote(ev.trimmed);
-      } else updateExternalHistory(ev);
+      updateExternalHistory(ev);
       setState(ev.state);
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
@@ -2702,6 +2704,7 @@ function showEvent(ev) {
     case "worktree":
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
+      if (ev.type === "flags" && ev.state.workflow_stage) workflowPermissionsChanged();
       break;
     case "interrupt":
       closeBlocks();
@@ -3764,12 +3767,15 @@ function showMergeSendTip() {
 }
 // /wait is a separate dependency, and !! never shares output with the running turn.
 function flowDraftOnly() {
-  if (!view.state?.waterfall_stage || !view.state.busy) return false;
+  if (!view.state?.workflow_stage || !view.state.busy) return false;
   const [command] = input.value.split(/\s/, 1);
-  return !/^(?:\/wait$|!!)/i.test(command) && !COMMANDS.some(([name]) => command === name);
+  if (command.toLowerCase() === "/wait" && view.commands.some(c => c.name === "wait" && c.kind === "builtin")) {
+    return false;
+  }
+  return !command.startsWith("!!") && !COMMANDS.some(([name]) => command === name);
 }
 function isSendLocked() {
-  return Boolean(view.state?.input_locked || view.state?.waterfall_locked);
+  return Boolean(view.state?.input_locked || view.state?.workflow_locked);
 }
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
@@ -3783,7 +3789,7 @@ function drawSendButton() {
   $("create-session").disabled = reading;
   $("attach").hidden = !view.session;
   // A manual send lock still allows drafting. Flow execution and archive locks also disable editing.
-  const draftLocked = sendLocked && Boolean(view.state.waterfall_stage);
+  const draftLocked = sendLocked && Boolean(view.state.workflow_stage);
   $("input").disabled = draftLocked;
   $("attach").disabled = draftLocked;
   $("thumbs").inert = draftLocked;
@@ -3799,7 +3805,7 @@ function drawSendButton() {
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
   else if (sendLocked) send.title = freehandI18n.tr("Sending disabled");
   else if (merging) send.title = freehandI18n.tr("Merge in progress. Wait for it to finish before sending.");
-  else if (view.state?.waterfall_stage && !view.state.elsewhere) send.title = "Enter sends · Shift+Enter new line";
+  else if (view.state?.workflow_stage && !view.state.elsewhere) send.title = "Enter sends · Shift+Enter new line";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -3813,12 +3819,16 @@ function drawStopping() {
   window.freehandTaskPanel?.syncInput();
   window.freehandBotPanel?.syncInput();
   const state = view.state;
-  $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
+  syncQuestions(state);
+  drawSendHint(state);
+}
+function drawSendHint(state) {
+  $("hint").textContent = state?.workflow_stage === "queued" && state.workflow_locked
     ? (freehandI18n.tr("Queued, waiting for this flow"))
-    : state?.waterfall_stage === "done" && state.waterfall_locked
+    : state?.workflow_stage === "done" && state.workflow_locked
     ? (freehandI18n.tr("Pause this flow to send messages"))
     : state?.busy && state.stopping ? "Stopping…"
-    : state?.waterfall_stage && state.busy && !state.waterfall_locked
+    : state?.workflow_stage && state.busy && !state.workflow_locked
     ? freehandI18n.tr("You can edit your draft. Send it after this turn finishes or stops.")
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
@@ -3827,7 +3837,8 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function questionPage(q, index, draft) {
+
+function questionPage(q, index, draft, saved) {
   const body = el("fieldset", "question-body"), options = q.options || [];
   const custom = el("input", "custom-answer");
   body.append(el("legend", "sr raw", q.title));
@@ -3854,15 +3865,18 @@ function questionPage(q, index, draft) {
   other.append(pen, custom);
   body.append(other);
   custom.oninput = () => { for (const radio of radios) radio.checked = false; };
-  // An answer taken back before the model read it: the question opens again as it was answered.
-  const picked = draft && radios.find((radio) => radio.value === draft);
+  // A local edit keeps the exact text even if it matches an option. A withdrawn answer has only its value.
+  const picked = saved ? radios[saved.choice] : draft && radios.find((radio) => radio.value === draft);
   if (picked) picked.checked = true;
-  else if (draft) custom.value = draft;
+  else custom.value = saved?.text ?? draft ?? "";
   const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
-  return { body, read, title: q.title };
+  const snapshot = () => ({ choice: radios.findIndex((radio) => radio.checked), text: custom.value });
+  return { body, read, snapshot, title: q.title };
 }
 
-function questionForm() {
+// Keep only the values of unmounted cards in this tab, separate from persisted chat drafts.
+const questionDrafts = new Map();
+function questionForm(sid) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.autocomplete = "off";
   const groups = new Map();
@@ -3916,19 +3930,25 @@ function questionForm() {
     position.textContent = `${index + 1} / ${pages.length}`;
     prev.disabled = group.sending || index === 0;
     next.disabled = group.sending || index === pages.length - 1;
-    skip.disabled = group.sending;
+    // A blocking answer belongs to this turn. A late answer (including Skip) sends a new message.
+    const locked = !group.wait && view.state?.workflow_stage && (atWork(view.state) || isSendLocked());
+    skip.disabled = group.sending || locked;
     skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
     sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
     advance.hidden = last;
     sendLabel.hidden = !last;
-    submit.disabled = group.sending || !(last ? group.pages.every((p) => p.read()) : current.read());
+    submit.disabled = group.sending || (last ? locked || !group.pages.every((p) => p.read()) : !current.read());
     // The person can be editing a different group from the one holding up the turn.
     const waiting = pages.find((p) => p.group.wait)?.group;
     if (group.wait) {
       note.textContent = separate && many ? `Waiting for answers ${range(group)}` : "Waiting for your answer.";
     } else {
       const prefix = separate && many ? [`Questions ${range(group)}`, " · "] : [];
-      if (!waiting) {
+      if (locked && !waiting) {
+        note.replaceChildren(...prefix, freehandI18n.tr(isSendLocked()
+          ? "Sending disabled. You can still edit your draft."
+          : "You can edit your draft. Send it after this turn finishes or stops."));
+      } else if (!waiting) {
         const status = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
         note.replaceChildren(...prefix, status);
       } else if (waiting.pages.length > 1) {
@@ -3962,7 +3982,7 @@ function questionForm() {
     }
   };
   // The server lists blocking requests first. Keep the person's page, controls and order across SSE updates.
-  form.refreshQuestions = (requests) => {
+  form.refreshQuestions = (requests, drafts) => {
     for (const [id, group] of groups) {
       if (requests.some((r) => r.id === id)) continue;
       group.pages.forEach((p) => p.body.remove());
@@ -3971,9 +3991,10 @@ function questionForm() {
     for (const request of requests) {
       const id = request.id;
       if (!groups.has(id)) {
-        const group = { id, sending: false };
+        const saved = drafts?.get(id);
+        const group = { id, sending: false, edited: Boolean(saved) };
         group.pages = request.questions.map((q, i) => ({
-          ...questionPage(q, `${id}-${i}`, request.draft?.[i]), group,
+          ...questionPage(q, `${id}-${i}`, request.draft?.[i], saved?.[i]), group,
         }));
         bar.before(...group.pages.map((p) => p.body));
         groups.set(id, group);
@@ -3990,10 +4011,17 @@ function questionForm() {
     update();
     title.focus({ preventScroll: true });
   };
-  form.oninput = update;
+  form.oninput = () => { current.group.edited = true; update(); };
+  form.keepDrafts = () => {
+    const drafts = new Map();
+    for (const [id, group] of groups) {
+      if (group.edited) drafts.set(id, group.pages.map((p) => p.snapshot()));
+    }
+    if (drafts.size) questionDrafts.set(sid, drafts);
+  };
   form.drafted = () => [...groups.values()].filter((g) => g.sending || g.pages.some((p) => p.read())).map((g) => g.id);
   async function respond(values) {
-    const group = current.group, sid = view.session;
+    const group = current.group;
     if (group.sending) return;
     group.sending = true;
     update();
@@ -4017,13 +4045,17 @@ function questionForm() {
 
 function syncQuestions(state) {
   const box = $("questions"), requests = state?.questions || [];
+  // A null state means navigation, not that the questions were answered or expired.
+  if (!state) box.firstElementChild?.keepDrafts();
+  const drafts = questionDrafts.get(state?.id);
+  if (drafts) questionDrafts.delete(state.id);
   box.hidden = !requests.length;
   if (!requests.length) {
     if (box.firstElementChild) box.replaceChildren();
     return;
   }
-  if (!box.firstElementChild) box.append(questionForm());
-  box.firstElementChild.refreshQuestions(requests);
+  if (!box.firstElementChild) box.append(questionForm(state.id));
+  box.firstElementChild.refreshQuestions(requests, drafts);
 }
 
 function conversationHeading() {
@@ -4039,7 +4071,6 @@ function setState(state, opening) {
   window.freehandCheckout?.sync(previous, state, opening);
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
-  syncQuestions(state);
   if (previous?.dispatches !== state?.dispatches) dispatchPanel.sync(state?.dispatches);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
@@ -4285,12 +4316,17 @@ function drawInputMode() {
     button.replaceChildren(icon(inputModes[mode][0]));
     button.title = inputModes[mode][1];
   }
-  const inFlow = Boolean(view.state?.waterfall_stage);
+  const inFlow = Boolean(view.state?.workflow_stage);
   log.classList.toggle("in-flow", view.treeUI.inFlow());
   const checkout = $("checkout-bar");
   if (checkout) checkout.disabled = inFlow;
   if (inFlow && (view.menuFrom === button || checkout?.contains(view.menuFrom))) closeMenus();
   button.disabled = inFlow || atWork(view.state) || view.sending || view.savingMode;
+}
+
+function workflowPermissionsChanged() {
+  loadCommands();
+  document.querySelector(".wake-panel")?.dispatchEvent(new Event("input-mode"));
 }
 
 function applyInputMode(state) {
@@ -4491,6 +4527,7 @@ async function loadCommands(cwd = view.cwd, refresh = false) {
   if (request !== commandRequest) return;
   view.commands = data?.commands || [];
   drawCommandMarks();
+  if (view.state?.workflow_stage && view.state.busy) drawSendButton();
   // A person can already be filtering the menu while the new conversation's list is in flight.
   if (data && !refresh) await updateOpenCommandMenu("/");
   return true;
@@ -4961,8 +4998,8 @@ function drawSessionLists() {
   list.replaceChildren();
   results.replaceChildren();
   $("conversation-tree").hidden = !view.tree;
-  $("waterfall").hidden = view.sidebar !== "waterfall";
-  window.freehandWaterfall?.sync();
+  $("workflow").hidden = view.sidebar !== "workflow";
+  window.freehandWorkflow?.sync();
   if (!view.tree) $("tree-groups").replaceChildren();
   $("sidebar-history").hidden = !view.sidebarPage;
   if (view.sidebar !== "list" || view.sidebarPage) {
@@ -5152,7 +5189,7 @@ const flagSession = guard(async (id, name, on, undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
   if (id === view.session) setState(data.state);
   await loadOverview();
-  if (name === "archived" && data.state.waterfall_stage) await window.freehandWaterfall.tasksChanged(data.state);
+  if (name === "archived" && data.state.workflow_stage) await window.freehandWorkflow.tasksChanged(data.state);
   if (view.found) find.dispatchEvent(new Event("input"));     // a search showing it: found again, as it now is
   // archiving takes the session out of sight: one click brings it back, without a search for it
   toast(name === "pinned" ? (on ? "pinned to the top of the list" : "unpinned")
@@ -5953,7 +5990,11 @@ function setInput(text, caret = text.length) {
   input.setSelectionRange(caret, caret);
 }
 
-input.addEventListener("scroll", () => { $("command-marks").scrollTop = input.scrollTop; });
+input.addEventListener("scroll", () => {
+  const marks = $("command-marks");
+  marks.scrollTop = input.scrollTop;
+  if (marks.contains(view.menuFrom)) closeMenus();
+});
 
 function fitInput() {
   input.style.height = "auto";
@@ -6080,6 +6121,7 @@ function fileTip(name, count) {
 
 addEventListener("freehand-language", () => {
   if (view.overview) drawSessions();
+  if (view.state?.workflow_stage) drawSendHint(view.state);
   updateQueueCount();
   for (const time of log.querySelectorAll(".foot time[datetime], .you .acts time[datetime]")) {
     const date = new Date(time.dateTime);
@@ -6592,13 +6634,6 @@ async function send(mode = "steer") {
   }
   const typed = draftText(), text = typed.trim();
   if (!text && !view.images.length && !view.files.length) return;
-  if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
-    hidePopup();
-    notice("");
-    if (!view.images.length && !view.files.length) { setInput(""); grow(); }
-    return trimCommand(text);
-  }
-  trimPreview = null;
   if (flowDraftOnly()) return;
   // Other surrounding space would list the message twice: the session keeps it trimmed.
   if (text) rememberSent(/^\s+\//.test(typed) ? typed.trimEnd() : text);
@@ -6851,6 +6886,10 @@ function runCommand(text) {
   const found = COMMANDS.find((c) => c[0] === name);
   if (found) { found[2](text.slice(name.length).trim()); return "ran"; }
   if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
+  if (view.state?.workflow_stage && !view.state.workflow_pinned && /^\/(wait|dispatch|worktree)$/i.test(name)) {
+    notice(freehandI18n.tr("Only pinned conversations can use $1 in a workflow.", name));
+    return "unknown";
+  }
   if (name.slice(1).includes("/") || name === "/") return "message";
   const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
     .find((c) => c.slice(1, 3) === name.slice(1, 3));
@@ -6927,8 +6966,7 @@ async function suggest() {
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
   const slash = before.match(/(?<!\S)\/(?:\/(?:[\w-]+\/)?)?[\w-]*$/);
-  if (slash && !before.trimStart().startsWith("!") && (!slash.index || !isTrimCommand(before.trimStart()))
-      && commandProse(before).endsWith(slash[0])) {
+  if (slash && !before.trimStart().startsWith("!") && commandProse(before).endsWith(slash[0])) {
     const word = slash[0].toLowerCase(), first = slash.index === 0;
     const network = word.startsWith("//");
     if (network && !window.freehandNetSkills.commands) {
@@ -6940,7 +6978,7 @@ async function suggest() {
     const items = first && !network ? COMMANDS.filter(c => c[0].startsWith(word))
       .map(([key, detail, run]) => ({ key, detail, run })) : [];
     for (const c of network ? window.freehandNetSkills.commands || [] : view.commands) {
-      if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
+      if (!first && c.name === "wait" && c.kind === "builtin") continue;
       const key = (network ? "//" : "/") + c.name;
       if (key.toLowerCase().startsWith(word) || (network && c.name.split("/").at(-1).startsWith(word.slice(2)))) {
         items.push({key, detail: c.description, kind: c.kind, message: true});
@@ -7000,7 +7038,7 @@ function help() {
   openDialog((box, done) => {
     box.append(el("h2", "", "Keys and commands"));
     const list = el("div", "list");
-    const enter = view.state?.waterfall_stage ? [["Enter", "Send"]] : [
+    const enter = view.state?.workflow_stage ? [["Enter", "Send"]] : [
       ["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
     ];
     const rows = [...enter,

@@ -682,7 +682,7 @@ def test_unload_project_keeps_project_page_and_restores_tree_and_draft(client, c
     review_screenshots(page, 'project-load-hover')
     page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 0, 'y': 0})
     page.wait_for("document.querySelector('.load-project').innerText === '未加载'")
-    page.eval("$('waterfall-view').click()")
+    page.eval("$('workflow-view').click()")
     page.wait_for("$('wf-projects').children.length === 1 && $('wf-projects').textContent === 'Atlas'")
     page.eval("$('list-view').click()")
     page.wait_for("document.querySelector('#projects .load-project')?.checkVisibility()")

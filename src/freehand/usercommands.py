@@ -133,8 +133,7 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
     tokens = list(TOKEN.finditer(visible))
     if not tokens:
         return text
-    commands = {c["name"]: c for c in available(cwd, project, taken)
-                if not (c["kind"] == "builtin" and c["name"] == "trim")}
+    commands = {c["name"]: c for c in available(cwd, project, taken)}
     # History and chips key on the token minus its first slash, keeping /x and //x distinct.
     if any(m[1].startswith("/") for m in tokens):
         commands.update(("/" + c["name"].lower(), c) for c in net_skills.commands())

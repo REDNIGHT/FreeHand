@@ -455,13 +455,13 @@
     project: "folder", projectTrees: "worktree", projectBranches: "gitbranch", projectRemotes: "cloud",
     projectCommits: "chart", changes: "changes", files: "folderOpen", git: "git", preview: "globe",
     sessionInfo: "treeChat", taskPanel: "tasks", scheduler: "waiting", bot: "treeBot",
-    flow: "waterfall", flowInfo: "treeFlow",
+    flow: "workflow", flowInfo: "treeFlow",
   };
   const conversationTabs = () => [
     ["changes", "Changes"], ["files", "Files"], ["git", "Git"], ["preview", "Preview"],
     ...(view.session ? [["sessionInfo", "Conversation"]] : []),
     ["taskPanel", "Task panel"], ["scheduler", "Scheduled tasks"], ["bot", "Bot"],
-    ...(view.state?.waterfall_stage ? [["flow", "Flow"]] : []),
+    ...(view.state?.workflow_stage ? [["flow", "Flow"]] : []),
   ];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
@@ -511,7 +511,7 @@
     const sid = view.session, saved = recall("freehand.panelTab", null);
     const shows = { sessionInfo: Boolean(sid), taskPanel: true, scheduler: true, bot: true,
       changes: Boolean(sid), files: true,
-      flow: Boolean(view.state?.waterfall_stage),
+      flow: Boolean(view.state?.workflow_stage),
       git: Boolean(summary?.repo),
       preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
     openPanel(saved && shows[saved] ? saved : sid && view.changes?.files?.length ? "changes" : "files");
@@ -792,6 +792,7 @@
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
   window.freehandPanels = { switchWorktree, shareOptions, gitOptions, drawTabs, openPanel, togglePanel,
+    workflowCheckout: (root, running) => checkout()?.workflowCheckout(root, running),
     terminal, refresh, editScripts, get, button, checkoutPicker: draftBar.picker,
     checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();

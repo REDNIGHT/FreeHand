@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from freehand import session, workbench
+from freehand import session, workbench, workflow
 from freehand.control_events import ControlError
 
 COMMAND = {"name": "wait", "kind": "builtin", "description": "等待引用的对话全部空闲后执行"}
@@ -59,15 +59,17 @@ class Waits:
         return not busy and not c.busy and not c.elsewhere and not c.locked_elsewhere()
 
     def submit(self, c, targets, text, images, display):
-        if not targets:
-            raise ControlError("请添加要等待的对话引用。")
-        if c.dir.name in targets:
-            raise ControlError("不能等待当前对话自身。")
-        targets = list(dict.fromkeys(targets))
         # Serialize graph changes, and hold only the sender's lock to make idle-check + send indivisible.
         with self.lock, c.lock:
             c._check_open()
             c.check_input()
+            if workflow.is_unpinned_task(c.dir):
+                raise ControlError("工作流内仅置顶对话可使用 /wait。")
+            if not targets:
+                raise ControlError("请添加要等待的对话引用。")
+            if c.dir.name in targets:
+                raise ControlError("不能等待当前对话自身。")
+            targets = list(dict.fromkeys(targets))
             if c.wait_message:
                 raise ControlError("当前对话已有等待消息，请先撤回。")
             self._check_cycle(c.dir.name, targets)

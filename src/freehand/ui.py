@@ -46,8 +46,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, questions, session, style, tui, updates, usercommands)
-from freehand.commands import trim
-from freehand.extensions import rewind
+from freehand.extensions import context_limits
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
@@ -296,8 +295,14 @@ def plan_text(agent: Agent) -> str:
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
 
 
-# Shared by the terminal and web rewind previews.
-user_item_text = rewind.user_item_text
+def user_item_text(item: Any) -> str:
+    """The text of a message the person sent (any provider's format); "" for other items."""
+    if not isinstance(item, dict) or item.get("role") != "user":
+        return ""
+    content = item.get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
 
 
 def short_path(p: Path) -> str:
@@ -1006,8 +1011,6 @@ class Renderer:
         elif kind in ("compaction", "compaction_failed"):
             self.notice(compaction_note(data), "warn" if data.get("error") else "dim")
             self.spinner.start("thinking")
-        elif kind == "tool_pair_warning":
-            self.notice(data["notice"], "warn")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
@@ -1380,8 +1383,6 @@ class Renderer:
                 self.reply(entry["summary"], mark_style="ok")
             if entry.get("partial"):
                 self.cut_note()
-        elif k == "tool_pair_warning":
-            self.notice(entry["notice"], "warn")
         elif k == "edit":
             data = {"when": "between turns" if entry["you"] else "", "before": entry["before"], "after": entry["after"],
                     "tokens_before": entry.get("tokens_before"), "tokens_after_est": entry.get("tokens_after_est"),
@@ -1505,7 +1506,6 @@ class Interactive:
         if cwd is not None:
             self.cwd = cwd
         self.dir = session_dir
-        self.trim_dialog = trim.Dialogue()
         self.agent = Agent(session_dir)
         if session_dir not in self.question_boxes:
             self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
@@ -1517,7 +1517,7 @@ class Interactive:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
-        session.fill_missing_window(self.agent.cfg)
+        context_limits.fill_missing_window(self.agent.cfg, session.context_window)
         session.apply_conversation_settings(self.agent)
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
@@ -1882,7 +1882,7 @@ class Interactive:
             try:
                 if session.models_stale() and auth.Store().has_login():
                     session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    session.fill_missing_window(self.agent.cfg)
+                    context_limits.fill_missing_window(self.agent.cfg, session.context_window)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
@@ -2031,10 +2031,6 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
-        if not literal and (stripped in (trim.CONFIRM, trim.CANCEL)
-                            or (cmd.lower() == "/trim" and trim.builtin(stripped, self.cwd, self.trusted()))):
-            trim.terminal(self, stripped)
-            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
@@ -2429,7 +2425,13 @@ class Interactive:
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
         message is no longer in the transcript (a context edit took it out)."""
-        return rewind.cut_point(self.agent, record, text, nth)
+        items, snippet = self.agent.items, text.strip()[:200]
+        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
+        if record is not None:
+            at = int(record.get("items") or 0)
+            if any(at <= i <= at + 2 for i in found):
+                return at
+        return found[min(nth, len(found) - 1)] if found else None
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2450,7 +2452,6 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
-        self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if (record and record.get("commit") and not self.snaps.disabled
@@ -2486,8 +2487,8 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.rewind_to(cut)
-            self.agent.meta.pop("workspace", None)
+            self.agent.cut_items(cut)
+            self.agent.save_transcript()
             self.questions.clear()
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
@@ -3797,25 +3798,22 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
-class _HeadlessHistoryError(ValueError):
-    pass
-
-
-def _headless_record(snaps: Snapshots, path: Path, text: str, at: int) -> str | None:
-    """Read the rewind history under the session lock before recording a new turn."""
-    try:
-        records = json.loads(osutil.read_text(path))
-    except FileNotFoundError:
-        records = []
-    except (OSError, ValueError) as exc:
-        raise _HeadlessHistoryError(f"Cannot read messages.json: {exc}") from None
-    if not isinstance(records, list):
-        raise _HeadlessHistoryError("Cannot read messages.json: expected a list of messages.")
+def _headless_record(snaps: Snapshots, text: str) -> str | None:
+    """Checkpoint the files before a headless turn."""
     label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
-    commit = snaps.checkpoint(label)
-    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": time.time()})
-    session._atomic_write_json(path, records)
-    return commit
+    return snaps.checkpoint(label)
+
+
+def _headless_message(session_dir: Path, text: str, at: int, commit: str | None, when: float) -> None:
+    """The message record rewind reads. Only for a turn that started: a refused one would shift every later
+    message to the wrong checkpoint."""
+    try:
+        records = json.loads(osutil.read_text(session_dir / "messages.json"))
+    except (FileNotFoundError, ValueError):
+        records = []
+    records = records if isinstance(records, list) else []
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": when})
+    session._atomic_write_json(session_dir / "messages.json", records)
 
 
 def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
@@ -3869,8 +3867,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     def checkpoint(text: str, at: int):
         # Only a turn that acquired the session lock owns a place in the rewind history.
         snaps = Snapshots(session_dir, workdir)
-        commit = _headless_record(snaps, session_dir / "messages.json", text, at)
+        commit = _headless_record(snaps, text)
         try:
+            _headless_message(session_dir, text, at, commit, time.time())
             yield
         finally:
             _headless_finish(snaps, commit)
@@ -3883,23 +3882,18 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         else:
             agent.start()
             session.apply_run_overrides(agent.cfg, overrides or {})
-            session.fill_missing_window(agent.cfg)
+            context_limits.fill_missing_window(agent.cfg, session.context_window)
             problem = session.credentials_problem(agent.cfg)
             if problem:
                 return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
-            if trim.builtin(message.strip(), workdir, trusted):
-                console.print(Text(trim.INTERACTIVE))
-                return 2, ""
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except SessionBusy as exc:
         return startup_error(str(exc), "session_busy")
-    except _HeadlessHistoryError as exc:
-        return startup_error(str(exc), "message_history")
     except KeyboardInterrupt:
         if not tidied:
             stopped()

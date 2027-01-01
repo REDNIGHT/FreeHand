@@ -123,6 +123,51 @@ def test_question_survives_reload_and_answer_does_not_send_the_draft(tmp_path, i
         srv.close()
 
 
+def test_unsent_answers_follow_their_pending_questions_across_conversations(tmp_path, isolated_home, chrome_page):
+    page = chrome_page
+    questions = [{"title": "Format?", "options": ["CSV", "JSON"]}, {"title": "File name?"}]
+    srv = FakeResponses([[call("request_user_input", n, questions=questions, wait=True)] for n in (1, 2)]
+                        + [[say("Saved.")], [say("Skipped.")]])
+    httpd = serve(tmp_path, srv, page)
+    try:
+        def ask(text):
+            e2e._type(page, text)
+            e2e._press(page, "Enter", 13)
+            page.wait_for("!$('questions').hidden")
+            return page.eval("view.session")
+
+        first = ask("Export orders")
+        page.eval("document.querySelector('.answer-choice').click()")
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.eval("document.querySelector('.question-body:not([hidden]) .custom-answer').focus()")
+        page.call("Input.insertText", {"text": "  orders.csv "})
+        page.eval("$('new').click()")
+        page.wait_for("!view.session && $('questions').hidden")
+        second = ask("Export products")
+        assert not page.eval("document.querySelector('.answer-choice input').checked")
+        page.eval("document.querySelector('.custom-answer').focus()")
+        page.call("Input.insertText", {"text": "JSON"})
+        page.eval(f"openSession('{first}')")
+        assert page.eval("document.querySelector('.answer-choice input').checked")
+        assert page.eval("document.querySelectorAll('.custom-answer')[1].value") == "  orders.csv "
+        assert len(srv.requests) == 2 and "orders.csv" not in str(srv.requests)
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.eval("document.querySelector('.question-actions .btn').click()")
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Saved.')")
+        assert str(srv.requests[-1]["input"]).count("orders.csv") == 1
+        page.eval(f"openSession('{second}')")
+        assert page.eval("document.querySelector('.custom-answer').value") == "JSON"
+        assert not page.eval("document.querySelector('.question-body input:checked')")
+        page.eval("document.querySelector('.question-actions .quiet').click()")
+        page.wait_for("$('questions').hidden && document.body.innerText.includes('Skipped.')")
+        page.eval(f"openSession('{first}')")
+        assert page.eval("$('questions').hidden") and len(srv.requests) == 4 and not page.exceptions
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
 def test_inline_questions_keep_status_and_responsive_columns(tmp_path, isolated_home, chrome_page):
     page = chrome_page
     page.set_viewport(1440, 900)

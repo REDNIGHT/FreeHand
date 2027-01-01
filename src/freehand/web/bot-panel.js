@@ -181,7 +181,7 @@
 
   function syncInput() {
     const button = document.querySelector(".bot-organize");
-    if (button) button.disabled = $("bot-memory").readOnly || (view.state?.waterfall_stage && $("input").disabled);
+    if (button) button.disabled = $("bot-memory").readOnly || (view.state?.workflow_stage && $("input").disabled);
   }
 
   async function open(body, sid) {
@@ -346,7 +346,7 @@
 
   function sharedMemory(body, folder, data, flow) {
     const { owner, key, url, params, title, hint } = flow ? {
-      owner: flow, key: "flow-memory", url: "/api/waterfall/flows/memory", params: { path: folder, flow },
+      owner: flow, key: "flow-memory", url: "/api/workflow/flows/memory", params: { path: folder, flow },
       title: tr("Flow memory"), hint: tr("When enabled, AI receives these notes each turn in this flow."),
     } : {
       owner: folder, key: "project-memory", url: "/api/workbench/project-memory", params: { folder },

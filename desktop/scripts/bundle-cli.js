@@ -9,6 +9,7 @@ const root = path.join(__dirname, "..", "..");
 const run = (command, args, env = {}) => execFileSync(command, args,
   { cwd: root, stdio: "inherit", env: { ...process.env, ...env } });
 
+run("uv", ["run", "--no-project", "python", "scripts/web_locales.py", "check"]);
 run("uv", ["run", "--with", "pyinstaller", "pyinstaller", "--noconfirm", "--clean", "--onedir", "--name", "freehand",
   "--distpath", "desktop/runtime", "--workpath", "desktop/.pyinstaller", "--specpath", "desktop/.pyinstaller",
   "--collect-all", "freehand", "--collect-all", "anthropic", "--collect-all", "prompt_toolkit",

@@ -41,7 +41,8 @@ def test_hg_review_actions_removed(mercurial, repo):
 
 def git_conflict(root):
     import subprocess
-    init_git(root)
+    if not (root / '.git').exists():
+        init_git(root)
     git(root, 'switch', '-c', 'side')
     (root / 'a.txt').write_text('incoming\n')
     git(root, 'commit', '-am', 'side')
@@ -80,14 +81,18 @@ def test_git_conflict(client):
     assert git(root, 'log', '-1', '--format=%s').strip() == 'local'
 
 
-def test_hg_conflict_cannot_be_edited_from_panel(mercurial, repo):
-    sid = create(mercurial)
+def hg_conflict(repo):
     (repo / 'code').write_text('incoming\n')
     hg(repo, 'commit', '-m', 'side')
     hg(repo, 'update', '-r', '0')
     (repo / 'code').write_text('local\n')
     hg(repo, 'commit', '-m', 'local')
     hg(repo, 'merge', '-r', '1', '--tool', 'internal:merge', allowed=(1,))
+
+
+def test_hg_conflict_cannot_be_edited_from_panel(mercurial, repo):
+    sid = create(mercurial)
+    hg_conflict(repo)
     before = (repo / 'code').read_bytes()
     assert post(mercurial, 'git', sid, action='resolve-file', path='code', text='edit', confirm=True)[0] == 400
     assert (repo / 'code').read_bytes() == before

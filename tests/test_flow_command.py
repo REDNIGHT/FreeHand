@@ -9,7 +9,7 @@ import pytest
 from fakes import say
 from freehand import cli, daemon, session
 from repl_driver import wait_until
-from test_waterfall import board as board_fixture, hg_repo as hg_fixture
+from test_workflow import board as board_fixture, hg_repo as hg_fixture
 from test_workbench import create
 
 board = board_fixture
@@ -40,8 +40,8 @@ def test_flow_identity_follows_pinning_without_entering_history(board):
     sid = board.create()
     c = board.client.hub.controller(sid)
     command = session.own_command()
-    task = f'\n\n当前对话属于瀑布流，可通过 `{command} flow --help` 查询相关流和对话信息。'
-    manager = f'\n\n当前对话是瀑布流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。'
+    task = f'\n\n当前对话属于工作流，可通过 `{command} flow --help` 查询相关流和对话信息。'
+    manager = f'\n\n当前对话是工作流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。'
 
     def check_turn(expected):
         base = c.agent.prompt
@@ -192,7 +192,7 @@ def test_active_flow_waits_for_a_dispatched_preparation_message(board, flow):
         ready.set()
     wait_until(lambda: not board.state()['active'])
     assert board.task(task)['stage'] == 'done' and len(board.fake.requests) == 3
-    assert '当前对话属于瀑布流' in board.fake.requests[-1]['instructions']
+    assert '当前对话属于工作流' in board.fake.requests[-1]['instructions']
 
 
 @pytest.fixture
@@ -207,7 +207,7 @@ def manager(board):
 
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_flow_creation_uses_pinned_settings_not_new_global_defaults(board, flow, manager):
-    from freehand import waterfall
+    from freehand import workflow
     parent = board.client.hub.controller(manager)
     parent.configure('session_compaction', dict(enabled=False, threshold_percent=62.5), between_turns=True)
     cfg = parent.agent.cfg
@@ -215,7 +215,7 @@ def test_flow_creation_uses_pinned_settings_not_new_global_defaults(board, flow,
     defaults = session.read_settings()
     task = flow(manager, 'create', '实现搜索')['id']
     info = flow(manager, 'config', task)
-    assert info['title'] == '实现搜索' and info['run'] == waterfall.RUN
+    assert info['title'] == '实现搜索' and info['run'] == workflow.RUN
     assert info['model'] == cfg['model'] and info['connection'] == cfg['connection_id']
     assert info['effort'] == cfg['reasoning_effort']
     assert info['compaction'] == dict(enabled=False, threshold_tokens=round(cfg['context_window'] * .625))
@@ -387,7 +387,7 @@ def test_manager_invalid_moves_leave_tasks_and_order_alone(board, flow, manager)
 
 
 def test_manager_controls_flow_and_resumes_before_next_task(board, flow, manager):
-    from freehand import waterfall
+    from freehand import workflow
 
     a, b = board.create(), board.create()
     board.queue(b)
@@ -410,5 +410,5 @@ def test_manager_controls_flow_and_resumes_before_next_task(board, flow, manager
     wait_until(lambda: not board.client.hub.controller(a).busy)
     assert flow(manager, 'resume')['running'] == a
     wait_until(lambda: not board.state()['active'])
-    assert waterfall.RESUME in str(board.fake.requests[1]['input'])
+    assert workflow.RESUME in str(board.fake.requests[1]['input'])
     assert len(board.fake.requests) == 3 and board.task(a)['stage'] == board.task(b)['stage'] == 'done'

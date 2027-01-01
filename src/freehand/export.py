@@ -182,8 +182,6 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
                 pending["result"] = ev
                 yield pending
                 pending = None
-        elif kind == "tool_pair_warning":
-            yield {"kind": kind, "notice": ev.get("notice")}
         elif kind == "transcript_edit":
             yield {"kind": "edit", "you": ev.get("when") == "between turns", "before": ev.get("items_before"),
                    "after": ev.get("items_after"), "tokens_before": ev.get("tokens_before"),
@@ -197,6 +195,8 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
             yield {"kind": "reasoning", "text": str(ev.get("text", "")), "ts": ev.get("ts")}
         elif kind == "merge_success":
             yield {"kind": kind, "merge": ev["merge"], "ts": ev["ts"]}
+        elif kind == "remote_result":
+            yield {"kind": kind, "transfer": ev["transfer"], "ts": ev["ts"]}
         elif kind == "changes":                      # the files a turn changed, as the web interface recorded them
             yield {"kind": "changes", "files": ev.get("files") or [], "commit": ev.get("commit"), "to": ev.get("to")}
         elif kind == "rewind":

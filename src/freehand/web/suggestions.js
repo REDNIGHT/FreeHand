@@ -18,7 +18,7 @@
   const hide = () => {
     hint.hidden = true;
     if (view.state?.input_locked) {
-      lockedPlaceholder = view.state.waterfall_stage
+      lockedPlaceholder = view.state.workflow_stage
         ? freehandI18n.tr("Archived. Unarchive to send messages.")
         : freehandI18n.tr("Sending disabled. You can still edit your draft.");
       input.placeholder = lockedPlaceholder;

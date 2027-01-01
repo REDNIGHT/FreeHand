@@ -24,13 +24,12 @@
 <link rel="stylesheet" href="/worktree-snapshot.css">
 <link rel="stylesheet" href="/project-init.css">
 <link rel="stylesheet" href="/project-panel.css">
-<link rel="stylesheet" href="/waterfall.css">
+<link rel="stylesheet" href="/workflow.css">
 <link rel="stylesheet" href="/conversation-tree.css">
 <link rel="stylesheet" href="/user-message.css">
 <link rel="stylesheet" href="/command-chips.css">
 <link rel="stylesheet" href="/timeline-history.css">
 <link rel="stylesheet" href="/timeline-bookmarks.css">
-<link rel="stylesheet" href="/trim.css">
 <link rel="stylesheet" href="/file-icons.css">
 </head>
 <body>
@@ -90,8 +89,8 @@
                       title="List" aria-label="List"></button>
               <button id="tree-view" class="icon" type="button" aria-pressed="false"
                       title="Tree" aria-label="Tree"></button>
-              <button id="waterfall-view" class="icon" type="button" aria-pressed="false"
-                      title="Waterfall" aria-label="Waterfall"></button>
+              <button id="workflow-view" class="icon" type="button" aria-pressed="false"
+                      title="Workflow" aria-label="Workflow"></button>
             </span>
             <button id="add-project" class="icon" type="button" title="Add a project: a folder to work in"
                     aria-label="Add a project"></button>
@@ -108,8 +107,8 @@
         </div>
         <div id="tree-groups"></div>
       </div>
-      <div id="waterfall" hidden>
-        <div class="side-head"><h2>Waterfall</h2><span class="side-tools"></span></div>
+      <div id="workflow" hidden>
+        <div class="side-head"><h2>Workflow</h2><span class="side-tools"></span></div>
         <div id="wf-projects"></div>
         <div id="wf-board"></div>
       </div>
@@ -212,7 +211,6 @@
 <script src="/state.js"></script>
 <script src="/conversation-tree.js"></script>
 <script src="/reopen-checkout.js"></script>
-<script src="/trim.js"></script>
 <script src="/animation-preview.js"></script>
 <script src="/text-quotes.js"></script>
 <script src="/command-chips.js"></script>
@@ -239,7 +237,7 @@
 <script src="/project-rules.js"></script>
 <script src="/commit-stats.js"></script>
 <script src="/project-panel.js"></script>
-<script src="/waterfall.js"></script>
+<script src="/workflow.js"></script>
 <script src="/scheduler.js"></script>
 <script src="/task-panel.js"></script>
 <script src="/bot-panel.js"></script>

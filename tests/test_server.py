@@ -680,6 +680,16 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
         srv.close()
 
 
+def test_trim_is_not_a_session_action_but_can_be_a_personal_command(client, isolated_home):
+    c = client.hub.create(None)
+    assert client.request(f"/api/sessions/{c.dir.name}/trim", {"text": "/trim 2"})[0] == 404
+    assert client.hub.expand(c, "/trim 2") == "/trim 2"
+    commands = isolated_home / "commands"
+    commands.mkdir(exist_ok=True)
+    (commands / "trim.md").write_text("personal $ARGUMENTS")
+    assert client.hub.expand(c, "/trim 2") == "personal 2"
+
+
 def test_rewind_restores_pictures_only_for_the_selected_message(client):
     session.set_trust(client.hub.cwd, True)
     sid = client.request("/api/sessions", {})[1]["id"]

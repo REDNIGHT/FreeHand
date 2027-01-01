@@ -45,7 +45,7 @@
     node.type = "button";
     node.addEventListener("click", guard(async () => {
       node.disabled = true;
-      try { await run(); } finally { node.disabled = false; }
+      try { await run(); } finally { node.disabled = node.classList.contains("workflow-locked"); }
     }));
     return node;
   };
@@ -765,7 +765,8 @@
       mark.append(icon("check"));
       line.setAttribute("aria-current", "true");
       line.prepend(mark);
-    } else if (sid && (!hg || tree.identity && (!tree.unregistered || tree.selectable || tree.needsTrust))) {
+    } else if (sid && !view.state?.workflow_stage &&
+        (!hg || tree.identity && (!tree.unregistered || tree.selectable || tree.needsTrust))) {
       const change = iconButton("switchRef", tr("Switch worktree"),
         () => window.freehandPanels.switchWorktree(tree, data.cwd), "tree-switch");
       change.disabled = !hg && (!view.state?.project || "bare" in tree || "prunable" in tree);
@@ -805,8 +806,21 @@
       }
       window.addEventListener("blur", release, { signal: hold.signal });
     });
+    const hint = text(document.documentElement.lang === "zh-CN"
+      ? "工作流运行中，暂停后可修改此工作树。" : "Workflow running. Pause it to change this worktree.", "sub");
     const panel = body.checkout = {
       tab,
+      workflowCheckout(path, running) {
+        if (!sid || root !== path) return;
+        if (panel.locked !== running && body.contains(view.menuFrom)) closeMenus();
+        panel.locked = running;
+        if (running) body.querySelector(".git-content").before(hint);
+        else hint.remove();
+        for (const node of body.querySelectorAll(".checkout-write, .git-selection button, .git-commit button")) {
+          if (running || node.classList.contains("workflow-locked")) node.disabled = running;
+          node.classList.toggle("workflow-locked", running);
+        }
+      },
       select(name) {
         panel.tab = name;
         return freehandPanels.refresh();
@@ -892,6 +906,7 @@
         const scroller = tab === "Worktrees" ? content : $("drawer-body");
         const scroll = scroller.scrollTop;
         draw(data, tab, same, !same || next !== signature);
+        panel.workflowCheckout(root, data.workflow_active ?? (tab === "Worktrees" && !!panel.locked));
         if (tab === "Worktrees") {
           // Keep the search field outside the rows replaced by each stage of a manual refresh.
           if (!same) {
@@ -1084,7 +1099,9 @@
       for (const f of data.files) {
         const name = button(`${f.status}  ${f.path}`, () => show({ path: f.path }), "file-name");
         const r = row(name);
-        if (f.status === "?") r.append(panelAction("plus", tr("Add"), () => op("add", { paths: [f.path] })));
+        if (f.status === "?") {
+          r.append(panelAction("plus", tr("Add"), () => op("add", { paths: [f.path] }), "checkout-write"));
+        }
         list.append(r);
       }
       if (data.merging) list.prepend(text(tr("Merge in progress. Resolve any conflicts before committing.")));
@@ -1104,7 +1121,7 @@
         const said = message.input.value;
         await op("commit", { message: said });
         if (message.input.value === said) message.input.value = "";
-      }));
+      }, "checkout-write"));
     });
     tab("History", tr("History"), () => {
       content.append(patch);
@@ -1139,7 +1156,7 @@
             await ok("merge-ref", { kind, name, node: item.node, base: data.node,
               branch: data.branch, bookmark: data.bookmark });
           }
-        }, "hg-merge");
+        }, "hg-merge checkout-write");
         merge.title = `${name} → ${ref.textContent}`;
         actions.append(merge);
       };
@@ -1147,13 +1164,16 @@
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const { tools } = refRow(item.bookmark, item, item.active);
-        if (!item.active) tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args)));
+        if (!item.active && !view.state?.workflow_stage) {
+          tools.append(iconButton("switchRef", tr("Switch"), () => ok("bookmark-activate", args), "checkout-write"));
+        }
         tools.append(iconButton("pencil", tr("Rename…"), async () => {
           const name = await askText(tr("Rename bookmark"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
-        if (item.active) tools.append(iconButton("close", tr("Deactivate"), () => ok("bookmark-deactivate", args)));
-        else {
+        if (item.active) {
+          tools.append(iconButton("close", tr("Deactivate"), () => ok("bookmark-deactivate", args), "checkout-write"));
+        } else {
           addMerge(tools, "bookmark", item);
           tools.append(iconButton("trash", tr("Delete…"), async () => {
             if (await danger(tr("Delete bookmark?"), item.bookmark, tr("Delete"))) {
@@ -1179,8 +1199,9 @@
           args.replace = branch;
         }
         await ok("branch-create", args);
-      }, "hg-set-branch");
-      const named = row(el("span", "git-sync", tr("Named branches")), createBranch);
+      }, "hg-set-branch checkout-write");
+      const named = row(el("span", "git-sync", tr("Named branches")));
+      if (!view.state?.workflow_stage) named.append(createBranch);
       named.classList.add("hg-named-heading");
       pane.append(named);
       if (data.new_branch) {
@@ -1191,7 +1212,9 @@
         const current = b.node === data.node && b.branch === data.branch;
         const label = b.branch + (b.closed ? tr(" · closed") : "");
         const { tools } = refRow(label, b, current);
-        if (!current) tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node })));
+        if (!current && !view.state?.workflow_stage) {
+          tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch: b.node }), "checkout-write"));
+        }
         if (!b.closed) {
           addMerge(tools, "branch", b);
           tools.append(iconButton("trash", tr("Close branch"), async () => {
@@ -1203,7 +1226,7 @@
             if (await danger(tr("Close branch?"), detail, tr("Close branch"))) {
               await ok("branch-close", { name: b.branch, node: b.node, branch: data.branch, base: data.node });
             }
-          }, "hg-close"));
+          }, "hg-close checkout-write"));
         }
       }
       pane.append(noRefs);
@@ -1275,7 +1298,7 @@
     taskPanel: (body, sid) => window.freehandTaskPanel.open(body, sid),
     sessionInfo: (body, sid) => window.freehandSessionInfo(body, sid),
     bot: (body, sid) => window.freehandBotPanel.open(body, sid),
-    flow: (body, sid) => window.freehandWaterfall.taskPanel(body, sid),
+    flow: (body, sid) => window.freehandWorkflow.taskPanel(body, sid),
     scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
     // Leave mounted controls in English for the observer. Rebuilding the drawer to change languages
     // would lose the selected folder, draft commit message or live preview.
@@ -1452,11 +1475,12 @@
       const current = el("b"), sync = el("span", "git-sync");
       summary.append(icon("gitbranch"), current, sync);
       const more = iconButton("more", tr("Git actions"), () => popMenu(more, [
-        ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
+        ...["fetch", "pull", "push"].map(action =>
+          [tr(cap(action)), panel.locked && action === "pull" ? null : () => guard(remote)(action)]),
         [tr("Open in editor"), () => guard(() => editor(".", 1, sid))()],
         "-",
-        ["Stash (including untracked)", () => guard(op)("stash")],
-        ["Pop stash", () => guard(op)("stash-pop")],
+        ["Stash (including untracked)", panel.locked ? null : () => guard(op)("stash")],
+        ["Pop stash", panel.locked ? null : () => guard(op)("stash-pop")],
       ]), "git-options");
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
@@ -1636,8 +1660,10 @@
             line.dataset.branch = branch;
             branchRows.append(line);
             if (branch === data.branch) continue;
+            if (!view.state?.workflow_stage) {
+              tools.append(iconButton("switchRef", tr("Switch"), () => op("switch", { branch }), "checkout-write"));
+            }
             tools.append(
-              iconButton("switchRef", tr("Switch"), () => op("switch", { branch })),
               iconButton("gitmerge", tr("Merge…"), async () => {
                 const { cwd, branch: target, node, branch_commits } = data;
                 const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
@@ -1645,7 +1671,7 @@
                   await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
                     expected_branch: target, expected_node: node });
                 }
-              }, "ref-merge"),
+              }, "ref-merge checkout-write"),
               iconButton("trash", tr("Delete…"), async () => {
                 const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
                 if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
@@ -2150,7 +2176,7 @@
             const done = await post("restore", { id: s.id });
             await loadOverview();
             await openSession(done.id);
-            if (view.state?.waterfall_stage) await window.freehandWaterfall.tasksChanged(view.state);
+            if (view.state?.workflow_stage) await window.freehandWorkflow.tasksChanged(view.state);
           }), forget));
       }
       if (!data.items.length) body.append(el("div", "card empty", tr("Trash is empty.")));

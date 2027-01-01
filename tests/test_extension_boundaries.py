@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from freehand import control, conversation_tree, session, vcs
-from freehand.extensions import history, reopen_checkout, rewind
+from freehand import control, conversation_tree, session, ui, vcs
+from freehand.extensions import history, reopen_checkout
 from freehand.extensions.context import interactive_context
-from freehand.runtime import agent, providers, toolpairs
+from freehand.runtime import agent
 
 
 def test_standalone_agent_has_no_dependency_on_the_application():
@@ -18,9 +18,8 @@ def test_standalone_agent_has_no_dependency_on_the_application():
     subprocess.run([sys.executable, '-I', '-c', '''
 import sys
 sys.path.insert(0, sys.argv[1])
-import agent, providers, toolpairs
+import agent, providers
 assert not any(m == 'freehand' or m.startswith('freehand.') for m in sys.modules)
-assert providers.Responses.unmatched([]) == (set(), set())
 ''', str(runtime)], check=True)
 
 
@@ -84,17 +83,12 @@ def test_reopen_adapter_rejects_inconsistent_live_state_before_rebinding(tmp_pat
     assert controller.cwd == source and session.trust(target) is None
 
 
-def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp_path):
+@pytest.mark.parametrize('locate', [control.Controller.cut_point, ui.Interactive.cut_point])
+def test_rewind_locates_the_message_without_a_local_tool_pair_check(locate):
+    message = {'role': 'user', 'content': 'again'}
     call = {'type': 'function_call', 'call_id': 'a'}
-    result = {'type': 'function_call_output', 'call_id': 'a', 'output': 'already ran'}
-    message = {'role': 'user', 'content': 'next'}
-    client = agent.Agent(tmp_path)
-    client.provider = providers.get(providers.RESPONSES)
-    client.items = [call, message, result]
-    assert rewind.cut_point(client, None, 'next', 0) is None
-    assert toolpairs.unmatched([result, call, result, result]) == (set(), {0, 3})
-    assert toolpairs.unmatched([call, call, result]) == (set(), {1})
-    client.items = [call, result, message]
-    assert rewind.cut_point(client, None, 'next', 0) == 2
-    assert client.provider.pair_calls(client.items, 'interrupted') == 0
-    assert client.items == [call, result, message]
+    result = {'type': 'function_call_output', 'call_id': 'a', 'output': 'done'}
+    view = SimpleNamespace(agent=SimpleNamespace(items=[message, call, message, result]))
+    assert locate(view, {'items': 2}, 'again', 0) == 2
+    assert locate(view, None, 'again', 1) == 2
+    assert locate(view, None, 'absent', 0) is None

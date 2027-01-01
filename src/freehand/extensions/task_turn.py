@@ -90,7 +90,7 @@ def start(hub, c, root, item, child, task_path, sources):
 
     with c.lock:
         panel.require(not c.busy, '请等待当前对话空闲')
-        if c.waterfall_stage:
+        if c.workflow_stage:
             c.check_input()
         with panel.locked():
             panel.require(panel.current_root(c) == root, '目录绑定已改变')

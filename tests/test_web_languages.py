@@ -126,6 +126,15 @@ def test_packs_load_locally_and_keep_placeholders(client, chrome_page):
             messages['New conversation in $1'].replace('$1', 'Copy $1')
         assert page.eval("freehandI18n.translate('Untranslated label')") == 'Untranslated label'
         for source, key, values in [
+            ('New conversation (Ctrl+N)', 'New conversation ($1)', ['Ctrl+N']),
+            ('Search sessions, projects and actions (⌘K)', 'Search sessions, projects and actions ($1)', ['⌘K']),
+            ("Git 2.0 (/bin/git) does not support git worktree list -z. Upgrade Git or check Freehand's PATH, "
+             "then restart Freehand.", "$1 does not support git worktree list -z. Upgrade Git or check Freehand's "
+             "PATH, then restart Freehand.", ['Git 2.0 (/bin/git)']),
+            ('test-$2 is in the way of a file the agent removed, and holds files that could not be put back '
+             'afterwards. Nothing was restored. Move it somewhere else, then try again.',
+             'Cannot restore files: $1 contains files that would be lost if overwritten. Nothing was restored. '
+             'Move them elsewhere and try again.', ['test-$2']),
             ('3d', '$1 d', ['3']),
             ('1 file changed', '$1 file changed', ['1']),
             ('24 files changed', '$1 files changed', ['24']),
@@ -288,7 +297,6 @@ def test_local_panels_follow_language_without_replacing_drafts(client, chrome_pa
         assert page.eval("draft.isConnected && draft.value === 'Task panel $1' && "
                          "draft.placeholder === freehandI18n.tr('Continue the previous work…')")
         assert page.eval("freehandI18n.tr('Merge $1 into $2', 'hotfix-$2', 'main')").count('hotfix-$2') == 1
-        assert page.eval("freehandI18n.tr('Waterfall')") == 'Waterfall'
         if lang == 'fr':
             review_screenshots(page, 'localized-scheduler')
     assert client.hub.controller(sid).agent.meta['model_calls'] == 0

@@ -17,10 +17,12 @@ Esta edición comunitaria de Microsoft Freehand no es una versión oficial de Mi
 [Habilidades en línea](#05-habilidades-en-línea) ·
 [Panel de tareas](#07-panel-de-tareas) ·
 [Bot](#09-bot) ·
-[Flujo en cascada](#10-flujo-en-cascada) ·
+[Flujo de trabajo](#10-flujo-de-trabajo) ·
 [Lista de funciones (en chino)](docs/local-features.md)
 
 > **La rama predeterminada es `local-dev`.** Clona este repositorio para obtener la edición REDNIGHT.
+> Algunas capturas muestran la [rama de desarrollo](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability).
+> Los botones y su posición pueden variar en la rama predeterminada.
 
 ![Árbol de conversaciones, cronología y diagrama SVG de un fallo de caché](docs/assets/rednight/conversations-en.png)
 
@@ -37,7 +39,7 @@ Esta edición comunitaria de Microsoft Freehand no es una versión oficial de Mi
 | [07 Panel de tareas](#07-panel-de-tareas) | Convertir documentos en tareas que puedas validar |
 | [08 Tareas programadas](#08-tareas-programadas) | Retomar la conversación original a una hora concreta |
 | [09 Bot](#09-bot) | Asignar una función y memoria propias a una conversación |
-| [10 Flujo en cascada](#10-flujo-en-cascada) | Ejecutar en orden la cola de cada árbol de trabajo |
+| [10 Flujo de trabajo](#10-flujo-de-trabajo) | Ejecutar en orden la cola de cada árbol de trabajo |
 
 [Otras funciones](#otras-funciones) ·
 Modos de conversación · Preguntas de la IA · Prefijos de rama ·
@@ -291,7 +293,9 @@ repositorio local de Git o Mercurial. No hace falta cargar las conversaciones de
 
 ![Función, memoria y próxima ejecución](docs/assets/rednight/bot-en.png)
 
-## 10 Flujo en cascada
+## 10 Flujo de trabajo
+
+En la barra lateral, el panel se llama **Waterfall** en la rama predeterminada y **Workflow** en la de desarrollo.
 
 **Ejecutar en orden la cola de cada árbol de trabajo.**
 
@@ -303,7 +307,7 @@ repositorio local de Git o Mercurial. No hace falta cargar las conversaciones de
 > **Ejemplo**: En `checks` ya se registró la referencia inicial. El simulacro de reversión está en marcha y las
 > pruebas de carga y de funcionamiento siguen en cola.
 
-![Tres colas independientes](docs/assets/rednight/board-en.png)
+![Workflow: tres colas independientes para tres árboles de trabajo](docs/assets/rednight/board-en.png)
 
 <details>
 <summary>Más vistas: Notas compartidas por el flujo</summary>
@@ -319,7 +323,7 @@ Despliega cada apartado para ver su captura.
 <details>
 <summary>Modos de conversación</summary>
 
-Elige el modo normal, de solo lectura o de entrada bloqueada. El modo de solo lectura ayuda a evitar cambios
+Elige el modo normal, de solo lectura o de envío bloqueado. El modo de solo lectura ayuda a evitar cambios
 accidentales, pero no aísla el entorno.
 
 ![Modos de conversación](docs/assets/rednight/modes-en.png)
@@ -350,7 +354,10 @@ Selecciona `feature` entre los prefijos recientes o habituales y añade `image-c
 
 Busca ramas en Git o, en Mercurial, busca a la vez ramas con nombre y marcadores.
 
-![Buscar ramas y marcadores](docs/assets/rednight/picker-en.png)
+En la versión de desarrollo, puedes activar **AI auto-commit** aquí para el directorio de trabajo actual.
+La fusión automática requiere un permiso aparte.
+
+![A la izquierda, ramas de Git; a la derecha, ramas y marcadores de Mercurial](docs/assets/rednight/picker-en.png)
 
 </details>
 
@@ -410,10 +417,10 @@ local. [Guía de Windows](docs/windows.md)
 <details>
 <summary>Fiabilidad y gestión de recursos</summary>
 
-- **Integridad de las llamadas a herramientas.** Al editar una conversación de OpenAI Responses o volver a un punto
-  anterior, Freehand comprueba que cada llamada tenga su resultado y viceversa. Rechaza los cambios que romperían
-  esas parejas y hace una copia de seguridad de los registros dañados en vez de volver a ejecutar las herramientas.
-  Así se evitan los errores HTTP 400 repetidos por resultados sin una llamada correspondiente.
+- **Llamadas a herramientas y recuperación.** En `local-dev`, al editar o rebobinar una conversación de OpenAI
+  Responses, Freehand comprueba que cada llamada tenga su resultado y viceversa. Rechaza los cambios que rompen esas
+  parejas y guarda una copia de los datos dañados para reducir los errores HTTP 400 repetidos. La rama de desarrollo
+  usa el motor de Microsoft y deja que la API del modelo valide los cambios sin rechazarlos antes en el equipo local.
 - **Índice del historial.** Se reutiliza un índice incremental en disco y se libera la memoria al terminar cada
   solicitud. La salida de las herramientas se carga por bloques al desplegarla sin acortar el contexto del modelo.
 - **Deshacer y recuperar espacio.** Retrocede solo en la conversación o revisa primero los archivos afectados.
