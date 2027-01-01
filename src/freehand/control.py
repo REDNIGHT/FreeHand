@@ -379,7 +379,12 @@ class Controller:
             info = session.info(self.dir)
             workflow.sync_archive(self, info)
             dispatches = self.dispatch_state()
-            waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
+            # The formatted text already contains the file contents. Only withdrawal needs the recovery copy.
+            waiting = []
+            for entry in self.waiting:
+                shown = {**entry, **_shown(entry["text"])}
+                shown.pop("draft_files", None)
+                waiting.append(shown)
             if self.wait_message:
                 waiting.append(self.wait_message.entry)
             queued = [e["text"] for e in waiting]

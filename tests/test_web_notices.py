@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from browser_ui import click
+from browser_ui import click, review_screenshots
 from freehand import workbench_state
 from test_web_daily import hold_requests
 from test_web_workbench import start
@@ -171,8 +171,15 @@ def test_unreadable_draft_blocks_save_and_return_receipt_until_repaired(client, 
     page.eval("setInput('Returned and edited'); grow(); attach([new File(['contents'], 'one.txt')]); "
               "document.createElement('canvas').toBlob(b => attach([new File([b], 'pixel.png', {type:'image/png'})]))")
     page.wait_for("view.images.length === 1 && view.files.length === 1 && !pendingAttachments().length")
+    bookmarks = f"freehand.turnBookmarks.{other}"
+    page.eval(f"keep('{bookmarks}', {{2: {{at: 123}}}}); setSeen('{other}', 456)")
     assert not page.eval("saveDrafts(); freehandStorage.flush()")
+    saved = workbench_state.read()
+    assert json.loads(saved[bookmarks]) == {"2": {"at": 123}}
+    assert json.loads(saved["freehand.seen"])[other] == 456
     assert page.eval("freehandStorage.error && !document.querySelector('.draft-storage-status').hidden")
+    if name == "draftImages":
+        review_screenshots(page, "unreadable-draft")
     assert page.eval("input.value") == "Returned and edited"
     assert workbench_state.read()[key] == broken
     assert len(c.pending_returns) == 1
