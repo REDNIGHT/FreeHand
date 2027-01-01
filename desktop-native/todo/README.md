@@ -622,6 +622,22 @@
   对齐根目录变更跳过、未完成回合拒绝、任务解析失败提示、增量导入成功计数、部分发布专用提示与
   `{root, message}` 状态文件内容。
 
+## 2027-01-02 03:33 拉取批次差异复刻记录（任务写操作、面板动作路由与执行标记守卫）
+
+- [x] **E1** 对齐 `task_panel.py` 任务写操作：新增 `task_ops.rs`，复刻 `active_path` 编号/文件名/单匹配选择、
+  普通与执行补丁校验、`update_task` 版本冲突、标题变更时任务板变化与同名守卫、完成时间设置/清除、
+  重命名写策略（同文件原子写/大小写同文件重命名/硬链接新建后删旧）、`create_task` 目标与已存在文案，
+  以及 `reopen_task` 归档选择、版本校验、恢复为 `todo`、剩余计数与同编号活动任务冲突守卫。
+- [x] **E2** 对齐 `task_panel.files` / `api` / `discover` 与响应组装：新增 `task_actions.rs`，
+  复刻 `files` 动作分流与 cwd 守卫顺序、`edit/reopen/draft` 参数提取、`api` 工作流阶段与 `discover`
+  分流、资料目录发现计划与响应、任务快照 `duplicates` 可选字段、列表消息/工作流摘要合并、
+  `binding` 可选 board、编辑/重开/草稿回复载荷与已完成/已取消草稿拒绝文案。
+- [x] **E3** 对齐 `task_panel.py` 执行态与 CLI 守卫：新增 `task_execution.rs`，复刻状态文件/回合状态/锁文件路径、
+  回合状态规范化、工作台锁与回合锁判定、`update_execution_cli` 的 root/id/执行锁守卫、版本与文件名参数提取、
+  更新后的状态版本合并及执行标记载荷。
+
+说明：Unicode `title_key`/`task_name`/`casefold`、SHA-256 `digest`、文件锁与原子/硬链接写入仍由调用方注入或后续 IO 层承接。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
