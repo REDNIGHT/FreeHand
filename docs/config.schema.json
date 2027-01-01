@@ -228,11 +228,14 @@
       "type": ["number", "null"], "minimum": 0, "default": null
     },
     "compaction": {
-      "description": "Optional context compaction and token budgets.", "type": ["object", "null"],
+      "description": "New interactive sessions default to 80% of the model window; print mode defaults to off.",
+      "type": ["object", "null"],
       "additionalProperties": false,
+      "not": { "type": "object", "required": ["threshold_percent", "threshold_tokens"] },
       "properties": {
-        "enabled": { "type": "boolean", "default": false },
-        "threshold_tokens": { "type": ["integer", "null"], "minimum": 1, "default": null },
+        "enabled": { "type": "boolean", "default": true },
+        "threshold_percent": { "type": "number", "exclusiveMinimum": 0, "maximum": 100, "default": 80 },
+        "threshold_tokens": { "type": ["integer", "null"], "minimum": 1 },
         "reserve_tokens": { "type": "integer", "minimum": 0, "default": 16384 },
         "keep_recent_tokens": { "type": "integer", "minimum": 0, "default": 20000 },
         "model_overrides": {

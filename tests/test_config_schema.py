@@ -65,3 +65,17 @@ def test_editor_schema_takes_the_answer_keys_the_terminal_takes():
                                                for sep in "-+" for letter in range(ord("a"), ord("z") + 1)]
     for name in names + ["F4", "Ctrl+Y", "enter", "a", "ctrl-shift-a", "f"]:
         assert bool(re.search(answer["pattern"], name)) == (tui.parse_key(name) is not None), name
+
+
+def test_compaction_schema_matches_interactive_presets_and_saved_thresholds(tmp_path):
+    schema = json.loads((DOCS / 'config.schema.json').read_text(encoding='utf-8'))
+    options = schema['properties']['compaction']
+    props = options['properties']
+    settings = {'context_window': 100000}
+    cfg = session.new_config(tmp_path, interactive=True, settings=settings)
+    assert props['enabled']['default'] == cfg['compaction']['enabled'] is True
+    assert props['threshold_percent']['default'] == 80 and cfg['compaction']['threshold_tokens'] == 80000
+    assert set(options['not']['required']) == {'threshold_tokens', 'threshold_percent'}
+    session.write_settings({**settings, 'compaction': {'threshold_percent': 65}})
+    assert session.new_config(tmp_path, interactive=True)['compaction']['threshold_tokens'] == 65000
+    assert not session.new_config(tmp_path, interactive=False, settings={}).get('compaction', {}).get('enabled')

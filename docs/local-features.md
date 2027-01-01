@@ -2,7 +2,7 @@
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
 本次核对基线：官方 `main`（`07b98cca`，`v0.2.2` Preview 之后 48 个提交），合并前本地 `4a352f46`。
-本轮验收在 `sync/upstream-stability`，不代表 `local-dev` 已合回。上游栏仅描述该官方基线，升级后须复查。
+`local-dev` 的 `4503995d` 已包含上述官方基线。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核边界和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -23,7 +23,7 @@
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理、分支与书签显示，收集时同步占用对话 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
-| F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
+| F011 Git | macOS 按工作树、统计、快照、初始化和主线获取所需能力选择 Git | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
 | F012 | 对话树空节点、排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
 | F013 | 定时发送消息，继续已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 对话回退与分叉 | `refactor/extension-boundaries` | 应用层 | 使用官方消息定位和 `Agent.cut_items()` |
@@ -48,7 +48,7 @@
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
 | F034 | 任务面板：固定任务数据、多个平级资料目录、对话创建、手动刷新归档及确认后执行 | `任务面板`、`任务面板优化` | 适配 | 无等价实现 |
-| F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
+| F035 | 对话树和深色列表的偶数项目分组使用交替底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
 | F037 | 对话级 Bot：职责、记忆内引用命令和技能、手动 AI 整理记忆与例行任务只读入口 | `bot-panel`、`bot` | 适配 | 无等价实现 |
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
@@ -91,6 +91,7 @@
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
 | F001 | `runtime/agent.py` | 接口校验编辑；历史修复、恢复副本和轮中检查点使用官方流程，不做本地拦截或归档 |
+| F002 交付 | `extensions/context.py`、`control.py`、`ui.py` | 交互回合登记日志后才建立检查点，附件按日志编号，缺图不补位 |
 | F002 图片 | `extensions/history.py`、`control.py`、`web/app.js` | 按模型轮号和路径留存实际请求的回复图；与用户附件编号、文件预览和本地 SVG 分开 |
 | F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |
 | F003 | `extensions/history.py`、`extensions/history_store.py` | 会话 `log/journal.index`；检查追加、截短、替换、半行与回退 |
@@ -102,7 +103,7 @@
 | F009 | `vcs.py`、`hgflow.py`、`hgremote.py`、`workbench.py`、`snapshots.py` | 仓库及私有快照；回退不得写入 `.hg/` 元数据 |
 | F010 | `hgshares.py`、`server.py`、`web/workbench.js` | 家目录 `hg-shares/`、`worktrees/hg/`；核实目录归属与移除保护 |
 | F011 | `extensions/context.py`、`control.py`、`session.py` | 界面管理绑定与快照；命令不移动会话 |
-| F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
+| F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；分项检测 Git 能力，另见 F028、F031、F047、F067 |
 | F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录变化见 F019，核对锁与旧快照隔离 |
 | F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 仅当前分支待合入主线时显示 F028 双向箭头 |
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，切换成功前保持连接，慢概览不阻塞消息 |
@@ -132,7 +133,7 @@
 | F032 | `web/conversation-tree.*`、`web/app.js`、`web/workbench.js` | `freehand.treeClicks`、`freehand.appearance`；归零与重选 |
 | F033 | `worktree_snapshot.py`、`web/worktree-snapshot.*`、`server.py` | 家目录 `cache/worktrees/<vcs>/`；仅展示，不授权 |
 | F034 | `task_panel.py`、`extensions/task_turn.py`、`web/task-panel.*` | 家目录 `task-folders/`；当前工作树任务和归档 |
-| F035 | `web/conversation-tree.css` | 仅树视图 `.proj:nth-child(even)`；明暗主题与列表视图 |
+| F035 | `web/conversation-tree.css` | 树视图 `.proj:nth-child(even)`；另核对深色列表及吸顶项目行 |
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
@@ -614,7 +615,8 @@ AI 执行进度只通过 `freehand task update` 更新指定任务的执行字�
 未调用或命令失败不从回复补写。只有「AI 整理任务」从回复 JSON 导入新增项。面板不自动暂存、提交、合并或推送。
 未保存编辑在搜索、筛选、排序、修改资料目录时保留，刷新、切换分页或关闭面板需要放弃时复用确认弹窗。
 
-F035 对话树中按项目顺序为偶数位置的 `.proj` 分组增加略亮底色：浅色主题 `#ffffff`，深色主题 `#1e1e24`。仅作用于 `#tree-groups > .proj:nth-child(even)`，不改变边距、行高、点击区域、折叠、层级和滚动，列表视图与其他界面不受影响。
+F035 对话树中的偶数项目和吸顶标题使用 `--side-band`，深色列表也使用该底色，浅色列表不交替。
+分组不改变行高、点击区域、折叠、层级和滚动。
 
 F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文块和字符偏移定位；跨页按需读取，超出 F026 范围时停在最早可见轮。
 滚动、切换或重新选择时间轴可中断恢复。保存不涉及模型上下文、日志和消息正文，回到底部后清除书签。
@@ -638,6 +640,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F001、F014 | `test_snapshots.py`、`test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
 | F001 恢复 | `test_state_recovery.py`、`test_provider_conformance.py` |
 | F014 回退 | `test_headless_history.py`、`test_local_action_boundaries.py`、`test_server.py`、`test_workspace_context.py` |
+| F002 交付 | `test_turn_preparation.py`、`test_export_rewind.py`、`test_stop_under_lock.py` |
 | F002 图片 | `test_web_streamed_images.py`、`test_web_images.py`、`test_web_svg.py`、`test_server.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_asked_count.py`、`test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |

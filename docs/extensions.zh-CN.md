@@ -24,7 +24,7 @@
 ## 代码归属
 
 - `extensions/history.py`：历史索引、分页、轮次预览和工具输出分段读取。
-  桌面 `page=recent` 与控制器共用分段索引；官方 `history=recent` 与 `history=sent` 按整轮分页，
+  桌面 `page=recent`、`/history?history=sent` 与控制器共用分段索引；会话详情 `history=recent` 和 `history=sent` 按整轮分页，
   仅使用该接口时填充独立尾部缓存。两者复用 `export.timeline` 的事件解析及图片偏移规则。
 - `extensions/history_store.py`（F003、F004）：分段索引只在请求内持有，替代双会话常驻缓存。
   会话 `log/journal.index` 原子替换，仅含偏移数组、图片及工具配对状态与校验信息，无消息正文。
@@ -37,6 +37,8 @@
 - `extensions/context_limits.py`（F062）按当前对话的连接和模型选择窗口，优先级为手填值、模型选项、连接默认值、模型目录。
   `session.py`、`control.py`、`ui.py` 传入官方 `session.context_window` 查询目录；打开会话只在内存补全缺失值。
   `connections.py` 切换连接时恢复目标模型的手填值。压缩阈值仍由 `extensions/compaction_settings.py` 处理。
+- `extensions/context.py` 的 `InteractiveAgent` 在官方日志写入后通知交互入口建立检查点并按日志编号保存图片。
+  新轮和重试各自触发一次；引导、共享上下文、锁冲突及开始前取消不登记额外回退位置。核对 `test_turn_preparation.py`。
 - `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
   除 F028、F068 显式授权外，续聊不查询检出身份或写入工作区提示。
   Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的

@@ -1,7 +1,7 @@
 # Browser and desktop interface
 
-The browser and desktop share the same interface. These controls are for the person using Freehand; they do not
-add model tools, change messages, or introduce automatic agent workflows.
+The browser and desktop share the same interface. For the Workflow panel, scheduling, command expansion and
+optional per-turn instructions in this build, see [local features](local-features.md).
 
 ## Composer and appearance
 
