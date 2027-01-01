@@ -292,7 +292,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`workflow.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
 `workflow.py` 使用实例的 `locks/flow-*.lock` 对流、队列变更和检出目录分别加锁。`workbench.py` 让目录预留覆盖原生写入。
-工作树绑定在创建流时固定，`workflow_checkout.py` 仅用于废纸篓恢复时核对和还原绑定。
+工作树绑定在创建流时固定，`workflow_checkout.py` 用于废纸篓恢复和置顶资料命令的工作树核对。
 编辑时在锁内读取最新任务记录，只替换执行消息，以最后一次成功写入为准。损坏任务按流隔离；工作流不能用会话头重建丢失的队列顺序。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
 `Controller` 在对话锁内保留所属流信息，释放锁后调用 `Workflow.on_idle()`；外部进程结束沿用 `Controller.watch()`。
@@ -316,7 +316,10 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `commands/flow.py` 通过工作台 `flow` 按需读取当前会话项目的流快照，不自动注入流名、阶段或其他对话正文。
 操作时先取工作流锁再取工作台锁，每次复核当前回合、置顶标记和任务归属。发送消息复用空闲检查与普通输入限制。
 创建与排队复用工作流。`Workflow.notify()` 通过同项目已连接的对话发送 `workflow_changed`，供没有运行流订阅的面板刷新。
-操作窗口忽略自己的通知。置顶仍只读，不开放通用 `dispatch`。
+操作窗口忽略自己的通知。置顶保留只读配置和 Bash 检查，不开放通用 `dispatch`。
+`turn_prompt.compose` 仅在置顶管理回合将通用只读提示替换为限定 `flow doc` 的资料写入说明，普通对话和任务提示不变。
+`commands/flow_doc.py` 核对本流检出，在任务面板锁内读取项目资料目录和文档版本；仅创建或替换普通 `.md`，不改 `.tasks`、
+项目规则、代码或版本库状态。运行中不申请第二份工作树占用，不调整队列。回归见 `test_flow_command.py`。
 核对启动恢复、空任务可见性、归档、删除、固定工作树及跨流权限，运行 `test_workflow.py`、`test_flow_command.py`、`test_web_workflow.py`。
 
 ## 官方 Agent 与应用层回退（F001、F014）

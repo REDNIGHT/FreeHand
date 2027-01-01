@@ -10,7 +10,7 @@ import sys
 from urllib.error import HTTPError
 
 from freehand import daemon, project_access, session, workflow, workbench
-from freehand.commands import dispatch, flow_config, worktree
+from freehand.commands import dispatch, flow_config, flow_doc, worktree
 from freehand.workbench import require
 
 
@@ -86,7 +86,7 @@ def operate(hub, parent, data):
     require(project and info.get('interactive'), 'Choose a project conversation.', 409)
     if op in ('list', 'show'):
         return inspect(hub, project, sid, data)
-    require(op in ('create', 'config', 'send', 'queue', 'move', *CONTROLS), 'Unknown flow operation.')
+    require(op in ('create', 'config', 'send', 'queue', 'move', 'doc', *CONTROLS), 'Unknown flow operation.')
     require(session.trust(Path(project)) is True and project_access.listed(hub, Path(project), sid),
             'Choose a trusted project.', 409)
     board = hub.workflow
@@ -102,6 +102,8 @@ def operate(hub, parent, data):
             require(parent.busy and parent.checkout_turn is not None and not parent.closed and not parent.stopping
                     and not parent.pending_checkout and not parent.waiting, 'Use an active desktop or web turn.', 409)
             parent.check_input()
+        if op == 'doc':
+            return flow_doc.operate(parent, project, flow, data)
         if op in CONTROLS:
             if op == 'resume':
                 require(flow['held'] or fid in board.problems, 'This flow is not paused.', 409)
@@ -147,6 +149,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     show = actions.add_parser('show', help='show tasks and queue positions in a flow (default: current)')
     show.add_argument('flow', nargs='?', help='flow ID from list')
     show.add_argument('--archived', action='store_true', help='include archived tasks')
+    doc = actions.add_parser('doc', help='list task source folders or read/write a Markdown document',
+                            description='Pinned managers only. Omit PATH to list configured folders. Read PATH first '
+                                        'for its version. Writes take effect immediately, even during execution; '
+                                        'nothing is staged or committed.')
+    doc.add_argument('document', metavar='PATH', nargs='?', help='worktree-relative .md file in a task source folder')
+    doc.add_argument('--write', metavar='VERSION', help='replace from stdin using the read version; new creates only')
     create = actions.add_parser('create', help='create a preparation task without starting it',
                                 description='Defaults to the pinned conversation’s connection, model, effort and '
                                             'compaction settings. A new connection uses its own defaults.')
@@ -186,11 +194,13 @@ def command(args: argparse.Namespace) -> int:
                 'Run from a Freehand conversation.')
         body = dict(session=Path(current).name, op=args.operation)
         for key in ('flow', 'archived', 'title', 'target', 'stage', 'front', 'back', 'before', 'after',
-                    *flow_config.OPTIONS):
+                    'document', 'write', *flow_config.OPTIONS):
             if getattr(args, key, None) is not None:
                 body[key] = getattr(args, key)
         if body.get('run') == '-':
             body['run'] = sys.stdin.read()
+        if args.operation == 'doc' and 'write' in body:
+            body['text'] = sys.stdin.read()
         if args.operation == 'send':
             body['text'] = sys.stdin.read(32001)
         result = daemon._call(worktree.local_service(), '/api/workbench/flow', body, timeout=30)
