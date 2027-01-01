@@ -168,12 +168,15 @@
     会丢字段导致 `_check_plan` 失败），以及 `tab == "Remotes"` 时 workbench git/Hg 摘要附 `remotePanel`
     （Hg 同时保留 `paths` 兼容）且 Git 仅非 Remotes 才查 PR。
 - [ ] **P1-2 Project 面板接入 Project skills / Remotes 与剩余显示行**（本批补齐
-  `project_tabs`/`project_tab_action` 的 `projectRemotes`/`project-remotes`，并更新测试；剩
-  `projectSkills` 插入顺序/并发守卫与分支行接入见下）
-  - `project.rs::project_tabs`/`project_tab_action` 增加 `projectRemotes`；项目页在 `sharedMemory` 与
-    `projectRules` 之间插入 `projectSkills`；project-panel 打开动作接 `freehandWorkbench.projectRemotes`
-    与 `freehandProjectSkills`（project-skills.js 的 `busy`/`current` 并发与过期守卫、删除成功后
-    `loadCommands(project.path)` + reload 由调用方串接）。
+  `project_tabs`/`project_tab_action` 的 `projectRemotes`/`project-remotes`，并补
+  `project_settings_sections`（`sharedMemory`→`projectSkills`→`projectRules` 区块顺序）与
+  `project_skills.rs` 的 busy 控件、load/删除 current 过期守卫；剩项目打开动作分发与分支行接入见下）
+  - `project.rs::project_tabs`/`project_tab_action` 增加 `projectRemotes`；项目页区块顺序由
+    `project_settings_sections` 覆盖（`sharedMemory` 与 `projectRules` 之间为 `projectSkills`）；
+    `project_skills.rs` 已补 `project_skills_busy_controls`、`project_skills_apply_load` 和
+    `project_skill_delete_plan`（确认后/删除后的 `current()` 守卫与 `loadCommands` + reload 串接）。
+    剩余 project-panel 打开动作到 `freehandWorkbench.projectRemotes` 与 `freehandProjectSkills` 的
+    显示层分发及调用方串接。
   - `project-panel.js` 分支/书签行改用 `checkout-activity.ref(value, stamp, bookmark, current)`；
     分支筛选等已有逻辑保持。
 - [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**（本批补齐
@@ -202,15 +205,36 @@
     `ref(name,stamp,bookmark,current)`（code.file-name.raw、vcs-entry、current 时 ref-current check 与
     aria-current=true、bookmark/gitbranch 图标、vcs-caption 时间与 `Bookmark/Branch tip commit`
     tooltip、copy 按钮）；需在逻辑层补对应视图模型并覆盖 project-panel 调用。
-- [ ] **P1-4 远端与合并目标的剩余局部状态**
+- [ ] **P1-4 远端与合并目标的剩余局部状态**（本批补齐 `merge.rs` 纯模型：`remote_row_loading`（`Loading…`/禁用
+  Push/Pull/非 preview 调度）、`remote_plan_current` 双守卫、`remote_actions_key`/`RemoteActionsCache`
+  缓存与强制清空、`merge_footer`（主/反向按钮文案/count/`already included`/disabled/目标 destination、
+  `destination_path`、return/changes/conflict notes、`MergeAutoOption`）、`merge_actions_busy` 三态，
+  以及 `aiCheckoutOption` 通用 toggle/rollback/`merge_ai_save_ready`/`merge_ai_saved`；随后补齐
+  `remote_rows.rs`：`RemotePanel.private` 解析、`remote_panel_view`（会话空态 `Remotes · Not set`、Git
+  project 凭据提示、Hg session 提示、Add remote…/Add path… 对话框与默认值）、`remote_add_request`
+  （Git/Hg `mainPaths`/confirm payload）、Hg Incoming/Outgoing 检查控件、结果 heading/changeset
+  首行/`First 100 shown`/Pull…/Push… 确认与 `{name,url,confirm,preview}` payload；`gitops.rs` 的
+  `valid_remote_url` 对齐 `remote_choices.git_url`+`workbench.endpoint`（长度/空白/HTTPS 凭据、query、
+  fragment/SCP 字符）。后续批次补齐 `merge.rs` 的 `RemotePlan.endpoint`/`pull_endpoint` 与
+  `remote_plan_check`（`mainline_push._check_plan` 的 Git/Hg 四字段对比），`remote_rows.rs` 的
+  `STALE`/`CONFIRM_REMOTE_CHANGE`/`INVALID_GIT_REMOTE_NAME`/`INVALID_GIT_REMOTE_URL`/`INVALID_HG_PATH`、
+  `valid_hg_destination`、`remote_configure_check`（confirm/expected/name/editable/URL/direction/branch 校验
+  与 push/pull 选择、Hg private settings 标记），以及 `gitops.rs::GIT_ACTIONS` 补入
+  `remote-select`/`remote-edit` 与对应 confirm/direction/url 校验；随后再补 `remote_rows.rs` 的
+  `git_remote_save_plan`（`_save_git` 不完整选择写 pending、完整选择写 pushRemote/merge/remote
+  并清 pending）、`hg_remote_settings_update`（remotes.json 单分支覆盖）与 `git_remote_scope_check`
+  （会话拒绝地址动作 409、项目 trust/expected_cwd 403、Hg mainPaths 与允许动作集合）。剩下述后端响应
+  字段/`remote-choices` `private` 消费者/真实配置写入执行与显示层对接）
   - `merge-target.js::remoteRow`：初始状态渲染 `Loading…` 与 disabled Push/Pull（preview 模式不发起
     push-info，按钮保持 disabled）；`loadPlan` 仅在仍连接且 placeKey 未变时更新；`remoteActions` 以
     `JSON.stringify([branch, bookmark, sourceId, noMainline])` 缓存并在强制 load 时清空；
     footer 的 `direction()`/`incoming`/`outgoing`/`merge-now` 文案与 disabled 规则；
     `aiCheckoutOption` 通用 busy/rollback 行为（Rust 目前只有 merge 请求体与远端行结果模型）。
   - `workbench.py`/`remote_choices.py` 的错误与响应字段：`remote-choices` 的 `private`、`RemotePanel.expected`
-    必须原样回传（含 Hg `url`/`mainPaths` 规则）；有 session 时 Git remote 地址管理被拒绝的 409 文案；
-    `remote-select` 的 direction 校验与 stale 文案；这些在 `api.rs` 调用层与 `remote_rows.rs` 测试中补齐。
+    必须原样回传（含 Hg `url`/`mainPaths` 规则）；`remote-select`/`remote-edit` 的纯校验与 stale 文案、
+    会话地址动作 409 文案、`_save_git` 命令计划与 Hg `_hg_settings` 内存更新已由
+    `remote_configure_check`/`git_remote_scope_check`/`git_remote_save_plan`/`hg_remote_settings_update`
+    覆盖；剩余实际 `git config`/remotes.json 写入执行与 `api.rs` 调用层、显示层对接。
 - [x] **P2-1 Markdown 表格可选外框竖线**（本批完成）
   - `md.js::markdownBlocks` 表格数据行循环改为 `lines[i].includes("|")`；当 `cells` 仅 1 列且该行不同时匹配
     `/^\s*\|.*\|\s*$/` 时停止，避免行内代码/数学中的 `|` 被误判为表格行。`markdown.rs::parse_blocks`
@@ -226,7 +250,10 @@
     `{id, name, config: unfinished.config, preset: config, key, default}`；`signInVersion` 版本守卫
     覆盖 Cancel/切换服务/交叉登录结果（`settings.signin.service` 缺省 chatgpt），consent 通过
     Promise 等待且不重复启动 poller，错误/状态用 reveal 滚动显示（display）。
-- [ ] **P2-3 其余需要跟进的纯状态/接口细节**
+- [ ] **P2-3 其余需要跟进的纯状态/接口细节**（本批补齐 `live.rs::question_note`（等待组
+  `Questions a–b · ` 前缀、`Waiting for answers a–b` / `Waiting for your answer (n / total)` /
+  忙碌与空闲状态文案）与 `sidebar.rs::project_head`（标题/缺失后缀、图标、browse current/meta、加号工具、
+  菜单项顺序与 `Load project` 禁用、`Loading…`/`Unloaded`/`Load` 节点与标题）；剩下列各项）
   - `app.js`：`setState` 仅在 `dispatches` 引用变化时 `dispatchPanel.sync`；
     `questionForm.update` 的等待组 note 计算（按 `pages.find(p=>p.group.wait)?.group` 取等待组，
     多个问题显示 `Waiting for answers a–b`，单个显示 `Waiting for your answer (n / total)`）；

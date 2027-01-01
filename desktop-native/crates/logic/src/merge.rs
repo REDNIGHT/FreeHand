@@ -351,6 +351,166 @@ pub fn merge_actions(state: &MergeState, live: bool) -> MergeActions {
     }
 }
 
+/// `entriesFor` footer model (`merge-target.js` lines 517-555). `live` mirrors `choices.live`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeFooter {
+    /// The `merge` button; appended first in `merge-actions`.
+    pub action: MergeDirectionButton,
+    /// The `merge-from-main` button; appended second.
+    pub incoming: MergeDirectionButton,
+    /// Raw destination path subtitle when `destination.path !== mainRoot`.
+    pub destination_path: Option<String>,
+    /// Footer notes in DOM order: return merges, uncommitted changes, conflict hint.
+    pub notes: Vec<String>,
+    pub auto: MergeAutoOption,
+}
+
+impl MergeFooter {
+    /// `buttons.append(action, incoming)` order.
+    pub fn buttons(&self) -> [&MergeDirectionButton; 2] {
+        [&self.action, &self.incoming]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeDirectionButton {
+    pub action: MergeAction,
+    pub class: &'static str,
+    pub text: String,
+    pub title: String,
+    /// `direction()` only calls `setAttribute('aria-label', ...)` when `count > 0`.
+    pub aria_label: Option<String>,
+    pub disabled: bool,
+    pub target: String,
+    pub destination: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeAutoOption {
+    pub kind: &'static str,
+    pub class: &'static str,
+    pub name: &'static str,
+    pub hint: &'static str,
+    pub enabled: bool,
+    pub disabled: bool,
+}
+
+pub const AI_AUTO_MERGE_NAME: &str = "AI auto-merge";
+pub const AI_AUTO_MERGE_HINT: &str =
+    "AI syncs before work and again before delivery, tests the result, merges and syncs back.";
+
+fn direction_parts(current: &str, arrow: &str, main: &str, count: Option<u64>) -> (String, String, Option<String>) {
+    let text = format!("{current} {arrow} {main}");
+    let mut title = text.clone();
+    let mut aria_label = None;
+    if let Some(count) = count {
+        if count > 0 {
+            let unit = if count == 1 { "commit" } else { "commits" };
+            title = format!("{text} ({count} {unit})");
+            aria_label = Some(title.clone());
+        }
+    }
+    (text, title, aria_label)
+}
+
+/// Footer controls and notes from `entriesFor`. Caller gates on the footer being present.
+pub fn merge_footer(state: &MergeState, live: bool) -> MergeFooter {
+    let actions = merge_actions(state, live);
+    let (current, main) = if live {
+        merge_labels(state)
+    } else {
+        (
+            state.branch.clone(),
+            if state.target_bookmark.is_empty() {
+                state.target.clone()
+            } else {
+                state.target_bookmark.clone()
+            },
+        )
+    };
+    let destination = state
+        .destination
+        .as_ref()
+        .and_then(|dest| serde_json::to_value(dest).ok());
+
+    let incoming_count = (state.incoming == Some(true) && state.behind > 0).then_some(state.behind);
+    let (incoming_text, mut incoming_title, incoming_aria) =
+        direction_parts(&current, "←", &main, incoming_count);
+    if live && !actions.from_main {
+        incoming_title.push_str(" (already included)");
+    }
+    let incoming = MergeDirectionButton {
+        action: MergeAction::MergeFromMain,
+        class: "merge-from-main",
+        text: incoming_text,
+        title: incoming_title,
+        aria_label: incoming_aria,
+        disabled: !actions.from_main,
+        target: state.target.clone(),
+        destination: destination.clone(),
+    };
+
+    let action_count = (state.merged != Some(true) && state.ahead > 0).then_some(state.ahead);
+    let (action_text, action_title, action_aria) = direction_parts(&current, "→", &main, action_count);
+    let action = MergeDirectionButton {
+        action: MergeAction::Merge,
+        class: "merge-now",
+        text: action_text,
+        title: action_title,
+        aria_label: action_aria,
+        disabled: !actions.into_main,
+        target: state.target.clone(),
+        destination,
+    };
+
+    let destination_path = state
+        .destination
+        .as_ref()
+        .filter(|dest| dest.path != state.main_root)
+        .map(|dest| dest.path.clone());
+    let mut notes = Vec::new();
+    if state.merged == Some(true) && state.ahead > 0 {
+        notes.push("History includes return merges. No merge into main needed.".to_string());
+    }
+    if state.changes {
+        notes.push("Uncommitted changes".to_string());
+    }
+    if actions.into_main || actions.from_main {
+        notes.push(REMOTE_CONFLICT_HINT.to_string());
+    }
+    let auto = MergeAutoOption {
+        kind: "merge",
+        class: "ai-checkout-option ai-merge-option",
+        name: AI_AUTO_MERGE_NAME,
+        hint: AI_AUTO_MERGE_HINT,
+        enabled: state.ai_merge,
+        disabled: !actions.allow_auto,
+    };
+    MergeFooter {
+        action,
+        incoming,
+        destination_path,
+        notes,
+        auto,
+    }
+}
+
+/// `setActionsBusy(busy)` disables the anchor, panel button and quick action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergeBusyFlags {
+    pub anchor_disabled: bool,
+    pub panel_button_disabled: bool,
+    pub quick_disabled: bool,
+}
+
+pub fn merge_actions_busy(busy: bool, anchor_hidden: bool, quick_has_handler: bool) -> MergeBusyFlags {
+    MergeBusyFlags {
+        anchor_disabled: busy,
+        panel_button_disabled: busy || anchor_hidden,
+        quick_disabled: busy || !quick_has_handler,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeAction {
     Select,
@@ -420,12 +580,51 @@ pub fn ai_merge_payload(state: &MergeState, enabled: bool) -> Value {
     Value::Object(body)
 }
 
+/// The `input.checked` state after the generic `aiCheckoutOption` toggle starts or settles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiCheckoutControl {
+    pub checked: bool,
+    pub disabled: bool,
+}
+
+/// `onchange` sets `input.disabled = true` and reads the new `input.checked` into `value`.
+pub fn ai_checkout_toggle(checked: bool) -> AiCheckoutControl {
+    AiCheckoutControl { checked, disabled: true }
+}
+
+/// `save` rejection restores `checked = !value`; `finally` always re-enables the input.
+pub fn ai_checkout_settled(value: bool, saved: bool) -> AiCheckoutControl {
+    AiCheckoutControl {
+        checked: if saved { value } else { !value },
+        disabled: false,
+    }
+}
+
+/// `ai-merge` callback precondition: footer still connected and place unchanged.
+pub fn merge_ai_save_ready(footer_connected: bool, place_current: bool) -> Result<(), &'static str> {
+    if footer_connected && place_current {
+        Ok(())
+    } else {
+        Err(crate::checkout_bar::REOPEN_MENU_MESSAGE)
+    }
+}
+
+/// After a successful `ai-merge` post, `received({ ...state, aiMerge: enabled })` only when the
+/// menu place is still current. `pending`/`seq` reset belongs to the menu controller.
+pub fn merge_ai_saved(state: &MergeState, enabled: bool, place_current: bool) -> Option<MergeState> {
+    place_current.then(|| MergeState { ai_merge: enabled, ..state.clone() })
+}
+
 pub const REMOTE_CONFLICT_HINT: &str = "On conflict, ask AI in this chat to take over.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemotePlan {
     pub remote: String,
+    /// Opaque SHA-256 of the push URL returned by Git `push-info`; preserved for `plan` resubmission.
+    pub endpoint: String,
     pub pull_remote: String,
+    /// Opaque SHA-256 of the fetch URL returned by Git `push-info`.
+    pub pull_endpoint: String,
     pub url: String,
     pub pull_url: String,
     pub remote_name: String,
@@ -444,7 +643,9 @@ impl RemotePlan {
         let count = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
         RemotePlan {
             remote: text("remote"),
+            endpoint: text("endpoint"),
             pull_remote: text("pullRemote"),
+            pull_endpoint: text("pullEndpoint"),
             url: text("url"),
             pull_url: text("pullUrl"),
             remote_name: text("remoteName"),
@@ -458,10 +659,140 @@ impl RemotePlan {
     }
 }
 
+pub const MAINLINE_CHANGED: &str = "Remote target changed. Review it again. 远端目标已改变，请重新确认。";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainlinePlanError {
+    pub message: &'static str,
+    pub status: u16,
+}
+
+fn mainline_changed() -> MainlinePlanError {
+    MainlinePlanError {
+        message: MAINLINE_CHANGED,
+        status: 409,
+    }
+}
+
+/// `mainline_push._check_plan`: the remote to use must be non-empty, `data.plan` must be an object,
+/// and every key of the current four-key plan must equal the expected value. Git keeps the opaque
+/// `endpoint`/`pullEndpoint` digests; Hg keeps `url`/`pullUrl`. Extra display fields in the
+/// `push-info` response are ignored, matching Python's `all(expected.get(k) == v ...)`.
+pub fn remote_plan_check(
+    vcs: &str,
+    action: &str,
+    expected: Option<&Value>,
+    current: &RemotePlan,
+) -> Result<(), MainlinePlanError> {
+    let remote = if action.starts_with("pull") { &current.pull_remote } else { &current.remote };
+    if remote.is_empty() {
+        return Err(mainline_changed());
+    }
+    let Some(Value::Object(map)) = expected else {
+        return Err(mainline_changed());
+    };
+    let fields: [(&str, &str); 4] = if vcs == "hg" {
+        [
+            ("remote", current.remote.as_str()),
+            ("url", current.url.as_str()),
+            ("pullRemote", current.pull_remote.as_str()),
+            ("pullUrl", current.pull_url.as_str()),
+        ]
+    } else {
+        [
+            ("remote", current.remote.as_str()),
+            ("endpoint", current.endpoint.as_str()),
+            ("pullRemote", current.pull_remote.as_str()),
+            ("pullEndpoint", current.pull_endpoint.as_str()),
+        ]
+    };
+    if fields
+        .iter()
+        .all(|(key, value)| map.get(*key).and_then(Value::as_str) == Some(*value))
+    {
+        Ok(())
+    } else {
+        Err(mainline_changed())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteLinkAction {
     OpenRemotes,
     ManageRemotes,
+}
+
+/// Initial `remoteRow` DOM state before `push-info` resolves: `Loading…` caption and disabled
+/// Push/Pull buttons. Non-preview rows schedule `loadPlan` on the next animation frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteLoadingRow {
+    pub caption: &'static str,
+    /// The link starts with no `title` attribute until `loadPlan` resolves.
+    pub link_title: Option<String>,
+    pub link_action: RemoteLinkAction,
+    pub push_label: &'static str,
+    pub pull_label: &'static str,
+    pub push_disabled: bool,
+    pub pull_disabled: bool,
+    pub starts_plan: bool,
+}
+
+pub fn remote_row_loading(state: &MergeState) -> RemoteLoadingRow {
+    RemoteLoadingRow {
+        caption: "Loading…",
+        link_title: None,
+        link_action: RemoteLinkAction::OpenRemotes,
+        push_label: "Push",
+        pull_label: "Pull",
+        push_disabled: true,
+        pull_disabled: true,
+        starts_plan: !state.preview,
+    }
+}
+
+/// `loadPlan` returns early when the row is detached or the menu place changed. The same guard
+/// runs before the `push-info` request and before applying its successful result.
+pub fn remote_plan_current(row_connected: bool, place_current: bool) -> bool {
+    row_connected && place_current
+}
+
+/// `JSON.stringify([s.branch, s.bookmark, s.sourceId, s.noMainline])`; missing sourceId becomes
+/// `null` like JavaScript `undefined` inside an array.
+pub fn remote_actions_key(state: &MergeState) -> String {
+    serde_json::json!([
+        state.branch.clone(),
+        state.bookmark.clone(),
+        state.source_id.clone(),
+        state.no_mainline,
+    ])
+    .to_string()
+}
+
+/// `remoteActions = { key, row }` cache reused across repaints. A forced `load(true)` clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteActionsCache {
+    key: Option<String>,
+}
+
+impl RemoteActionsCache {
+    pub fn clear(&mut self) {
+        self.key = None;
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
+    /// Returns true when the cached row must be rebuilt because the key changed or was cleared.
+    pub fn needs_rebuild(&mut self, state: &MergeState) -> bool {
+        let key = remote_actions_key(state);
+        if self.key.as_deref() == Some(key.as_str()) {
+            false
+        } else {
+            self.key = Some(key);
+            true
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,18 +1162,7 @@ pub fn entries_for(
     if !footer {
         return entries;
     }
-    let actions = merge_actions(state, choices.live);
-    let (current, main) = if choices.live {
-        merge_labels(state)
-    } else {
-        (state.branch.clone(), state.target_bookmark.clone())
-    };
-    let _ = (current, main);
-    if !state.destination.as_ref().map(|d| d.path != state.main_root).unwrap_or(false) {
-        // Footer notes/buttons are rendered by the display layer from `merge_actions`; entries only
-        // carry selectable targets.
-    }
-    let _ = actions;
+    // Footer controls/notes come from `merge_footer`; entries only carry selectable targets.
     entries
 }
 
@@ -1139,6 +1459,73 @@ mod tests {
     }
 
     #[test]
+    fn remote_plan_preserves_endpoints_and_checks_expected_plan_fields() {
+        let plan = RemotePlan::from_value(&serde_json::json!({
+            "remote": "origin/main",
+            "endpoint": "digest-push",
+            "pullRemote": "upstream/main",
+            "pullEndpoint": "digest-pull",
+            "remoteName": "origin",
+            "repository": "repo",
+            "pushAddress": "https://push.example/repo.git",
+            "pullAddress": "https://pull.example/repo.git",
+            "ahead": 2,
+            "behind": 1
+        }));
+        assert_eq!(plan.endpoint, "digest-push");
+        assert_eq!(plan.pull_endpoint, "digest-pull");
+        let expected = serde_json::json!({
+            "remote": "origin/main",
+            "endpoint": "digest-push",
+            "pullRemote": "upstream/main",
+            "pullEndpoint": "digest-pull",
+            "pushAddress": "display fields are ignored"
+        });
+        assert_eq!(remote_plan_check("git", "push-preview", Some(&expected), &plan), Ok(()));
+        assert_eq!(remote_plan_check("git", "pull-preview", Some(&expected), &plan), Ok(()));
+        assert_eq!(remote_plan_check("git", "push", None, &plan).unwrap_err().status, 409);
+        assert_eq!(
+            remote_plan_check("git", "push", Some(&serde_json::json!("not an object")), &plan)
+                .unwrap_err()
+                .message,
+            MAINLINE_CHANGED
+        );
+        let mut missing_endpoint = expected.clone();
+        missing_endpoint.as_object_mut().unwrap().remove("endpoint");
+        assert!(remote_plan_check("git", "push-preview", Some(&missing_endpoint), &plan).is_err());
+        let mut stale_endpoint = expected.clone();
+        stale_endpoint["pullEndpoint"] = serde_json::json!("other-digest");
+        assert!(remote_plan_check("git", "pull", Some(&stale_endpoint), &plan).is_err());
+
+        let hg = RemotePlan::from_value(&serde_json::json!({
+            "remote": "default-push",
+            "url": "/srv/push",
+            "pullRemote": "default",
+            "pullUrl": "/srv/main"
+        }));
+        let hg_expected = serde_json::json!({
+            "remote": "default-push",
+            "url": "/srv/push",
+            "pullRemote": "default",
+            "pullUrl": "/srv/main"
+        });
+        assert_eq!(remote_plan_check("hg", "outgoing", Some(&hg_expected), &hg), Ok(()));
+        assert!(remote_plan_check("hg", "incoming", Some(&hg_expected), &hg).is_ok());
+        let mut wrong_hg = hg_expected.clone();
+        wrong_hg["pullUrl"] = serde_json::json!("/srv/other");
+        assert!(remote_plan_check("hg", "incoming", Some(&wrong_hg), &hg).is_err());
+        let stale_hg_remote = RemotePlan::from_value(&serde_json::json!({
+            "remote": "",
+            "url": "",
+            "pullRemote": "default",
+            "pullUrl": "/srv/main"
+        }));
+        assert!(remote_plan_check("hg", "outgoing", Some(&hg_expected), &stale_hg_remote).is_err());
+        let no_pull = RemotePlan::from_value(&serde_json::json!({"remote": "origin/main", "endpoint": "d"}));
+        assert!(remote_plan_check("git", "pull-preview", Some(&expected), &no_pull).is_err());
+    }
+
+    #[test]
     fn remote_preview_and_transfer_outcomes_match_handoff_and_confirmation_rules() {
         let s = state();
         let plan_value = serde_json::json!({
@@ -1246,5 +1633,154 @@ mod tests {
         });
         let info = remote_push_info_payload(&s);
         assert_eq!(info["destination"]["identity"], "repo-id");
+    }
+
+    #[test]
+    fn footer_direction_notes_and_auto_option_follow_merge_target_entries_for() {
+        let s = state();
+        let footer = merge_footer(&s, true);
+        assert_eq!(footer.buttons()[0].action, MergeAction::Merge);
+        assert_eq!(footer.buttons()[1].action, MergeAction::MergeFromMain);
+        assert_eq!(footer.action.class, "merge-now");
+        assert_eq!(footer.action.text, "feat → main");
+        assert_eq!(footer.action.title, "feat → main (2 commits)");
+        assert_eq!(footer.action.aria_label.as_deref(), Some("feat → main (2 commits)"));
+        assert!(!footer.action.disabled);
+        assert_eq!(footer.action.target, "main");
+        assert_eq!(footer.incoming.class, "merge-from-main");
+        assert_eq!(footer.incoming.text, "feat ← main");
+        assert_eq!(footer.incoming.title, "feat ← main (1 commit)");
+        assert_eq!(footer.incoming.aria_label.as_deref(), Some("feat ← main (1 commit)"));
+        assert!(!footer.incoming.disabled);
+        assert_eq!(footer.destination_path, None);
+        assert_eq!(footer.notes, vec!["Uncommitted changes", REMOTE_CONFLICT_HINT]);
+        assert_eq!(footer.auto.kind, "merge");
+        assert_eq!(footer.auto.class, "ai-checkout-option ai-merge-option");
+        assert_eq!(footer.auto.name, AI_AUTO_MERGE_NAME);
+        assert_eq!(footer.auto.hint, AI_AUTO_MERGE_HINT);
+        assert!(!footer.auto.enabled);
+        assert!(!footer.auto.disabled);
+
+        let mut unknown = state();
+        unknown.merged = None;
+        unknown.incoming = None;
+        unknown.changes = false;
+        let footer = merge_footer(&unknown, true);
+        assert_eq!(footer.action.text, "feat → main");
+        assert_eq!(footer.action.title, "feat → main (2 commits)");
+        assert_eq!(footer.action.aria_label.as_deref(), Some("feat → main (2 commits)"));
+        assert!(footer.action.disabled, "null ancestry disables merge into main");
+        assert_eq!(footer.incoming.text, "feat ← main");
+        assert_eq!(footer.incoming.title, "feat ← main (already included)");
+        assert_eq!(footer.incoming.aria_label, None);
+        assert!(footer.incoming.disabled);
+        assert!(footer.notes.is_empty());
+        assert!(!footer.auto.disabled);
+
+        let mut mainline = state();
+        mainline.branch = "main".into();
+        mainline.target = "main".into();
+        mainline.merged = None;
+        mainline.incoming = Some(false);
+        mainline.ahead = 0;
+        mainline.behind = 4;
+        mainline.changes = false;
+        mainline.ai_merge = true;
+        let footer = merge_footer(&mainline, true);
+        assert_eq!(footer.incoming.title, "main ← main (already included)");
+        assert_eq!(footer.incoming.aria_label, None);
+        assert!(footer.incoming.disabled);
+        assert_eq!(footer.action.text, "main → main");
+        assert_eq!(footer.action.aria_label, None);
+        assert!(footer.action.disabled);
+        assert!(footer.notes.is_empty());
+        assert!(footer.auto.enabled);
+        assert!(footer.auto.disabled, "auto merge is disabled on the mainline itself");
+
+        let mut old = state();
+        old.target = String::new();
+        old.target_bookmark = "bm".into();
+        old.merged = Some(true);
+        old.incoming = Some(false);
+        old.ahead = 3;
+        old.changes = false;
+        old.destination = Some(MergeRef {
+            path: "/w/.wt/x".into(),
+            branch: "main".into(),
+            bookmark: "bm".into(),
+            node: "n".into(),
+            ..Default::default()
+        });
+        let footer = merge_footer(&old, false);
+        assert_eq!(footer.action.text, "feat → bm");
+        assert_eq!(footer.action.title, "feat → bm");
+        assert_eq!(footer.action.aria_label, None);
+        assert!(footer.action.disabled);
+        assert_eq!(footer.incoming.text, "feat ← bm");
+        assert_eq!(footer.incoming.title, "feat ← bm");
+        assert!(footer.incoming.disabled);
+        assert_eq!(footer.destination_path.as_deref(), Some("/w/.wt/x"));
+        assert_eq!(footer.action.destination.as_ref().unwrap()["branch"], "main");
+        assert_eq!(footer.incoming.destination.as_ref().unwrap()["path"], "/w/.wt/x");
+        assert_eq!(footer.notes, vec!["History includes return merges. No merge into main needed."]);
+        assert!(footer.auto.disabled, "non-live footer disables auto merge");
+    }
+
+    #[test]
+    fn remote_loading_cache_and_save_guards_match_merge_target_lifecycle() {
+        let mut s = state();
+        s.preview = false;
+        let loading = remote_row_loading(&s);
+        assert_eq!(loading.caption, "Loading…");
+        assert_eq!(loading.link_title, None);
+        assert_eq!(loading.link_action, RemoteLinkAction::OpenRemotes);
+        assert_eq!(loading.push_label, "Push");
+        assert_eq!(loading.pull_label, "Pull");
+        assert!(loading.push_disabled && loading.pull_disabled);
+        assert!(loading.starts_plan);
+        s.preview = true;
+        assert!(!remote_row_loading(&s).starts_plan, "preview rows do not call push-info");
+
+        assert!(remote_plan_current(true, true));
+        assert!(!remote_plan_current(false, true));
+        assert!(!remote_plan_current(true, false));
+
+        assert_eq!(remote_actions_key(&s), r#"["feat","",null,false]"#);
+        s.source_id = Some("src".into());
+        s.no_mainline = true;
+        let key = remote_actions_key(&s);
+        assert_eq!(key, r#"["feat","","src",true]"#);
+        let mut cache = RemoteActionsCache::default();
+        assert!(cache.needs_rebuild(&s));
+        assert!(!cache.needs_rebuild(&s));
+        assert_eq!(cache.key(), Some(key.as_str()));
+        s.no_mainline = false;
+        assert!(cache.needs_rebuild(&s), "noMainline is part of the cache key");
+        cache.clear();
+        assert_eq!(cache.key(), None);
+        assert!(cache.needs_rebuild(&s), "force load clears remoteActions");
+
+        assert_eq!(ai_checkout_toggle(true), AiCheckoutControl { checked: true, disabled: true });
+        assert_eq!(ai_checkout_settled(true, true), AiCheckoutControl { checked: true, disabled: false });
+        assert_eq!(ai_checkout_settled(true, false), AiCheckoutControl { checked: false, disabled: false });
+        assert_eq!(ai_checkout_settled(false, false), AiCheckoutControl { checked: true, disabled: false });
+        assert_eq!(merge_ai_save_ready(true, true), Ok(()));
+        assert_eq!(merge_ai_save_ready(false, true), Err("Reopen the menu."));
+        assert_eq!(merge_ai_save_ready(true, false), Err("Reopen the menu."));
+        assert!(merge_ai_saved(&s, true, true).unwrap().ai_merge);
+        assert_eq!(merge_ai_saved(&s, true, false), None);
+
+        assert_eq!(
+            merge_actions_busy(true, false, true),
+            MergeBusyFlags { anchor_disabled: true, panel_button_disabled: true, quick_disabled: true }
+        );
+        assert_eq!(
+            merge_actions_busy(false, true, false),
+            MergeBusyFlags { anchor_disabled: false, panel_button_disabled: true, quick_disabled: true }
+        );
+        assert_eq!(
+            merge_actions_busy(false, false, true),
+            MergeBusyFlags { anchor_disabled: false, panel_button_disabled: false, quick_disabled: false }
+        );
     }
 }

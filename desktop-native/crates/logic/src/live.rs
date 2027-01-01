@@ -334,6 +334,78 @@ pub fn send_button(
     }
 }
 
+/// One question group in `questionForm`: `wait` marks the group holding up the turn, `pages`
+/// is the number of question pages in DOM order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionGroup {
+    pub wait: bool,
+    pub pages: usize,
+}
+
+/// `questionForm.update` note: optional `Questions a–b · ` prefix plus the waiting/status text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionNote {
+    pub prefix: Option<String>,
+    pub text: String,
+}
+
+impl QuestionNote {
+    pub fn plain_text(&self) -> String {
+        match &self.prefix {
+            Some(prefix) => format!("{prefix}{}", self.text),
+            None => self.text.clone(),
+        }
+    }
+}
+
+fn question_page_start(groups: &[QuestionGroup], index: usize) -> usize {
+    groups[..index].iter().map(|group| group.pages).sum::<usize>() + 1
+}
+
+fn question_range(groups: &[QuestionGroup], index: usize) -> String {
+    let start = question_page_start(groups, index);
+    let end = start + groups[index].pages - 1;
+    format!("{start}–{end}")
+}
+
+/// Waiting-group note from `questionForm.update`. `None` when `current_group` is invalid or empty.
+pub fn question_note(groups: &[QuestionGroup], current_group: usize, busy: bool) -> Option<QuestionNote> {
+    let current = groups.get(current_group)?;
+    if current.pages == 0 {
+        return None;
+    }
+    let total_pages: usize = groups.iter().map(|group| group.pages).sum();
+    let separate = groups.len() > 1;
+    let many = current.pages > 1;
+    if current.wait {
+        let text = if separate && many {
+            format!("Waiting for answers {}", question_range(groups, current_group))
+        } else {
+            "Waiting for your answer.".to_string()
+        };
+        return Some(QuestionNote { prefix: None, text });
+    }
+    let prefix = (separate && many).then(|| format!("Questions {} · ", question_range(groups, current_group)));
+    let waiting = groups.iter().position(|group| group.wait && group.pages > 0);
+    let text = match waiting {
+        None => {
+            if busy {
+                "Still working. Answer when you can.".to_string()
+            } else {
+                "Answer to continue from here.".to_string()
+            }
+        }
+        Some(index) if groups[index].pages > 1 => {
+            format!("Waiting for answers {}", question_range(groups, index))
+        }
+        Some(index) => {
+            let number = question_page_start(groups, index);
+            format!("Waiting for your answer ({number} / {total_pages})")
+        }
+    };
+    Some(QuestionNote { prefix, text })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,5 +641,73 @@ mod tests {
         let button = send_button(Some(&idle), "x", true, false, true, false, "⌘", &commands);
         assert!(button.disabled);
         assert!(button.title.starts_with("Merge in progress."));
+    }
+
+    #[test]
+    fn question_note_matches_waiting_group_ranges_prefix_and_status() {
+        let single_wait = [QuestionGroup { wait: true, pages: 1 }];
+        assert_eq!(
+            question_note(&single_wait, 0, false).unwrap().plain_text(),
+            "Waiting for your answer."
+        );
+        let two = [QuestionGroup { wait: true, pages: 2 }];
+        assert_eq!(
+            question_note(&two, 0, false).unwrap().plain_text(),
+            "Waiting for your answer."
+        );
+        let separate_wait_many = [
+            QuestionGroup { wait: true, pages: 2 },
+            QuestionGroup { wait: false, pages: 1 },
+        ];
+        assert_eq!(
+            question_note(&separate_wait_many, 0, false).unwrap().plain_text(),
+            "Waiting for answers 1–2"
+        );
+        let separate_single = [
+            QuestionGroup { wait: true, pages: 1 },
+            QuestionGroup { wait: false, pages: 1 },
+        ];
+        let note = question_note(&separate_single, 0, false).unwrap();
+        assert_eq!(note.prefix, None);
+        assert_eq!(note.text, "Waiting for your answer.");
+
+        let single = [QuestionGroup { wait: false, pages: 1 }];
+        assert_eq!(
+            question_note(&single, 0, false).unwrap().plain_text(),
+            "Answer to continue from here."
+        );
+        assert_eq!(
+            question_note(&single, 0, true).unwrap().plain_text(),
+            "Still working. Answer when you can."
+        );
+
+        let waiting_many = [
+            QuestionGroup { wait: true, pages: 2 },
+            QuestionGroup { wait: false, pages: 2 },
+        ];
+        let note = question_note(&waiting_many, 1, false).unwrap();
+        assert_eq!(note.prefix.as_deref(), Some("Questions 3–4 · "));
+        assert_eq!(note.text, "Waiting for answers 1–2");
+        assert_eq!(note.plain_text(), "Questions 3–4 · Waiting for answers 1–2");
+
+        let waiting_single = [
+            QuestionGroup { wait: true, pages: 1 },
+            QuestionGroup { wait: false, pages: 1 },
+            QuestionGroup { wait: false, pages: 2 },
+        ];
+        let note = question_note(&waiting_single, 2, false).unwrap();
+        assert_eq!(note.prefix.as_deref(), Some("Questions 3–4 · "));
+        assert_eq!(note.text, "Waiting for your answer (1 / 4)");
+
+        let many_groups_single_current = [
+            QuestionGroup { wait: true, pages: 1 },
+            QuestionGroup { wait: false, pages: 1 },
+        ];
+        let note = question_note(&many_groups_single_current, 1, true).unwrap();
+        assert_eq!(note.prefix, None);
+        assert_eq!(note.text, "Waiting for your answer (1 / 2)");
+
+        assert_eq!(question_note(&[QuestionGroup { wait: false, pages: 0 }], 0, false), None);
+        assert_eq!(question_note(&single, 1, false), None);
     }
 }

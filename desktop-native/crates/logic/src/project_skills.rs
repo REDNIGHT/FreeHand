@@ -265,6 +265,56 @@ pub fn project_skill_reload(action: ProjectSkillAction) -> ProjectSkillReload {
     }
 }
 
+/// `busy(action)` disables the section's toggle and refresh buttons and makes the list inert
+/// while the awaited action runs; the `finally` block restores all three controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectSkillsControls {
+    pub toggle_disabled: bool,
+    pub refresh_disabled: bool,
+    pub list_inert: bool,
+}
+
+pub fn project_skills_busy_controls(busy: bool) -> ProjectSkillsControls {
+    ProjectSkillsControls {
+        toggle_disabled: busy,
+        refresh_disabled: busy,
+        list_inert: busy,
+    }
+}
+
+/// `load()` awaits the catalog and drops the result when `current()` became false while waiting.
+pub fn project_skills_apply_load(
+    current: bool,
+    catalog: &ProjectSkillsCatalog,
+) -> Option<ProjectSkillsListing> {
+    current.then(|| project_skills_listing(catalog))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProjectSkillDeletePlan {
+    pub send_request: bool,
+    pub toast: bool,
+    pub load_commands: bool,
+    pub reload_list: bool,
+}
+
+/// Confirmed delete flow: `if (!await confirmDialog(...) || !current()) return;` before the
+/// request, then toast, then `if (!current()) return;` before refreshing commands and the list.
+pub fn project_skill_delete_plan(
+    confirmed: bool,
+    current_after_confirm: bool,
+    current_after_delete: bool,
+) -> ProjectSkillDeletePlan {
+    let send_request = confirmed && current_after_confirm;
+    let reload = send_request && current_after_delete;
+    ProjectSkillDeletePlan {
+        send_request,
+        toast: send_request,
+        load_commands: reload,
+        reload_list: reload,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +453,52 @@ mod tests {
         apply_invocation_result(&mut skill, false, Some(&json!({"version": "v4"})));
         assert_eq!(skill.version, "v4");
         assert!(!skill.model_invocation);
+    }
+
+    #[test]
+    fn busy_controls_load_and_delete_current_guards() {
+        let idle = project_skills_busy_controls(false);
+        assert!(!idle.toggle_disabled && !idle.refresh_disabled && !idle.list_inert);
+        let busy = project_skills_busy_controls(true);
+        assert!(busy.toggle_disabled && busy.refresh_disabled && busy.list_inert);
+
+        let catalog = ProjectSkillsCatalog::from_value(&json!({"trusted": true, "items": []}));
+        assert_eq!(project_skills_apply_load(false, &catalog), None);
+        let listing = project_skills_apply_load(true, &catalog).expect("current page applies");
+        assert_eq!(listing.title, "Project skills · 0");
+        assert_eq!(listing.notice, Some("No project skills"));
+
+        let cancelled = project_skill_delete_plan(false, true, true);
+        assert_eq!(
+            cancelled,
+            ProjectSkillDeletePlan {
+                send_request: false,
+                toast: false,
+                load_commands: false,
+                reload_list: false,
+            }
+        );
+        let stale_before_request = project_skill_delete_plan(true, false, true);
+        assert!(!stale_before_request.send_request);
+        let stale_after_delete = project_skill_delete_plan(true, true, false);
+        assert_eq!(
+            stale_after_delete,
+            ProjectSkillDeletePlan {
+                send_request: true,
+                toast: true,
+                load_commands: false,
+                reload_list: false,
+            }
+        );
+        let completed = project_skill_delete_plan(true, true, true);
+        assert_eq!(
+            completed,
+            ProjectSkillDeletePlan {
+                send_request: true,
+                toast: true,
+                load_commands: true,
+                reload_list: true,
+            }
+        );
     }
 }

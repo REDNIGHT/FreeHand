@@ -360,6 +360,52 @@ pub fn project_tabs(has_node: bool, vcs: Option<&str>) -> Vec<(&'static str, &'s
     }
 }
 
+/// `project-panel.js::settings()` blocks in append order. `Init` is present only when the
+/// project info response carries `data.init`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectSettingsSection {
+    Details,
+    Init,
+    Scripts,
+    AdditionalFolders,
+    TaskSources,
+    SharedMemory,
+    ProjectSkills,
+    ProjectRules,
+}
+
+impl ProjectSettingsSection {
+    pub fn key(self) -> &'static str {
+        match self {
+            ProjectSettingsSection::Details => "details",
+            ProjectSettingsSection::Init => "init",
+            ProjectSettingsSection::Scripts => "scripts",
+            ProjectSettingsSection::AdditionalFolders => "additionalFolders",
+            ProjectSettingsSection::TaskSources => "taskSources",
+            ProjectSettingsSection::SharedMemory => "sharedMemory",
+            ProjectSettingsSection::ProjectSkills => "projectSkills",
+            ProjectSettingsSection::ProjectRules => "projectRules",
+        }
+    }
+}
+
+/// Order of the project settings page: `sharedMemory`, `projectSkills`, `projectRules`.
+pub fn project_settings_sections(has_init: bool) -> Vec<ProjectSettingsSection> {
+    let mut sections = vec![ProjectSettingsSection::Details];
+    if has_init {
+        sections.push(ProjectSettingsSection::Init);
+    }
+    sections.extend([
+        ProjectSettingsSection::Scripts,
+        ProjectSettingsSection::AdditionalFolders,
+        ProjectSettingsSection::TaskSources,
+        ProjectSettingsSection::SharedMemory,
+        ProjectSettingsSection::ProjectSkills,
+        ProjectSettingsSection::ProjectRules,
+    ]);
+    sections
+}
+
 /// Resolve the selected tab key to (kind, label).
 pub fn resolve_project_tab<'a>(tabs: &'a [(&'a str, &'a str)], key: &str) -> (&'a str, &'a str) {
     tabs.iter().copied().find(|(id, _)| *id == key).unwrap_or(tabs[0])
@@ -590,6 +636,38 @@ mod tests {
         assert_eq!(split_sources(" docs ; ;src "), vec!["docs", "src"]);
         assert_eq!(rule_save_payload("AGENTS.md", "t", None)["previous"], Value::Null);
         assert_eq!(rule_import_payload("CLAUDE.md", "t", None, "CLAUDE.md")["source"], "CLAUDE.md");
+    }
+
+    #[test]
+    fn project_settings_sections_place_project_skills_between_shared_memory_and_rules() {
+        use ProjectSettingsSection::*;
+        assert_eq!(
+            project_settings_sections(false),
+            vec![Details, Scripts, AdditionalFolders, TaskSources, SharedMemory, ProjectSkills, ProjectRules]
+        );
+        let with_init = project_settings_sections(true);
+        assert_eq!(
+            with_init,
+            vec![Details, Init, Scripts, AdditionalFolders, TaskSources, SharedMemory, ProjectSkills, ProjectRules]
+        );
+        let keys: Vec<&str> = with_init.iter().map(|section| section.key()).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "details",
+                "init",
+                "scripts",
+                "additionalFolders",
+                "taskSources",
+                "sharedMemory",
+                "projectSkills",
+                "projectRules",
+            ]
+        );
+        assert_eq!(
+            ProjectSettingsSection::ProjectSkills.key(),
+            "projectSkills"
+        );
     }
 
     #[test]
