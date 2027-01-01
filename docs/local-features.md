@@ -525,6 +525,8 @@ Hg 优先推至 default-push、从 default 拉取，限指定版本或当前命�
 菜单首项「无主线」按对话记住取消选择，隐藏两个合并按钮与「AI 自动合并」。
 F068 底栏「分支」菜单的「AI 自动提交」默认关闭、每对话独立，与「AI 自动合并」分开；开启时显示星标。
 后续回合复核当前工作树、分支与 Hg 活动书签，仅为匹配的可写回合追加内置 `/commit` 规则。
+工作流自动执行或续跑新发起的可写回合临时开启并显示星标，不写入对话授权。
+回合结束或中断后恢复原设置。暂停后手动聊天或接续已在处理的手动回合时，不追加临时授权。
 AI 只提交本轮开发的改动，不推送、不自动合并。与自动合并同开时先提交再合入，不重复提交。
 只读、显式 `/commit` 或 `/merge` 回合不追加自动提交规则；关闭时不为此功能读取版本库。
 
@@ -804,7 +806,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |
 | F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 | F067 | `test_commit_stats.py`、`test_web_project_panel.py` |
-| F068 | `test_ai_commit.py`、`test_web_checkout_menus.py` |
+| F068 | `test_ai_commit.py`、`test_web_checkout_menus.py`、`test_workflow.py`、`test_web_workflow.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

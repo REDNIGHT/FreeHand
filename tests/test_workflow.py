@@ -620,6 +620,7 @@ def test_pause_and_manual_turn(board):
     wait_until(lambda: not board.state()['active'])
     assert [r['stage'] for r in board.state()['rows']] == ['done', 'done']
     assert len(board.fake.requests) == 4
+    assert [r['instructions'].count('<ai_commit>') for r in board.fake.requests] == [1, 0, 1, 1]
     assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == '继续执行未完成的任务'
     assert execution_context(board.fake.requests[2])['next'] == dict(id=b, title='更新后的任务名')
     assert board.task(a)['run'] == '下一次排队的执行消息'

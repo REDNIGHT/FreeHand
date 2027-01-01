@@ -49,16 +49,15 @@ def prompt_suffix(c) -> str:
     if c.agent.cfg.get('read_only'):
         return ''
     try:
-        saved = conversation_branch.read(c.dir)
-        authorized_source = saved.get('aiCommit')
-        if not authorized_source or saved['cwd'] != str(c.cwd):
+        saved = conversation_branch.read(c.dir, c.cwd)
+        if not saved.get('aiCommit') and c.flow_handoff is None:
             return ''
         if Path(c.agent.cfg.get('workdir') or c.cwd) != c.cwd:
             return ''
         live_source = _source(c.cwd)
-        root, branch, bookmark = live_source
-        if live_source != authorized_source or branch != saved['branch']:
+        if not conversation_branch.commit_enabled(c, saved, live_source):
             return ''
+        root, branch, bookmark = live_source
         body = usercommands.builtin('commit')
         if not body:
             return ''

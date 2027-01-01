@@ -640,6 +640,8 @@ def test_create_and_execute(board, chrome_page):
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
     page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
     assert not board.fake.requests
+    mark = "document.querySelector('#checkout-bar .branch .ai-commit-mark')"
+    assert not page.eval(f'!!{mark}')
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
     try:
@@ -656,6 +658,7 @@ def test_create_and_execute(board, chrome_page):
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
             .every(el => getComputedStyle(el).transform === 'none')""")
         assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
+        page.wait_for(f'!!{mark}?.checkVisibility()')
         review_screenshots(page, 'workflow-running')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
@@ -664,6 +667,8 @@ def test_create_and_execute(board, chrome_page):
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
+    page.wait_for(f'!{mark}')
+    review_screenshots(page, 'workflow-finished')
     assert page.eval("document.querySelector('.wf-message').value === '下次执行时补充搜索示例'")
     assert board.state()['rows'][0]['run'] == '下次执行时补充搜索示例'
     assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
