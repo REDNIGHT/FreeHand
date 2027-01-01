@@ -2,8 +2,13 @@
 //! last JSON code block from the assistant reply and derive the persisted state note.
 
 use crate::task_board::{TaskAddError, import_write_failure_note};
+use crate::task_execution::{checked_panel_state_path, lock_task_panel};
+use crate::task_panel_io::task_root;
+use crate::task_store::{Board, atomic_write_json, new_task_id};
 use crate::tasks::TASK_STATUSES;
 use serde_json::{Value, json};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub const DISCOVERY_BUSY: &str = "请等待当前对话空闲";
@@ -183,6 +188,69 @@ pub fn discovery_state_payload(root: &Path, outcome: &DiscoveryOutcome) -> Value
         "message": outcome.note(),
     })
 }
+/// `extensions.history.assistant_records` + `_discovery_tasks` reading: parse journal JSON lines
+/// from `reply_start`, keep the last assistant record's `text`, then extract the JSON payload.
+/// Streaming events can omit replies; the last model call starts after earlier turns and tools.
+pub fn discovery_reply_text(journal_path: &Path, reply_start: u64) -> Result<String, String> {
+    let mut file = File::open(journal_path).map_err(|error| error.to_string())?;
+    file.seek(SeekFrom::Start(reply_start))
+        .map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
+    let mut reply = String::new();
+    for line in text.split_inclusive('\n') {
+        let record: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
+        if record.get("kind").and_then(Value::as_str) == Some("assistant") {
+            reply = record
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+        }
+    }
+    Ok(reply)
+}
+
+/// Filesystem-backed `task_turn.finish_discovery`: lock task publication, skip when the session's
+/// current `.tasks` root changed, then import the last assistant reply's tasks with discovery
+/// rules and atomically persist `{root, message}` to `.state/task-panel.json`.
+#[expect(clippy::too_many_arguments, reason = "mirrors task_turn.finish_discovery inputs")]
+pub fn finish_discovery_file(
+    c_dir: &Path,
+    cwd: &Path,
+    lock_base: &Path,
+    root: &Path,
+    event_status: Option<&str>,
+    journal_path: &Path,
+    reply_start: u64,
+    now: &str,
+) -> Result<Option<Value>, String> {
+    let _lock = lock_task_panel(lock_base)?;
+    if task_root(cwd)? != root {
+        return Ok(None);
+    }
+    let Some(outcome) = finish_discovery_plan(
+        true,
+        event_status,
+        || {
+            let reply = discovery_reply_text(journal_path, reply_start)?;
+            discovery_tasks(&reply)
+        },
+        |tasks| {
+            let mut board = Board::load(root).map_err(TaskAddError::Message)?;
+            board
+                .add(&tasks, true, now, &mut new_task_id)
+                .map(|added| added.len())
+        },
+    ) else {
+        return Ok(None);
+    };
+    let payload = discovery_state_payload(root, &outcome);
+    let state_path = checked_panel_state_path(c_dir)?;
+    atomic_write_json(&state_path, &payload)?;
+    Ok(Some(payload))
+}
 
 #[cfg(test)]
 mod tests {
@@ -340,5 +408,147 @@ mod tests {
             discovery_state_payload(Path::new("/work/.tasks"), &imported),
             json!({"root": "/work/.tasks", "message": "上次整理新增 2 项任务"})
         );
+    }
+
+    #[test]
+    fn discovery_reply_text_reads_last_assistant_after_reply_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("journal.jsonl");
+        let first = "{\"kind\":\"assistant\",\"text\":\"old\"}\n";
+        let second = "{\"kind\":\"user\",\"text\":\"prompt\"}\n";
+        let third = "{\"kind\":\"assistant\",\"text\":\"middle\"}\n";
+        let fourth = "{\"kind\":\"tool\",\"text\":\"x\"}\n";
+        let fifth = "{\"kind\":\"assistant\",\"text\":\"new\"}\n";
+        std::fs::write(
+            &journal,
+            format!("{first}{second}{third}{fourth}{fifth}"),
+        )
+        .unwrap();
+        let start = (first.len() + second.len()) as u64;
+        assert_eq!(discovery_reply_text(&journal, start).unwrap(), "new");
+        let after_third = (first.len() + second.len() + third.len()) as u64;
+        assert_eq!(discovery_reply_text(&journal, after_third).unwrap(), "new");
+        let end = (first.len() + second.len() + third.len() + fourth.len() + fifth.len()) as u64;
+        assert_eq!(discovery_reply_text(&journal, end).unwrap(), "");
+        assert_eq!(discovery_reply_text(&journal, 10_000).unwrap(), "");
+        std::fs::write(&journal, "not json\n").unwrap();
+        assert!(discovery_reply_text(&journal, 0).is_err());
+        assert!(discovery_reply_text(&dir.path().join("missing.jsonl"), 0).is_err());
+    }
+
+    #[test]
+    fn finish_discovery_file_imports_reply_and_persists_state_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let root = task_root(&work).unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let c_dir = dir.path().join("session");
+        std::fs::create_dir(&c_dir).unwrap();
+        let journal = dir.path().join("journal.jsonl");
+        let prefix = "{\"kind\":\"user\",\"text\":\"discover\"}\n";
+        let reply = json!({
+            "kind": "assistant",
+            "text": "汇总：\n```json\n{\"tasks\":[{\"title\":\"A\"},{\"title\":\"A\"},{\"title\":\"B\"}]}\n```"
+        });
+        std::fs::write(&journal, format!("{prefix}{reply}\n")).unwrap();
+        let now = "2027-01-02T06:00:00+00:00";
+        let payload = finish_discovery_file(
+            &c_dir,
+            &work,
+            &home,
+            &root,
+            Some("replied"),
+            &journal,
+            prefix.len() as u64,
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            payload,
+            json!({"root": root.to_string_lossy(), "message": "上次整理新增 2 项任务"})
+        );
+        let state_path = c_dir.join(".state/task-panel.json");
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(saved, payload);
+        assert_eq!(std::fs::read_dir(root.join("active")).unwrap().count(), 2);
+
+        let c_dir2 = dir.path().join("session2");
+        std::fs::create_dir(&c_dir2).unwrap();
+        let root2 = task_root(&work).unwrap();
+        let incomplete = finish_discovery_file(
+            &c_dir2,
+            &work,
+            &home,
+            &root2,
+            Some("interrupted"),
+            &journal,
+            prefix.len() as u64,
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(incomplete["message"], "上次整理未导入 AI 结果：回合未完成");
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                &std::fs::read_to_string(c_dir2.join(".state/task-panel.json")).unwrap()
+            )
+            .unwrap(),
+            incomplete
+        );
+        assert_eq!(std::fs::read_dir(root2.join("active")).unwrap().count(), 2);
+
+        let other_root = dir.path().join("other/.tasks");
+        let skipped = finish_discovery_file(
+            &dir.path().join("session3"),
+            &work,
+            &home,
+            &other_root,
+            Some("replied"),
+            &journal,
+            prefix.len() as u64,
+            now,
+        )
+        .unwrap();
+        assert!(skipped.is_none());
+        assert!(!dir.path().join("session3/.state/task-panel.json").exists());
+
+        let bad_journal = dir.path().join("bad.jsonl");
+        std::fs::write(&bad_journal, "{\"kind\":\"assistant\",\"text\":\"not json\"}\n")
+            .unwrap();
+        let session4 = dir.path().join("session4");
+        std::fs::create_dir(&session4).unwrap();
+        let failed = finish_discovery_file(
+            &session4,
+            &work,
+            &home,
+            &root2,
+            Some("done"),
+            &bad_journal,
+            0,
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(failed["message"].as_str().unwrap().starts_with("上次整理未导入 AI 结果："));
+        let missing_journal = dir.path().join("missing.jsonl");
+        let session5 = dir.path().join("session5");
+        std::fs::create_dir(&session5).unwrap();
+        let missing = finish_discovery_file(
+            &session5,
+            &work,
+            &home,
+            &root2,
+            Some("done"),
+            &missing_journal,
+            0,
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(missing["message"].as_str().unwrap().starts_with("上次整理未导入 AI 结果："));
     }
 }

@@ -15,6 +15,7 @@ pub mod checkout_picker;
 pub mod checkout_reopen;
 pub mod command;
 pub mod context_limits;
+pub mod conversation_tree;
 pub mod drafts;
 pub mod flow_doc;
 pub mod flow_task_panel;

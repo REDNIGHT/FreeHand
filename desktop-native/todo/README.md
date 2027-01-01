@@ -674,6 +674,24 @@
 说明：`task_panel.files` 与 `discover` 的上述路径现已由核心层直接执行真实文件系统读写；`task_turn.start`
 （AI 发现轮次启动）与 `TaskPanelContext` 的会话/cwd 来源接线仍由调用方提供。
 
+## 2027-01-02 06:41 拉取批次差异复刻记录（流程文档 IO、会话树流程绑定与任务发现落盘）
+
+- [x] **H1** 对齐 `commands/flow_doc.py` 文件系统侧：`flow_doc.rs` 新增真实工作树文档解析
+  `resolve_document_file`（配置目录、符号链接/非目录、嵌套仓库、链接/非普通文件拒绝）、
+  `save_document`（新建硬链接发布防覆盖、已有文件保留权限原子替换、CRLF 保持与版本摘要）及
+  `operate_document`（任务面板锁、资料目录设置读取、冲突/版本守卫、读写与状态码映射），并同步纯模型
+  状态码（校验 400、配置目录 403、冲突/过期/IO 409）与 Unicode casefold 规则名判定。
+- [x] **H2** 对齐 `conversation_tree.py` 保存流程绑定：新增 `conversation_tree.rs`，复刻布局校验
+  `valid_layout`/`load_saved_layout`、`project_flows`、`task_flow`（补 `id`）、`registered_archive`、
+  `flow_for_restore` 与带 `config.lock` 排他锁和原子写的 `update_flow`（held/order/last_execution/
+  starting 清理/aiWorktree 与 revision 递增）。
+- [x] **H3** 对齐 `extensions/task_turn.py` 发现收尾落盘：`task_turn.rs` 新增按字节偏移读取日志最后
+  assistant 回复的 `discovery_reply_text`，以及 `finish_discovery_file`（面板锁、当前 `.tasks` 根校验、
+  发现导入 `Board::add`、部分发布错误文案与 `.state/task-panel.json` 状态文件原子写入）。
+
+说明：`flow_doc.operate` 的 checkout target/check_send 前置守卫、会话 cwd/settings 来源装配以及
+`task_turn.start` 的监听器与发送动作仍由调用方接入；`conversation_tree` 完整布局编辑/重建不在本批。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
