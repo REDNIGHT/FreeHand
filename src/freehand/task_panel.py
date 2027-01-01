@@ -570,12 +570,6 @@ def listing(root, folder, *, refresh):
     return {**board.snapshot(), 'message': note, 'workflow': board.workflow_summary()}
 
 
-def selected_task(root, data):
-    path, item = load_active(root, data.get('id'), data.get('version'), data.get('filename'))
-    require(item['status'] not in ('completed', 'cancelled'), '请先恢复任务')
-    return path, item
-
-
 def files(cwd, settings, data, *, report_dir, flow=False):
     """File operations always use the checkout resolved by the caller, never the visible chat's folder."""
     action = data.get('action')
@@ -607,27 +601,31 @@ def files(cwd, settings, data, *, report_dir, flow=False):
     if action == 'reopen':
         item, name, count = reopen_task(root, key, version, filename)
         return {'task': item, 'version': digest(item), 'filename': name, 'count': count}
-    if action == 'arrange' and flow:
-        path, item = selected_task(root, data)
-        return draft_item(item, path.name)
+    if action == 'draft':
+        path, item = load_active(root, key, version, filename)
+        require(item['status'] not in ('completed', 'cancelled'), '请先恢复任务')
+        return dict(draft_item(item, path.name), status=item['status'],
+                    directories=location(cwd, settings)['directories'])
     raise ValueError('未知任务操作')
 
 
-def api(hub, c, data):
+def api(c, data):
+    require(not c.workflow_stage, 'Use the workflow task panel. 请使用工作流的任务面板。')
+    if data.get('action') == 'discover':
+        return discover(c, data)
+    with c.folder_lock, locked():
+        return files(c.cwd, settings_file(c), data, report_dir=c.dir)
+
+
+def discover(c, data):
     from freehand.extensions import task_turn
 
-    action = data.get('action')
     with c.folder_lock, locked():
-        if action not in ('discover', 'execute'):
-            return files(c.cwd, settings_file(c), data, report_dir=c.dir)
         require(data.get('cwd') == str(c.cwd), '工作树已更改，请重新打开面板')
         sources = location(c.cwd, settings_file(c))['directories']
         require(data.get('directories') == sources, '资料目录已更改，请重新打开面板')
-        require(action != 'discover' or sources, '请先选择资料目录')
+        require(sources, '请先选择资料目录')
         root = current_root(c)
-        task_path = item = None
-        if action == 'execute':
-            task_path, item = selected_task(root, data)
         available, missing = [], []
         for path in sources:
             try:
@@ -635,6 +633,6 @@ def api(hub, c, data):
             except (ValueError, OSError):
                 valid = False
             (available if valid else missing).append(path)
-        require(item or available, '没有可用的资料目录：' + '；'.join(missing))
-    result = task_turn.start(hub, c, root, item, bool(item and data.get('child') is True), task_path, available)
-    return {**result, 'missing': missing}
+        require(available, '没有可用的资料目录：' + '；'.join(missing))
+    task_turn.start(c, root, available)
+    return {'session': c.dir.name, 'missing': missing}

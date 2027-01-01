@@ -2076,12 +2076,10 @@ export default {
   "Completed archive": "Архів виконаних завдань",
   "Completion rate": "Виконано",
   "Confirm accept": "Підтвердити прийняття",
-  "Confirm run": "Підтвердити запуск",
   "Conflict": "Конфлікт",
   "Conflicting branch path.": "Конфліктна стежка гілки.",
   "Context used": "Використано контексту",
   "Context window unknown": "Окно контексту невідоме",
-  "Continue development": "Продовження розвитку",
   "Continue the previous work…": "Продовжити попередню роботу…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2161,8 +2159,6 @@ export default {
   "Goal reached": "Мета досягнута",
   "Grid": "Сітка",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH або довірена локальна папка.",
-  "Handle": "Опрацювати",
-  "Handle blocker": "Усунути перешкоду",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Дії…",
   "Hg bookmark": "Закладка (Hg)",
@@ -2390,7 +2386,6 @@ export default {
   "Rule file": "Файл правил",
   "Rule name": "Назва правила",
   "Run": "Запустити",
-  "Run in a new child conversation": "Запустити в новій підконференції",
   "SVG source": "Джерело SVG",
   "Save and enable": "Зберегти й увімкнути",
   "Save repository path?": "Зберегти шлях сховища?",
@@ -2458,8 +2453,21 @@ export default {
   "Switching files will discard your edits.": "Перемикання файлів скасує ваші зміни.",
   "Synchronized $1 changesets": "Синхронізовано наборів змін: $1",
   "Task data": "Дані завдань",
+  "Open a conversation in this workflow first.": "Спочатку відкрийте розмову в цьому робочому процесі.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Назва: $1\nПріоритет: $2\nСтан: $3\nІдентифікатор завдання: $4\nФайл завдання: $5\nПапки завдань: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Прочитай опис завдання, нотатки користувача, критерії приймання й пов’язані матеріали, а потім "
+      + "продовжуй роботу.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Це закріплена розмова для керування завданнями. Сплануй роботу, використовуючи наявні розмови. Лише "
+      + "призначена розмова може почати реалізацію після переходу до зони виконання й отримання команди на запуск.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Прочитай опис завдання й нотатки користувача. Обмежся аналізом, обговоренням і плануванням. Не "
+      + "починай реалізацію до переходу цієї розмови до зони виконання й отримання команди на запуск.",
   "Task panel: $1 unfinished": "Панель завдань: не завершено — $1",
-  "Arrange": "Доручити",
   "Right-click to open the task panel": "Клацніть правою кнопкою миші, щоб відкрити панель завдань",
   "No tasks to start.": "Немає завдань для запуску.",
   "Add to the draft in “$1”": "Додати до чернетки в чаті «$1»",
@@ -2538,7 +2546,6 @@ export default {
   "Update": "Оновити",
   "Updated": "Оновлено",
   "Updating…": "Оновлення…",
-  "Uses this conversation by default.": "Використовує цей розмова за замовчуванням.",
   "Value": "Цінність",
   "Value / ease": "Вартість / легкість",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

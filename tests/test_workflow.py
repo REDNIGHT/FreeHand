@@ -1212,10 +1212,9 @@ def test_flow_task_cannot_spawn_a_branch_or_task_panel_child(board):
     with pytest.raises(conversation_tree.TreeError, match='workflow panel'):
         conversation_tree.fork(c.dir)
     req = endpoint(board.client, sid)
-    args = req('binding')
-    task = seed(**args, item={'title': 'Child'})
-    result = req('execute', 409, id=task['task']['id'], version=task['version'], child=True, **args)
-    assert 'workflow panel' in result['error']
+    task = seed(cwd=c.cwd, item={'title': 'Child'})
+    result = req('execute', 409, id=task['task']['id'], version=task['version'], child=True, cwd=str(c.cwd))
+    assert 'workflow task panel' in result['error']
     assert set(session.sessions_dir().iterdir()) == before and len(board.fake.requests) == 1
 
 
@@ -1338,30 +1337,22 @@ def test_bot_organize_obeys_flow_input_lock_without_replacing_failures(board, mo
     assert len(board.fake.requests) == 1 and board.state()['held']
 
 
-@pytest.mark.parametrize('action', ['execute', 'discover'])
-def test_task_panel_turn_respects_queue_until_paused(board, action):
+def test_flow_task_draft_respects_queue_until_paused(board):
     from freehand import task_panel
-    from test_task_panel import endpoint, seed
+    from test_task_panel import seed
+    from test_workflow_board import flow_panel
 
     sid = board.create()
     c = board.client.hub.controller(sid)
-    panel = endpoint(board.client, sid)
-    (c.cwd / 'docs').mkdir()
-    args = panel('bind', directory='docs', **panel('binding'))
-    if action == 'execute':
-        item = seed(item={'title': '核对排序'}, **args)
-        args.update(id=item['task']['id'], version=item['version'])
+    item = seed(cwd=c.cwd, item={'title': '核对排序'})
+    args = dict(id=item['task']['id'], version=item['version'], cwd=str(c.cwd), session=sid)
     board.queue(sid)
     queued = board.task(sid)
-    assert '暂停' in panel(action, 409, **args)['error']
+    assert '暂停' in flow_panel(board, 'draft', 409, **args)['error']
+    board.client.hub.workflow.update_flow(board.path, board.flow, held=True)
+    assert flow_panel(board, 'draft', **args)['title'] == '核对排序'
     assert not board.fake.requests and task_panel.read_turn_state(c.dir) is None
     assert board.task(sid) == queued
-
-    board.client.hub.workflow.update_flow(board.path, board.flow, held=True)
-    board.fake.script[0] = [say('{"status":"in_progress"}' if action == 'execute' else '{"tasks":[]}')]
-    assert panel(action, **args)['session'] == sid
-    wait_until(lambda: not c.busy)
-    assert len(board.fake.requests) == 1 and board.task(sid) == queued
 
 
 @pytest.mark.parametrize('answers', [None, ['价格']])
@@ -1401,20 +1392,19 @@ def test_queued_merge_conflict_rolls_back_without_sending_handoff(board):
     assert not board.fake.requests and not c.busy and board.task(sid)['stage'] == 'queued'
 
 
-def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, monkeypatch):
+def test_archived_task_rejects_task_draft_even_during_flow_pause(board, monkeypatch):
     from freehand import cli
-    from test_task_panel import endpoint, seed
+    from test_task_panel import seed
+    from test_workflow_board import flow_panel
 
     sid = board.create()
     board.queue(sid)
-    panel = endpoint(board.client, sid)
-    binding = panel('binding')
-    item = seed(item={'title': '核对排序'}, **binding)
+    item = seed(cwd=board.path, item={'title': '核对排序'})
     monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
     assert cli.main(['conversation', 'archive', sid]) == 0
     board.client.hub.workflow.update_flow(board.path, board.flow, held=True)
-    assert panel('refresh', **binding)['tasks'][0]['title'] == '核对排序'
-    panel('execute', 409, id=item['task']['id'], version=item['version'], **binding)
+    assert flow_panel(board, 'refresh', cwd=board.path)['tasks'][0]['title'] == '核对排序'
+    flow_panel(board, 'draft', 409, session=sid, id=item['task']['id'], version=item['version'], cwd=board.path)
     assert not board.fake.requests
 
 
@@ -1641,12 +1631,15 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
 
 
 @pytest.mark.parametrize('mismatch', ['worktree', 'branch'])
-def test_manual_and_task_panel_turns_require_the_flow_checkout(board, tmp_path, mismatch):
+def test_manual_and_discovery_turns_require_the_flow_checkout(board, tmp_path, mismatch):
     from freehand import conversation_branch, task_panel
-    from test_task_panel import endpoint, seed
+    from test_workflow_board import flow_panel
     from test_workbench import git
 
     sid = board.create()
+    board.post('pin', id=sid)
+    (Path(board.path) / 'docs').mkdir()
+    args = flow_panel(board, 'bind', cwd=board.path, directories=[], directory='docs')
     c = board.client.hub.controller(sid)
     # The conversation agrees with the checkout, but neither matches the flow.
     if mismatch == 'worktree':
@@ -1661,11 +1654,9 @@ def test_manual_and_task_panel_turns_require_the_flow_checkout(board, tmp_path, 
     assert branch == conversation_branch.current(c.cwd)
     status, error = board.client.request(f'/api/sessions/{sid}/message', {'text': 'manual'})
     assert status == 409 and hint in error['error']
-    panel = endpoint(board.client, sid)
-    args = panel('binding')
-    item = seed(item={'title': '补充测试'}, **args)
-    error = panel('execute', 409, id=item['task']['id'], version=item['version'], **args)
-    assert hint in error['error'] and task_panel.read_turn_state(c.dir) is None
+    error = flow_panel(board, 'discover', 409, manager=sid, **args)
+    assert ('Flow changed' if mismatch == 'worktree' else hint) in error['error']
+    assert task_panel.read_turn_state(c.dir) is None
     assert conversation_branch.current(c.cwd) == branch and not board.fake.requests
     assert not c.busy and not board.state()['held'] and board.task(sid)['stage'] == 'prep'
 

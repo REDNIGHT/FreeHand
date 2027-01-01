@@ -465,7 +465,8 @@
   const conversationTabs = () => [
     ["changes", "Changes"], ["files", "Files"], ["git", "Git"], ["preview", "Preview"],
     ...(view.session ? [["sessionInfo", "Conversation"]] : []),
-    ["taskPanel", "Task panel"], ["scheduler", "Scheduled tasks"], ["bot", "Bot"],
+    ...(!view.state?.workflow_stage ? [["taskPanel", "Task panel"]] : []),
+    ["scheduler", "Scheduled tasks"], ["bot", "Bot"],
     ...(view.state?.workflow_stage ? [["flow", "Flow"]] : []),
   ];
   // in the panel's header, in its title's place: the tab says what the panel shows
@@ -516,7 +517,7 @@
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
-    const shows = { sessionInfo: Boolean(sid), taskPanel: true, scheduler: true, bot: true,
+    const shows = { sessionInfo: Boolean(sid), taskPanel: !view.state?.workflow_stage, scheduler: true, bot: true,
       changes: Boolean(sid), files: true,
       flow: Boolean(view.state?.workflow_stage),
       git: Boolean(summary?.repo),

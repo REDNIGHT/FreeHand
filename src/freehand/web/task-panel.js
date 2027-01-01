@@ -34,10 +34,17 @@
     const manager = body.manager;
     const blocked = body.dataset.flow ? !manager || view.busyIds?.has(manager.id)
       : atWork(view.state) || isSendLocked();
-    for (const b of body.querySelectorAll(".tp-send, .tp-arrange")) {
-      const unavailable = b.classList.contains("tp-arrange") ? !manager : blocked;
-      b.disabled = unavailable || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
+    for (const b of body.querySelectorAll(".tp-send")) {
+      b.disabled = blocked || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
     }
+  }
+
+  function appendDraft(id, draft) {
+    if (input.disabled) return notice(tr("Input is disabled."));
+    if (input.value.includes(id)) return input.focus();
+    setInput(input.value ? `${input.value}\n\n${draft}` : draft);
+    grow();
+    saveDrafts();
   }
 
   const snapshot = form => JSON.stringify([...form.querySelectorAll("input,select,textarea")]
@@ -289,18 +296,7 @@
         if (t.status === "cancelled") {
           actions.append(button("rewind", tr("Restore"), () => edit({status: "todo"})));
         } else {
-          if (flow) {
-            actions.append(button("workflow", tr("Arrange"), async () => {
-              const manager = body.manager;
-              const task = await request("arrange", target);
-              if (live()) await freehandWorkflow.fillTaskDraft(manager.id, task);
-            }, "tp-arrange tp-run"));
-          } else {
-            const label = {todo: tr("Run"), blocked: tr("Handle blocker"),
-              pending_confirmation: tr("Handle"), pending_review: tr("Continue development")
-            }[t.status] || tr("Continue");
-            actions.append(button("play", label, () => send(t, version, label), "tp-send tp-run"));
-          }
+          actions.append(button("play", tr("Run"), () => draft(target), "tp-run"));
           if (t.status === "pending_review") {
             actions.append(button("check", tr("Accept"), async () => {
               if (await confirmDialog(tr("Accept task"), `${t.title}\n`
@@ -315,32 +311,39 @@
       node.append(actions);
       return node;
     }
-    async function send(task, version, action) {
-      const current = data, folders = directories;
-      const child = field("", "", null, "checkbox");
-      if (task) {
-        const text = tr("Run in a new child conversation");
-        child.setAttribute("aria-label", text);
-        const label = el("label", "tp-child");
-        label.append(child, text);
-        const extra = el("div", "tp-confirm");
-        extra.append(el("p", "", `${tr("Checkout")} · ${baseName(cwd)}`),
-          el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`));
-        if (!view.treeUI.inFlow()) {
-          extra.append(label, el("p", "", tr("Uses this conversation by default.")));
-        }
-        if (!await confirmDialog(action, task.title, tr("Confirm run"), {extra, rawText: true})) return;
-        if (child.checked && !await confirmLeave(body)) return;
+    async function draft(target) {
+      const current = view.session;
+      if (flow && (!view.state?.workflow_stage || view.state.cwd !== cwd)) {
+        return notice(tr("Open a conversation in this workflow first."));
       }
-      if (!live() || current !== data || folders !== directories) return;
-      const sent = task ? await request("execute", {id: task.id, version, child: child.checked,
-        filename: data.filenames[task.id]}) : await request("discover");
+      if (input.disabled) return notice(tr("Input is disabled."));
+      const task = await request("draft", {...target, session: current});
+      if (!live() || view.session !== current) return;
+      const summary = tr("Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6",
+        task.title, task.priority || tr("Not set"), statuses()[task.status], task.id,
+        `.tasks/active/${task.filename}`, task.directories.join("; ") || tr("Not set"));
+      let instruction;
+      if (!flow) {
+        instruction = tr("Read the task details, user notes, acceptance criteria and references, "
+          + "then continue the work.");
+      } else if (view.state.workflow_pinned) {
+        instruction = tr("As the pinned manager, plan this task and reuse existing conversations. "
+          + "Only the assigned conversation may implement it, once in the execution area and instructed to start.");
+      } else {
+        instruction = tr("Read the task details and user notes. Only analyze, discuss and plan. "
+          + "Do not implement until this conversation enters the execution area "
+          + "and receives the execution instruction.");
+      }
+      appendDraft(task.id, `${summary}\n\n${instruction}`);
+    }
+    async function organize() {
+      const folders = directories;
+      const sent = await request("discover");
       if (flow) {
         if (sent.session !== view.session) flow.organizing = sent.session;
         await loadOverview();
       }
       if (!live() || folders !== directories) return;
-      if (!flow && sent.session !== sid) await openSession(sent.session);
       const skipped = sent.missing?.length ? `${tr("Skipped")} ${sent.missing.join("; ")} · ` : "";
       toast(skipped + tr("Refresh manually after the reply."));
     }
@@ -411,7 +414,7 @@
       const folderLabel = tr("Task folders");
       const folder = field(folderLabel, directories.join(";"));
       folder.placeholder = tr("Relative paths separated by ;");
-      const discover = button("skill", tr("Organize with AI"), () => send(), "tp-send ink");
+      const discover = button("skill", tr("Organize with AI"), organize, "tp-send ink");
       const sync = () => {
         folder.value = directories.join(";");
         folder.title = directories.join("\n") || folder.placeholder;
@@ -474,5 +477,5 @@
     }
     draw();
   }
-  window.freehandTaskPanel = {open, leave, syncInput: busy};
+  window.freehandTaskPanel = {open, leave, appendDraft, syncInput: busy};
 })();

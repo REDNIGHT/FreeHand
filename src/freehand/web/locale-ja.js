@@ -1880,12 +1880,10 @@ export default {
   "Completed archive": "完了済みアーカイブ",
   "Completion rate": "完了率",
   "Confirm accept": "承認を確定",
-  "Confirm run": "実行を確認",
   "Conflict": "競合",
   "Conflicting branch path.": "ブランチのパスが競合しています。",
   "Context used": "使用済みコンテキスト",
   "Context window unknown": "コンテキストウィンドウが不明です",
-  "Continue development": "開発を続ける",
   "Continue the previous work…": "前の作業を続けてください…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -1961,8 +1959,6 @@ export default {
   "Goal reached": "目標を達成しました",
   "Grid": "市松模様",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS,SSH,信頼されるローカルフォルダ パスワードなし",
-  "Handle": "対応",
-  "Handle blocker": "ブロックを解消",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · 操作…",
   "Hg bookmark": "ブックマーク (Hg)",
@@ -2181,7 +2177,6 @@ export default {
   "Rule file": "ルールファイル",
   "Rule name": "ルール名",
   "Run": "実行",
-  "Run in a new child conversation": "新しい子会話で実行",
   "SVG source": "ソース SVG",
   "Save and enable": "保存して有効化",
   "Save repository path?": "リポジトリのパスを保存しますか？",
@@ -2243,8 +2238,18 @@ export default {
   "Switching files will discard your edits.": "ファイルを切り替えると編集中の内容は失われます。",
   "Synchronized $1 changesets": "同期した変更セット：$1",
   "Task data": "タスクデータ",
+  "Open a conversation in this workflow first.": "まず、このワークフロー内の会話を開いてください。",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "タスク名：$1\n優先度：$2\n状態：$3\nタスク ID：$4\nタスクファイル：$5\n資料フォルダー：$6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "タスクの詳細、ユーザーのメモ、受け入れ基準、関連資料を確認し、これまでの進捗を踏まえて作業を続けてください。",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "ここは固定された管理用の会話です。既存の会話を優先してタスクを割り当ててください。実装を開始できるのは担当の会話が実行エリアに入り、実行指示を受けてからです。",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "タスクの詳細とユーザーのメモを読み、分析、相談、計画の作成だけを行ってください。この会話が実行エリアに入り、ワークフローから実行指示を受けるまでは実装を始めないでください。",
   "Task panel: $1 unfinished": "タスクパネル：未完了 $1 件",
-  "Arrange": "手配",
   "Right-click to open the task panel": "右クリックでタスクパネルを開く",
   "No tasks to start.": "未着手のタスクはありません。",
   "Add to the draft in “$1”": "「$1」の下書きに追加",
@@ -2314,7 +2319,6 @@ export default {
   "Update": "更新",
   "Updated": "更新日時",
   "Updating…": "更新しました…",
-  "Uses this conversation by default.": "既定ではこの会話で実行します。",
   "Value": "価値",
   "Value / ease": "高価値・低難易度",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

@@ -1000,17 +1000,24 @@ class Workflow:
         require(flow, STALE, 409)
         cwd = Path(flow['worktree'])
         workflow_checkout.check_target(project, cwd, flow['vcs'])
-        if action in ('discover', 'arrange'):
+        if action == 'discover':
             # Recheck the displayed recipient: a different conversation may have been pinned since opening.
             with self.lock:
                 tree = self.layout()
                 node_for(tree, fid, path)
                 manager = max(self.rows(tree, fid), key=lambda row: pin_time(tree, row), default=None)
                 require(manager and pin_time(tree, manager) and manager['id'] == sid, STALE, 409)
-                if action == 'discover':
-                    c = self.hub.controller(sid)
-                    require(c.cwd == cwd, STALE, 409)
-                    return task_panel.api(self.hub, c, data)
+                c = self.hub.controller(sid)
+                require(c.cwd == cwd, STALE, 409)
+                return task_panel.discover(c, data)
+        if action == 'draft':
+            current = data.get('session')
+            require(current and current in flow['order'], 'Open a conversation in this workflow first.', 409)
+            c = self.hub.controller(current)
+            with c.lock:
+                require(c.workflow_stage and c.cwd == cwd and session._header(c.dir).get('tree_parent') == fid,
+                        'Open a conversation in this workflow first.', 409)
+                c.check_input()
         report_dir = None
         if action in ('binding', 'refresh') and sid and sid in flow['order']:
             info = conversation_tree.member(sid, path)

@@ -94,24 +94,27 @@ def test_flow_task_panel_owns_its_folders_even_before_the_first_conversation(boa
     bound = panel('bind', cwd=board.path, directories=[], directory='todo；design')
     assert bound['directories'] == ['todo', 'design']
     assert normal('binding')['directories'] == ['ordinary']
-    first = endpoint(board.client, board.create())
-    second = endpoint(board.client, board.create())
-    assert first('binding') == second('binding') == bound
+    sid = board.create()
+    private = endpoint(board.client, sid)
+    private('binding', 409)
+    private('bind', 409, **bound, directory='forbidden')
     panel('bind', 409, cwd=board.path, directories=[], directory='stale')
     panel('bind', 409, **bound, directory='../outside')
-    first('bind', **bound, directory='sources')
-    assert panel('binding')['directories'] == second('binding')['directories'] == ['sources']
+    panel('bind', **bound, directory='sources')
+    assert panel('binding')['directories'] == ['sources']
     task = task_panel.Board(root).add([dict(title='查找日志')])[0]
     listed = panel('binding')['board']
     assert listed['tasks'] == [task]
     target = dict(id=task['id'], version=listed['versions'][task['id']], filename=listed['filenames'][task['id']])
+    draft = panel('draft', cwd=board.path, session=sid, **target)
+    assert draft['directories'] == ['sources'] and draft['status'] == 'todo'
     panel('edit', 409, cwd='/wrong', **target, item={'status': 'cancelled'})
     panel('edit', cwd=board.path, **target, item={'status': 'completed'})
     assert panel('binding')['board']['count'] == 0  # Opening the panel does not archive files.
-    assert second('refresh', cwd=board.path)['count'] == 1
+    assert panel('refresh', cwd=board.path)['count'] == 1
     archive = panel('completed', cwd=board.path)
     panel('reopen', cwd=board.path, **dict(target, version=archive['versions'][task['id']]))
-    assert first('refresh', cwd=board.path)['tasks'][0]['status'] == 'todo'
+    assert panel('refresh', cwd=board.path)['tasks'][0]['status'] == 'todo'
     assert not board.fake.requests
 
 
@@ -129,7 +132,7 @@ def test_flow_panel_files_do_not_load_the_whole_conversation_tree(board, monkeyp
     assert refreshed['count'] == 1 and refreshed['tasks'] == []
 
 
-def test_flow_task_panel_uses_only_the_current_manager_for_discovery_and_drafting(board):
+def test_flow_panel_only_requires_the_first_manager_for_discovery(board):
     from freehand import task_panel
     from test_task_panel import endpoint
 
@@ -140,7 +143,7 @@ def test_flow_task_panel_uses_only_the_current_manager_for_discovery_and_draftin
     cwd = Path(board.flows()[1]['worktree'])
     (cwd / 'plan').mkdir()
     binding = flow_panel(board, 'bind', directories=[], directory='plan', cwd=str(cwd))
-    assert endpoint(board.client, outside)('binding')['directories'] == []
+    assert flow_panel(board, 'binding', flow=other)['directories'] == []
     old, manager = board.create(), board.create()
     for sid in (old, manager):
         board.post('pin', id=sid)
@@ -151,8 +154,15 @@ def test_flow_task_panel_uses_only_the_current_manager_for_discovery_and_draftin
     flow_panel(board, 'execute', 409, manager=manager, **target, **binding)
     flow_panel(board, 'arrange', 409, manager=old, **target, **binding)
     flow_panel(board, 'edit', 409, flow=other, **target, **binding, item={'title': 'wrong'})
-    selected = flow_panel(board, 'arrange', manager=manager, **target, **binding)
-    assert selected == dict(id=task['id'], title=task['title'], priority='P1', filename=target['filename'])
+    for sid in (outside, None):
+        flow_panel(board, 'draft', 409, session=sid, **target, **binding)
+    for sid in (old, manager, board.create()):
+        private = endpoint(board.client, sid)
+        for action in ('binding', 'refresh', 'edit', 'discover', 'draft', 'execute'):
+            assert '工作流' in private(action, 409, **target, **binding)['error']
+        selected = flow_panel(board, 'draft', session=sid, **target, **binding)
+        assert selected == dict(id=task['id'], title=task['title'], priority='P1', filename=target['filename'],
+                                status='todo', directories=['plan'])
     assert not board.fake.requests
     board.fake.script[0] = [say('{"tasks":[{"title":"补充排序"}]}')]
     sent = flow_panel(board, 'discover', manager=manager, **binding)

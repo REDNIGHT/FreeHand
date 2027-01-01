@@ -153,17 +153,11 @@ window.freehandWorkflow = (() => {
     if (!await refreshCounts([flow]) || from !== view.session || !path || !lanes.includes(flow)) return;
     const todo = flow.taskSummary?.todo;
     if (!todo || flow.rows.find(row => row.stage === 'pinned')?.id !== sid) return;
-    return fillTaskDraft(sid, todo);
-  }
-  async function fillTaskDraft(sid, todo) {
     if (!await open(sid) || view.session !== sid || !view.state?.workflow_pinned || input.disabled) return;
-    if (input.value.includes(todo.id)) return input.focus();
     const draft = tr("Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\n"
       + "Read the task details and user notes, then plan the work in the current workflow.",
       todo.title, todo.priority || tr('Not set'), todo.id, `.tasks/active/${todo.filename}`);
-    setInput(input.value ? `${input.value}\n\n${draft}` : draft);
-    grow();
-    saveDrafts();
+    freehandTaskPanel.appendDraft(todo.id, draft);
   }
   const refreshCounts = guard(async flows => {
     if (!flows.length) return;
@@ -891,5 +885,5 @@ window.freehandWorkflow = (() => {
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
   return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged, panelTasksChanged,
-    selectedTab: () => detail.tab, showTab, fillTaskDraft};
+    selectedTab: () => detail.tab, showTab};
 })();

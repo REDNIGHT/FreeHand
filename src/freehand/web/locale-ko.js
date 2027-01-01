@@ -1886,12 +1886,10 @@ export default {
   "Completed archive": "완료 작업 보관함",
   "Completion rate": "완료율",
   "Confirm accept": "승인 확인",
-  "Confirm run": "실행 확인",
   "Conflict": "충돌",
   "Conflicting branch path.": "갈래 경로 충돌.",
   "Context used": "사용한 컨텍스트",
   "Context window unknown": "컨텍스트 창이 알려지지 않았습니다",
-  "Continue development": "개발 계속하기",
   "Continue the previous work…": "이전 작업 계속하기…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -1967,8 +1965,6 @@ export default {
   "Goal reached": "목표 달성",
   "Grid": "격자",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH 또는 신뢰할 수 있는 로컬 폴더 암호가 없습니다.",
-  "Handle": "처리",
-  "Handle blocker": "차단 해제",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · 작업…",
   "Hg bookmark": "북마크 (Hg)",
@@ -2187,7 +2183,6 @@ export default {
   "Rule file": "규칙 파일",
   "Rule name": "규칙 이름",
   "Run": "실행",
-  "Run in a new child conversation": "새로운 하위 대화에서 실행",
   "SVG source": "소스 SVG",
   "Save and enable": "저장 및 활성화",
   "Save repository path?": "저장소 경로를 저장하세요?",
@@ -2249,8 +2244,18 @@ export default {
   "Switching files will discard your edits.": "파일을 변경하면 편집이 삭제됩니다.",
   "Synchronized $1 changesets": "동기화된 변경 세트: $1",
   "Task data": "작업 데이터",
+  "Open a conversation in this workflow first.": "먼저 이 워크플로의 대화를 여세요.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "작업 이름: $1\n우선순위: $2\n상태: $3\n작업 ID: $4\n작업 파일: $5\n자료 폴더: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "작업 세부 정보, 사용자 메모, 인수 기준과 관련 자료를 읽고 현재 진행 상황에 맞춰 작업을 계속하세요.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "고정된 관리 대화에서 기존 대화를 우선 활용해 이 작업을 배정하세요. 담당 대화만 실행 영역에 들어가 실행 지시를 받은 후 구현을 시작할 수 있습니다.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "작업 세부 정보와 사용자 메모를 읽고 분석, 논의, 계획 수립만 하세요. 이 대화가 실행 영역에 들어가 워크플로의 실행 지시를 받기 전에는 구현을 시작하지 마세요.",
   "Task panel: $1 unfinished": "작업 패널: 미완료 $1개",
-  "Arrange": "작업 배정",
   "Right-click to open the task panel": "마우스 오른쪽 버튼을 클릭하여 작업 패널 열기",
   "No tasks to start.": "시작할 작업이 없습니다.",
   "Add to the draft in “$1”": "‘$1’의 초안에 추가",
@@ -2321,7 +2326,6 @@ export default {
   "Update": "업데이트",
   "Updated": "수정일",
   "Updating…": "업데이트…",
-  "Uses this conversation by default.": "기본적으로 이 대화를 사용하죠.",
   "Value": "가치",
   "Value / ease": "가치/편함",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

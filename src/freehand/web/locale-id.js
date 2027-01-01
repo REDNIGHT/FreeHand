@@ -2082,12 +2082,10 @@ export default {
   "Completed archive": "Arsip tugas selesai",
   "Completion rate": "Tingkat penyelesaian",
   "Confirm accept": "Konfirmasi penerimaan",
-  "Confirm run": "Konfirmasi eksekusi",
   "Conflict": "Konflik",
   "Conflicting branch path.": "Jalur cabang yang bertentangan.",
   "Context used": "Konteks terpakai",
   "Context window unknown": "Jendela konteks tidak diketahui",
-  "Continue development": "Lanjutkan pengembangan",
   "Continue the previous work…": "Lanjutkan pekerjaan sebelumnya…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2165,8 +2163,6 @@ export default {
   "Goal reached": "Tujuan tercapai",
   "Grid": "Kisi",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH atau folder lokal yang tepercaya.",
-  "Handle": "Tangani",
-  "Handle blocker": "Atasi hambatan",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Tindakan…",
   "Hg bookmark": "Markah (Hg)",
@@ -2394,7 +2390,6 @@ export default {
   "Rule file": "File aturan",
   "Rule name": "Nama aturan",
   "Run": "Jalankan",
-  "Run in a new child conversation": "Jalankan dalam sub-conversation baru",
   "SVG source": "Sumber SVG",
   "Save and enable": "Simpan dan aktifkan",
   "Save repository path?": "Simpan jalur repositori?",
@@ -2464,8 +2459,22 @@ export default {
   "Switching files will discard your edits.": "Mengganti file akan membuang suntingan Anda.",
   "Synchronized $1 changesets": "Kumpulan perubahan tersinkron: $1",
   "Task data": "Data tugas",
+  "Open a conversation in this workflow first.": "Buka percakapan di alur kerja ini terlebih dahulu.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Judul: $1\nPrioritas: $2\nStatus: $3\nID tugas: $4\nFile tugas: $5\nFolder tugas: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Baca detail tugas, catatan pengguna, kriteria penerimaan, dan referensi, lalu lanjutkan pekerjaan.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Atur tugas ini dari percakapan pengelola yang disematkan dan gunakan kembali percakapan yang ada. "
+      + "Hanya percakapan yang ditunjuk boleh mengerjakannya, setelah masuk ke area eksekusi dan menerima "
+      + "instruksi untuk memulai.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Baca detail tugas dan catatan pengguna. Batasi kegiatan pada analisis, diskusi, dan perencanaan. "
+      + "Jangan memulai implementasi sebelum percakapan ini masuk ke area eksekusi dan menerima instruksi "
+      + "untuk memulai.",
   "Task panel: $1 unfinished": "Panel tugas: $1 belum selesai",
-  "Arrange": "Atur",
   "Right-click to open the task panel": "Klik kanan untuk membuka panel tugas",
   "No tasks to start.": "Tidak ada tugas untuk dimulai.",
   "Add to the draft in “$1”": "Tambahkan ke draf di “$1”",
@@ -2544,7 +2553,6 @@ export default {
   "Update": "Perbarui",
   "Updated": "Diperbarui",
   "Updating…": "Perbarui…",
-  "Uses this conversation by default.": "Menggunakan percakapan ini secara default.",
   "Value": "Nilai",
   "Value / ease": "Nilai / kemudahan",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

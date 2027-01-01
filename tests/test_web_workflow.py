@@ -132,11 +132,12 @@ def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
     board.post('add', directory='docs', branch='docs', **board.source)
     sid = board.post('create', flow=second)['id']
     session.set_title(board.client.hub.controller(sid).dir, '审核搜索排序')
+    board.post('pin', flow=second, id=sid)
     main, side, docs = [task_panel.Board(Path(f['worktree']) / '.tasks') for f in board.flows()]
     main.add([dict(title=str(i)) for i in range(103)])
     side.add([dict(title='排序规则', status='pending_review', progress=100), dict(title='撤回', status='cancelled')])
     show(board, page)
-    click(page, '.wf-dot.prep')
+    click(page, '.wf-dot.pinned')
     resize_board(page, 209)
     counts = "[...document.querySelectorAll('.wf-top-cell')].map(h => h.querySelector('.wf-todos')?.textContent || '')"
     page.wait_for(f"{counts}.join('/') === '99+/1/0'")
@@ -148,9 +149,7 @@ def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
         return box.top >= header.top && box.right <= header.right && n.previousElementSibling.contains(center)
             && (i === 1 ? Math.abs(box.left - plus.right - 4) < 1 : box.top < plus.top);
     })""")
-    page.eval("freehandPanels.openPanel('taskPanel')")
-    page.wait_for("!!document.querySelector('.tp-refresh')")
-    click(page, '.tp-refresh')
+    click(page, '.wf-top-cell:nth-child(3) .wf-todos', button='right')
     page.wait_for("!!document.querySelector('.tp-accept')")
     click(page, '.tp-accept')
     page.wait_for("$('dialog').open")
@@ -200,9 +199,7 @@ def test_todo_badge_opens_first_pin_and_only_appends_a_draft(board, chrome_page,
     click(page, '.wf-dot.prep')
     page.wait_for(f"view.session === '{task}'")
     page.call('Input.insertText', {'text': '原对话草稿'})
-    page.eval("freehandPanels.openPanel('taskPanel')")
-    page.wait_for("!!document.querySelector('.tp-refresh')")
-    click(page, '.tp-refresh')
+    click(page, badge, button='right')
     page.wait_for("!!document.querySelector('.tp-card')")
     assert page.eval("document.querySelector('.tp-card').dataset.task") == first['id']
     click(page, badge)
@@ -313,7 +310,11 @@ def test_right_click_zero_opens_flow_tasks_without_a_conversation_or_manager(boa
     task_panel.Board(cwd / '.tasks').add([dict(title='审核搜索结果', status='pending_review')])
     click(page, '.tp-refresh')
     page.wait_for("!!document.querySelector('.tp-accept')")
-    assert page.eval("document.querySelector('.tp-run').disabled && document.querySelector('.tp-send').disabled")
+    assert page.eval("!document.querySelector('.tp-run').disabled && document.querySelector('.tp-send').disabled")
+    click(page, '.tp-run')
+    page.wait_for("$('notice').textContent.includes('请先打开当前工作流中的一个对话')")
+    assert page.eval("[view.session,input.value]") == [sid, '保留当前对话草稿']
+    click(page, '#notice .close')
     click(page, '.tp-card .btn')
     page.eval("document.querySelector('.tp-edit textarea').value = '未保存说明'")
     click(page, '.drawer-tabs [data-panel=flowInfo]')
@@ -334,35 +335,51 @@ def test_right_click_zero_opens_flow_tasks_without_a_conversation_or_manager(boa
     assert not board.fake.requests and not page.exceptions
 
 
-def test_flow_task_panel_arranges_selected_task_without_sending_or_switching_on_open(board, chrome_page):
+@pytest.mark.parametrize('pinned', [False, True])
+def test_flow_panel_fills_current_conversation_not_first_manager(board, chrome_page, pinned):
     from freehand import task_panel
 
     page = chrome_page
+    other = board.create()
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
-    manager = board.create()
-    session.set_title(board.client.hub.controller(manager).dir, '搜索管理')
+    sid, manager = board.create(), board.create()
+    if pinned:
+        board.post('pin', id=sid)
     board.post('pin', id=manager)
-    tasks = task_panel.Board(board.client.hub.controller(manager).cwd / '.tasks')
+    tasks = task_panel.Board(board.client.hub.controller(sid).cwd / '.tasks')
     first, chosen = tasks.add([dict(title='检查排序', priority='P0'), dict(title='商品高亮', priority='P1')])
-    sid = show(board, page)
-    page.eval("setInput('原聊天草稿'); grow()")
+    show(board, page)
     badge = '.wf-top-cell:last-child .wf-todos'
-    page.wait_for(f"document.querySelector('{badge}').textContent === '2'")
-    click(page, badge, button='right')
-    page.wait_for("document.querySelectorAll('.tp-card').length === 2", timeout=5)
-    assert page.eval("[view.session,input.value]") == [sid, '原聊天草稿']
-    button = f'.tp-card[data-task="{chosen["id"]}"] .tp-run'
-    assert page.eval(f"document.querySelector('{button}').textContent") == '安排'
+    for current in (other, sid):
+        click(page, f'.wf-dot[data-id="{current}"]')
+        page.wait_for(f"view.session === '{current}'")
+        page.eval("setInput('原聊天草稿'); grow()")
+        click(page, badge, button='right')
+        page.wait_for("document.querySelectorAll('.tp-card').length === 2")
+        button = f'.tp-card[data-task="{chosen["id"]}"] .tp-run'
+        assert page.eval(f"document.querySelector('{button}').textContent") == '执行'
+        click(page, button)
+        if current == other:
+            page.wait_for("$('notice').textContent.includes('请先打开当前工作流中的一个对话')")
+            assert page.eval("[view.session,input.value]") == [other, '原聊天草稿']
+            click(page, '#notice .close')
+    page.wait_for(f"input.value.includes('{chosen['id']}')")
+    draft = page.eval('input.value')
+    assert draft.startswith('原聊天草稿\n\n') and first['id'] not in draft
+    assert '商品高亮' in draft and 'P1' in draft and '待开始' in draft
+    assert ('置顶管理对话' if pinned else '只允许分析') in draft
+    assert '执行区' in draft and '执行指令' in draft
+    assert page.eval("view.session === '" + sid + "' && document.activeElement === input && !$('dialog').open")
     click(page, button)
-    page.wait_for(f"view.session === '{manager}' && input.value.includes('{chosen['id']}')")
-    assert first['id'] not in page.eval('input.value')
-    assert page.eval('document.activeElement === input')
+    page.wait_for('document.activeElement === input')
+    assert page.eval('input.value') == draft
+    assert tasks.items[1] == task_panel.Board(tasks.root).active[chosen['id']]
     assert not board.fake.requests and not page.exceptions
 
 
 def test_background_manager_organizes_only_the_open_flow_and_keeps_chat_and_list(board, chrome_page):
     from freehand import task_panel
-    from test_task_panel import endpoint
+    from test_workflow_board import flow_panel
 
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -370,8 +387,7 @@ def test_background_manager_organizes_only_the_open_flow_and_keeps_chat_and_list
     board.post('pin', id=manager)
     cwd = board.client.hub.controller(manager).cwd
     (cwd / 'plans').mkdir()
-    panel = endpoint(board.client, manager)
-    panel('bind', **panel('binding'), directory='plans')
+    flow_panel(board, 'bind', cwd=str(cwd), directories=[], directory='plans')
     sid = show(board, page)
     page.eval("setInput('原聊天草稿'); grow()")
     badge = '.wf-top-cell:last-child .wf-todos'
@@ -1786,35 +1802,25 @@ def test_bot_organize_button_follows_flow_input_lock(board, chrome_page):
 
 
 @pytest.mark.parametrize('stage', ['queued', 'done'])
-def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
+def test_flow_draft_reports_input_lock_and_works_after_pause_without_manager(board, chrome_page, stage):
+    from freehand import task_panel
     from repl_driver import wait_until
-    from test_task_panel import endpoint, seed
 
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     first, sid = board.create(), board.create()
-    session.set_title(board.client.hub.controller(first).dir, '优化搜索排序')
-    c = board.client.hub.controller(sid)
-    session.set_title(c.dir, '更新搜索说明')
+    session.set_title(board.client.hub.controller(sid).dir, '更新搜索说明')
     board.queue(first)
-    (c.cwd / 'docs').mkdir()
-    panel = endpoint(board.client, sid)
-    binding = panel('bind', directory='docs', **panel('binding'))
-    seed(item={'title': '补充搜索示例', 'priority': 'P1'}, **binding)
+    c = board.client.hub.controller(sid)
+    item = task_panel.Board(c.cwd / '.tasks').add([dict(title='补充搜索示例', priority='P1')])[0]
     show(board, page)
-    dot = f'.wf-dot[data-id="{sid}"]'
-    click(page, dot)
+    click(page, f'.wf-dot[data-id="{sid}"]')
     page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
-    page.eval('freehandPanels.openPanel("taskPanel")')
-    page.wait_for("!!document.querySelector('.tp-refresh')")
-    click(page, '.tp-refresh')
-    enabled = "document.querySelectorAll('.tp-send:enabled').length"
-    page.wait_for(f"{enabled} === 2")
-    click(page, dot, button='right')
-    label = '排队执行' if stage == 'queued' else '跳到结束'
-    page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+    page.eval("setInput('已有草稿'); grow()")
+    board.post('move', id=sid, stage=stage)
     page.wait_for(f"view.state.workflow_stage === '{stage}'")
-    assert page.eval(enabled) == (0 if stage == 'queued' else 2)
+    click(page, '.wf-top-cell:last-child .wf-todos', button='right')
+    page.wait_for("!!document.querySelector('.tp-run')")
     button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(25) and [say('first')]
@@ -1822,15 +1828,17 @@ def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
         click(page, button)
         wait_until(lambda: board.fake.requests)
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
-        assert page.eval("document.querySelectorAll('.tp-send:disabled').length") == 2
-        assert page.eval("!document.querySelector('.tp-refresh').disabled")
+        click(page, '.tp-run')
+        page.wait_for("$('notice').textContent.includes('禁止输入')")
+        assert page.eval("[view.session, input.value]") == [sid, '已有草稿']
         review_screenshots(page, f'workflow-panel-{stage}-locked')
-        click(page, '.tp-card .btn:not(.tp-send)')
-        page.eval("document.querySelector('.tp-edit textarea').value = '保留编辑内容'")
+        click(page, '#notice .close')
         click(page, button)
-        page.wait_for(f"!$('input').disabled && {enabled} === 2")
-        assert page.eval("document.querySelector('.tp-edit textarea').value") == '保留编辑内容'
-        review_screenshots(page, f'workflow-panel-{stage}-paused')
+        page.wait_for("!$('input').disabled")
+        click(page, '.tp-run')
+        page.wait_for(f"input.value.includes('{item['id']}')")
+        assert page.eval("input.value.startsWith('已有草稿') && input.value.includes('执行区')")
+        assert board.task(sid)['stage'] == stage
     finally:
         release.set()
     assert len(board.fake.requests) == 1 and not page.exceptions
@@ -1886,31 +1894,28 @@ def test_queued_question_only_answers_a_blocking_tool(board, chrome_page, blocki
             c.interrupt()
 
 
-def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
-    from freehand import task_panel
-    from test_web_task_panel import open_task_panel
+@pytest.mark.parametrize('pinned', [False, True])
+def test_flow_conversation_has_no_private_task_tab_or_reply_branch(board, chrome_page, pinned):
     from repl_driver import wait_until
 
     sid = board.create()
+    if pinned:
+        board.post('pin', id=sid)
     c = board.client.hub.controller(sid)
     c.send('Plan')
     wait_until(lambda: not c.busy)
-    task_panel.Board(c.cwd / '.tasks').add([{'title': '检查排序'}])
     page = chrome_page
-    open_task_panel(page, sid, board.client)
-    page.wait_for("!!document.querySelector('#log .foot .act')")
+    start(page, board.client, sid)
+    page.eval("keep('freehand.panelTab', 'taskPanel'); freehandPanels.togglePanel()")
+    page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=flow]')")
     assert page.eval("document.querySelector('#log .foot [data-action=copy]').checkVisibility()")
     assert not page.eval("document.querySelector('#log .foot [data-action=branch]').checkVisibility()")
-    page.eval("qp('.tp-refresh').click()")
-    page.wait_for("!!qp('.tp-run')")
+    assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=taskPanel],.tp-refresh')")
+    page.eval("freehandWorkbench.open('taskPanel')")
+    assert not page.eval("!!document.querySelector('[data-section=taskPanel]')")
     board.client.hub.flag(sid, 'archived', True)
-    page.wait_for("view.state.archived && qp('.tp-run').disabled")
-    assert page.eval("!qp('.tp-refresh').disabled && !!document.querySelector('#log .foot [data-action=copy]')")
-    board.client.hub.flag(sid, 'archived', False)
-    page.wait_for("!view.state.archived && !qp('.tp-run').disabled")
-    page.eval("qp('.tp-run').click()")
-    page.wait_for("$('dialog').open")
-    assert not page.eval("!!document.querySelector('.tp-child')")
+    page.wait_for('view.state.archived')
+    assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=taskPanel]')")
     assert not page.exceptions
 
 
