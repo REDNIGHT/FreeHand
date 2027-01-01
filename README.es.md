@@ -265,12 +265,25 @@ repositorio local de Git o Mercurial. No hace falta cargar las conversaciones de
 - **Mejora**: Ordena por prioridad, actividad reciente o valor y dificultad. Cada tarjeta indica el progreso y la
   siguiente acción; el panel muestra el porcentaje total completado.
 - **Novedad**: Elige varias carpetas y pide a la IA que identifique las tareas nuevas. Se guardan en `.tasks/`
-  del árbol de trabajo. Confirma antes de ejecutarlas, con la opción de usar una conversación hija.
+  del árbol de trabajo.
+- **Reanudar una tarea**: La rama predeterminada (`local-dev`) pide confirmación. En la rama de desarrollo,
+  **Ejecutar** añade los datos de la tarea al borrador actual sin enviarlo ni crear una conversación hija.
 
 > **Ejemplo**: Dos de cinco tareas están completas. Una espera validación, las miniaturas van al 65 % y la última
 > depende de qué navegadores deben ser compatibles.
 
 ![Progreso global y estado de las tareas](docs/assets/rednight/tasks-en.png)
+
+<details>
+<summary>Rama predeterminada: ¿seguir en esta conversación o abrir una conversación hija?</summary>
+
+En una conversación normal, pulsa **Continuar** junto a **Responsive thumbnails** y revisa el árbol de trabajo
+y el progreso. Para tratar la tarea por separado, marca **Ejecutar en una nueva subconversación** antes de pulsar
+**Confirmar ejecución**. Si no marcas la casilla, la tarea continúa en la conversación actual.
+
+![Miniaturas al 65 % con la opción de conversación hija marcada](docs/assets/rednight/task-confirm-en.png)
+
+</details>
 
 ## 08 Tareas programadas
 

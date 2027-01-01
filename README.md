@@ -265,12 +265,24 @@ You can check the repository even when the project’s conversations are unloade
 - **Improved**: Sort by priority, recent activity or value and effort. Each card shows progress and the next
   action; the panel tracks overall completion.
 - **New**: Choose source folders and let AI identify new tasks. Tasks live in the worktree’s `.tasks/` directory.
-  Confirm before running a task, optionally in a child conversation.
+- **Resuming a task**: The default branch (`local-dev`) asks for confirmation. On the development branch,
+  **Run** appends task details to the current draft without sending it or creating a child conversation.
 
 > **Example**: Two of five tasks are complete. One awaits acceptance, thumbnails are 65% done and a browser
 > decision is blocking the last task.
 
 ![Overall completion and individual task states](docs/assets/rednight/tasks-en.png)
+
+<details>
+<summary>Default branch: Continue in this conversation or start a child conversation?</summary>
+
+In a regular chat, click **Continue** next to **Responsive thumbnails**. Check the worktree and progress.
+To keep the discussion separate, select **Run in a new child conversation** before clicking **Confirm run**.
+Leave it unchecked to continue in the current chat.
+
+![Thumbnails at 65% with the child conversation option selected](docs/assets/rednight/task-confirm-en.png)
+
+</details>
 
 ## 08 Scheduled tasks
 
