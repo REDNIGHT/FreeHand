@@ -599,6 +599,17 @@
   发现消息、末尾 JSON 代码块提取与完成状态/目录绑定守卫；`workflow.rs` 补置顶管理对话的 `flow doc`
   单例外提示与普通流会话提示。
 
+## 2027-01-02 01:33 拉取批次差异复刻记录（任务资料目录、流程文档编排与任务面板守卫）
+
+- [x] **C1** 对齐 `task_panel.py` 的目录配置与路由：新增 `task_folders.rs`，复刻工作树相对目录/原生选择器路径
+  校验、资料目录文本拆分与去重、`location` 并发更新守卫、`files` cwd 守卫、普通/工作流任务面板分流，以及
+  `discover` 可用/缺失目录分类与无可用目录报错。
+- [x] **C2** 对齐 `commands/flow_doc.py::operate`：`flow_doc.rs` 新增 `FlowDocOperation` 与 `plan_operation`，
+  按真值组合冲突写守卫、缺省文档列出目录、路径解析、版本校验与 Markdown 文本规范化。
+- [x] **C3** 对齐 `workflow.py::panel` / `task-counts` / `task-panel`：新增 `flow_task_panel.rs`，复刻面板动作分流、
+  `discover` 最新置顶管理者与工作树复核、`draft` 流顺序/阶段/cwd/父流守卫、`binding`/`refresh` 报告目录归属、
+  任务计数流 ID 过滤与错误状态映射。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
