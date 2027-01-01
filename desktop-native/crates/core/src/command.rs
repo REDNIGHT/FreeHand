@@ -1,7 +1,7 @@
-//! Slash commands, command tokens and the `/trim` pre-check — mirrors `web/command-chips.js` and `web/trim.js`.
+//! Slash commands, command tokens and composer input classification — mirrors `web/command-chips.js`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandToken {
@@ -11,14 +11,46 @@ pub struct CommandToken {
     pub end: usize,
 }
 
+/// Attributes painted on a draft mark chip. Quote chips become a clickable
+/// `span[role=button][aria-expanded=false]` (no `title`); command chips keep their plain text and
+/// expose the command kind only through the chip class/title tooltip model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandMarkAttributes {
+    pub title: Option<String>,
+    pub role: Option<&'static str>,
+    pub aria_expanded: Option<bool>,
+    pub tab_index: Option<i32>,
+    pub clickable: bool,
+}
+
+/// Quote/reference chip: no native title (the old `mark.title = token.raw` is gone), keyboard
+/// focusable button whose expanded state reflects the open detail popover.
+pub fn quote_mark_attributes(expanded: bool) -> CommandMarkAttributes {
+    CommandMarkAttributes {
+        title: None,
+        role: Some("button"),
+        aria_expanded: Some(expanded),
+        tab_index: Some(0),
+        clickable: true,
+    }
+}
+
+/// Command/skill chip: non-interactive text token, no title on the marks-layer chip.
+pub fn command_mark_attributes(_kind: &str) -> CommandMarkAttributes {
+    CommandMarkAttributes {
+        title: None,
+        role: None,
+        aria_expanded: None,
+        tab_index: None,
+        clickable: false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
     Message,
     Shell { command: String, share: bool },
     Command { name: String, text: String },
-    TrimAnalyze,
-    TrimConfirm,
-    TrimCancel,
 }
 
 /// Hide inline code and fenced code with spaces, keeping offsets identical (`commandProse`).
@@ -179,9 +211,10 @@ pub fn command_tokens(text: &str, kinds: &[(String, String)]) -> Vec<CommandToke
     tokens
 }
 
-/// Tokens a draft would run (`draftCommands`): skips shell prefixes and `/trim`.
+/// Tokens a draft would run (`draftCommands`): skips shell prefixes, and hides builtin `/wait`
+/// unless it is the whole first token.
 pub fn draft_commands(text: &str, commands: &[Value], net_skills: &[String]) -> Vec<CommandToken> {
-    if !text.contains('/') || text.trim_start().starts_with('!') || is_trim_command(text.trim()) {
+    if !text.contains('/') || text.trim_start().starts_with('!') {
         return Vec::new();
     }
     let mut kinds: Vec<(String, String)> = commands
@@ -189,9 +222,6 @@ pub fn draft_commands(text: &str, commands: &[Value], net_skills: &[String]) -> 
         .filter_map(|command| {
             let name = command.get("name")?.as_str()?.to_string();
             let kind = command.get("kind")?.as_str()?.to_string();
-            if name == "trim" && kind == "builtin" {
-                return None;
-            }
             Some((name, kind))
         })
         .collect();
@@ -222,28 +252,9 @@ pub fn mask_quotes(text: &str, quotes: &[(usize, usize)]) -> String {
     masked
 }
 
-pub fn is_trim_command(text: &str) -> bool {
-    let text = text.trim();
-    text.eq_ignore_ascii_case("/trim")
-        || text
-            .to_ascii_lowercase()
-            .strip_prefix("/trim")
-            .map(|rest| rest.starts_with(char::is_whitespace))
-            .unwrap_or(false)
-}
-
 /// Classify composer text the way `send()` dispatches it before any HTTP request.
 pub fn classify_input(text: &str, commands: &[String]) -> InputKind {
     let trimmed = text.trim();
-    if is_trim_command(trimmed) || trimmed == "确认裁剪" || trimmed == "取消裁剪" {
-        return if trimmed == "确认裁剪" {
-            InputKind::TrimConfirm
-        } else if trimmed == "取消裁剪" {
-            InputKind::TrimCancel
-        } else {
-            InputKind::TrimAnalyze
-        };
-    }
     if let Some(rest) = trimmed.strip_prefix("!!") {
         return InputKind::Shell {
             command: rest.trim().to_string(),
@@ -270,14 +281,6 @@ pub fn classify_input(text: &str, commands: &[String]) -> InputKind {
         }
     }
     InputKind::Message
-}
-
-/// Request body for `/trim` (analysis sends the command, confirm/cancel sends the saved plan).
-pub fn trim_payload(text: &str, plan: Option<&Value>) -> Value {
-    match plan {
-        Some(plan) => json!({"text": text, "plan": plan}),
-        None => json!({"text": text}),
-    }
 }
 
 /// Static English captions for built-in slash commands (`command-chips.js::commandNames`).
@@ -329,7 +332,6 @@ pub const COMMAND_NAMES: &[(&str, &str)] = &[
     ("/tdd", "Test-driven development"),
     ("/test", "Testing"),
     ("/test-review", "Test review"),
-    ("/trim", "Trim conversation"),
     ("/ui-polish", "UI polish"),
     ("/verify", "Verification"),
     ("/wait", "Wait"),
@@ -491,6 +493,7 @@ pub fn slash_suggestions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn command_names_detail_and_menu_header() {
@@ -574,10 +577,17 @@ mod tests {
             &["pdf".into()],
         );
         assert_eq!(draft.len(), 1);
+        // A builtin trim entry supplied by an old service is no longer special-cased away.
+        let old = draft_commands(
+            "/trim",
+            &[json!({"name": "trim", "kind": "builtin"})],
+            &[],
+        );
+        assert_eq!(old[0].name, "trim");
     }
 
     #[test]
-    fn classifies_shell_trim_and_commands() {
+    fn classifies_shell_and_commands() {
         let commands = vec!["/plan".to_string()];
         assert_eq!(
             classify_input("! ls -la", &commands),
@@ -595,18 +605,31 @@ mod tests {
         );
         assert!(matches!(classify_input("/plan now", &commands), InputKind::Command { .. }));
         assert_eq!(classify_input("/nope", &commands), InputKind::Message);
-        assert_eq!(classify_input("/TRIM", &commands), InputKind::TrimAnalyze);
-        assert_eq!(classify_input("确认裁剪", &commands), InputKind::TrimConfirm);
-        assert_eq!(classify_input("取消裁剪", &commands), InputKind::TrimCancel);
+        // Builtin /trim no longer exists: it is an ordinary unknown slash message.
+        assert_eq!(classify_input("/trim", &commands), InputKind::Message);
+        assert_eq!(classify_input("/TRIM now", &commands), InputKind::Message);
+        assert_eq!(classify_input("确认裁剪", &commands), InputKind::Message);
+        assert_eq!(classify_input("取消裁剪", &commands), InputKind::Message);
+        assert_eq!(command_name("/trim"), None);
     }
 
     #[test]
-    fn mask_quotes_keeps_length_and_trim_payload() {
+    fn mask_quotes_keeps_length() {
         assert_eq!(mask_quotes("hello /plan", &[(6, 11)]), "hello xxxxx");
-        assert_eq!(trim_payload("/trim", None), json!({"text": "/trim"}));
-        assert_eq!(
-            trim_payload("确认裁剪", Some(&json!({"keep": 1}))),
-            json!({"text": "确认裁剪", "plan": {"keep": 1}})
-        );
+    }
+
+    #[test]
+    fn mark_attributes_drop_title_and_make_quotes_clickable() {
+        let quote = quote_mark_attributes(false);
+        assert_eq!(quote.title, None);
+        assert_eq!(quote.role, Some("button"));
+        assert_eq!(quote.aria_expanded, Some(false));
+        assert_eq!(quote.tab_index, Some(0));
+        assert!(quote.clickable);
+        assert_eq!(quote_mark_attributes(true).aria_expanded, Some(true));
+        let command = command_mark_attributes("skill");
+        assert_eq!(command.title, None);
+        assert_eq!(command.role, None);
+        assert!(!command.clickable);
     }
 }

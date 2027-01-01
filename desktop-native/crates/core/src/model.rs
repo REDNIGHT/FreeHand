@@ -208,9 +208,11 @@ pub struct SessionState {
     #[serde(default)]
     pub questions: Value,
     #[serde(default)]
-    pub waterfall_stage: Option<String>,
+    pub workflow_stage: Option<String>,
     #[serde(default)]
-    pub waterfall_locked: bool,
+    pub workflow_locked: bool,
+    #[serde(default)]
+    pub workflow_pinned: bool,
     #[serde(default)]
     pub context_tokens: u64,
     #[serde(default)]

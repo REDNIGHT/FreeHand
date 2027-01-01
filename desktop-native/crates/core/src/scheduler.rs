@@ -397,9 +397,30 @@ pub fn bot_schedule_label(schedule: Option<&WakePlan>) -> String {
     }
 }
 
-/// `syncInput`: organize button disabled while memory is read-only or the waterfall stage locks input.
+/// `syncInput`: organize button disabled while memory is read-only or the workflow stage locks input.
 pub fn bot_sync_input_disabled(memory_read_only: bool, input_disabled: bool) -> bool {
     memory_read_only || input_disabled
+}
+
+/// `scheduler.js::lockReason`: an unpinned workflow conversation cannot schedule tasks; the
+/// manual input lock has separate editing/sending messages.
+pub fn scheduler_lock_reason(
+    workflow_stage: Option<&str>,
+    workflow_pinned: bool,
+    input_locked: bool,
+    editing: bool,
+) -> &'static str {
+    if workflow_stage.is_some_and(|stage| !stage.is_empty()) && !workflow_pinned {
+        return "Only pinned conversations can schedule tasks in a workflow.";
+    }
+    if !input_locked {
+        return "";
+    }
+    if editing {
+        "Scheduling is unavailable while sending is disabled."
+    } else {
+        "Sending disabled. Allow sending before re-enabling scheduled tasks."
+    }
 }
 
 /// Decide whether a state-driven bot title refresh applies.
@@ -470,6 +491,20 @@ mod tests {
         assert!(memory_size_text("abcd", 3, None).contains("Over limit"));
         assert!(memory_size_text("ab", 5, Some("abcd")).starts_with("Preview · 4 → 2 / 5"));
         assert!(bot_sync_input_disabled(true, false));
+        assert_eq!(
+            scheduler_lock_reason(Some("running"), false, false, false),
+            "Only pinned conversations can schedule tasks in a workflow."
+        );
+        assert_eq!(scheduler_lock_reason(Some("running"), true, false, false), "");
+        assert_eq!(
+            scheduler_lock_reason(Some("running"), true, true, true),
+            "Scheduling is unavailable while sending is disabled."
+        );
+        assert_eq!(
+            scheduler_lock_reason(None, false, true, false),
+            "Sending disabled. Allow sending before re-enabling scheduled tasks."
+        );
+        assert_eq!(scheduler_lock_reason(None, false, false, false), "");
         assert_eq!(bot_schedule_label(None), "Not set");
         assert_eq!(bot_title_refresh("old", Some("new")), "new");
         assert_eq!(bot_save_payload("duty", "x")["action"], "duty");

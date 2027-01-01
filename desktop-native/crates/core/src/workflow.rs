@@ -1,13 +1,15 @@
-//! Waterfall board logic from `web/waterfall.js`: lane updates, moves, worktree switching and the
-//! execution-message composer state. Rendering lives in the GPUI layer.
+//! Workflow board logic from `web/workflow.js` and `workflow.py`: lane updates, moves,
+//! worktree switching, execution-message composer state, run lifecycle and guards. Rendering
+//! lives in the GPUI layer; endpoints stay in `api::Service`.
 
-/// Folder/worktree glyph for waterfall worktree rows (formerly `folder`).
+/// Folder/worktree glyph for workflow worktree rows (formerly `folder`).
 pub const FOLDER_ICON: &str = "worktree";
 /// Mainline glyph shown on flow cards and the info drawer (`mainlineIcon` → `switchRef`).
 pub const MAINLINE_ICON: &str = "switchRef";
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const STAGE_ORDER: [&str; 7] = ["pinned", "prep", "queued", "running", "stopped", "done", "archive"];
 pub const FLOW_STAGES: [&str; 6] = ["prep", "queued", "running", "stopped", "done", "archive"];
@@ -50,8 +52,8 @@ impl FlowLane {
     }
 }
 
-/// `query(path)` for `/api/waterfall/flows`.
-pub fn waterfall_query(path: &str) -> String {
+/// `query(path)` for `/api/workflow/flows`.
+pub fn workflow_query(path: &str) -> String {
     format!("?path={}", url_encode(path))
 }
 
@@ -67,8 +69,8 @@ pub fn url_encode(text: &str) -> String {
     out
 }
 
-/// Project list shown in the waterfall sidebar; hidden when `hidden`.
-pub fn waterfall_projects(
+/// Project list shown in the workflow sidebar; hidden when `hidden`.
+pub fn workflow_projects(
     projects: &[Value],
     hidden: bool,
     path: Option<&str>,
@@ -192,7 +194,7 @@ fn python_truthy(value: &Value) -> bool {
     }
 }
 
-/// Validated result of `commands/flow.py::move_task` before `waterfall.change` saves the row.
+/// Validated result of `commands/flow.py::move_task` before `workflow.change` saves the row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveTaskPlan {
     pub stage: String,
@@ -202,7 +204,7 @@ pub struct MoveTaskPlan {
     pub run: Option<String>,
 }
 
-/// Pure port of `flow.py::move_task` plus the anchor guard from `waterfall.py::change`.
+/// Pure port of `flow.py::move_task` plus the anchor guard from `workflow.py::change`.
 /// `rows` is the flow's execution order (including archived rows when the caller passes them),
 /// `target_index` is the chosen unpinned non-archived task. Errors are the server's 409 messages.
 pub fn plan_task_move(rows: &[FlowRow], target_index: usize, data: &Value) -> Result<MoveTaskPlan, String> {
@@ -291,7 +293,7 @@ pub fn plan_task_move(rows: &[FlowRow], target_index: usize, data: &Value) -> Re
     Ok(MoveTaskPlan { stage: stage.to_string(), anchor, after, run })
 }
 
-/// Apply `waterfall.py::change`'s row ordering for a validated [`MoveTaskPlan`]: anchor placement
+/// Apply `workflow.py::change`'s row ordering for a validated [`MoveTaskPlan`]: anchor placement
 /// when present, otherwise stage-order insertion on a stage change or archived row, otherwise the
 /// row keeps its position (same-stage reorder without an anchor is rejected by `plan_task_move`).
 pub fn apply_task_move(
@@ -340,21 +342,20 @@ pub const FLOW_TURN_ERROR: &str = "Use an active desktop or web turn.";
 pub const FLOW_PAUSED_ERROR: &str = "This flow is not paused.";
 
 /// Guard from `flow.py::operate` for a pinned conversation managing its own flow:
-/// `flow_pinned_at && !archived && waterfall_stage == 'prep' && fid && flow matches fid`.
+/// `flow_pinned_at && !archived && workflow_stage == 'prep' && fid && flow matches fid`.
 pub fn manages_own_flow(
     flow_pinned_at: bool,
     archived: bool,
-    waterfall_stage: &str,
+    workflow_stage: &str,
     has_flow: bool,
     requested_flow_matches: bool,
 ) -> bool {
-    flow_pinned_at && !archived && waterfall_stage == "prep" && has_flow && requested_flow_matches
+    flow_pinned_at && !archived && workflow_stage == "prep" && has_flow && requested_flow_matches
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlowControlPlan {
     pub board_action: &'static str,
-    pub emit_waterfall_changed: bool,
 }
 
 /// `start`/`pause`/`resume` controls in `flow.py::operate`: only pinned flows with an active
@@ -381,7 +382,6 @@ pub fn plan_flow_control(
     }
     Ok(FlowControlPlan {
         board_action: if op == "pause" { "pause" } else { "start" },
-        emit_waterfall_changed: true,
     })
 }
 
@@ -391,8 +391,8 @@ pub fn move_payload(flow: &str, id: &str, stage: &str, anchor: &str, below_ancho
     json!({"action": "move", "flow": flow, "id": id, "stage": stage, "anchor": anchor, "after": after})
 }
 
-/// Action request body for `/api/waterfall/flows/{action}`.
-pub fn waterfall_action_payload(action: &str, project: &str, data: Value) -> Value {
+/// Action request body for `/api/workflow/flows/{action}`.
+pub fn workflow_action_payload(action: &str, project: &str, data: Value) -> Value {
     let mut body = data.as_object().cloned().unwrap_or_default();
     body.insert("path".into(), Value::String(project.to_string()));
     body.insert("action".into(), Value::String(action.to_string()));
@@ -461,12 +461,12 @@ pub fn describe_flow(flow: &FlowLane, mainline_branch: Option<&str>) -> Vec<(Str
 pub fn flow_info_rows(info: &FlowTaskInfo, pinned: bool) -> Vec<(String, String)> {
     let mut rows = Vec::new();
     let label = match info.stage.as_str() {
-        "pinned" => "Pinned",
+        "pinned" => "Pinned tasks",
         "prep" => "Prep",
-        "queued" => "Queued",
-        "running" => "Running",
+        "queued" => "Queue",
+        "running" => "Executing",
         "stopped" => "Stopped",
-        "done" => "Done",
+        "done" => "Finished",
         "archive" => "Archive",
         other => other,
     };
@@ -691,6 +691,421 @@ pub fn settle_returns_rows(pause: bool, waiting_for_idle: bool) -> bool {
     pause || !waiting_for_idle
 }
 
+/// Switching a member conversation's worktree is only done from Flow info.
+pub const FLOW_CHECKOUT: &str =
+    "Switch the entire flow from Flow info. 流内对话请在「流信息」中整体切换工作树。";
+pub const CHECKOUT_WRITE_ERROR: &str =
+    "Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。";
+pub const PREVIOUS_RUN_ERROR: &str =
+    "Wait for the previous run to finish. 请等待上次执行结束后再启动。";
+pub const CONFLICTS_ERROR: &str =
+    "Unresolved merge conflicts. 请先解决当前工作树中的合并冲突，再继续工作流。";
+pub const UNPINNED_WAIT_ERROR: &str = "工作流内仅置顶对话可使用 /wait。";
+pub const UNPINNED_DISPATCH_ERROR: &str = "工作流内仅置顶对话可发起调度。";
+pub const UNPINNED_SCHEDULER_ERROR: &str = "工作流内仅置顶对话可使用定时任务。";
+pub const PIN_ONLY_PREP_ERROR: &str = "Only prep conversations can be pinned. 只能置顶准备区的对话。";
+pub const UNPIN_WAIT_ERROR: &str = "请先撤回 /wait 等待消息，再取消置顶。";
+pub const PINNED_EDIT_ERROR: &str = "Pinned conversations do not run. 置顶对话不参与执行。";
+pub const PINNED_MOVE_ERROR: &str = "Unpin the conversation before moving it. 请先取消置顶再移动。";
+pub const FLOW_MANAGE_ERROR: &str = "Only a pinned conversation can manage its own flow.";
+pub const QUEUE_IDLE_ERROR: &str = "Wait until idle. 仅空闲或正在处理对话时可以排队。";
+pub const RUNNING_PREVIOUS_ERROR: &str =
+    "Wait for the turn to stop. 请等待当前回合停止后再继续。";
+pub const RUNNING_BUSY_ERROR: &str = "Conversation busy. 对话正忙。";
+pub const RESUME_STOPPED_ERROR: &str = "Resolve this interrupted task first. 请先处理已中断的排队对话：";
+pub const MANAGER_COMMANDS: [&str; 3] = ["wait", "dispatch", "worktree"];
+
+/// `is_unpinned_task(folder, info)`: a workflow task file without a pin timestamp.
+pub fn is_unpinned_task(has_task_file: bool, flow_pinned_at: bool) -> bool {
+    has_task_file && !flow_pinned_at
+}
+
+/// Error raised when a non-pinned task invokes one of the builtin manager commands.
+pub fn manager_command_denied(name: &str) -> Option<String> {
+    MANAGER_COMMANDS
+        .contains(&name)
+        .then(|| format!("工作流内仅置顶对话可使用 /{name}。"))
+}
+
+/// `server.commands(..., for_send=False)`: the menu hides builtin manager commands for unpinned tasks;
+/// the send path receives the full command table and checks the expanded invocation separately.
+pub fn filter_manager_commands(commands: &[Value], unpinned: bool, for_send: bool) -> Vec<Value> {
+    if !unpinned || for_send {
+        return commands.to_vec();
+    }
+    commands
+        .iter()
+        .filter(|command| {
+            let builtin = command.get("kind").and_then(Value::as_str) == Some("builtin");
+            let name = command.get("name").and_then(Value::as_str).unwrap_or("");
+            !(builtin && MANAGER_COMMANDS.contains(&name))
+        })
+        .cloned()
+        .collect()
+}
+
+/// `workflow.js` calls every action with a panel-stable `client` id so the originating board can
+/// ignore its own `workflow_changed` broadcast.
+pub fn workflow_action_request(action: &str, project: &str, client: &str, data: Value) -> Value {
+    let mut body = workflow_action_payload(action, project, data);
+    if let Some(object) = body.as_object_mut() {
+        object.insert("client".into(), Value::String(client.to_string()));
+    }
+    body
+}
+
+/// `tasksChanged({id, project, client})` plan: refresh the open task first, then decide whether the
+/// board reloads. Watching boards ignore unrelated task pings; own broadcasts are skipped.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TasksChangedPlan {
+    pub refresh_task: bool,
+    pub load: bool,
+}
+
+pub fn tasks_changed_plan(
+    task_id: Option<&str>,
+    project: Option<&str>,
+    client: Option<&str>,
+    path: &str,
+    current_session: &str,
+    sender: &str,
+    any_watching: bool,
+) -> TasksChangedPlan {
+    let id = task_id.filter(|id| !id.is_empty());
+    let refresh_task = id.is_some_and(|id| id == current_session);
+    if project != Some(path) || client == Some(sender) {
+        return TasksChangedPlan { refresh_task, load: false };
+    }
+    if id.is_none() && any_watching {
+        return TasksChangedPlan { refresh_task, load: false };
+    }
+    TasksChangedPlan { refresh_task, load: true }
+}
+
+/// `Workflow.notify(path, tree=None, client=None)`: every flow stream wakes for the path; only an
+/// explicit non-edit action relays `workflow_changed` to open project conversations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowNotifyPlan {
+    pub path: String,
+    pub broadcast_changed: bool,
+    pub client: Option<String>,
+}
+
+pub fn workflow_notify_plan(action: &str, path: &str, client: Option<&str>, has_tree: bool) -> WorkflowNotifyPlan {
+    WorkflowNotifyPlan {
+        path: path.to_string(),
+        broadcast_changed: has_tree && action != "edit",
+        client: client.map(str::to_string),
+    }
+}
+
+pub fn workflow_changed_event(project: &str, client: Option<&str>) -> Value {
+    json!({"type": "workflow_changed", "project": project, "client": client})
+}
+
+/// `ActiveFlow(worktree, sid=None)`: the worktree stays in use while waiting for the queue head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveFlow {
+    pub worktree: String,
+    #[serde(default)]
+    pub sid: Option<String>,
+}
+
+/// In-memory active-flow table (`Workflow.active` + `pending`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveFlows {
+    pub active: BTreeMap<String, ActiveFlow>,
+    pub pending: BTreeSet<String>,
+}
+
+impl ActiveFlows {
+    pub fn start(&mut self, fid: &str, worktree: &str) -> ActiveFlow {
+        let flow = ActiveFlow { worktree: worktree.to_string(), sid: None };
+        self.active.insert(fid.to_string(), flow.clone());
+        flow
+    }
+
+    pub fn set_sid(&mut self, fid: &str, sid: Option<&str>) -> Option<&ActiveFlow> {
+        let flow = self.active.get_mut(fid)?;
+        flow.sid = sid.map(str::to_string);
+        Some(flow)
+    }
+
+    pub fn remove(&mut self, fid: &str) -> Option<ActiveFlow> {
+        self.active.remove(fid)
+    }
+
+    pub fn close(&mut self) {
+        self.active.clear();
+        self.pending.clear();
+    }
+
+    pub fn uses_worktree(&self, root: &str) -> bool {
+        let worktrees: Vec<String> = self.active.values().map(|flow| flow.worktree.clone()).collect();
+        uses_worktree(&worktrees, root)
+    }
+
+    pub fn for_session(&self, sid: &str) -> Option<(&str, &ActiveFlow)> {
+        self.active
+            .iter()
+            .find(|(_, flow)| flow.sid.as_deref() == Some(sid))
+            .map(|(fid, flow)| (fid.as_str(), flow))
+    }
+}
+
+/// `flow.py::operate` control result `{flow, active, running}`.
+pub fn flow_control_result(fid: &str, running: Option<&ActiveFlow>) -> Value {
+    json!({"flow": fid, "active": running.is_some(), "running": running})
+}
+
+/// `notify_inputs`: the checkout notice is sent to every listening conversation whose workdir is
+/// under the flow worktree, not just members (ordinary chats can have the Git panel open).
+pub fn notify_checkout_targets(
+    worktree: &str,
+    running: bool,
+    listeners: &[(String, String)],
+) -> Vec<(String, Value)> {
+    let root = std::path::Path::new(worktree);
+    listeners
+        .iter()
+        .filter(|(_, workdir)| std::path::Path::new(workdir).starts_with(root))
+        .map(|(sid, _)| {
+            (
+                sid.clone(),
+                json!({"type": "workflow_checkout", "root": worktree, "active": running}),
+            )
+        })
+        .collect()
+}
+
+/// Child notices from `notify_inputs`: queued children learn whether sending is locked by `held`;
+/// done children learn whether their flow is currently running.
+pub fn child_input_notice(stage: Option<&str>, held: bool, running: bool) -> Option<Value> {
+    match stage {
+        Some("queued") => Some(json!({"type": "workflow_queue", "locked": !held})),
+        Some("done") => Some(json!({"type": "workflow", "stage": "done", "locked": running})),
+        _ => None,
+    }
+}
+
+pub fn notify_inputs_running(held: bool, active_contains_flow: bool) -> bool {
+    !held && active_contains_flow
+}
+
+/// `input_locked(c)`: done is locked while its flow is active; queued while its flow is not held;
+/// running always. Prep/stopped have no implicit lock.
+pub fn input_locked(stage: Option<&str>, flow_active: bool, held: bool) -> bool {
+    match stage {
+        Some("done") => flow_active,
+        Some("queued") => !held,
+        Some("running") => true,
+        _ => false,
+    }
+}
+
+/// `stop_reason(status, detail)`: replied/done means finish cleanly (`None`); cancel/interrupted
+/// becomes `interrupted`, everything else `failed` with detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowStop {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+pub fn stop_reason(status: Option<&str>, detail: &str) -> Option<WorkflowStop> {
+    if matches!(status, Some("replied" | "done")) {
+        return None;
+    }
+    let reason = if matches!(status, None | Some("interrupted" | "cancelled")) {
+        "interrupted"
+    } else {
+        "failed"
+    };
+    Some(WorkflowStop { reason: reason.into(), detail: Some(detail.to_string()) })
+}
+
+/// `recorded_stop(c, row)`: a workbench marker counts only when it is at or after `started_at`;
+/// an older marker (from a previous execution) is reported as a `restart`.
+pub fn recorded_stop(
+    started_at: Option<f64>,
+    marker_time: f64,
+    outcome: Option<&str>,
+    summary: &str,
+) -> Option<WorkflowStop> {
+    if started_at.is_some_and(|started| marker_time >= started) {
+        stop_reason(outcome, summary)
+    } else {
+        Some(WorkflowStop { reason: "restart".into(), detail: None })
+    }
+}
+
+pub fn recover_running_should_finish(row_stage: &str, waiting_for_idle: bool) -> bool {
+    row_stage == "running" && !waiting_for_idle
+}
+
+/// `flow.py::operate` control guard: only the pinned, active prep conversation can manage its flow.
+pub fn flow_manage_guard(pinned: bool, archived: bool, stage: Option<&str>) -> Result<(), &'static str> {
+    if pinned && !archived && stage == Some("prep") {
+        Ok(())
+    } else {
+        Err(FLOW_MANAGE_ERROR)
+    }
+}
+
+/// `advance(start=True)` checks: no visible running task, then no unresolved merge conflicts.
+pub fn advance_running_guard(visible_stages: &[&str]) -> Result<(), &'static str> {
+    if visible_stages.contains(&"running") {
+        Err(PREVIOUS_RUN_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+pub fn advance_conflict_guard(unresolved: bool) -> Result<(), &'static str> {
+    if unresolved {
+        Err(CONFLICTS_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+/// `ready`: wait/shell always make the conversation busy; waiting-for-idle blocks explicit start
+/// with the busy error, and blocks automatic handoff by returning false.
+pub fn ready_busy_error(title_or_id: &str, has_wait: bool, has_shell: bool) -> Option<String> {
+    if has_wait || has_shell {
+        let busy = format!("Conversation busy. 对话正忙，请稍后再试：{title_or_id}");
+        Some(busy)
+    } else {
+        None
+    }
+}
+
+pub fn ready_waiting_decision(start: bool, waiting_for_idle: bool, waiting: bool) -> Result<bool, String> {
+    if waiting_for_idle || waiting {
+        if start {
+            let busy = format!("Conversation busy. 对话正忙，请稍后再试：{{title}}");
+            Err(busy)
+        } else {
+            Ok(false)
+        }
+    } else {
+        Ok(true)
+    }
+}
+
+/// Entering running: busy turns reuse `asked_at`; idle starts use the current time.
+pub fn running_started_at(busy: bool, asked_at: Option<f64>, now: f64) -> Option<f64> {
+    Some(if busy { asked_at.unwrap_or(now) } else { now })
+}
+
+/// `change(..., stage='running')` into a running row from another stage writes `started_at`; moving
+/// the existing running row never rewrites it because `row.stage != stage` is false.
+pub fn change_started_at(row_stage: &str, target_stage: &str, busy: bool, asked_at: Option<f64>, now: f64) -> Option<f64> {
+    (row_stage != target_stage && target_stage == "running")
+        .then(|| running_started_at(busy, asked_at, now))
+        .flatten()
+}
+
+pub fn queue_idle_guard(
+    stopping: bool,
+    elsewhere: bool,
+    locked_elsewhere: bool,
+    wait_message: bool,
+    shell_proc: bool,
+) -> Result<(), &'static str> {
+    if stopping || elsewhere || locked_elsewhere || wait_message || shell_proc {
+        Err(QUEUE_IDLE_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+/// `advance` controller lock checks before sending the task prompt.
+pub fn advance_send_guard(stopping: bool, resuming: bool, busy: bool, elsewhere: bool) -> Result<(), &'static str> {
+    if stopping {
+        return Err(RUNNING_PREVIOUS_ERROR);
+    }
+    if (!resuming && busy) || elsewhere {
+        return Err(RUNNING_BUSY_ERROR);
+    }
+    Ok(())
+}
+
+pub fn interrupted_task_error(title_or_id: &str) -> String {
+    format!("{RESUME_STOPPED_ERROR}{title_or_id}")
+}
+
+/// `control.py::send` guard routing: a running flow handoff only checks the input mode so merge
+/// handoffs can continue; other workflow/resume/queue sends use the full input check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendGuardRoute {
+    None,
+    InputModeOnly,
+    CheckInput,
+}
+
+pub fn send_guard_route(
+    workflow_stage: Option<&str>,
+    has_flow_handoff: bool,
+    has_resume: bool,
+    has_queue_id: bool,
+) -> SendGuardRoute {
+    if workflow_stage == Some("running") && has_flow_handoff {
+        return SendGuardRoute::InputModeOnly;
+    }
+    if workflow_stage.is_some() || has_resume || has_queue_id {
+        SendGuardRoute::CheckInput
+    } else {
+        SendGuardRoute::None
+    }
+}
+
+/// `workflow_checkout.switch`: every member (including archived) must withdraw `/wait` first.
+pub fn checkout_switch_wait_error(members: &[(String, String, bool)]) -> Option<String> {
+    members.iter().find(|(_, _, has_wait)| *has_wait).map(|(sid, title, _)| {
+        let name = if title.trim().is_empty() { sid.as_str() } else { title.as_str() };
+        format!("Withdraw /wait before switching. 请先撤回等待消息：{name}")
+    })
+}
+
+/// `Workflow.task_action` pin/unpin/edit/move guards.
+pub fn pin_guard(stage: &str, archived: bool) -> Result<(), &'static str> {
+    if stage == "prep" && !archived {
+        Ok(())
+    } else {
+        Err(PIN_ONLY_PREP_ERROR)
+    }
+}
+
+pub fn unpin_guard(has_wait_message: bool) -> Result<(), &'static str> {
+    if has_wait_message {
+        Err(UNPIN_WAIT_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+pub fn edit_pinned_guard(pinned: bool) -> Result<(), &'static str> {
+    if pinned {
+        Err(PINNED_EDIT_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+pub fn move_pinned_guard(sid_pinned: bool, anchor_pinned: bool) -> Result<(), &'static str> {
+    if sid_pinned || anchor_pinned {
+        Err(PINNED_MOVE_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+/// `Workflow.fail`: keep a visible problem string for the flow.
+pub fn fail_problem(message: &str) -> Value {
+    json!({"error": message})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -871,7 +1286,7 @@ mod tests {
     }
 
     #[test]
-    fn task_move_applies_anchor_and_stage_order_like_waterfall_change() {
+    fn task_move_applies_anchor_and_stage_order_like_workflow_change() {
         let rows = vec![
             FlowRow { id: "a".into(), stage: "queued".into(), title: "A".into() },
             FlowRow { id: "b".into(), stage: "queued".into(), title: "B".into() },
@@ -940,11 +1355,11 @@ mod tests {
         assert!(!manages_own_flow(true, false, "prep", true, false));
         assert_eq!(
             plan_flow_control("start", true, true, false, false),
-            Ok(FlowControlPlan { board_action: "start", emit_waterfall_changed: true })
+            Ok(FlowControlPlan { board_action: "start" })
         );
         assert_eq!(
             plan_flow_control("pause", true, true, false, false),
-            Ok(FlowControlPlan { board_action: "pause", emit_waterfall_changed: true })
+            Ok(FlowControlPlan { board_action: "pause" })
         );
         assert_eq!(
             plan_flow_control("resume", true, true, true, false).unwrap().board_action,
@@ -1054,7 +1469,7 @@ mod tests {
 
     #[test]
     fn payloads_and_info() {
-        let body = waterfall_action_payload("switch", "/p", json!({"x": 1}));
+        let body = workflow_action_payload("switch", "/p", json!({"x": 1}));
         assert_eq!(body["path"], "/p");
         assert_eq!(body["action"], "switch");
         assert_eq!(body["x"], 1);
@@ -1072,5 +1487,163 @@ mod tests {
             ..Default::default()
         };
         assert!(flow_info_rows(&info, false).iter().any(|(k, v)| k == "Status" && v.contains("reply")));
+    }
+    #[test]
+    fn workflow_events_and_tasks_changed_plan() {
+        let body = workflow_action_request("move", "/p", "client-1", json!({"id": "t"}));
+        assert_eq!(body["client"], "client-1");
+        assert_eq!(body["action"], "move");
+        assert_eq!(body["path"], "/p");
+        let sender = "client-1";
+        let plan = tasks_changed_plan(Some("me"), Some("/p"), Some(sender), "/p", "me", sender, false);
+        assert_eq!(plan, TasksChangedPlan { refresh_task: true, load: false });
+        let plan = tasks_changed_plan(Some("other"), Some("/p"), Some("client-2"), "/p", "me", sender, false);
+        assert_eq!(plan, TasksChangedPlan { refresh_task: false, load: true });
+        let plan = tasks_changed_plan(Some("other"), Some("/q"), Some("client-2"), "/p", "me", sender, true);
+        assert_eq!(plan, TasksChangedPlan { refresh_task: false, load: false });
+        // An unrelated task change while watching is ignored; no watching board reloads.
+        let plan = tasks_changed_plan(None, Some("/p"), None, "/p", "me", sender, true);
+        assert!(!plan.load);
+        let plan = tasks_changed_plan(None, Some("/p"), None, "/p", "me", sender, false);
+        assert!(plan.load);
+        assert_eq!(tasks_changed_plan(Some("me"), Some("/p"), None, "/p", "me", sender, false).refresh_task, true);
+        assert_eq!(tasks_changed_plan(Some(""), Some("/p"), None, "/p", "me", sender, false).refresh_task, false);
+        assert_eq!(workflow_notify_plan("edit", "/p", Some("c"), true).broadcast_changed, false);
+        assert_eq!(workflow_notify_plan("move", "/p", Some("c"), true).broadcast_changed, true);
+        assert_eq!(workflow_notify_plan("options", "/p", None, false).broadcast_changed, false);
+        assert_eq!(workflow_changed_event("/p", Some("c"))["type"], "workflow_changed");
+        assert_eq!(workflow_changed_event("/p", Some("c"))["client"], "c");
+    }
+
+    #[test]
+    fn active_flows_checkout_notices_and_input_locks() {
+        let mut flows = ActiveFlows::default();
+        flows.start("f", "/w");
+        assert!(flows.uses_worktree("/w"));
+        assert!(!flows.uses_worktree("/w/.wt/a"));
+        assert!(!flows.uses_worktree("/x"));
+        assert_eq!(flows.active["f"].sid, None);
+        flows.set_sid("f", Some("s1"));
+        assert_eq!(flows.for_session("s1").unwrap().0, "f");
+        flows.close();
+        assert!(flows.active.is_empty() && flows.pending.is_empty());
+
+        let listeners = vec![
+            ("c1".to_string(), "/w".to_string()),
+            ("c2".to_string(), "/w/.wt/a".to_string()),
+            ("c3".to_string(), "/other".to_string()),
+        ];
+        let targets = notify_checkout_targets("/w", true, &listeners);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].0, "c1");
+        assert_eq!(targets[0].1, json!({"type": "workflow_checkout", "root": "/w", "active": true}));
+        assert_eq!(child_input_notice(Some("queued"), false, true), Some(json!({"type": "workflow_queue", "locked": true})));
+        assert_eq!(child_input_notice(Some("queued"), true, true), Some(json!({"type": "workflow_queue", "locked": false})));
+        assert_eq!(
+            child_input_notice(Some("done"), false, true),
+            Some(json!({"type": "workflow", "stage": "done", "locked": true}))
+        );
+        assert_eq!(child_input_notice(Some("running"), false, true), None);
+        assert!(notify_inputs_running(false, true));
+        assert!(!notify_inputs_running(true, true));
+        assert!(input_locked(Some("running"), false, true));
+        assert!(input_locked(Some("done"), true, false));
+        assert!(!input_locked(Some("done"), false, false));
+        assert!(input_locked(Some("queued"), false, false));
+        assert!(!input_locked(Some("queued"), false, true));
+        assert!(!input_locked(Some("prep"), true, true));
+
+        let running = ActiveFlow { worktree: "/w".into(), sid: Some("s2".into()) };
+        let result = flow_control_result("f", Some(&running));
+        assert_eq!(result["active"], true);
+        assert_eq!(result["running"]["sid"], "s2");
+        assert_eq!(flow_control_result("f", None)["active"], false);
+    }
+
+    #[test]
+    fn stop_reason_recorded_stop_and_guards() {
+        assert_eq!(stop_reason(Some("replied"), "ok"), None);
+        assert_eq!(stop_reason(Some("done"), "ok"), None);
+        assert_eq!(stop_reason(Some("cancelled"), "x").unwrap().reason, "interrupted");
+        assert_eq!(stop_reason(None, "x").unwrap(), WorkflowStop { reason: "interrupted".into(), detail: Some("x".into()) });
+        assert_eq!(stop_reason(Some("failed"), "boom").unwrap().reason, "failed");
+        assert_eq!(stop_reason(Some("failed"), "boom").unwrap().detail.as_deref(), Some("boom"));
+        assert_eq!(recorded_stop(None, 999.0, Some("failed"), "x").unwrap().reason, "restart");
+        assert_eq!(recorded_stop(Some(100.0), 99.0, Some("failed"), "x").unwrap().reason, "restart");
+        assert_eq!(recorded_stop(Some(100.0), 100.0, Some("failed"), "x").unwrap().detail.as_deref(), Some("x"));
+        assert_eq!(recorded_stop(Some(100.0), 101.0, Some("replied"), "x"), None);
+        assert!(recover_running_should_finish("running", false));
+        assert!(!recover_running_should_finish("running", true));
+        assert!(!recover_running_should_finish("queued", false));
+
+        assert_eq!(advance_running_guard(&["queued", "done"]), Ok(()));
+        assert_eq!(advance_running_guard(&["running"]), Err(PREVIOUS_RUN_ERROR));
+        assert_eq!(advance_conflict_guard(false), Ok(()));
+        assert_eq!(advance_conflict_guard(true), Err(CONFLICTS_ERROR));
+        assert!(ready_busy_error("Task", true, false).unwrap().contains("Task"));
+        assert!(ready_busy_error("Task", false, false).is_none());
+        assert_eq!(ready_waiting_decision(false, true, false), Ok(false));
+        assert!(ready_waiting_decision(true, true, false).is_err());
+        assert_eq!(running_started_at(true, Some(5.0), 10.0), Some(5.0));
+        assert_eq!(running_started_at(false, Some(5.0), 10.0), Some(10.0));
+        assert_eq!(change_started_at("queued", "running", true, Some(5.0), 10.0), Some(5.0));
+        assert_eq!(change_started_at("running", "running", false, None, 10.0), None);
+        assert_eq!(change_started_at("running", "done", false, None, 10.0), None);
+        assert_eq!(queue_idle_guard(false, false, false, false, false), Ok(()));
+        assert_eq!(queue_idle_guard(false, false, false, true, false), Err(QUEUE_IDLE_ERROR));
+        assert_eq!(advance_send_guard(true, false, false, false), Err(RUNNING_PREVIOUS_ERROR));
+        assert_eq!(advance_send_guard(false, true, true, false), Ok(()));
+        assert_eq!(advance_send_guard(false, false, true, false), Err(RUNNING_BUSY_ERROR));
+        assert_eq!(advance_send_guard(false, false, false, true), Err(RUNNING_BUSY_ERROR));
+        assert_eq!(interrupted_task_error("T"), format!("{RESUME_STOPPED_ERROR}T"));
+        assert_eq!(send_guard_route(Some("running"), true, false, false), SendGuardRoute::InputModeOnly);
+        assert_eq!(send_guard_route(Some("running"), false, false, false), SendGuardRoute::CheckInput);
+        assert_eq!(send_guard_route(None, false, true, false), SendGuardRoute::CheckInput);
+        assert_eq!(send_guard_route(None, false, false, true), SendGuardRoute::CheckInput);
+        assert_eq!(send_guard_route(None, false, false, false), SendGuardRoute::None);
+        let members = vec![("s1".to_string(), "T1".to_string(), true), ("s2".to_string(), "".to_string(), true)];
+        assert_eq!(
+            checkout_switch_wait_error(&members).unwrap(),
+            "Withdraw /wait before switching. 请先撤回等待消息：T1"
+        );
+        assert_eq!(
+            checkout_switch_wait_error(&[("s2".to_string(), "".to_string(), true)]).unwrap(),
+            "Withdraw /wait before switching. 请先撤回等待消息：s2"
+        );
+        assert_eq!(checkout_switch_wait_error(&[( "s".into(), "T".into(), false)]), None);
+    }
+
+    #[test]
+    fn unpinned_permissions_and_task_action_guards() {
+        assert!(is_unpinned_task(true, false));
+        assert!(!is_unpinned_task(true, true));
+        assert!(!is_unpinned_task(false, false));
+        let commands = vec![
+            json!({"name":"wait","kind":"builtin"}),
+            json!({"name":"dispatch","kind":"builtin"}),
+            json!({"name":"worktree","kind":"skill"}),
+            json!({"name":"new","kind":"builtin"}),
+        ];
+        let menu = filter_manager_commands(&commands, true, false);
+        assert_eq!(menu.len(), 2);
+        assert_eq!(menu[0]["name"], "worktree");
+        assert_eq!(filter_manager_commands(&commands, true, true).len(), 4);
+        assert_eq!(filter_manager_commands(&commands, false, false).len(), 4);
+        assert_eq!(manager_command_denied("wait").unwrap(), UNPINNED_WAIT_ERROR);
+        assert_eq!(manager_command_denied("dispatch").unwrap(), "工作流内仅置顶对话可使用 /dispatch。");
+        assert_eq!(UNPINNED_DISPATCH_ERROR, "工作流内仅置顶对话可发起调度。");
+        assert_eq!(manager_command_denied("worktree").unwrap(), "工作流内仅置顶对话可使用 /worktree。");
+        assert_eq!(manager_command_denied("new"), None);
+        assert_eq!(flow_manage_guard(true, false, Some("prep")), Ok(()));
+        assert_eq!(flow_manage_guard(true, true, Some("prep")), Err(FLOW_MANAGE_ERROR));
+        assert_eq!(flow_manage_guard(true, false, Some("done")), Err(FLOW_MANAGE_ERROR));
+        assert_eq!(pin_guard("prep", false), Ok(()));
+        assert_eq!(pin_guard("prep", true), Err(PIN_ONLY_PREP_ERROR));
+        assert_eq!(pin_guard("running", false), Err(PIN_ONLY_PREP_ERROR));
+        assert_eq!(unpin_guard(true), Err(UNPIN_WAIT_ERROR));
+        assert_eq!(edit_pinned_guard(true), Err(PINNED_EDIT_ERROR));
+        assert_eq!(edit_pinned_guard(false), Ok(()));
+        assert_eq!(move_pinned_guard(false, true), Err(PINNED_MOVE_ERROR));
+        assert_eq!(move_pinned_guard(false, false), Ok(()));
     }
 }

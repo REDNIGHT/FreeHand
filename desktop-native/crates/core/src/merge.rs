@@ -979,18 +979,80 @@ fn js_display(value: Option<&Value>) -> String {
 }
 
 /// `showHandoff(result)`: toast text when a merge/transfer was handed off to AI, else `None`.
-pub fn handoff_message(result: &Value) -> Option<String> {
-    if crate::checkout::js_truthy(result.get("handoff")) {
-        if result.get("handoff").and_then(Value::as_str) == Some("queued") {
-            Some("Merge failed. Queued for AI.".to_string())
-        } else {
-            Some("Merge failed. Sent to AI.".to_string())
+/// `checkoutReceipt`: plain-text rendering of a workspace receipt (`title from arrow to detail`).
+pub fn checkout_receipt(title: &str, from: &str, arrow: &str, to: &str, detail: &str) -> String {
+    let title = title.trim_end_matches('：').trim_end_matches(':');
+    let mut out = format!("{title}: ");
+    if !from.is_empty() {
+        out.push_str(from);
+        out.push(' ');
+        out.push_str(arrow);
+        out.push(' ');
+        out.push_str(to);
+    }
+    if !detail.is_empty() {
+        if !detail.starts_with(char::is_whitespace) && !detail.starts_with('·') && !detail.starts_with('(') {
+            out.push(' ');
         }
+        out.push_str(detail);
+    }
+    out
+}
+
+/// `remoteResultNote({action,status,local,remote,total})`: the exact title/detail wording for a
+/// successful or failed remote pull/push receipt.
+pub fn remote_result_note(transfer: &Value) -> String {
+    let pull = transfer.get("action").and_then(Value::as_str) == Some("pull");
+    let arrow = if pull { "←" } else { "→" };
+    let local = transfer.get("local").and_then(Value::as_str).unwrap_or("");
+    let remote = transfer.get("remote").and_then(Value::as_str).unwrap_or("");
+    let status = transfer.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "ok" {
+        let title = if pull { "Pull successful" } else { "Push successful" };
+        let detail = match transfer.get("total").and_then(Value::as_u64) {
+            Some(1) => " (1 commit)".to_string(),
+            Some(total) => format!(" ({total} commits)"),
+            None => String::new(),
+        };
+        return checkout_receipt(title, local, arrow, remote, &detail);
+    }
+    let title = if pull { "Pull failed" } else { "Push failed" };
+    let detail = match status {
+        "changed" => "Branch or remote changed. Review it again.",
+        "handoff" => " · Integration needed. Sent to AI.",
+        "deliveryError" => " · Integration needed. AI handoff failed.",
+        _ => "Check the working directory and remote.",
+    };
+    checkout_receipt(title, local, arrow, remote, detail)
+}
+
+pub fn handoff_message(result: &Value) -> Option<String> {
+    handoff_message_from(result, "")
+}
+
+/// `showHandoff(result, source)`: with a source prefix the wording names the original conversation;
+/// without one it keeps the legacy `Merge failed...` wording.
+pub fn handoff_message_from(result: &Value, source: &str) -> Option<String> {
+    if crate::checkout::js_truthy(result.get("handoff")) {
+        let queued = result.get("handoff").and_then(Value::as_str) == Some("queued");
+        Some(if !source.is_empty() {
+            if queued {
+                format!("{source}Queued for AI in the original conversation.")
+            } else {
+                format!("{source}Sent to AI in the original conversation.")
+            }
+        } else if queued {
+            "Merge failed. Queued for AI.".to_string()
+        } else {
+            "Merge failed. Sent to AI.".to_string()
+        })
     } else if crate::checkout::js_truthy(result.get("deliveryError")) {
-        Some(format!(
-            "Merge failed. AI handoff failed: {}",
-            js_display(result.get("deliveryError"))
-        ))
+        let detail = js_display(result.get("deliveryError"));
+        Some(if !source.is_empty() {
+            format!("{source}AI handoff failed: {detail}")
+        } else {
+            format!("Merge failed. AI handoff failed: {detail}")
+        })
     } else {
         None
     }
@@ -1366,6 +1428,92 @@ pub fn mainline_transfer_receipt(
         }
     }
     Some(Value::Object(transfer))
+}
+
+/// Progress model for the mainline remote row (`remoteJobs` + `actionsBusy`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteJobs {
+    jobs: std::collections::BTreeMap<String, &'static str>,
+    pub actions_busy: bool,
+}
+
+impl RemoteJobs {
+    pub fn begin_check(&mut self, place: &str) {
+        self.jobs.insert(place.to_string(), "Checking connection…");
+    }
+
+    pub fn begin_transfer(&mut self, place: &str, pull: bool) {
+        self.jobs.insert(place.to_string(), if pull { "Pulling…" } else { "Pushing…" });
+    }
+
+    /// `finally`: clear progress for the place and report whether the current place should redraw.
+    pub fn finish(&mut self, place: &str, current_place: &str) -> bool {
+        self.jobs.remove(place);
+        place == current_place
+    }
+
+    /// `draw`: keep the progress chip across redraws and disable the primary anchor while busy.
+    pub fn anchor_disabled(&self, place: &str) -> bool {
+        self.actions_busy || self.jobs.contains_key(place)
+    }
+
+    pub fn anchor_busy(&self, place: &str) -> bool {
+        self.jobs.contains_key(place)
+    }
+
+    pub fn progress(&self, place: &str) -> Option<&'static str> {
+        self.jobs.get(place).copied()
+    }
+}
+
+/// Success toast after a confirmed transfer: `${Pulled|Pushed} · ${route}${count}`.
+pub fn remote_success_toast(pull: bool, route: &str, total: Option<u64>) -> String {
+    let count = match total {
+        Some(1) => " (1 commit)".to_string(),
+        Some(total) => format!(" ({total} commits)"),
+        None => String::new(),
+    };
+    format!("{} · {route}{count}", if pull { "Pulled" } else { "Pushed" })
+}
+
+/// Error toast with the source prefix restored before rethrowing.
+pub fn remote_error_toast(source: &str, message: &str) -> String {
+    format!("{source}{message}")
+}
+
+/// After a successful transfer only the same place refreshes (`refresh({pr: false})`); after a
+/// handoff the menu closes only when the place is unchanged and the row is still connected.
+pub fn remote_post_transfer_resync(after_place: &str, current_place: &str, connected: bool) -> bool {
+    after_place == current_place && connected
+}
+
+/// `merge_target.operate` / `hg_merge_target.operate` checkout guard ordering: a diverged
+/// incoming/outgoing merge first guards the source checkout; an outgoing merge also guards the
+/// destination worktree when one is registered.
+pub fn merge_operate_checkout_guards(
+    uses_source: bool,
+    incoming: bool,
+    state_incoming: bool,
+    dest_uses: Option<bool>,
+) -> Result<(), &'static str> {
+    if incoming || state_incoming {
+        if uses_source {
+            return Err(crate::workflow::CHECKOUT_WRITE_ERROR);
+        }
+    }
+    if !incoming && dest_uses == Some(true) {
+        return Err(crate::workflow::CHECKOUT_WRITE_ERROR);
+    }
+    Ok(())
+}
+
+/// `mainline_push._operate`: a pull guards the source checkout; push/push-info do not.
+pub fn mainline_operate_checkout_guard(action: &str, uses_root: bool) -> Result<(), &'static str> {
+    if action == "pull" && uses_root {
+        Err(crate::workflow::CHECKOUT_WRITE_ERROR)
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2122,5 +2270,91 @@ mod tests {
         assert_eq!(mainline_transfer_receipt("push", &state, &data, &json!({"total": 0})), None);
         assert_eq!(mainline_transfer_receipt("push-info", &state, &data, &json!({"total": 1})), None);
         assert_eq!(mainline_transfer_receipt("push", &state, &data, &json!({"preview": {}})), None);
+    }
+    #[test]
+    fn remote_result_notes_and_handoff_source() {
+        let ok = json!({"action":"push","status":"ok","local":"feat","remote":"origin/main","total":2});
+        assert_eq!(remote_result_note(&ok), "Push successful: feat → origin/main (2 commits)");
+        let one = json!({"action":"pull","status":"ok","local":"main","remote":"origin/main","total":1});
+        assert_eq!(remote_result_note(&one), "Pull successful: main ← origin/main (1 commit)");
+        let changed = json!({"action":"pull","status":"changed","local":"main","remote":"origin/main"});
+        assert_eq!(
+            remote_result_note(&changed),
+            "Pull failed: main ← origin/main Branch or remote changed. Review it again."
+        );
+        let handoff = json!({"action":"push","status":"handoff","local":"feat","remote":"origin/main"});
+        assert_eq!(
+            remote_result_note(&handoff),
+            "Push failed: feat → origin/main · Integration needed. Sent to AI."
+        );
+        let delivery = json!({"action":"push","status":"deliveryError","local":"feat","remote":"origin/main"});
+        assert!(remote_result_note(&delivery).ends_with("· Integration needed. AI handoff failed."));
+        let failed = json!({"action":"pull","status":"failed","local":"main","remote":"origin/main"});
+        assert_eq!(
+            remote_result_note(&failed),
+            "Pull failed: main ← origin/main Check the working directory and remote."
+        );
+
+        let source = "Push · Push: feat → origin/main · ";
+        assert_eq!(
+            handoff_message_from(&json!({"handoff": "queued"}), source).unwrap(),
+            "Push · Push: feat → origin/main · Queued for AI in the original conversation."
+        );
+        assert_eq!(
+            handoff_message_from(&json!({"handoff": true}), source).unwrap(),
+            "Push · Push: feat → origin/main · Sent to AI in the original conversation."
+        );
+        assert_eq!(
+            handoff_message_from(&json!({"deliveryError": "offline"}), source).unwrap(),
+            "Push · Push: feat → origin/main · AI handoff failed: offline"
+        );
+        // Without a source the old wording is preserved.
+        assert_eq!(
+            handoff_message(&json!({"handoff": "queued"})).unwrap(),
+            "Merge failed. Queued for AI."
+        );
+    }
+
+    #[test]
+    fn remote_jobs_progress_and_toasts() {
+        let mut jobs = RemoteJobs::default();
+        assert!(!jobs.anchor_disabled("a"));
+        jobs.begin_check("a");
+        assert_eq!(jobs.progress("a"), Some("Checking connection…"));
+        assert!(jobs.anchor_disabled("a"));
+        jobs.begin_transfer("a", true);
+        assert_eq!(jobs.progress("a"), Some("Pulling…"));
+        jobs.begin_transfer("b", false);
+        assert_eq!(jobs.progress("b"), Some("Pushing…"));
+        jobs.actions_busy = true;
+        assert!(jobs.anchor_disabled("c"));
+        assert!(!jobs.finish("a", "b"));
+        assert_eq!(jobs.progress("a"), None);
+        assert!(jobs.finish("b", "b"));
+        assert_eq!(jobs.progress("b"), None);
+        assert_eq!(remote_success_toast(true, "Pull ← origin/main", Some(1)), "Pulled · Pull ← origin/main (1 commit)");
+        assert_eq!(remote_success_toast(false, "Push → origin/main", Some(3)), "Pushed · Push → origin/main (3 commits)");
+        assert_eq!(remote_success_toast(false, "Push → origin/main", None), "Pushed · Push → origin/main");
+        assert_eq!(remote_error_toast("Push · Push → origin/main · ", "offline"), "Push · Push → origin/main · offline");
+        assert!(remote_post_transfer_resync("a", "a", true));
+        assert!(!remote_post_transfer_resync("a", "b", true));
+        assert!(!remote_post_transfer_resync("a", "a", false));
+    }
+    #[test]
+    fn workflow_checkout_guards_for_merge_and_mainline() {
+        let err = Err("Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。");
+        // Incoming or state.incoming guards the source checkout even for an outgoing action.
+        assert_eq!(merge_operate_checkout_guards(true, true, false, None), err);
+        assert_eq!(merge_operate_checkout_guards(true, false, true, None), err);
+        // Outgoing guards the destination worktree.
+        assert_eq!(merge_operate_checkout_guards(false, false, false, Some(true)), err);
+        assert_eq!(merge_operate_checkout_guards(false, true, false, Some(true)), Ok(()));
+        assert_eq!(merge_operate_checkout_guards(false, false, false, Some(false)), Ok(()));
+        assert_eq!(merge_operate_checkout_guards(false, false, false, None), Ok(()));
+        assert_eq!(merge_operate_checkout_guards(true, false, false, Some(false)), Ok(()));
+        assert_eq!(mainline_operate_checkout_guard("pull", true), err);
+        assert_eq!(mainline_operate_checkout_guard("pull", false), Ok(()));
+        assert_eq!(mainline_operate_checkout_guard("push", true), Ok(()));
+        assert_eq!(mainline_operate_checkout_guard("push-info", true), Ok(()));
     }
 }

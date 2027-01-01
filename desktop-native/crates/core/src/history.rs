@@ -2,7 +2,7 @@
 
 use crate::model::{SessionPage, event_kind};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -157,6 +157,43 @@ pub struct HistoryRange {
     pub until: u64,
     pub gap_pending: bool,
     pub gap_below_view: bool,
+}
+
+/// Effect of a live event on the open timeline page (`app.js::show`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimelinePageUpdate {
+    /// Replay or no timeline page: nothing to update.
+    None,
+    /// Workspace receipts stay in the overlap with only their receipt field preserved.
+    Keep(Value),
+    /// Any other live event invalidates the page (`timelinePage.replayed = null`).
+    Reset,
+}
+
+/// `show(ev)` timeline-page filter: ignored state events do not disturb the page; only
+/// `merge_success` (with `merge`) and `remote_result` (with `transfer`) survive into the overlap.
+pub fn timeline_live_event(ev: &Value, replaying: bool, has_timeline_page: bool) -> TimelinePageUpdate {
+    if replaying || !has_timeline_page {
+        return TimelinePageUpdate::None;
+    }
+    let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+    if ["external", "hello", "idle", "flags", "suggestion"].contains(&kind) {
+        return TimelinePageUpdate::None;
+    }
+    if kind == "merge_success" || kind == "remote_result" {
+        let field = if kind == "merge_success" { "merge" } else { "transfer" };
+        let mut kept = Map::new();
+        kept.insert("type".into(), Value::String(kind.to_string()));
+        kept.insert(field.into(), ev.get(field).cloned().unwrap_or(Value::Null));
+        kept.insert("at".into(), ev.get("at").cloned().unwrap_or(Value::Null));
+        return TimelinePageUpdate::Keep(Value::Object(kept));
+    }
+    TimelinePageUpdate::Reset
+}
+
+/// `display_events` / export timeline passthrough: workspace receipts keep `merge`/`transfer`.
+pub fn display_event_passthrough(ev: &Value) -> bool {
+    matches!(ev.get("type").and_then(Value::as_str), Some("merge_success" | "remote_result"))
 }
 
 impl HistoryRange {
@@ -883,5 +920,31 @@ mod update_tests {
         assert!(plan.live);
         assert_eq!(plan.prefix, vec![1, 2]);
         assert_eq!(plan.answer, Some(3));
+    }
+    #[test]
+    fn timeline_page_filter_keeps_only_workspace_receipts() {
+        let merge = json!({"type": "merge_success", "merge": {"incoming": true}, "at": 10, "extra": 1});
+        let transfer = json!({"type": "remote_result", "transfer": {"action": "push", "status": "ok"}, "at": 11});
+        let text = json!({"type": "text", "text": "hi", "at": 12});
+        assert_eq!(timeline_live_event(&merge, true, true), TimelinePageUpdate::None);
+        assert_eq!(timeline_live_event(&merge, false, false), TimelinePageUpdate::None);
+        assert_eq!(timeline_live_event(&json!({"type": "flags"}), false, true), TimelinePageUpdate::None);
+        assert_eq!(
+            timeline_live_event(&merge, false, true),
+            TimelinePageUpdate::Keep(json!({"type": "merge_success", "merge": {"incoming": true}, "at": 10}))
+        );
+        assert_eq!(
+            timeline_live_event(&transfer, false, true),
+            TimelinePageUpdate::Keep(json!({"type": "remote_result", "transfer": {"action": "push", "status": "ok"}, "at": 11}))
+        );
+        assert_eq!(timeline_live_event(&text, false, true), TimelinePageUpdate::Reset);
+        assert!(display_event_passthrough(&merge));
+        assert!(display_event_passthrough(&transfer));
+        assert!(!display_event_passthrough(&text));
+        // History window replay keeps the receipt verbatim with its transfer payload.
+        let mut window = HistoryWindow::default();
+        let data = json!({"history": [transfer.clone()], "total": 1});
+        update_external_history(&mut window, &data);
+        assert_eq!(window.replayed[0]["transfer"]["status"], "ok");
     }
 }

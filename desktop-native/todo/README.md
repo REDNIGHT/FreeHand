@@ -300,7 +300,7 @@
 
 ### 待复刻清单（按建议优先级）
 
-- [ ] **P0-1 Workflow 全栈重命名、路由/状态/事件与多端刷新协议**
+- [x] **P0-1 Workflow 全栈重命名、路由/状态/事件与多端刷新协议**
   - `Workflow` 对外 API 改为 `GET /api/workflow/flows`、`GET /api/workflow/flows/events`、
     `POST /api/workflow/flows/{action}`（`workflow.js` 的 `url`、`server.py` 路由）；会话任务信息仍是
     `GET /api/sessions/{sid}/flow`；`api.rs` 的 `waterfall_flows`/`waterfall_action` 改为
@@ -332,7 +332,7 @@
     `freehandWorkflow`/`workflow_stage` 接线与 `flow_memory` 的 `memory` 动作路径一起迁移。
     `workflow.rs::flow_info_rows` 的阶段标签与 `describe_flow`/面板文案也需按新词表更新。
 
-- [ ] **P0-2 全链路移除内置 `/trim` 与裁剪状态**
+- [x] **P0-2 全链路移除内置 `/trim` 与裁剪状态**
   - 删除后端 `commands/trim.py`、`extensions/trim_model.py`、提示词 `trim.md`，以及前端
     `web/trim.js`/`trim.css`。`server.py` 不再注册 `/trim` 端点与 `trim` 内置命令；`control.py`
     移除 `trim_preview`/`trim_dialog` 及其 `can_evict`/恢复分支；`ui.py` 移除 trim 交互；
@@ -344,7 +344,7 @@
     `send_text` 的 trim 分支及「No matching preview」等错误；`api.rs` 删除 `Service::trim`。
     保留 `/trim` 作为普通输入时应有的引号/shell/未知命令处理。相关旧单测与 T02 文档同步标记删除/改写。
 
-- [ ] **P0-3 Workflow 运行生命周期、派发通知、冲突暂停与发送守卫**
+- [x] **P0-3 Workflow 运行生命周期、派发通知、冲突暂停与发送守卫**
   - `ActiveFlow(worktree, sid=None)`：排队头尚未启动时 `sid=None` 也占住 worktree；`uses_worktree`
     在 active 任意项工作树匹配时为真；`close()` 清空 active/pending。`notify_inputs` 对工作树内所有带
     listener 的打开会话（包括普通对话的工作台）广播 `workflow_checkout {root, active}`，`active =
@@ -374,7 +374,7 @@
     P1-2 的工作树写锁保护。`Workflow.fail` 将当前 active 运行标记 stopped/failed 并保留问题文本；
     `TaskInfo`/`taskPanel` 的 pinned、blocked/held、position、stop 字段保持。
 
-- [ ] **P1-1 置顶管理权限、内置管理命令过滤与调度器锁文案**
+- [x] **P1-1 置顶管理权限、内置管理命令过滤与调度器锁文案**
   - 新增 `workflow.py::is_unpinned_task(folder, info=None)`：存在 `waterfall.json` 且
     `flow_pinned_at` 为假；`MANAGER_COMMANDS={'wait','dispatch','worktree'}`。
     `server.commands(..., for_send=False)` 对未置顶任务且非 `for_send` 时从菜单过滤 `kind=='builtin'`
@@ -397,7 +397,7 @@
     `workflow_stage && !workflow_pinned` → `Only pinned conversations can schedule tasks in a workflow.`
     并保留输入锁文案优先级。核心需补 `scheduler_lock_reason`/`flow_draft_only` 新模型与测试。
 
-- [ ] **P1-2 Workflow 工作树写锁（后端守卫 + 工作台锁定模型）**
+- [x] **P1-2 Workflow 工作树写锁（后端守卫 + 工作台锁定模型）**
   - `workbench.py::check_checkout_write(root)`：`uses_worktree(root)` 时 409
     `Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。`。调用点：
     `workbench.py` 的 git 动作集合（stage/unstage/discard/resolve-file/stash/stash-pop/add/commit/
@@ -424,7 +424,7 @@
     `checkout().workflowCheckout`，`app.js` 的 `workflow_checkout` 事件调用它。核心已实现
     `worktree_row` 的 `workflow_stage` 参数，仍需补 `workflow_active` 字段与锁定状态机。
 
-- [ ] **P1-3 上下文窗口按连接/模型作用域解析（`context_limits.py`）**
+- [x] **P1-3 上下文窗口按连接/模型作用域解析（`context_limits.py`）**
   - 新增 `extensions/context_limits.py`：`_window_key(config, model) =
     "{connection_id or 'current'}/{model}"`；`resolve(config, model, lookup)` 优先级为
     `session_windows[key]` → 该模型 `model_options[model].context_window` →
@@ -441,7 +441,7 @@
     `context_window` 字段，需新增等效纯模型（建议新 `context_limits.rs` 或并入 `models.rs`），保留
     `session_windows`/`model_options`/`model_defaults`/`provider`/`connection_id` 输入并补覆盖优先级测试。
 
-- [ ] **P1-4 `remote_result` 回执、远端传输进行态与 handoff 原文对话归属**
+- [x] **P1-4 `remote_result` 回执、远端传输进行态与 handoff 原文对话归属**
   - 后端 `merge_target.record_receipt(c, kind, **fields)` 在 controller 锁内写 `round(time.time(), 3)`
     时间戳、`agent.journal(kind, **fields, ts=stamp)`、`c.mine()` 并 `emit({type:kind, **fields, at})`；
     `record_merge` 改用该 helper，并在 journal 后执行 `agent.sync()`/`load_transcript_if_edited(
@@ -471,7 +471,7 @@
     仍需 `remote_result_note`、带 source 的 handoff 文案/结果、`remoteJobs`/`actionsBusy` 状态机，以及
     `transcript.rs`/`history.rs`/`state.rs` 对 `remote_result` 的保存与重放。
 
-- [ ] **P1-5 问题表单草稿跨会话保留与工作流迟到回答锁定**
+- [x] **P1-5 问题表单草稿跨会话保留与工作流迟到回答锁定**
   - `app.js::questionPage` 支持 `saved` 快照精确恢复：`{choice: radios.findIndex(checked) 或 -1,
     text: custom.value}`；有 `saved` 时按精确 index 选 radio，否则用草稿值匹配 radio value，再不中则填
     custom；`snapshot()` 记录精确选择与原文（即使与选项同文）。`questionForm` 每个 group 记 `edited`
@@ -492,7 +492,7 @@
     与草稿状态；需扩展 `QuestionGroup`/`question_note` 的 locked/sendLocked 参数与等待组优先级，并新增
     问题草稿 store/snapshot 模型。
 
-- [ ] **P1-6 对话 transcript 静默编辑、工具对恢复、rewind/branch 与 headless 顺序**
+- [x] **P1-6 对话 transcript 静默编辑、工具对恢复、rewind/branch 与 headless 顺序**
   - 删除 `runtime/toolpairs.py`、`extensions/rewind.py`；`providers.py`/`agent.py` 不再做本地
     `valid_pairs`/`valid_edit_pairs`/`archive_unpaired` 或写 `transcript.unpaired.*.json`，不再发
     `tool_pair_warning`；Responses `pair_calls(items, NO_RESULT)` 只为缺失结果的调用补错误结果，
@@ -529,7 +529,7 @@
     `test_runtime.py`/`test_retry.py`/`test_rewind_preview.py`/`test_state_recovery.py`/
     `test_headless_history.py` 对应单测。
 
-- [ ] **P2-1 输入框行内引用点击详情与命令菜单交互**
+- [x] **P2-1 输入框行内引用点击详情与命令菜单交互**
   - `command-chips.js`：命令/文件/技能 token 不再设 `title`；token 内标签为
     `span[role=button][aria-expanded=false]`，仅图标/文本区域 clickable，remove 按钮仍独立；
     mousedown 标签 `preventDefault`，click 把 input 光标移到 token.end 后调用 `showDraftQuote(anchor,
@@ -541,7 +541,7 @@
     核心 `quotes.rs` 已有 `draft_quotes` raw，显示层需新增可点击 token 与当前 detail 状态模型；DOM
     几何/定位仍归显示层。
 
-- [ ] **P2-2 其余重命名清理与测试对齐**
+- [x] **P2-2 其余重命名清理与测试对齐**
   - `conversation_tree.py::update_flow` 的错误文案从 waterfall 改 workflow，`starting` 清理同 sid
     旧 `last_execution`（核心 `update_last_execution` 已有）；`session.py`、`control.py`、
     `workbench.py`、`task_turn.py`、`turn_prompt.py`、`flow_config.py`、`bot_panel`/`task_panel`/

@@ -108,10 +108,12 @@ pub struct Transcript {
     pub context_edits: Vec<Value>,
     /// Files changed payload from `changes` events (for the changed-files chip).
     pub changes: Option<Value>,
-    /// Latest `waterfall_changed` payload (tasks changed in a project).
-    pub waterfall_changed: Option<Value>,
-    /// Latest `waterfall_queue` payload (queue state changed).
-    pub waterfall_queue: Option<Value>,
+    /// Latest `workflow_changed` payload (tasks changed in a project).
+    pub workflow_changed: Option<Value>,
+    /// Latest `workflow_queue` payload (queue state changed).
+    pub workflow_queue: Option<Value>,
+    /// Latest receipt from a remote pull/push action (`remote_result`).
+    pub remote_result: Option<Value>,
 }
 
 impl Transcript {
@@ -387,7 +389,7 @@ impl Transcript {
                     .to_string();
                 self.active_turn_mut().items.push(Content::Note(note));
             }
-            "tool_pair_warning" | "refusal" => {
+            "refusal" => {
                 let note = event
                     .get("note")
                     .or_else(|| event.get("details"))
@@ -595,26 +597,26 @@ impl Transcript {
                 self.transport_notice = Some(event.clone());
                 self.busy = true;
             }
-            "waterfall" => {
+            "workflow" => {
                 let stage = event.get("stage").and_then(Value::as_str);
                 let locked = event.get("locked").and_then(Value::as_bool).unwrap_or(false);
                 if let Some(state) = &mut self.state {
-                    state.waterfall_stage = stage.map(str::to_string);
-                    state.waterfall_locked = locked;
+                    state.workflow_stage = stage.map(str::to_string);
+                    state.workflow_locked = locked;
                 }
             }
-            "waterfall_changed" => {
-                self.waterfall_changed = Some(event.clone());
+            "workflow_changed" => {
+                self.workflow_changed = Some(event.clone());
             }
-            "waterfall_queue" => {
+            "workflow_queue" => {
                 if let Some(locked) = event.get("locked").and_then(Value::as_bool) {
                     if let Some(state) = &mut self.state {
-                        if state.waterfall_stage.as_deref() == Some("queued") {
-                            state.waterfall_locked = locked;
+                        if state.workflow_stage.as_deref() == Some("queued") {
+                            state.workflow_locked = locked;
                         }
                     }
                 }
-                self.waterfall_queue = Some(event.clone());
+                self.workflow_queue = Some(event.clone());
             }
             "merge_success" => {
                 let note = event
@@ -625,6 +627,14 @@ impl Transcript {
                 self.active_turn_mut()
                     .items
                     .push(Content::Note(note.to_string()));
+            }
+            "remote_result" => {
+                self.remote_result = Some(event.clone());
+                let note = event
+                    .get("transfer")
+                    .map(crate::merge::remote_result_note)
+                    .unwrap_or_else(|| "Remote result".into());
+                self.active_turn_mut().items.push(Content::Note(note));
             }
             _ => {}
         }

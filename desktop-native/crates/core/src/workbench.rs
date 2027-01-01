@@ -1,4 +1,4 @@
-//! Workbench data models: changed files and diffs, checkout selection, rewind, tasks, waterfall lanes,
+//! Workbench data models: changed files and diffs, checkout selection, rewind, tasks, workflow lanes,
 //! scheduler and terminal summaries. Endpoints stay in `api::Service`; this module is the pure model.
 
 use serde::{Deserialize, Serialize};
@@ -382,7 +382,7 @@ impl TaskItem {
     }
 }
 
-// ---- waterfall lanes ----
+// ---- workflow lanes ----
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -413,11 +413,11 @@ impl FlowStage {
 
     pub fn label(self) -> &'static str {
         match self {
-            FlowStage::Pinned => "Pinned",
+            FlowStage::Pinned => "Pinned tasks",
             FlowStage::Prep => "Prep",
             FlowStage::Queued => "Queue",
-            FlowStage::Running => "Run",
-            FlowStage::Done => "Done",
+            FlowStage::Running => "Executing",
+            FlowStage::Done => "Finished",
             FlowStage::Stopped => "Stopped",
             FlowStage::Archive => "Archive",
             FlowStage::Versions => "Versions",
@@ -1501,6 +1501,142 @@ pub fn signin_poll_step(signin: &Value, opened: &mut bool) -> SignInPoll {
     }
 }
 
+// ---- Workflow checkout write lock and workbench panel lock model (P1-2) ----
+
+pub const WORKFLOW_LOCK_HINT: &str = "Workflow running. Pause it to change this worktree.";
+pub const WORKFLOW_LOCK_HINT_ZH: &str = "工作流运行中，暂停后可修改此工作树。";
+
+/// Actions on a worktree that must be refused while a workflow owns that checkout.
+pub const CHECKOUT_WRITE_ACTIONS: [&str; 19] = [
+    "stage", "unstage", "discard", "resolve-file", "stash", "stash-pop", "add", "commit",
+    "commit-all", "commit-push", "merge", "merge-ref", "switch", "branch", "branch-create",
+    "branch-close", "bookmark-activate", "bookmark-deactivate", "create-pr",
+];
+
+/// `workbench.py::check_checkout_write(root)` guard decision.
+pub fn check_checkout_write(workflow_active: bool) -> Result<(), &'static str> {
+    if workflow_active {
+        Err(crate::workflow::CHECKOUT_WRITE_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a `action == "git"` request operation touches the worktree and needs the write guard.
+/// `create-pr` only writes when it carries a commit message; `pull` is guarded for Git (Hg uses
+/// `merge-back` instead); `merge-back` is guarded for Hg.
+pub fn git_operation_requires_checkout_write(
+    operation: &str,
+    has_message: bool,
+    is_hg: bool,
+) -> bool {
+    if CHECKOUT_WRITE_ACTIONS.contains(&operation) && operation != "create-pr" {
+        return true;
+    }
+    (operation == "create-pr" && has_message)
+        || (operation == "pull" && !is_hg)
+        || (operation == "merge-back" && is_hg)
+}
+
+/// Switching a single conversation's worktree is forbidden while it belongs to a flow.
+pub fn flow_checkout_change_guard(workflow_stage: Option<&str>) -> Result<(), &'static str> {
+    if workflow_stage.is_some_and(|stage| !stage.is_empty()) {
+        Err(crate::workflow::FLOW_CHECKOUT)
+    } else {
+        Ok(())
+    }
+}
+
+/// `worktree-snapshot` response: only a controller snapshot with a root gets `workflow_active`.
+pub fn snapshot_workflow_active(
+    has_controller: bool,
+    root: Option<&str>,
+    uses_worktree: impl FnOnce(&str) -> bool,
+) -> Option<bool> {
+    if !has_controller {
+        return None;
+    }
+    root.filter(|root| !root.is_empty()).map(uses_worktree)
+}
+
+/// `git-summary` response: when the request carries a tab and the result has a root, `describe()`
+/// attaches `workflow_active` using the workflow's active checkout check.
+pub fn summary_workflow_active(
+    tab: &str,
+    root: Option<&str>,
+    uses_worktree: impl FnOnce(&str) -> bool,
+) -> Option<bool> {
+    if tab.is_empty() {
+        return None;
+    }
+    root.filter(|root| !root.is_empty()).map(uses_worktree)
+}
+
+/// Attach `workflow_active` to a snapshot/summary object when present.
+pub fn attach_workflow_active(mut result: Value, active: Option<bool>) -> Value {
+    if let (Some(active), Some(object)) = (active, result.as_object_mut()) {
+        object.insert("workflow_active".into(), Value::Bool(active));
+    }
+    result
+}
+
+/// Refresh input: `data.workflow_active ?? (tab === 'Worktrees' && !!panel.locked)`.
+pub fn workbench_workflow_active(data_value: Option<bool>, tab_is_worktrees: bool, panel_locked: bool) -> bool {
+    data_value.unwrap_or(tab_is_worktrees && panel_locked)
+}
+
+/// Output of `panel.workflowCheckout(path, running)` when the effective lock changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowCheckoutUi {
+    pub locked: bool,
+    pub close_menu: bool,
+    pub show_hint: bool,
+    pub hint_en: &'static str,
+    pub hint_zh: &'static str,
+    pub disable_checkout_write: bool,
+    pub disable_git_selection: bool,
+    pub disable_git_commit: bool,
+    pub workflow_locked_class: bool,
+}
+
+/// Panel lock state machine. `update` only takes effect when `has_sid && root === path`;
+/// otherwise the panel is unlocked. A state change closes the menu and inserts/removes the hint.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkflowCheckoutPanel {
+    pub locked: bool,
+}
+
+impl WorkflowCheckoutPanel {
+    pub fn update(&mut self, has_sid: bool, root_matches_path: bool, running: bool) -> Option<WorkflowCheckoutUi> {
+        let next = has_sid && root_matches_path && running;
+        if next == self.locked {
+            return None;
+        }
+        self.locked = next;
+        Some(WorkflowCheckoutUi {
+            locked: next,
+            close_menu: true,
+            show_hint: next,
+            hint_en: WORKFLOW_LOCK_HINT,
+            hint_zh: WORKFLOW_LOCK_HINT_ZH,
+            disable_checkout_write: next,
+            disable_git_selection: next,
+            disable_git_commit: next,
+            workflow_locked_class: next,
+        })
+    }
+
+    /// `bindButton` finally: restore disabled from the workflow-locked class, not `false`.
+    pub fn bind_button_settled_disabled(&self, has_workflow_locked_class: bool) -> bool {
+        has_workflow_locked_class
+    }
+
+    /// Git operation menu entries disabled while locked.
+    pub fn git_menu_action_disabled(&self, action: &str) -> bool {
+        self.locked && matches!(action, "pull" | "stash" | "stash-pop")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1593,7 +1729,7 @@ mod tests {
     }
 
     #[test]
-    fn waterfall_groups_into_stage_order() {
+    fn workflow_groups_into_stage_order() {
         let rows = FlowRow::parse_list(&json!({"flows": [
             {"id": "a", "title": "A", "stage": "done"},
             {"id": "b", "title": "B", "stage": "running"},
@@ -2011,5 +2147,77 @@ mod tests {
         assert_eq!(signin_poll_step(&json!({"url": "https://x"}), &mut opened), SignInPoll::Waiting);
         assert_eq!(signin_poll_step(&json!({"error": "bad"}), &mut opened), SignInPoll::Failed("bad".into()));
         assert_eq!(signin_poll_step(&json!({"done": true}), &mut opened), SignInPoll::Complete);
+    }
+    #[test]
+    fn checkout_write_guard_and_workflow_active_fields() {
+        assert_eq!(check_checkout_write(false), Ok(()));
+        assert_eq!(
+            check_checkout_write(true),
+            Err("Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。")
+        );
+        for action in [
+            "stage", "unstage", "discard", "resolve-file", "stash", "stash-pop", "add", "commit",
+            "commit-all", "commit-push", "merge", "merge-ref", "switch", "branch", "branch-create",
+            "branch-close", "bookmark-activate", "bookmark-deactivate",
+        ] {
+            assert!(git_operation_requires_checkout_write(action, false, false), "{action}");
+            assert!(git_operation_requires_checkout_write(action, false, true), "{action}");
+        }
+        assert!(!git_operation_requires_checkout_write("create-pr", false, false));
+        assert!(git_operation_requires_checkout_write("create-pr", true, false));
+        assert!(git_operation_requires_checkout_write("pull", false, false));
+        assert!(!git_operation_requires_checkout_write("pull", false, true));
+        assert!(!git_operation_requires_checkout_write("merge-back", false, false));
+        assert!(git_operation_requires_checkout_write("merge-back", false, true));
+        assert!(!git_operation_requires_checkout_write("status", false, false));
+        assert_eq!(flow_checkout_change_guard(Some("running")), Err(crate::workflow::FLOW_CHECKOUT));
+        assert_eq!(flow_checkout_change_guard(Some("")), Ok(()));
+        assert_eq!(flow_checkout_change_guard(None), Ok(()));
+
+        assert_eq!(snapshot_workflow_active(false, Some("/w"), |_| true), None);
+        assert_eq!(snapshot_workflow_active(true, None, |_| true), None);
+        assert_eq!(snapshot_workflow_active(true, Some("/w"), |root| root == "/w"), Some(true));
+        assert_eq!(summary_workflow_active("", Some("/w"), |_| true), None);
+        assert_eq!(summary_workflow_active("Changes", None, |_| true), None);
+        assert_eq!(summary_workflow_active("Changes", Some("/w"), |root| root == "/t"), Some(false));
+        let out = attach_workflow_active(json!({"root": "/w"}), Some(true));
+        assert_eq!(out["workflow_active"], true);
+        assert!(attach_workflow_active(json!({"root": "/w"}), None).get("workflow_active").is_none());
+        assert!(!workbench_workflow_active(Some(false), true, true));
+        assert!(workbench_workflow_active(None, true, true));
+        assert!(!workbench_workflow_active(None, false, true));
+    }
+
+    #[test]
+    fn workflow_checkout_panel_lock_state() {
+        let mut panel = WorkflowCheckoutPanel::default();
+        // No sid or a different root never locks.
+        assert!(panel.update(false, true, true).is_none());
+        assert!(panel.update(true, false, true).is_none());
+        assert!(!panel.locked);
+        let change = panel.update(true, true, true).unwrap();
+        assert!(change.locked && change.close_menu && change.show_hint);
+        assert!(change.disable_checkout_write && change.disable_git_selection && change.disable_git_commit);
+        assert_eq!(change.hint_en, WORKFLOW_LOCK_HINT);
+        assert_eq!(change.hint_zh, WORKFLOW_LOCK_HINT_ZH);
+        // Same running state is a no-op; an update without sid/root unlocks.
+        assert!(panel.update(true, true, true).is_none());
+        let unlock = panel.update(true, true, false).unwrap();
+        assert!(!unlock.locked && unlock.close_menu && !unlock.show_hint);
+        assert!(panel.update(true, true, true).is_some());
+        // A redraw for another path/without sid releases the lock.
+        let lost = panel.update(true, false, true).unwrap();
+        assert!(!lost.locked && lost.close_menu);
+        assert!(panel.update(false, false, false).is_none());
+        assert!(!panel.locked);
+        assert!(panel.bind_button_settled_disabled(true));
+        assert!(!panel.bind_button_settled_disabled(false));
+        panel.update(true, true, true);
+        assert!(panel.git_menu_action_disabled("pull"));
+        assert!(panel.git_menu_action_disabled("stash"));
+        assert!(panel.git_menu_action_disabled("stash-pop"));
+        assert!(!panel.git_menu_action_disabled("push"));
+        panel.update(true, true, false);
+        assert!(!panel.git_menu_action_disabled("pull"));
     }
 }

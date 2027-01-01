@@ -2,7 +2,7 @@
 //! history window, drafts, sidebar/tree models and workbench summaries, and drives the API client.
 
 use crate::api::{ApiError, EventMessage, EventStream, Location, Service};
-use crate::command::{InputKind, classify_input, trim_payload};
+use crate::command::{InputKind, classify_input};
 use crate::drafts::{AttachmentReads, Draft, DraftStore, with_files};
 use crate::quotes::{QuoteBook, conversation_refs, reference_payload};
 use crate::history::{HistoryWindow, ReadingBookmarks, ReadingPosition};
@@ -105,12 +105,16 @@ pub struct AppState {
     pub commands: Vec<Value>,
     /// Network skill names usable as `//name`.
     pub net_skills: Vec<String>,
-    /// The pending `/trim` preview: the session it belongs to and its plan.
-    pub trim_preview: Option<(String, Value)>,
     /// Short quote labels in the composer mapped back to full quote/reference values.
     pub quote_book: QuoteBook,
     /// Pending or failed attachment reads for the composer.
     pub reads: AttachmentReads,
+    /// Question drafts preserved while navigating between conversations (`questionDrafts`).
+    pub question_drafts: crate::live::QuestionDraftStore,
+    /// Whether a workflow event asked the UI to reload commands and refresh task-panel permissions.
+    pub workflow_permissions_dirty: bool,
+    /// Latest `workflow_checkout` event `(root, active)` for the workbench lock model.
+    pub workflow_checkout: Option<(String, bool)>,
 }
 
 impl Default for InputMode {
@@ -363,6 +367,15 @@ impl AppState {
                 if let Some(state) = event.get("state") {
                     self.apply_state_json(state);
                 }
+                if kind == "flags"
+                    && event
+                        .get("state")
+                        .and_then(|state| state.get("workflow_stage"))
+                        .and_then(Value::as_str)
+                        .is_some()
+                {
+                    self.workflow_permissions_dirty = true;
+                }
                 if kind == "idle" {
                     if let Some(problem) = event.get("problem").and_then(Value::as_str) {
                         self.error = Some(problem.to_string());
@@ -399,8 +412,8 @@ impl AppState {
             "user" | "text" | "reasoning" | "thought" | "assistant" | "tool" | "tool_start"
             | "tool_output" | "tool_end" | "finish" | "retry" | "retry_end" | "model_call"
             | "stopping" | "shell_start" | "shell" | "compaction" | "compaction_failed"
-            | "tool_pair_warning" | "refusal" | "title" | "stored_images" | "block_end"
-            | "merge_success" | "dispatch_changed" | "suggestion" | "transcript_edit"
+            | "refusal" | "title" | "stored_images" | "block_end"
+            | "merge_success" | "remote_result" | "dispatch_changed" | "suggestion" | "transcript_edit"
             | "compaction_start" | "context_edit" | "interrupt" | "transport_fallback" | "turn_resume"
             | "shared" => {
                 if let Some(state) = event.get("state") {
@@ -441,19 +454,42 @@ impl AppState {
                 self.workbench.changes = crate::workbench::ChangesState::from_json(&event);
                 self.history.events.push(event.clone());
             }
-            "waterfall" | "waterfall_changed" | "waterfall_queue" => {
+            "workflow" | "workflow_changed" | "workflow_queue" => {
                 if let Some(state) = event.get("state") {
                     self.apply_state_json(state);
-                } else if kind == "waterfall" {
+                } else if kind == "workflow" {
+                    let previous = self
+                        .state
+                        .as_ref()
+                        .and_then(|state| state.workflow_stage.clone());
                     if let Some(state) = &mut self.state {
-                        state.waterfall_stage = event
+                        state.workflow_stage = event
                             .get("stage")
                             .and_then(Value::as_str)
                             .map(str::to_string);
-                        state.waterfall_locked =
+                        state.workflow_locked =
                             event.get("locked").and_then(Value::as_bool).unwrap_or(false);
                     }
+                    if previous.is_some()
+                        && self
+                            .state
+                            .as_ref()
+                            .and_then(|state| state.workflow_stage.as_deref())
+                            .is_none()
+                    {
+                        self.workflow_permissions_dirty = true;
+                    }
                 }
+                self.transcript.apply(&event);
+            }
+            "workflow_checkout" => {
+                let root = event
+                    .get("root")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let active = event.get("active").and_then(Value::as_bool).unwrap_or(false);
+                self.workflow_checkout = Some((root, active));
                 self.transcript.apply(&event);
             }
             "deleted" => {
@@ -481,7 +517,7 @@ impl AppState {
 
     /// `flowDraftOnly` against the commands currently advertised by the service.
     pub fn flow_draft_only(&self, text: &str) -> bool {
-        crate::live::flow_draft_only(self.state.as_ref(), text, &self.known_commands())
+        crate::live::flow_draft_only(self.state.as_ref(), text, &self.commands)
     }
 
     /// `isSendLocked` for the open session.
@@ -625,48 +661,6 @@ impl AppState {
             .collect()
     }
 
-    /// Drop a current preview after a non-trim send, like `send()` does.
-    fn clear_trim_preview(&mut self) {
-        self.trim_preview = None;
-    }
-
-    fn run_trim(&mut self, service: &Service, text: &str, has_attachments: bool) -> LogicResult<Value> {
-        let Some(id) = self.selected.clone() else {
-            return Err(LogicError::Message("No conversation to trim.".into()));
-        };
-        if has_attachments {
-            return Err(LogicError::Message("Remove attachments before sending /trim.".into()));
-        }
-        let analyze = text.trim().eq_ignore_ascii_case("/trim")
-            || text
-                .trim()
-                .to_ascii_lowercase()
-                .strip_prefix("/trim")
-                .map(|rest| rest.starts_with(char::is_whitespace))
-                .unwrap_or(false);
-        let plan = self
-            .trim_preview
-            .as_ref()
-            .filter(|(session, _)| *session == id)
-            .map(|(_, plan)| plan.clone());
-        self.trim_preview = None;
-        let Some(plan) = plan.filter(|_| !analyze) else {
-            if !analyze {
-                return Err(LogicError::Message("No matching preview. Run /trim again.".into()));
-            }
-            let reply = service.trim(&id, trim_payload(text, None))?;
-            if let Some(plan) = reply.get("plan").filter(|plan| !plan.is_null()).cloned() {
-                self.trim_preview = Some((id, plan));
-            }
-            return Ok(reply);
-        };
-        let reply = service.trim(&id, trim_payload(text, Some(&plan)))?;
-        if let Some(next) = reply.get("plan").filter(|plan| !plan.is_null()).cloned() {
-            self.trim_preview = Some((id, next));
-        }
-        Ok(reply)
-    }
-
     fn shell_text(text: &str) -> &str {
         let rest = if let Some(stripped) = text.strip_prefix("!!") {
             stripped
@@ -694,8 +688,8 @@ impl AppState {
         Ok(reply)
     }
 
-    /// Send plain text, applying the same dispatch rules as `send()`: `/trim` flow, `!`/`!!` shell,
-    /// known slash command as a message, unknown single-segment slash command refused locally.
+    /// Send plain text, applying the same dispatch rules as `send()`: shell, known slash command
+    /// as a message, unknown single-segment slash command refused locally.
     pub fn send_text(
         &mut self,
         service: &Service,
@@ -714,24 +708,12 @@ impl AppState {
         }
         let kind = classify_input(&trimmed, &self.known_commands());
         match kind {
-            InputKind::TrimAnalyze | InputKind::TrimConfirm | InputKind::TrimCancel => {
-                if !draft.attachments.is_empty() || !draft.files.is_empty() {
-                    return Err(LogicError::Message("Remove attachments before sending /trim.".into()));
-                }
-                self.check_send(mode, false)?;
-                let reply = self.run_trim(service, &trimmed, false)?;
-                if text.trim() == trimmed {
-                    self.drafts.take(key);
-                }
-                return Ok(reply);
-            }
             InputKind::Shell { command, share } => {
                 if trimmed.contains("<q>") || text.contains("❝") {
                     return Err(LogicError::Message(
                         "Remove quotes before running a shell command.".into(),
                     ));
                 }
-                self.clear_trim_preview();
                 self.check_send(mode, false)?;
                 if command.is_empty() {
                     return Err(LogicError::Message("Enter a shell command.".into()));
@@ -761,7 +743,6 @@ impl AppState {
                 }
             }
         }
-        self.clear_trim_preview();
         let id = self.check_send(mode, trimmed.is_empty())?;
         let message = with_files(&trimmed, &draft.files);
         let message = if message.is_empty() && !draft.attachments.is_empty() {
@@ -812,7 +793,7 @@ impl AppState {
                     .into(),
             ));
         }
-        // Route shell/trim through the shared dispatcher when the draft has no attachments.
+        // Route shell/commands through the shared dispatcher when the draft has no attachments.
         let expanded = self.quote_book.draft_text(&draft.text);
         let trimmed = expanded.trim().to_string();
         let kind = classify_input(&trimmed, &self.known_commands());
@@ -821,7 +802,6 @@ impl AppState {
                 return self.send_text(service, key, &draft.text, mode);
             }
         }
-        self.clear_trim_preview();
         let message = with_files(&trimmed, &draft.files);
         let message = if message.is_empty() && !draft.attachments.is_empty() {
             crate::drafts::IMAGE_ONLY_TEXT.to_string()
@@ -889,7 +869,7 @@ impl AppState {
             if self
                 .state
                 .as_ref()
-                .and_then(|s| s.waterfall_stage.as_ref())
+                .and_then(|s| s.workflow_stage.as_ref())
                 .is_some()
             {
                 return Err(LogicError::Message(
@@ -1083,11 +1063,6 @@ impl AppState {
         Ok(service.session_action(&id, "find-tools", json!({"keys": keys, "q": q}))?)
     }
 
-    pub fn trim(&mut self, service: &Service, body: Value) -> LogicResult<Value> {
-        let id = self.require_session()?;
-        Ok(service.session_action(&id, "trim", body)?)
-    }
-
     pub fn task_panel_action(&mut self, service: &Service, body: Value) -> LogicResult<Value> {
         let id = self.require_session()?;
         Ok(service.session_action(&id, "task-panel", body)?)
@@ -1243,9 +1218,9 @@ impl AppState {
         Ok(())
     }
 
-    /// Load the waterfall flow lanes (`GET /api/waterfall/flows?path=&session=`).
+    /// Load the workflow flow lanes (`GET /api/workflow/flows?path=&session=`).
     pub fn refresh_flows(&mut self, service: &Service, path: Option<&str>) -> LogicResult<()> {
-        let value = service.waterfall_flows(path, self.selected.as_deref())?;
+        let value = service.workflow_flows(path, self.selected.as_deref())?;
         self.workbench.flows = crate::workbench::FlowRow::parse_list(&value);
         Ok(())
     }
