@@ -13,6 +13,33 @@ board = fixture
 delayed_idle = idle_fixture
 
 
+def test_task_counts_follow_each_checkout_without_archiving(board, monkeypatch):
+    from freehand import task_panel
+
+    side = board.post('add', directory='search', branch='search', **board.source)['id']
+    root, other = [Path(flow['worktree']) / '.tasks' for flow in board.flows()]
+    tasks = task_panel.Board(root)
+    tasks.add([dict(title=status, status=status, progress=100) for status in task_panel.STATUSES])
+    broken = tasks.directory / 'broken-00000000.json'
+    broken.write_bytes(b'{')
+    tasks.archive.mkdir()
+    duplicate = next(tasks.directory.glob('todo-*.json'))
+    (tasks.archive / duplicate.name).write_bytes(b'{}')
+    before = {p: p.read_bytes() for p in tasks.directory.iterdir()}
+    read = task_panel.load_task
+
+    def active_only(path, *args, **kwargs):
+        assert path.parent.name == 'active'
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(task_panel, 'load_task', active_only)
+    assert board.post('task-counts', flows=[board.flow, side]) == {board.flow: 5, side: 0}
+    assert not other.exists() and before == {p: p.read_bytes() for p in tasks.directory.iterdir()}
+    task_panel.Board(other).add([dict(title='side task')])
+    assert board.post('task-counts', flows=[side]) == {side: 1}
+    assert not board.fake.requests
+
+
 def test_last_saved_run_wins_between_manager_and_board(board):
     sid, manager = board.create(), board.create()
     board.post('pin', id=manager)

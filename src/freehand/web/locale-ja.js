@@ -2240,6 +2240,7 @@ export default {
   "Switching files will discard your edits.": "ファイルを切り替えると編集中の内容は失われます。",
   "Synchronized $1 changesets": "同期した変更セット：$1",
   "Task data": "タスクデータ",
+  "Task panel: $1 unfinished": "タスクパネル：未完了 $1 件",
   "Task panel": "タスク",
   "Task saved": "タスクを保存しました",
   "Task source folders": "タスクの参照元フォルダー",

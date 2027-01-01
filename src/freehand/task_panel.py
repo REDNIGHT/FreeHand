@@ -471,6 +471,16 @@ def current_root(c):
     return folder(c.cwd, '.tasks')
 
 
+def unfinished_count(cwd: Path) -> int | None:
+    # A read-only count must not run Board.refresh(), which archives completed files.
+    try:
+        board = Board(folder(cwd, '.tasks'))
+    except (OSError, ValueError):
+        return None  # One unavailable checkout must not hide the other flows' counts.
+    return sum(item['status'] not in ('completed', 'cancelled') and board.names[key] not in board.files
+               for key, item in board.active.items())
+
+
 def source_directory(cwd, raw, *, picker=False):
     relative = folder(cwd, raw, picker=picker).relative_to(cwd.resolve())
     require(relative.parts[0].casefold() != '.tasks', '任务数据目录不能作为资料目录')

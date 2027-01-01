@@ -2175,6 +2175,7 @@ export default {
   "Switching files will discard your edits.": "切換檔案後將丟失本次編輯。",
   "Synchronized $1 changesets": "已同步 $1 個變更集",
   "Task data": "任務資料",
+  "Task panel: $1 unfinished": "任務面板：$1 項未完成",
   "Task panel": "任務面板",
   "Task saved": "任務已儲存",
   "Task source folders": "任務資料目錄",

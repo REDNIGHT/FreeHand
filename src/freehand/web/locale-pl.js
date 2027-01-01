@@ -2460,6 +2460,7 @@ export default {
   "Switching files will discard your edits.": "Zmiana plików pozbawi cię poprawek.",
   "Synchronized $1 changesets": "Zsynchronizowane zestawy zmian: $1",
   "Task data": "Dane zadań",
+  "Task panel: $1 unfinished": "Panel zadań: do ukończenia: $1",
   "Task panel": "Zadania",
   "Task saved": "Zadanie zapisane",
   "Task source folders": "Foldery źródła zadań",

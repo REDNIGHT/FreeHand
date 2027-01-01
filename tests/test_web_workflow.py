@@ -124,6 +124,87 @@ def assert_conversation_faces(page):
     })()""")
 
 
+def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    second = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    board.post('add', directory='docs', branch='docs', **board.source)
+    sid = board.post('create', flow=second)['id']
+    session.set_title(board.client.hub.controller(sid).dir, '审核搜索排序')
+    main, side, docs = [task_panel.Board(Path(f['worktree']) / '.tasks') for f in board.flows()]
+    main.add([dict(title=str(i)) for i in range(103)])
+    side.add([dict(title='排序规则', status='pending_review', progress=100), dict(title='撤回', status='cancelled')])
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    resize_board(page, 209)
+    counts = "[...document.querySelectorAll('.wf-top-cell')].map(h => h.querySelector('.wf-todos')?.textContent || '')"
+    page.wait_for(f"{counts}.join('/') === '99+/1/'")
+    assert page.eval("document.querySelector('.wf-todos').title") == '任务面板：103 项未完成'
+    assert page.eval("""[...document.querySelectorAll('.wf-todos:not([hidden])')].every((n,i) => {
+        const box = n.getBoundingClientRect(), header = n.parentElement.getBoundingClientRect();
+        const plus = n.previousElementSibling.getBoundingClientRect();
+        return box.right <= header.right && (i ? Math.abs(box.left - plus.right - 4) < 1 : box.top < plus.top);
+    })""")
+    page.eval("freehandPanels.openPanel('taskPanel')")
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    click(page, '.tp-refresh')
+    page.wait_for("!!document.querySelector('.tp-accept')")
+    click(page, '.tp-accept')
+    page.wait_for("$('dialog').open")
+    click(page, '#dialog .ink')
+    page.wait_for(f"{counts}.join('/') === '99+//'")
+    (side.root.parent / 'plans').mkdir()
+    page.eval("document.querySelector('.tp-folders input').value = 'plans';"
+              "document.querySelector('.tp-folders .tp-row:last-child button').click()")
+    page.wait_for("!document.querySelector('.tp-send').disabled")
+    board.fake.script[0] = [say('{"tasks":[{"title":"检查库存"}]}')]
+    click(page, '.tp-send')
+    page.wait_for(f"{counts}.join('/') === '99+/1/'")
+    # The panel still has its pre-discovery list. Restoring another item must not lose the newly imported task.
+    click(page, '.tp-card[data-status=cancelled] .btn:last-child')
+    page.wait_for(f"{counts}.join('/') === '99+/2/'")
+    docs.add([dict(title='说明')])
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for(f"{counts}.join('/') === '99+/2/1'")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+def test_background_flow_completion_recounts_only_that_checkout(board, chrome_page, monkeypatch):
+    from freehand import task_panel
+
+    page = chrome_page
+    other = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    open_task = board.create()
+    queued = board.post('create', flow=other)['id']
+    board.post('move', flow=other, id=queued, stage='queued')
+    root = Path(board.flows()[1]['worktree']) / '.tasks'
+    task_panel.Board(root).add([dict(title='商品排序')])
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{open_task}' && "
+                  "document.querySelector('.wf-todos:not([hidden])')?.textContent === '1'")
+    reads, original = [], task_panel.unfinished_count
+
+    def count(cwd):
+        reads.append(cwd)
+        return original(cwd)
+
+    monkeypatch.setattr(task_panel, 'unfinished_count', count)
+    release = threading.Event()
+    board.fake.script[0] = lambda _: release.wait(15) and [say('已完成')]
+    try:
+        click(page, f'.wf-controls:has([data-flow="{other}"]) .wf-control')
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        task_panel.Board(root).add([dict(title='排序回归')])
+    finally:
+        release.set()
+    page.wait_for("!!document.querySelector('.wf-dot.done') && "
+                  "document.querySelector('.wf-todos:not([hidden])')?.textContent === '2'")
+    assert reads == [root.parent] and page.eval('view.session') == open_task
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
 def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chrome_page):
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']

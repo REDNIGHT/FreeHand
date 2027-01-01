@@ -2441,6 +2441,7 @@ export default {
   "Switching files will discard your edits.": "Chuyển đổi tệp sẽ loại bỏ các chỉnh sửa của bạn.",
   "Synchronized $1 changesets": "Số bộ thay đổi đã đồng bộ: $1",
   "Task data": "Dữ liệu tác vụ",
+  "Task panel: $1 unfinished": "Bảng nhiệm vụ: $1 chưa hoàn thành",
   "Task panel": "Tác vụ",
   "Task saved": "Nhiệm vụ được lưu",
   "Task source folders": "Các thư mục nguồn nhiệm vụ",

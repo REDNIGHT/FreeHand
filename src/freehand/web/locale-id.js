@@ -2460,6 +2460,7 @@ export default {
   "Switching files will discard your edits.": "Mengganti file akan membuang suntingan Anda.",
   "Synchronized $1 changesets": "Kumpulan perubahan tersinkron: $1",
   "Task data": "Data tugas",
+  "Task panel: $1 unfinished": "Panel tugas: $1 belum selesai",
   "Task panel": "Tugas",
   "Task saved": "Tugas yang disimpan",
   "Task source folders": "Folder sumber tugas",

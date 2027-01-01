@@ -2482,6 +2482,7 @@ export default {
   "Switching files will discard your edits.": "Cambiar archivos descartará sus ediciones.",
   "Synchronized $1 changesets": "Conjuntos de cambios sincronizados: $1",
   "Task data": "Datos de tareas",
+  "Task panel: $1 unfinished": "Panel de tareas: $1 sin terminar",
   "Task panel": "Tareas",
   "Task saved": "Tarea guardada",
   "Task source folders": "Carpetas de origen de tarea",

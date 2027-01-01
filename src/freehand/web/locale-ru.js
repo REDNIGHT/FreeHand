@@ -2449,6 +2449,7 @@ export default {
   "Switching files will discard your edits.": "Переход файлов отбросит ваши изменения.",
   "Synchronized $1 changesets": "Синхронизировано наборов изменений: $1",
   "Task data": "Данные задач",
+  "Task panel: $1 unfinished": "Панель задач: не завершено — $1",
   "Task panel": "Задачи",
   "Task saved": "Сохранение задачи",
   "Task source folders": "Папки источника задачи",

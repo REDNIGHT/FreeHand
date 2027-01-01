@@ -2454,6 +2454,7 @@ export default {
   "Switching files will discard your edits.": "Перемикання файлів скасує ваші зміни.",
   "Synchronized $1 changesets": "Синхронізовано наборів змін: $1",
   "Task data": "Дані завдань",
+  "Task panel: $1 unfinished": "Панель завдань: не завершено — $1",
   "Task panel": "Завдання",
   "Task saved": "Застосоване завдання",
   "Task source folders": "Поширені папки",
