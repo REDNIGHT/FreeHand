@@ -1735,6 +1735,7 @@ export default {
   "Code review": "Rà soát mã",
   "Simple design": "Thiết kế đơn giản",
   "Code simplification": "Đơn giản hóa mã",
+  "Skill creation": "Tạo kỹ năng",
   "Test-driven development": "Phát triển hướng kiểm thử",
   "Testing": "Kiểm thử",
   "Test review": "Rà soát kiểm thử",

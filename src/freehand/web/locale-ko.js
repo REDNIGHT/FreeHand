@@ -1587,6 +1587,7 @@ export default {
   "Code review": "코드 검토",
   "Simple design": "간단한 설계",
   "Code simplification": "코드 간소화",
+  "Skill creation": "스킬 만들기",
   "Test-driven development": "테스트 주도 개발",
   "Testing": "테스트",
   "Test review": "테스트 검토",

@@ -1800,6 +1800,7 @@ export default {
   "Code review": "Revue de code",
   "Simple design": "Conception simple",
   "Code simplification": "Simplifier le code",
+  "Skill creation": "Créer une compétence",
   "Test-driven development": "Développement piloté par les tests",
   "Testing": "Tests",
   "Test review": "Revue des tests",

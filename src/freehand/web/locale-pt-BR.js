@@ -1752,6 +1752,7 @@ export default {
   "Code review": "Revisão de código",
   "Simple design": "Design simples",
   "Code simplification": "Simplificar código",
+  "Skill creation": "Criar habilidade",
   "Test-driven development": "Desenvolvimento orientado a testes",
   "Testing": "Testes",
   "Test review": "Revisão de testes",

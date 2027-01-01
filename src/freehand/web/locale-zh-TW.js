@@ -1533,6 +1533,7 @@ export default {
   "Code review": "程式碼審查",
   "Simple design": "簡約設計",
   "Code simplification": "簡化程式碼",
+  "Skill creation": "建立技能",
   "Test-driven development": "測試驅動開發",
   "Testing": "測試",
   "Test review": "測試審查",

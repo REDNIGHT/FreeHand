@@ -13,8 +13,8 @@ const commandNames = {
   "/logic-review": "Logic review", "/merge": "Merge", "/optimize": "Performance optimization", "/plan": "Plan",
   "/qa": "Exploratory testing", "/refactor": "Refactoring", "/regression": "Regression check",
   "/release-check": "Release check", "/review": "Code review",
-  "/simple-design": "Simple design", "/simplify": "Code simplification", "/tdd": "Test-driven development",
-  "/test": "Testing", "/test-review": "Test review",
+  "/simple-design": "Simple design", "/simplify": "Code simplification", "/skill-create": "Skill creation",
+  "/tdd": "Test-driven development", "/test": "Testing", "/test-review": "Test review",
   "/ui-polish": "UI polish", "/verify": "Verification",
   "/wait": "Wait", "/worktree": "Worktree",
 };
