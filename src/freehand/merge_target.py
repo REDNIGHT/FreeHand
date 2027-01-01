@@ -144,18 +144,22 @@ def _merge_current(root: Path, git_dir: Path, node: str) -> None:
     try:
         git(root, 'merge', '--ff', '--no-edit', '--no-overwrite-ignore', node, timeout=120)
     except WorkbenchError:
-        if (git_dir / 'MERGE_HEAD').exists():
-            try:
-                conflicts = git(root, 'ls-files', '--unmerged')
-            finally:
-                try:
-                    git(root, 'merge', '--abort')
-                except WorkbenchError:
-                    raise MergeBlocked('合并中断且未能撤销，请先检查当前工作树。') from None
-            if conflicts:
-                raise MergeConflict('合并遇到冲突，已撤销本次合并。') from None
-            raise MergeBlocked('无法提交，已撤销本次合并，请检查当前工作树。') from None
+        _abort_merge(root, git_dir)
         raise
+
+
+def _abort_merge(root: Path, git_dir: Path) -> None:
+    if (git_dir / 'MERGE_HEAD').exists():
+        try:
+            conflicts = git(root, 'ls-files', '--unmerged')
+        finally:
+            try:
+                git(root, 'merge', '--abort')
+            except WorkbenchError:
+                raise MergeBlocked('合并中断且未能撤销，请先检查当前工作树。') from None
+        if conflicts:
+            raise MergeConflict('合并遇到冲突，已撤销本次合并。') from None
+        raise MergeBlocked('无法提交，已撤销本次合并，请检查当前工作树。') from None
 
 
 def _merge_to_main(bench, root: Path, dest: Path, state: dict) -> None:
