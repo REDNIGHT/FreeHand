@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from freehand import gitflow, hgflow, hgremote, hgshares, session
 from freehand.vcs import hg_root
-from freehand.workbench import endpoint, git, git_root, push_target, read_git, read_json, require
+from freehand.workbench import endpoint, git, git_root, push_target, read_git, require
 
 
 STALE = 'Remote or branch changed. Refresh first. 远端或分支已改变，请刷新。'
@@ -57,9 +57,17 @@ def _hg_settings(main: Path) -> Path:
     return hgshares.registry(main).with_suffix('.remotes.json')
 
 
+def _hg_preferences(path: Path) -> dict:
+    def valid(branch, row):
+        return (branch and row.keys() == {'push', 'pull'}
+                and all(isinstance(v, str) and (not v or hgremote.NAME.fullmatch(v)) for v in row.values()))
+
+    return hgshares.read_records(path, valid)
+
+
 def hg_targets(main: Path, branch: str, paths: dict) -> tuple[str, str]:
     # Hg has no per-named-branch counterpart of Git's branch.remote.
-    choices = read_json(_hg_settings(main)).get(branch, {})
+    choices = _hg_preferences(_hg_settings(main)).get(branch, {})
     default = 'default' if 'default' in paths else next(iter(paths)) if len(paths) == 1 else ''
     push = 'default-push' if 'default-push' in paths else default
     return choices.get('push', push), choices.get('pull', default or push)
@@ -144,7 +152,7 @@ def configure(root: Path, data: dict, *, main: Path | None = None) -> dict:
     selected = {key: name if direction in (key, 'both') else info[key] for key in ('push', 'pull')}
     if main:
         path = _hg_settings(root if info['private'] else main)
-        prefs = read_json(path)
+        prefs = _hg_preferences(path)
         prefs[branch] = selected
         session._atomic_write_json(path, prefs)
     else:

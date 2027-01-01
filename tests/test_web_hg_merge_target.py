@@ -463,3 +463,80 @@ def test_share_private_remote_in_composer_and_panel(client, repo, task, tmp_path
     assert str(remote) in page.eval('dialog.textContent')
     click(page, 'dialog[open] .btn:not(.ink)')
     assert not sent and not page.exceptions
+
+
+def hold_private_bookmarks(page):
+    page.eval("""(() => {
+      const fetch = window.fetch;
+      window.privateFolder = name => [...document.querySelectorAll('.branch-list .ref-bookmark')]
+        .find(el => el.textContent === name)?.closest('button').title;
+      window.privateReads = window.mainReads = 0;
+      window.fetch = async (url, ...args) => {
+        const params = new URL(url, location.href).searchParams;
+        if (params.get('picker') === 'hg-mainline-bookmarks') {
+          const n = ++window.privateReads;
+          if (window.failPrivate) throw new Error('temporary failure');
+          const response = await fetch(url, ...args);
+          if (n === 1) await new Promise(resolve => window.releasePrivate = resolve);
+          return response;
+        }
+        const response = await fetch(url, ...args);
+        if (params.has('candidates')) window.mainReads++;
+        return response;
+      };
+    })()""")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged] .ref-bookmark')", 40)
+    click(page, '.merge-target')
+    page.wait_for('!!window.releasePrivate', 30)
+    click(page, '.merge-target')
+    page.wait_for("!document.querySelector('.targets-menu')")
+
+
+def test_hg_private_bookmark_reopen_only_reuses_inflight_read(client, repo, task, chrome_page):
+    page, (c, _) = chrome_page, task
+    start(page, client, c.dir.name)
+    hold_private_bookmarks(page)
+    click(page, '.merge-target')
+    page.wait_for('mainReads === 2', 30)
+    page.eval('releasePrivate()')
+    ready = "!!document.querySelector('.targets-menu[aria-busy=false] .ref-refresh:enabled')"
+    page.wait_for(ready, 30)
+    assert page.eval('privateReads') == 1
+    assert page.eval("privateFolder('topic')") == str(c.cwd)
+    targets.hg(c.cwd, 'bookmark', '-i', 'after-refresh')
+    click(page, '.targets-menu .ref-refresh')
+    page.wait_for(ready + " && !!privateFolder('after-refresh')", 35)
+    assert page.eval('privateReads') == 2
+    click(page, '.merge-target')
+    page.eval('window.failPrivate = true')
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-retry')", 30)
+    page.eval('window.failPrivate = false')
+    click(page, '.targets-retry')
+    page.wait_for(ready, 30)
+    assert page.eval('privateReads') == 4 and page.eval("privateFolder('topic')") == str(c.cwd)
+    assert not page.exceptions
+
+
+def test_hg_private_bookmark_read_does_not_follow_a_checkout_switch(client, repo, task, chrome_page):
+    from browser_ui import save_worktrees
+
+    page, (c, _) = chrome_page, task
+    save_worktrees(client)
+    start(page, client, c.dir.name)
+    hold_private_bookmarks(page)
+    share_dir = c.cwd
+    targets.hg(share_dir, 'bookmark', '-i', 'after-switch')
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')", 30)
+    click(page, '.worktrees-menu .other-tree')
+    page.wait_for('dialog.open')
+    click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'stable'", 35)
+    assert c.cwd == repo
+    click(page, '.merge-target')
+    page.wait_for("!!privateFolder('after-switch')", 35)
+    page.eval('releasePrivate()')
+    assert page.eval('privateReads') == 2
+    assert page.eval("privateFolder('after-switch')") == str(share_dir)
+    assert not page.exceptions

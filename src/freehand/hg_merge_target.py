@@ -11,7 +11,7 @@ from freehand import checkout_guard, conversation_branch, hgflow, hgshares
 from freehand.control_events import ControlError
 from freehand.merge_target import STALE, MergeBlocked, ai_enabled, confirmed_incoming, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
-from freehand.workbench import WorkbenchError, read_json, require
+from freehand.workbench import WorkbenchError, require
 
 
 SYNC_MESSAGE = 'Freehand: sync merged changes back to the source branch'
@@ -32,7 +32,7 @@ def _check(main: Path, root: Path, records: dict) -> None:
 
 def resolve(main: Path, name: str) -> dict:
     """Match only live merge destinations; identically named Shares require an explicit path."""
-    records = read_json(hgshares.registry(main))
+    records = hgshares.registrations(main)
     matches = []
     for path in [str(main), *records]:
         if Path(name).is_absolute() and path != name:
@@ -62,7 +62,7 @@ def _check_source(main: Path, root: Path, records: dict, *, writing=False) -> No
 
 def _source(root: Path):
     main = hgshares.main_root(root)
-    records = read_json(hgshares.registry(main))
+    records = hgshares.registrations(main)
     _check_source(main, root, records)
     return main, records, hgflow.current(root)
 
@@ -103,7 +103,7 @@ def candidates(cwd: Path, expected_main: str = "", *, refresh=False) -> dict:
     main = Path(expected_main)
     if not main.is_absolute() or main == root or not hgshares._points_to(root, main):
         main = hgshares.main_root(root)
-    records = read_json(hgshares.registry(main))
+    records = hgshares.registrations(main)
     _check_source(main, root, records)
     _check(main, main, records)
     from freehand import branch_snapshot
@@ -121,7 +121,7 @@ def mainline_bookmarks(cwd: Path, *, draft: bool) -> dict:
     root = hg_root(cwd)
     require(root is not None, STALE, 409)
     main = hgshares.main_root(root)
-    records = read_json(hgshares.registry(main))
+    records = hgshares.registrations(main)
     if draft and root != main and str(root) not in records:
         # A native Share can start a draft with its own refs, not select other directories.
         return {'mainRoot': str(root), 'refs': []}
@@ -146,14 +146,19 @@ def mainline_bookmarks(cwd: Path, *, draft: bool) -> dict:
         return {'mainRoot': str(main), 'refs': [row for group in groups for row in group]}
 
 
-def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
-    _check(main, main, records)
+def _saved(main: Path, prefs: dict):
     saved, logical = prefs.get('hg'), prefs.get('hgRef')
     if logical and logical['kind'] == 'branch':
         # Named branches belong to the shared store, not the folder used by the new-chat picker.
         logical = dict(logical, path=str(main))
     elif not logical and saved and saved.get('path') == str(main):
         logical = _logical(main, saved)
+    return saved, logical
+
+
+def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
+    _check(main, main, records)
+    saved, logical = _saved(main, prefs)
     default = saved is None and not logical
     rows = _menu_rows(main) if menu else []
     if default:
@@ -185,14 +190,18 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
 
 def _save(c, cwd, root, main, records, here, ref=None, *, by_name=False):
     prefs = conversation_branch.merge_prefs(c.dir)
-    if not ref or (prefs.get('hg') != ref and prefs.get('hgRef') != _logical(Path(ref['path']), ref)):
+    # A draft may also record the active checkout. It cannot grant permission to a different logical target.
+    saved, logical = _saved(main, prefs)
+    selected = _logical(Path(ref['path']), ref) if ref else None
+    same = logical == selected if logical else saved == ref
+    if not ref or not same:
         prefs.pop('aiMerge', None)
         prefs.pop('aiSource', None)
     prefs.pop('hgRef', None)
     prefs['hg'] = {}
     if ref:
         if by_name or ref['path'] == str(main):
-            prefs['hgRef'] = _logical(Path(ref['path']), ref)
+            prefs['hgRef'] = selected
         else:
             prefs['hg'] = ref
     state = _state(cwd, root, main, records, here, prefs, menu=True)

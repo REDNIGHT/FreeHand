@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import re
 import sys
@@ -55,6 +56,32 @@ def registry(main: Path) -> Path:
     return auth.home() / 'hg-shares' / f'{key}.json'
 
 
+def read_records(path: Path, valid) -> dict:
+    # Unlike discovery hints and display snapshots, these files cannot be rebuilt from the repository.
+    error = f'Cannot read file: {path}'
+    try:
+        records = json.loads(osutil.read_text(path))
+    except FileNotFoundError:
+        require(not path.is_symlink(), error, 409)
+        return {}
+    except (OSError, ValueError):
+        raise WorkbenchError(error, 409) from None
+    require(isinstance(records, dict), error, 409)
+    for key, row in records.items():
+        require(isinstance(row, dict) and valid(key, row), error, 409)
+    return records
+
+
+def registrations(main: Path) -> dict:
+    def valid(path, row):
+        identity = row.get('identity')
+        return (Path(path).is_absolute() and isinstance(row.get('managed'), bool)
+                and isinstance(row.get('hidden', False), bool) and isinstance(identity, list)
+                and len(identity) == 4 and all(type(n) is int for n in identity))
+
+    return read_records(registry(main), valid)
+
+
 @contextlib.contextmanager
 def writing(root: Path, *, blocking: bool = True):
     # This lock covers multi-command decisions across Freehand processes. Hg takes its own native locks.
@@ -64,7 +91,7 @@ def writing(root: Path, *, blocking: bool = True):
     lock = _locks.setdefault(index, threading.Lock())
     with checkout_guard.exclusive(lock, index.with_suffix('.lock'), blocking=blocking):
         require(root.is_dir() and hg_root(root) == root, 'Mercurial working folder changed.', 409)
-        yield main, read_json(index)
+        yield main, registrations(main)
 
 
 def identity(target: Path) -> list[int]:
@@ -225,7 +252,7 @@ def _scan_neighbours(root: Path, main: Path, listed: set[Path], found: set[Path]
 def locations(root: Path, details: dict | None = None, *, include_saved: bool = False,
               scan: bool = False, panel: bool = False, paths_only: bool = False) -> dict:
     main = main_root(root)
-    records = read_json(registry(main))
+    records = registrations(main)
     if scan and root == main and any(r.get('hidden') for r in records.values()) and session.trust(main) is True:
         # Keep ownership intact across a list-only removal.
         with writing(main) as (_, records):

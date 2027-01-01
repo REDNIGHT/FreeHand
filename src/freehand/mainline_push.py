@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target, remote_choices
 from freehand.git_executable import MAINLINE_FETCH, git_command
-from freehand.vcs import hg
+from freehand.vcs import HgError, hg
 from freehand.workbench import GIT, WorkbenchError, git, read_git, require, run
 
 
@@ -16,11 +16,11 @@ NETWORK = [*GIT, '-c', 'protocol.ext.allow=never']
 
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
-    state = merge_target.choices(c, cwd, menu=False, remote=True)
     action = data['action']
     try:
+        state = merge_target.choices(c, cwd, menu=False, remote=True)
         result = _operate(bench, c, cwd, data, state)
-    except WorkbenchError as exc:
+    except (WorkbenchError, HgError) as exc:
         if action in ('push', 'pull') and data.get('confirm') is True:
             # A rejected plan and command diagnostics can contain unverified addresses or credentials.
             status = 'changed' if str(exc) in (CHANGED, merge_target.STALE) else 'failed'
@@ -126,8 +126,15 @@ def _hg(bench, state: dict, data: dict) -> dict:
             _hg_checkout(state)
         request = dict(pull, action='incoming' if preview else 'pull', confirm=True, preview=data.get('preview'))
         result = hgremote.operate(owner, request, branch=branch)
+        if not result['total'] and result['heads']:
+            # A panel download or a blocked update can leave the checkout behind an already local remote head.
+            tips = ' or '.join(f'id("{head}")' for head in result['heads'])
+            base = f'id("{node}")'
+            template = f"{{revset('only({tips}, {base})')|count}}"
+            result['total'] = int(hg(root, 'log', '-r', base, '-T', template))
         if preview:
             return {'total': result['total'], 'preview': result['preview']}
+        require(result['total'], CHANGED, 409)
         bench.idle_folder(root, tree_action='merge')
         here = _hg_checkout(state)
         heads = result['heads']

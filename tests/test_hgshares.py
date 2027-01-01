@@ -514,3 +514,31 @@ def test_hg_discovery_excludes_windows_junctions(tmp_path, monkeypatch):
     monkeypatch.setattr(osutil, 'is_link', lambda path: path == meta)
     assert vcs.hg_root(share) is None
     assert not hgshares._points_to(share, main)
+
+
+def test_unreadable_registry_blocks_creation_and_listing(client, repo, monkeypatch):
+    sid = create(client)
+    first = share(client, branch='private').cwd
+    path = hgshares.registry(repo)
+    original = path.read_bytes()
+    for damaged in (original.rstrip()[:-1], b'[]', b'{"/bad": {}}', b'\xff'):
+        path.write_bytes(damaged)
+        code, error = post(client, 'git', sid, action='worktree-add', mode='folder', directory='second')
+        assert code == 409 and path.name in str(error)
+        assert path.read_bytes() == damaged and not (first.parent / 'second').exists()
+        with pytest.raises(workbench.WorkbenchError, match=path.name):
+            hgshares.locations(repo, scan=True)
+    path.write_bytes(original)
+    read = hgshares.osutil.read_text
+
+    def deny(file):
+        if file == path:
+            raise PermissionError
+        return read(file)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hgshares.osutil, 'read_text', deny)
+        assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='second')[0] == 409
+    assert path.read_bytes() == original and hgflow.current(first)['bookmark'] == 'private'
+    assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='second')[0] == 200
+    assert len(hgshares.locations(repo)['worktrees']) == 3

@@ -18,11 +18,17 @@ window.freehandWorktrees = (() => {
       : tr('Not refreshed');
     return node;
   }
-  function busy(key, on) {
+  function covered(job, discover) {
+    return !!job && (!discover || job.discover);
+  }
+  function busy(key) {
+    const job = jobs.get(key);
     for (const host of document.querySelectorAll('[data-tree-project]')) {
       if (host.dataset.treeProject !== key) continue;
-      host.toggleAttribute('data-refreshing', on);
-      for (const b of host.querySelectorAll('.tree-refresh, .hg-discover')) b.disabled = on;
+      host.toggleAttribute('data-refreshing', !!job);
+      for (const b of host.querySelectorAll('.tree-refresh, .hg-discover')) {
+        b.disabled = covered(job, b.classList.contains('hg-discover'));
+      }
     }
   }
   function notify(data) {
@@ -72,8 +78,10 @@ window.freehandWorktrees = (() => {
       delete host.dataset.treeProject;
     };
   }
-  async function run(source, discover) {
+  async function run(source, discover, previous) {
     const body = view.session ? { session: view.session, cwd: source.cwd } : { folder: source.cwd };
+    // Keep the initiating session even if the user switches while waiting for a plain refresh.
+    if (previous) await previous.promise.catch(() => {});
     const response = await fetch('/api/workbench/worktree-snapshot', { method: 'POST',
       headers: { ...window.freehandAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, discover, projectKey: source.projectKey }) });
@@ -90,7 +98,7 @@ window.freehandWorktrees = (() => {
           data = { ...data, worktrees: data.worktrees.map(w => w.path === part.row.path ? part.row : w) };
         } else data = part;
         notify(data);
-        busy(data.projectKey, true);
+        busy(data.projectKey);
       }
     }
     if (data?.stage !== 'done') throw new Error(tr('Worktree refresh interrupted.'));
@@ -98,16 +106,21 @@ window.freehandWorktrees = (() => {
   }
   function refresh(data, discover = false) {
     const key = data.projectKey;
-    if (jobs.has(key)) return jobs.get(key);
-    busy(key, true);
-    const job = run(data, discover).catch(async err => {
+    const previous = jobs.get(key);
+    if (covered(previous, discover)) return previous.promise;
+    const promise = run(data, discover, previous).catch(async err => {
       const restored = await api('/api/workbench/worktree-snapshot?' + new URLSearchParams(
         view.session ? {session: view.session, cwd: view.state?.cwd} : {folder: view.cwd})).catch(() => null);
       if (restored?.projectKey === key) notify(restored);
       throw err;
-    }).finally(() => { jobs.delete(key); busy(key, false); });
-    jobs.set(key, job);
-    return job;
+    }).finally(() => {
+      if (jobs.get(key)?.promise !== promise) return;
+      jobs.delete(key);
+      busy(key);
+    });
+    jobs.set(key, { discover, promise });
+    busy(key);
+    return promise;
   }
   function controls(host, data) {
     function action(cls, label, glyph, discover) {
@@ -115,7 +128,7 @@ window.freehandWorktrees = (() => {
       b.type = 'button';
       b.title = label;
       b.setAttribute('aria-label', label);
-      b.disabled = jobs.has(data.projectKey);
+      b.disabled = covered(jobs.get(data.projectKey), discover);
       b.append(icon(glyph));
       b.onclick = guard(() => refresh(data, discover));
       host.append(b);

@@ -207,3 +207,43 @@ def test_refresh_in_progress_does_not_restore_removed_tree(client):
     assert [w['path'] for w in final['worktrees']] == [str(root)]
     assert snapshots.read(root)['worktrees'] == final['worktrees']
     assert str(target) not in final['occupancy']
+
+
+@pytest.mark.parametrize('first_scan, second_scan, fail', [
+    (False, True, False), (True, True, False), (True, False, False), (False, True, True),
+])
+def test_hg_overlapping_discovery(mercurial, repo, tmp_path, monkeypatch, first_scan, second_scan, fail):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from freehand.vcs import hg
+
+    external = tmp_path / 'fresh-share'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(external))
+    session.set_trust(external, True)
+    first = snapshots.refresh(mercurial.hub.workbench, repo, first_scan)
+    assert next(first)['stage'] == 'paths'
+    waiting = threading.Event()
+    job = next(iter(snapshots._active.values()))
+    method = 'result' if first_scan else 'exception'
+    wait = getattr(job, method)
+
+    def join():
+        waiting.set()
+        return wait(timeout=15)
+
+    monkeypatch.setattr(job, method, join)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        second = pool.submit(list, snapshots.refresh(mercurial.hub.workbench, repo, second_scan))
+        assert waiting.wait(5)
+        if fail:
+            with pytest.raises(OSError):
+                first.throw(OSError('cannot refresh'))
+        else:
+            result = list(first)[-1]
+            assert ('scan' in result) is first_scan
+        steps = second.result(timeout=20)
+    end = steps[-1]
+    assert end['stage'] == 'done' and 'scan' in end and not snapshots._active
+    assert (len(steps) == 1) is first_scan
+    assert any(w['path'] == str(external) for w in end['worktrees'])
+    assert snapshots.read(repo)['worktrees'] == end['worktrees']
