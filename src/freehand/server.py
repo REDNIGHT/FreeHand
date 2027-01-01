@@ -1739,9 +1739,10 @@ class Handler(BaseHTTPRequestHandler):
                     or (key in session.CONVERSATION_DEFAULTS and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
             if value is None:
-                kept = session.read_settings()
-                kept.pop(key, None)
-                session.write_settings(kept)
+                with session._settings_lock():
+                    kept = session.read_settings()
+                    kept.pop(key, None)
+                    session.write_settings(kept)
             else:
                 session.save_setting(key, value)
             if key in session.CONVERSATION_DEFAULTS:

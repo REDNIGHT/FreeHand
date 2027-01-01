@@ -155,3 +155,31 @@ def test_project_editor_and_completion(client, chrome_page, github, isolated_hom
     p.wait_for("$('bot-project-memory')?.value === '立即刷新'")
     assert project_memory.read(folder)['memory'] == '立即刷新'
     assert client.hub.controller(sid).agent.meta['model_calls'] == 0 and not p.exceptions
+
+
+def test_reset_notification_serializes_with_memory_save(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, wait
+    import threading
+
+    project = str(client.hub.cwd)
+    session.save_setting('notify', 'system')
+    saving, resume = threading.Event(), threading.Event()
+    write = session.write_settings
+
+    def delayed(data):
+        if 'notify' not in data and not saving.is_set():
+            saving.set()
+            assert resume.wait(10)
+        write(data)
+
+    monkeypatch.setattr(session, 'write_settings', delayed)
+    with ThreadPoolExecutor(2) as pool:
+        reset = pool.submit(client.request, '/api/settings', {'key': 'notify', 'value': None})
+        assert saving.wait(5)
+        update = pool.submit(post, client, 'project-memory', folder=project, action='memory', text='latest')
+        # Only the unprotected reset lets another writer commit before its own stale configuration.
+        wait([update], timeout=0.5)
+        resume.set()
+        assert reset.result()[0] == update.result()[0] == 200
+    assert project_memory.read(project)['memory'] == 'latest'
+    assert 'notify' not in session.read_settings()
