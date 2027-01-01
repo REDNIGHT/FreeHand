@@ -1631,6 +1631,11 @@ impl WorkflowCheckoutPanel {
         has_workflow_locked_class
     }
 
+    /// A conflict pause notice refreshes the Changes tab even when the lock state did not change.
+    pub fn conflict_refreshes_changes(&self, conflict: bool, tab: &str) -> bool {
+        conflict && tab == "Changes"
+    }
+
     /// Git operation menu entries disabled while locked.
     pub fn git_menu_action_disabled(&self, action: &str) -> bool {
         self.locked && matches!(action, "pull" | "stash" | "stash-pop")
@@ -2212,6 +2217,9 @@ mod tests {
         assert!(!panel.locked);
         assert!(panel.bind_button_settled_disabled(true));
         assert!(!panel.bind_button_settled_disabled(false));
+        assert!(panel.conflict_refreshes_changes(true, "Changes"));
+        assert!(!panel.conflict_refreshes_changes(false, "Changes"));
+        assert!(!panel.conflict_refreshes_changes(true, "Worktrees"));
         panel.update(true, true, true);
         assert!(panel.git_menu_action_disabled("pull"));
         assert!(panel.git_menu_action_disabled("stash"));

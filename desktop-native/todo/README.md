@@ -568,6 +568,15 @@
 - Python 后端 `src/freehand/` 继续复用；上述 Python 侧条目是 Rust 核心需要对齐的共享契约、校验文案或
   纯决策模型，不重写 Python 实现。
 
+## 2027-01-01 22:27 拉取批次差异复刻记录（工作树固定与归档隔离）
+
+- [x] **W1** 对齐最新 `workflow.py` / `workflow.js`：移除整条流切换工作树的旧
+  `switch` / `switch-options` 动作模型与等待守卫，更新 `FLOW_CHECKOUT`；
+  `workflow_checkout` 事件增加并保存 `conflict`，补冲突判定与 Changes 刷新模型。
+- [x] **W2** 对齐 `conversation_tree.py` / `session.py` / `workflow.py` 的归档隔离：补
+  `registered_archive`、保留损坏归档 ID 的 `ordered_ids`、缺失任务文件报错模型及侧边栏可见性判定。
+- [x] **W3** 对齐 `workflow.js::applyUpdates`：流列表按服务端顺序重建（支持新增/移除流），新增流与运行结束流进入版本刷新列表，问题提示保持原条件。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
