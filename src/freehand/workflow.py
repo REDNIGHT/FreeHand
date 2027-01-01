@@ -51,10 +51,21 @@ def is_unpinned_task(folder, info=None):
     return (folder / FILE).is_file() and not (info or session._header(folder)).get('flow_pinned_at')
 
 
+def ordered_ids(tree, fid, rows):
+    # Keep archived IDs registered even when there is no readable task file to reinsert on restore.
+    ids = dict.fromkeys(r['id'] for r in rows)
+    for sid in tree.empty_nodes[fid]['flow']['order']:
+        if tree.nodes.get(sid, {}).get('archived'):
+            ids.setdefault(sid)
+    return list(ids)
+
+
 def load_task(folder):
     try:
         state = json.loads((folder / FILE).read_text(encoding='utf-8'))
     except FileNotFoundError:
+        if conversation_tree.registered_archive(session._header(folder)):
+            raise WorkbenchError(f'Cannot read {folder / FILE}', 409) from None
         return None
     except (OSError, ValueError, RecursionError) as exc:
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
@@ -320,7 +331,7 @@ class Workflow:
                     continue
 
     def recover_running(self, tree, fid):
-        rows = self.rows(tree, fid, archived=True)
+        rows = self.rows(tree, fid)
         for row in rows:
             if row['stage'] != 'running':
                 continue
@@ -329,13 +340,15 @@ class Workflow:
                 if not waiting_for_idle(c):
                     self.finish(tree, fid, rows, row, recorded_stop(c, row), pause=True)
 
-    def rows(self, tree, fid, *, archived=False):
+    def rows(self, tree, fid, *, include_archived=()):
         flow = tree.empty_nodes[fid]['flow']
         order = {sid: index for index, sid in enumerate(flow['order'])}
         rows = []
         for sid in tree.children.get(fid, []):
             info = tree.nodes.get(sid)
             if sid in tree.empty_nodes:
+                continue
+            if info and info.get('archived') and sid not in include_archived:
                 continue
             state = load_task(info['path']) if info else None
             if state is None:
@@ -344,8 +357,6 @@ class Workflow:
                     folder = session.sessions_dir() / sid
                     if info or (folder.is_dir() and not (folder / FILE).is_file()):
                         raise WorkbenchError(f'Cannot read {folder / FILE}', 409)
-                continue
-            if info.get('archived') and not archived:
                 continue
             if state.get('awaiting_reply'):
                 c = self.hub.controllers.get(sid)
@@ -361,7 +372,7 @@ class Workflow:
             node = tree.empty_nodes.get(fid, {})
             require('flow' in node, STALE, 409)
             archived = tree.nodes[sid].get('archived')
-            rows = self.rows(tree, fid, archived=archived)
+            rows = self.rows(tree, fid, include_archived=(sid,))
             row = task_row(rows, sid)
             stage = 'archive' if archived else 'pinned' if pin_time(tree, row) else row['stage']
             result = dict(flow=fid, title=node['title'], stage=stage, run=row['run'], queued_at=row['queued_at'])
@@ -409,16 +420,22 @@ class Workflow:
                     for r in flow['rows'])
                 if flow['problem'] and not flow['active']:
                     flow['held'] = True
+                registered = set(flow['order'])
                 for sid in tree.children.get(fid, []):
                     info = tree.nodes.get(sid)
-                    if info and info.get('archived') and (info['path'] / FILE).is_file():
+                    if info and info.get('archived') and (sid in registered or (info['path'] / FILE).is_file()):
                         flow['archived'].append(dict(id=sid, title=info.get('title') or '', stage='archive'))
                 flows.append(flow)
         flows.sort(key=lambda f: (f['worktree'] != path, f['created']))
         result = {'flows': flows}
         c = self.hub.controllers.get(current)
         if c and c.workflow_stage:
-            result['state'] = c.state()
+            try:
+                result['state'] = c.state()
+            except WorkbenchError:
+                # A refresh must still return the live queue if the open archive has become unreadable.
+                if not tree.nodes.get(current, {}).get('archived'):
+                    raise
         return result
 
     def updates(self, path):
@@ -566,7 +583,7 @@ class Workflow:
             pos = sum(STAGES[r['stage']] <= STAGES[stage] for r in rows)
         rows.insert(pos, dict(row, stage=stage))
         node = tree.empty_nodes[fid]
-        changes = dict(held=held, order=[r['id'] for r in rows])
+        changes = dict(held=held, order=ordered_ids(tree, fid, rows))
         if row['stage'] == stage:
             node['flow'] = self.update_flow(node['project'], fid, **changes)
             return
@@ -629,7 +646,7 @@ class Workflow:
 
         def register(tree):
             node = node_for(tree, fid, path)
-            node['flow']['order'] = [r['id'] for r in self.rows(tree, fid, archived=True)]
+            node['flow']['order'] = ordered_ids(tree, fid, self.rows(tree, fid))
             tree.dirty = True
 
         self.layout(edit=register)
@@ -752,7 +769,7 @@ class Workflow:
             interrupt = pause and c.busy and not result
             if interrupt:
                 c.interrupt()
-        rows = self.rows(tree, fid, archived=True)
+        rows = self.rows(tree, fid)
         row = task_row(rows, sid)
         if interrupt:
             stop = {'reason': 'paused'}
@@ -787,7 +804,7 @@ class Workflow:
                 elif fid in self.active and self.active[fid].sid in (None, c.dir.name):
                     tree = self.layout(background=True)
                     sid = self.active[fid].sid
-                    rows = self.settle(tree, fid, sid) if sid else self.rows(tree, fid, archived=True)
+                    rows = self.settle(tree, fid, sid) if sid else self.rows(tree, fid)
                     if rows is not None:
                         self.advance(tree, fid, rows)
                         changed = True
@@ -841,7 +858,7 @@ class Workflow:
 
     def task_action(self, tree, fid, action, data):
         sid = data.get('id')
-        rows = self.rows(tree, fid, archived=True)
+        rows = self.rows(tree, fid, include_archived=(sid,))
         row = task_row(rows, sid)
         require(row['stage'] != 'running' or action == 'edit', STALE, 409)
         if action in ('pin', 'unpin'):
@@ -879,7 +896,7 @@ class Workflow:
 
     def delete_flow(self, tree, fid, path, flow, confirmation):
         require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
-        children = self.rows(tree, fid, archived=True)
+        children = self.rows(tree, fid, include_archived=tree.nodes)
         with self.hub.workbench.lock, ExitStack() as locks:
             # Check every task before detaching any, and keep new sends out until the tree is updated.
             controllers = []
@@ -915,7 +932,7 @@ class Workflow:
         require(locks.enter_context(reservation(checkout)), 'The worktree is busy. Please try again shortly.', 409)
         self.active[fid] = ActiveFlow(checkout, locks=locks.pop_all())
         try:
-            self.advance(tree, fid, self.rows(tree, fid, archived=True), start=True)
+            self.advance(tree, fid, self.rows(tree, fid), start=True)
         except Exception:
             if fid in self.active:
                 self.release(fid)
