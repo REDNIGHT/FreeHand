@@ -319,11 +319,11 @@ def test_localized_controls_keep_task_and_branch_names(client, chrome_page):
     page.eval("void freehandPanels.openPanel('taskPanel')")
     page.wait_for("!!document.querySelector('.tp-refresh')")
     page.eval("document.querySelector('.tp-refresh').click()")
-    page.wait_for("!!document.querySelector('.tp-card .tp-send')")
+    page.wait_for("!!document.querySelector('.tp-card .tp-run')")
     page.eval("window.taskCard = document.querySelector('.tp-card'); taskCard.querySelector('details').open = true")
     for lang, run in [('ja', '実行'), ('fr', 'Exécuter'), ('en', 'Run')]:
         page.eval(f"freehandLanguage('{lang}')")
-        assert page.eval("taskCard.querySelector('.tp-send').textContent") == run
+        assert page.eval("taskCard.querySelector('.tp-run').textContent") == run
         assert page.eval("taskCard.scrollWidth <= taskCard.clientWidth + 1")
         assert page.eval("taskCard.querySelector('strong').textContent") == 'Run'
         assert page.eval("taskCard.querySelector('dd').textContent") == 'Task panel'

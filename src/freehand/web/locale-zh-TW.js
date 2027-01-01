@@ -1719,6 +1719,12 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "回覆後顯示一條下一問建議。按 Tab、→ 或點選採用，不會自動傳送。預設關閉。",
   "AI Cleanup": "AI 清理",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "自動執行時，AI 會在暫存工作樹中提交並合併回來，即使任務未啟用「AI 自動提交」。",
+  "Applies to all tasks in this flow.": "此設定適用於此流程中的所有任務。",
+  "AI development in a separate worktree": "AI 獨立工作樹開發",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "讓 AI 在暫存工作樹中開發，驗證後合併回目前的工作樹並清理暫存工作樹。",
   "AI auto-commit": "AI 自動提交",
   "AI commits only the changes from this task before delivery, without pushing.": "AI 只在交付前提交本次任務的變更，不會推送。",
   "AI auto-merge": "AI 自動合併",
@@ -1815,12 +1821,10 @@ export default {
   "Completed archive": "已完成歸檔",
   "Completion rate": "完成率",
   "Confirm accept": "確認驗收",
-  "Confirm run": "確認執行",
   "Conflict": "衝突",
   "Conflicting branch path.": "與已有分支路徑衝突。",
   "Context used": "上下文用量",
   "Context window unknown": "上下文視窗未知，無法換算百分比",
-  "Continue development": "繼續開發",
   "Continue the previous work…": "繼續之前的工作…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]: "在 $1 繼續當前對話？檔案不會移動，撤銷隻影響所選工作樹。請先關閉當前對話的終端。",
@@ -1894,8 +1898,6 @@ export default {
   "Goal reached": "目標已完成",
   "Grid": "棋盤格",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS、SSH 或可信本地倉庫，禁止包含密碼。",
-  "Handle": "處理",
-  "Handle blocker": "處理阻塞",
   "Hg Share": "Hg 共享目錄",
   "Hg actions…": "Hg 操作…",
   "Hg bookmark": "Hg 書籤",
@@ -2111,7 +2113,6 @@ export default {
   "Rule file": "規則檔案",
   "Rule name": "規則名稱",
   "Run": "執行",
-  "Run in a new child conversation": "建立子對話執行此任務",
   "SVG source": "SVG 原始碼",
   "Save and enable": "儲存並啟用",
   "Save repository path?": "儲存倉庫路徑？",
@@ -2172,6 +2173,24 @@ export default {
   "Switching files will discard your edits.": "切換檔案後將丟失本次編輯。",
   "Synchronized $1 changesets": "已同步 $1 個變更集",
   "Task data": "任務資料",
+  "Open a conversation in this workflow first.": "請先開啟目前工作流程中的一個對話。",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "任務名稱：$1\n優先順序：$2\n目前狀態：$3\n任務編號：$4\n任務檔案：$5\n資料目錄：$6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "請先閱讀任務詳情、使用者備註、驗收標準與相關資料，依目前進度繼續執行任務。",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "這是置頂管理對話。請依工作流程的現況安排任務，優先使用現有對話。只有負責執行的對話進入執行區並收到執行指令後，才能開始實作。",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "請先閱讀任務詳情和使用者備註。目前只允許分析、討論和擬定方案。只有本對話進入執行區並收到工作流程的執行指令後，才能開始實作。",
+  "Task panel: $1 unfinished": "任務面板：$1 項未完成",
+  "Right-click to open the task panel": "按右鍵開啟任務面板",
+  "No tasks to start.": "目前沒有待開始的任務。",
+  "Add to the draft in “$1”": "加入「$1」的草稿",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "請安排以下任務：\n\n任務名稱：$1\n優先順序：$2\n任務編號：$3\n任務檔案：$4\n\n請閱讀任務詳情與使用者備註，再依目前的工作流程安排處理。",
   "Task panel": "任務面板",
   "Task saved": "任務已儲存",
   "Task source folders": "任務資料目錄",
@@ -2233,7 +2252,6 @@ export default {
   "Update": "更新",
   "Updated": "修改時間",
   "Updating…": "更新中…",
-  "Uses this conversation by default.": "預設在當前對話中執行。",
   "Value": "價值",
   "Value / ease": "高價值低難度",
   "Verify the shared repository and trust both the main folder and the Hg Share.": "請核實共享關係，並信任主目錄和 Hg Share。",

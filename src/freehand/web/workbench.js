@@ -268,6 +268,7 @@
   }
   async function open(key = selected, options = {}) {
     await ready;
+    if (key === "taskPanel" && view.state?.workflow_stage) return;
     if (view.projectView && ["files", "git", "preview", "taskPanel", "scheduler", "bot", "sessionInfo"].includes(key)) {
       return window.freehandProject.open(key);
     }

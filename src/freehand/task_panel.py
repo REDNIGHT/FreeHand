@@ -280,6 +280,10 @@ class ImportWriteError(ValueError):
     """An individual publication failed; earlier files in this batch are already visible."""
 
 
+def draft_item(item, filename):
+    return dict(id=item['id'], title=item['title'], priority=item.get('priority'), filename=filename)
+
+
 class Board:
     def __init__(self, root):
         self.root = root
@@ -326,6 +330,14 @@ class Board:
         duplicates = [k for k, name in self.names.items()
                       if k in self.suspects or name in self.files]
         return {**snapshot(self.items, self.files, self.issues, self.names), 'duplicates': duplicates}
+
+    def workflow_summary(self):
+        unfinished = [item for key, item in self.active.items()
+                      if item['status'] not in ('completed', 'cancelled') and self.names[key] not in self.files]
+        first = min((item for item in unfinished if item['status'] == 'todo'), default=None,
+                    key=lambda item: (item.get('priority') or 'Z', item.get('created_at') or ''))
+        todo = draft_item(first, self.names[first['id']]) if first else None
+        return {'count': len(unfinished), 'todo': todo}
 
     def _matching_archive_titles(self, rows):
         # Filenames are only a prefilter: sanitizing or truncating a title can lose information.
@@ -384,8 +396,8 @@ def locked():
     return checkout_guard.exclusive(_lock, session.sessions_dir().parent / 'task-panel.lock', blocking=True)
 
 
-def state_file(c):
-    return safepath.check_within(c.dir, c.dir / '.state' / 'task-panel.json')
+def state_file(folder):
+    return safepath.check_within(folder, folder / '.state' / 'task-panel.json')
 
 
 def turn_state_file(c_dir):
@@ -435,8 +447,14 @@ def executing(c_dir):
 
 
 def settings_file(c):
-    project = session.project_path(session.info(c.dir)) or str(c.cwd)
-    return project_settings(project)
+    info = session._header(c.dir)
+    if c.workflow_stage:
+        return flow_settings(info['tree_parent'])
+    return project_settings(session.project_path(info) or str(c.cwd))
+
+
+def flow_settings(fid):
+    return project_settings('flow:' + fid)
 
 
 def project_settings(project):
@@ -469,6 +487,14 @@ def folder(cwd, raw, *, picker=False):
 
 def current_root(c):
     return folder(c.cwd, '.tasks')
+
+
+def workflow_summary(cwd: Path) -> dict | None:
+    # A read-only count must not run Board.refresh(), which archives completed files.
+    try:
+        return Board(folder(cwd, '.tasks')).workflow_summary()
+    except (OSError, ValueError):
+        return None  # One unavailable checkout must not hide the other flows' counts.
 
 
 def source_directory(cwd, raw, *, picker=False):
@@ -535,51 +561,71 @@ def command(args):
     return 0
 
 
-def api(hub, c, data):
+def listing(root, folder, *, refresh):
+    board = Board(root)
+    if refresh:
+        board.refresh()
+    last = read(state_file(folder), {}) if folder else {}
+    note = last.get('message', '') if last.get('root') == str(root) else ''
+    return {**board.snapshot(), 'message': note, 'workflow': board.workflow_summary()}
+
+
+def files(cwd, settings, data, *, report_dir, flow=False):
+    """File operations always use the checkout resolved by the caller, never the visible chat's folder."""
+    action = data.get('action')
+    if action == 'binding':
+        binding = location(cwd, settings)
+        if flow:
+            # Right-clicking a flow previews its list without archiving completed tasks.
+            binding['board'] = listing(folder(cwd, '.tasks'), report_dir, refresh=False)
+        return binding
+    require(data.get('cwd') == str(cwd), '工作树已更改，请重新打开面板')
+    if action == 'bind':
+        return location(cwd, settings, data)
+    root = folder(cwd, '.tasks')
+    if action == 'open':
+        root.mkdir(parents=True, exist_ok=True)
+        if sys.platform == 'win32':
+            os.startfile(str(root))
+        else:
+            subprocess.Popen(['/usr/bin/open' if sys.platform == 'darwin' else 'xdg-open', str(root)])
+        return {}
+    if action == 'refresh':
+        return listing(root, report_dir, refresh=True)
+    if action == 'completed':
+        return list_archived(root)
+    key, version, filename = data.get('id'), data.get('version'), data.get('filename')
+    if action == 'edit':
+        item, name = update_task(root, key, data.get('item'), expected=version, filename=filename)
+        return {'task': item, 'version': digest(item), 'filename': name}
+    if action == 'reopen':
+        item, name, count = reopen_task(root, key, version, filename)
+        return {'task': item, 'version': digest(item), 'filename': name, 'count': count}
+    if action == 'draft':
+        path, item = load_active(root, key, version, filename)
+        require(item['status'] not in ('completed', 'cancelled'), '请先恢复任务')
+        return dict(draft_item(item, path.name), status=item['status'],
+                    directories=location(cwd, settings)['directories'])
+    raise ValueError('未知任务操作')
+
+
+def api(c, data):
+    require(not c.workflow_stage, 'Use the workflow task panel. 请使用工作流的任务面板。')
+    if data.get('action') == 'discover':
+        return discover(c, data)
+    with c.folder_lock, locked():
+        return files(c.cwd, settings_file(c), data, report_dir=c.dir)
+
+
+def discover(c, data):
     from freehand.extensions import task_turn
 
-    action = data.get('action')
     with c.folder_lock, locked():
-        if action == 'binding':
-            return location(c.cwd, settings_file(c))
         require(data.get('cwd') == str(c.cwd), '工作树已更改，请重新打开面板')
-        if action == 'bind':
-            return location(c.cwd, settings_file(c), data)
-        if action in ('discover', 'execute'):
-            sources = location(c.cwd, settings_file(c))['directories']
-            require(data.get('directories') == sources, '资料目录已更改，请重新打开面板')
-            require(action != 'discover' or sources, '请先选择资料目录')
+        sources = location(c.cwd, settings_file(c))['directories']
+        require(data.get('directories') == sources, '资料目录已更改，请重新打开面板')
+        require(sources, '请先选择资料目录')
         root = current_root(c)
-        if action == 'open':
-            root.mkdir(parents=True, exist_ok=True)
-            if sys.platform == 'win32':
-                os.startfile(str(root))
-            else:
-                subprocess.Popen(['/usr/bin/open' if sys.platform == 'darwin' else 'xdg-open', str(root)])
-            return {}
-        key = data.get('id')
-        if action == 'refresh':
-            board = Board(root)
-            board.refresh()
-            last = read(state_file(c), {})
-            note = last.get('message', '') if last.get('root') == str(root) else ''
-            return {**board.snapshot(), 'message': note}
-        if action == 'completed':
-            return list_archived(root)
-        filename = data.get('filename')
-        if action == 'edit':
-            item, name = update_task(root, key, data.get('item'), expected=data.get('version'), filename=filename)
-            return {'task': item, 'version': digest(item), 'filename': name}
-        if action == 'reopen':
-            item, name, count = reopen_task(root, key, data.get('version'), filename)
-            return {'task': item, 'version': digest(item), 'filename': name, 'count': count}
-        if action == 'execute':
-            task_path, item = load_active(root, key, data.get('version'), filename)
-            require(item['status'] not in ('completed', 'cancelled'), '请先恢复任务')
-        elif action == 'discover':
-            task_path = item = None
-        else:
-            raise ValueError('未知任务操作')
         available, missing = [], []
         for path in sources:
             try:
@@ -587,6 +633,6 @@ def api(hub, c, data):
             except (ValueError, OSError):
                 valid = False
             (available if valid else missing).append(path)
-        require(item or available, '没有可用的资料目录：' + '；'.join(missing))
-    result = task_turn.start(hub, c, root, item, bool(item and data.get('child') is True), task_path, available)
-    return {**result, 'missing': missing}
+        require(available, '没有可用的资料目录：' + '；'.join(missing))
+    task_turn.start(c, root, available)
+    return {'session': c.dir.name, 'missing': missing}

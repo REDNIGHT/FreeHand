@@ -1973,6 +1973,14 @@ export default {
     "Po odpowiedzi pojawia się propozycja wiadomości. Tab lub → ją akceptuje. Bez automatycznej wysyłki. "
       + "Domyślnie wyłączone.",
   "AI Cleanup": "Czyszczenie z AI",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Podczas wykonywania zadania AI tworzy commit w tymczasowym drzewie i scala go z pierwotnym, nawet "
+      + "gdy automatyczne commity są wyłączone.",
+  "Applies to all tasks in this flow.": "Dotyczy wszystkich zadań w tym przepływie.",
+  "AI development in a separate worktree": "Rozwój z AI w osobnym drzewie roboczym",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Poproś AI o pracę w tymczasowym drzewie, sprawdzenie zmian, scalenie ich z bieżącym drzewem i "
+      + "usunięcie kopii.",
   "AI auto-commit": "Automatyczne commity z AI",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Przed oddaniem AI zatwierdza tylko zmiany z tego zadania, bez wysyłania ich.",
@@ -2077,12 +2085,10 @@ export default {
   "Completed archive": "Archiwum ukończonych zadań",
   "Completion rate": "Ukończono",
   "Confirm accept": "Potwierdź akceptację",
-  "Confirm run": "Potwierdź uruchomienie",
   "Conflict": "Konflikt",
   "Conflicting branch path.": "W przeciwnym kierunku.",
   "Context used": "Użyty kontekst",
   "Context window unknown": "Okno kontekstu nieznane",
-  "Continue development": "Dalsze rozwój",
   "Continue the previous work…": "Kontynuuj poprzednią pracę…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2162,8 +2168,6 @@ export default {
   "Goal reached": "Cel osiągnięty",
   "Grid": "Siatka",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH lub zaufany folder lokalny.",
-  "Handle": "Obsłuż",
-  "Handle blocker": "Usuń blokadę",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Akcje…",
   "Hg bookmark": "Zakładka (Hg)",
@@ -2388,7 +2392,6 @@ export default {
   "Rule file": "Plik reguł",
   "Rule name": "Nazwa reguły",
   "Run": "Uruchom",
-  "Run in a new child conversation": "Uruchom nową konwersację",
   "SVG source": "Źródło SVG",
   "Save and enable": "Zapisz i włącz",
   "Save repository path?": "Zapisz ścieżkę do repozytorium?",
@@ -2456,6 +2459,31 @@ export default {
   "Switching files will discard your edits.": "Zmiana plików pozbawi cię poprawek.",
   "Synchronized $1 changesets": "Zsynchronizowane zestawy zmian: $1",
   "Task data": "Dane zadań",
+  "Open a conversation in this workflow first.": "Najpierw otwórz rozmowę w tym przepływie pracy.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Tytuł: $1\nPriorytet: $2\nStan: $3\nIdentyfikator zadania: $4\nPlik zadania: $5\nFoldery zadań: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Przeczytaj szczegóły zadania, notatki użytkownika, kryteria akceptacji i materiały źródłowe, a "
+      + "następnie kontynuuj pracę.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Zaplanuj zadanie w tej przypiętej rozmowie zarządzającej, korzystając z istniejących rozmów. Tylko "
+      + "wyznaczona rozmowa może rozpocząć realizację po przejściu do obszaru wykonywania i otrzymaniu "
+      + "polecenia startu.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Przeczytaj szczegóły zadania i notatki użytkownika. Ogranicz się do analizy, dyskusji i planowania. "
+      + "Nie rozpoczynaj realizacji, dopóki ta rozmowa nie trafi do obszaru wykonywania i nie otrzyma "
+      + "polecenia startu.",
+  "Task panel: $1 unfinished": "Panel zadań: do ukończenia: $1",
+  "Right-click to open the task panel": "Kliknij prawym przyciskiem myszy, aby otworzyć panel zadań",
+  "No tasks to start.": "Brak zadań do rozpoczęcia.",
+  "Add to the draft in “$1”": "Dodaj do wersji roboczej w rozmowie „$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Zaplanuj następujące zadanie:\n\nTytuł: $1\nPriorytet: $2\nIdentyfikator zadania: $3\nPlik zadania: "
+      + "$4\n\nPrzeczytaj szczegóły zadania i notatki użytkownika, a następnie zaplanuj pracę w bieżącym "
+      + "przepływie.",
   "Task panel": "Zadania",
   "Task saved": "Zadanie zapisane",
   "Task source folders": "Foldery źródła zadań",
@@ -2527,7 +2555,6 @@ export default {
   "Update": "Aktualizuj",
   "Updated": "Zaktualizowano",
   "Updating…": "Aktualizacja…",
-  "Uses this conversation by default.": "Używa tej rozmowy domyślnie.",
   "Value": "Wartość",
   "Value / ease": "Wartość / łatwość",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

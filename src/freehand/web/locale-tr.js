@@ -1951,6 +1951,14 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Yanıt sonrası mesaj önerir. Tab veya → ile kabul edilir. Otomatik gönderilmez. Varsayılan olarak kapalı.",
   "AI Cleanup": "YZ ile temizle",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Görevin otomatik commit ayarı kapalı olsa bile yapay zekâ geçici çalışma ağacında commit yapıp asıl "
+      + "ağaçla birleştirir.",
+  "Applies to all tasks in this flow.": "Bu akıştaki tüm görevler için geçerlidir.",
+  "AI development in a separate worktree": "Ayrı çalışma ağacında yapay zekâ ile geliştirme",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Yapay zekâdan geçici bir çalışma ağacında çalışmasını, değişiklikleri doğrulayıp buraya "
+      + "birleştirmesini ve geçici ağacı silmesini isteyin.",
   "AI auto-commit": "Yapay zekâ ile otomatik commit",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Yapay zekâ teslimden önce yalnızca bu görevin değişikliklerini commit eder, push yapmaz.",
@@ -2053,12 +2061,10 @@ export default {
   "Completed archive": "Tamamlanan görev arşivi",
   "Completion rate": "Tamamlanma oranı",
   "Confirm accept": "Kabulü onayla",
-  "Confirm run": "Çalıştırmayı onayla",
   "Conflict": "Çakışma",
   "Conflicting branch path.": "Çelişen dal yolu.",
   "Context used": "Kullanılan bağlam",
   "Context window unknown": "Bağlam Pencere Bilinmiyor",
-  "Continue development": "Gelişmeye devam edin",
   "Continue the previous work…": "Önceki işe devam et…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2136,8 +2142,6 @@ export default {
   "Goal reached": "Hedef ulaştı",
   "Grid": "Izgara",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH veya güvenilir yerel klasör.",
-  "Handle": "İşle",
-  "Handle blocker": "Engeli gider",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · İşlemler…",
   "Hg bookmark": "Yer imi (Hg)",
@@ -2366,7 +2370,6 @@ export default {
   "Rule file": "Kural dosyası",
   "Rule name": "Kural adı",
   "Run": "Çalıştır",
-  "Run in a new child conversation": "Yeni bir alt konuşmada çalıştır",
   "SVG source": "Kaynak SVG",
   "Save and enable": "Kaydet ve etkinleştir",
   "Save repository path?": "Depolama yolunu kaydet?",
@@ -2433,6 +2436,28 @@ export default {
   "Switching files will discard your edits.": "Dosyaları değiştirmek düzenlemelerinizi atmak anlamına gelir.",
   "Synchronized $1 changesets": "Eşitlenen değişiklik kümeleri: $1",
   "Task data": "Görev verileri",
+  "Open a conversation in this workflow first.": "Önce bu iş akışındaki bir konuşmayı açın.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Başlık: $1\nÖncelik: $2\nDurum: $3\nGörev kimliği: $4\nGörev dosyası: $5\nGörev klasörleri: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Görev ayrıntılarını, kullanıcı notlarını, kabul ölçütlerini ve ilgili kaynakları oku, ardından "
+      + "çalışmaya devam et.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Sabitlenmiş yönetim konuşmasında bu görevi planla ve mevcut konuşmaları kullan. Yalnızca atanan "
+      + "konuşma, yürütme alanına girip başlatma talimatı aldıktan sonra uygulamaya başlayabilir.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Görev ayrıntılarını ve kullanıcı notlarını oku. Yalnızca analiz et, tartış ve planla. Bu konuşma "
+      + "yürütme alanına girip başlatma talimatını alana kadar uygulamaya başlama.",
+  "Task panel: $1 unfinished": "Görev paneli: $1 tamamlanmamış görev",
+  "Right-click to open the task panel": "Görev panelini açmak için sağ tıklayın",
+  "No tasks to start.": "Başlatılacak görev yok.",
+  "Add to the draft in “$1”": "“$1” sohbetindeki taslağa ekle",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Lütfen şu görevi planla:\n\nBaşlık: $1\nÖncelik: $2\nGörev kimliği: $3\nGörev dosyası: $4\n\nGörev "
+      + "ayrıntılarını ve kullanıcı notlarını oku, ardından işi mevcut iş akışına göre planla.",
   "Task panel": "Görevler",
   "Task saved": "Görev kaydedildi",
   "Task source folders": "Görev kaynağı klasörleri",
@@ -2503,7 +2528,6 @@ export default {
   "Update": "Güncelle",
   "Updated": "Güncellendi",
   "Updating…": "Güncelleme…",
-  "Uses this conversation by default.": "Bu konuşmayı varsayılan olarak kullanıyor.",
   "Value": "Değer",
   "Value / ease": "Değer / kolaylık",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

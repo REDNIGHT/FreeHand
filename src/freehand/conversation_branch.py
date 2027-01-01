@@ -62,6 +62,7 @@ def save(folder: Path, cwd: Path, branch: str, *, moved_from: Path | None = None
     saved = read(folder, moved_from or cwd)
     if saved.get('cwd') != str(cwd) or saved.get('branch') != branch:
         saved.pop('aiCommit', None)
+        saved.pop('aiWorktree', None)
     if selection is not None:
         prefs = saved.setdefault('merge', {})
         prefs.update(selection)
@@ -126,6 +127,20 @@ def check_flow(flow: dict, cwd: Path, name: str | None) -> None:
         raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。请恢复流绑定的分支。')
 
 
+def checkout_permissions(c, saved: dict, source: list) -> tuple[bool, bool]:
+    """Return the same commit and worktree permissions for the composer and this turn's instructions."""
+    root, branch, _ = source
+    if not branch or branch != saved.get('branch'):
+        return False, False
+    # Temporary worktree delivery includes its own commit, independently of the task's auto-commit option.
+    handoff = c.flow_handoff
+    if c.workflow_stage == 'running' and handoff is not None:
+        if root != str(c.cwd) or c.agent.cfg.get('read_only'):
+            return False, False
+        return c.flow_auto_commit, handoff.get('aiWorktree') is True
+    return source == saved.get('aiCommit'), not c.workflow_stage and source == saved.get('aiWorktree')
+
+
 def describe(c, cwd: Path, data: dict) -> dict:
     if not c or not isinstance(data.get('branch'), str) or data.get('error'):
         return data
@@ -144,7 +159,9 @@ def describe(c, cwd: Path, data: dict) -> dict:
         data['assigned_branch'] = name
         if c.workflow_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
-        data['aiCommit'] = bool(name and name == data['branch'] and saved.get('aiCommit') == commit_source(data))
+        data['aiCommit'], temporary = checkout_permissions(c, saved, commit_source(data))
+        if data.get('root'):
+            data['aiWorktree'] = temporary
     except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data

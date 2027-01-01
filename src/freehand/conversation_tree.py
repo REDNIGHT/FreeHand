@@ -149,6 +149,15 @@ def _load(path: Path) -> dict | None:
     return data if _valid_layout(data) else None
 
 
+def project_flows(project: str) -> dict[str, dict]:
+    # Task files only need the saved bindings, not every conversation in the sidebar.
+    data = _load(auth.home() / 'conversation-tree.json')
+    if data is None:
+        raise TreeError('Cannot read the saved conversation tree.')
+    return {fid: node['flow'] for fid, node in data.get('empty_nodes', {}).items()
+            if node['project'] == project and 'flow' in node}
+
+
 def task_flow(sid: str) -> dict:
     # Checkout checks and session opens only need the saved parent, not a scan of all conversations.
     data = _load(auth.home() / 'conversation-tree.json')
@@ -185,7 +194,7 @@ def flow_for_restore(info: dict) -> dict | None:
 
 def update_flow(project: str, fid: str, *, held: bool | None = None,
                 order: list[str] | None = None, last_execution: dict | None = None,
-                starting: str | None = None) -> tuple[dict, list[str]]:
+                starting: str | None = None, ai_worktree: bool | None = None) -> tuple[dict, list[str]]:
     # Scheduling does not change tree edges. Patch the latest layout under the same lock as tree edits.
     path = auth.home() / 'conversation-tree.json'
     with _lock, session._settings_lock():
@@ -196,6 +205,8 @@ def update_flow(project: str, fid: str, *, held: bool | None = None,
         if not node or node['project'] != project or 'flow' not in node:
             raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新工作流。')
         flow = node['flow']
+        if ai_worktree is not None:
+            flow['aiWorktree'] = ai_worktree
         if held is not None:
             flow['held'] = held
         if order is not None:

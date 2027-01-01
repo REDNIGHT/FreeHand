@@ -1948,6 +1948,13 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Gợi ý tin nhắn sau câu trả lời. Nhấn Tab hoặc → để chấp nhận. Không tự gửi. Mặc định tắt.",
   "AI Cleanup": "Dọn dẹp bằng AI",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Khi chạy, AI thực hiện commit trong cây làm việc tạm rồi hợp nhất vào cây gốc, ngay cả khi tác vụ "
+      + "đã tắt tự động commit.",
+  "Applies to all tasks in this flow.": "Áp dụng cho tất cả tác vụ trong luồng này.",
+  "AI development in a separate worktree": "Phát triển bằng AI trong cây làm việc riêng",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Yêu cầu AI làm việc trong cây tạm, kiểm tra thay đổi, hợp nhất vào cây hiện tại rồi dọn dẹp cây tạm.",
   "AI auto-commit": "AI tự động tạo commit",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Trước khi bàn giao, AI chỉ commit thay đổi của tác vụ này và không đẩy lên máy chủ.",
@@ -2053,12 +2060,10 @@ export default {
   "Completed archive": "Kho tác vụ đã hoàn thành",
   "Completion rate": "Tỷ lệ hoàn thành",
   "Confirm accept": "Xác nhận nghiệm thu",
-  "Confirm run": "Xác nhận chạy",
   "Conflict": "Xung đột",
   "Conflicting branch path.": "Con đường nhánh xung đột.",
   "Context used": "Ngữ cảnh đã dùng",
   "Context window unknown": "Cửa sổ ngữ cảnh không rõ",
-  "Continue development": "Tiếp tục phát triển",
   "Continue the previous work…": "Tiếp tục công việc trước…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2139,8 +2144,6 @@ export default {
   "Grid": "Lưới",
   "HTTPS, SSH or trusted local folder. No passwords.":
     "HTTPS, SSH hoặc thư mục địa phương đáng tin cậy. Không mật khẩu.",
-  "Handle": "Xử lý",
-  "Handle blocker": "Xử lý trở ngại",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Thao tác…",
   "Hg bookmark": "Dấu trang (Hg)",
@@ -2370,7 +2373,6 @@ export default {
   "Rule file": "Tệp quy tắc",
   "Rule name": "Tên quy tắc",
   "Run": "Chạy",
-  "Run in a new child conversation": "Chạy trong một cuộc trò chuyện phụ mới",
   "SVG source": "Nguồn SVG",
   "Save and enable": "Lưu và bật",
   "Save repository path?": "Chọn đường dẫn lưu trữ?",
@@ -2438,6 +2440,29 @@ export default {
   "Switching files will discard your edits.": "Chuyển đổi tệp sẽ loại bỏ các chỉnh sửa của bạn.",
   "Synchronized $1 changesets": "Số bộ thay đổi đã đồng bộ: $1",
   "Task data": "Dữ liệu tác vụ",
+  "Open a conversation in this workflow first.": "Trước tiên, hãy mở một cuộc trò chuyện trong quy trình này.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Tên nhiệm vụ: $1\nƯu tiên: $2\nTrạng thái: $3\nMã nhiệm vụ: $4\nTệp nhiệm vụ: $5\nThư mục tài liệu: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Đọc chi tiết nhiệm vụ, ghi chú của người dùng, tiêu chí nghiệm thu và tài liệu tham khảo, sau đó "
+      + "tiếp tục công việc.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Đây là cuộc trò chuyện quản lý được ghim. Hãy sắp xếp nhiệm vụ và ưu tiên dùng lại các cuộc trò "
+      + "chuyện hiện có. Chỉ cuộc trò chuyện được giao mới được triển khai sau khi vào khu vực thực thi và "
+      + "nhận lệnh bắt đầu.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Đọc chi tiết nhiệm vụ và ghi chú của người dùng. Chỉ phân tích, thảo luận và lập kế hoạch. Không "
+      + "triển khai cho đến khi cuộc trò chuyện này vào khu vực thực thi và nhận lệnh bắt đầu.",
+  "Task panel: $1 unfinished": "Bảng nhiệm vụ: $1 chưa hoàn thành",
+  "Right-click to open the task panel": "Nhấp chuột phải để mở bảng nhiệm vụ",
+  "No tasks to start.": "Không có nhiệm vụ nào để bắt đầu.",
+  "Add to the draft in “$1”": "Thêm vào bản nháp trong “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Hãy sắp xếp nhiệm vụ sau:\n\nTên nhiệm vụ: $1\nĐộ ưu tiên: $2\nMã nhiệm vụ: $3\nTệp nhiệm vụ: $4\n\nĐọc "
+      + "chi tiết nhiệm vụ và ghi chú của người dùng, sau đó lên kế hoạch theo quy trình hiện tại.",
   "Task panel": "Tác vụ",
   "Task saved": "Nhiệm vụ được lưu",
   "Task source folders": "Các thư mục nguồn nhiệm vụ",
@@ -2510,7 +2535,6 @@ export default {
   "Update": "Cập nhật",
   "Updated": "Ngày cập nhật",
   "Updating…": "Đưa tin mới…",
-  "Uses this conversation by default.": "Sử dụng cuộc trò chuyện này theo mặc định.",
   "Value": "Giá trị",
   "Value / ease": "Giá trị / dễ dàng",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

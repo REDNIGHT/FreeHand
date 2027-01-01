@@ -1776,6 +1776,12 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "返信後に次の質問を提案します。Tab または → で採用。自動送信はしません。既定ではオフです。",
   "AI Cleanup": "AI クリーンアップ",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "タスクの自動コミットがオフでも、実行時に AI が一時ワークツリーでコミットし、元のワークツリーにマージします。",
+  "Applies to all tasks in this flow.": "このフローのすべてのタスクに適用されます。",
+  "AI development in a separate worktree": "独立したワークツリーで AI 開発",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "AI に一時ワークツリーで作業させ、検証後に現在のワークツリーへマージし、一時ワークツリーを削除させます。",
   "AI auto-commit": "AI 自動コミット",
   "AI commits only the changes from this task before delivery, without pushing.": "AI は提出前にこのタスクの変更だけをコミットし、プッシュしません。",
   "AI auto-merge": "AI 自動マージ",
@@ -1874,12 +1880,10 @@ export default {
   "Completed archive": "完了済みアーカイブ",
   "Completion rate": "完了率",
   "Confirm accept": "承認を確定",
-  "Confirm run": "実行を確認",
   "Conflict": "競合",
   "Conflicting branch path.": "ブランチのパスが競合しています。",
   "Context used": "使用済みコンテキスト",
   "Context window unknown": "コンテキストウィンドウが不明です",
-  "Continue development": "開発を続ける",
   "Continue the previous work…": "前の作業を続けてください…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -1955,8 +1959,6 @@ export default {
   "Goal reached": "目標を達成しました",
   "Grid": "市松模様",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS,SSH,信頼されるローカルフォルダ パスワードなし",
-  "Handle": "対応",
-  "Handle blocker": "ブロックを解消",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · 操作…",
   "Hg bookmark": "ブックマーク (Hg)",
@@ -2175,7 +2177,6 @@ export default {
   "Rule file": "ルールファイル",
   "Rule name": "ルール名",
   "Run": "実行",
-  "Run in a new child conversation": "新しい子会話で実行",
   "SVG source": "ソース SVG",
   "Save and enable": "保存して有効化",
   "Save repository path?": "リポジトリのパスを保存しますか？",
@@ -2237,6 +2238,24 @@ export default {
   "Switching files will discard your edits.": "ファイルを切り替えると編集中の内容は失われます。",
   "Synchronized $1 changesets": "同期した変更セット：$1",
   "Task data": "タスクデータ",
+  "Open a conversation in this workflow first.": "まず、このワークフロー内の会話を開いてください。",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "タスク名：$1\n優先度：$2\n状態：$3\nタスク ID：$4\nタスクファイル：$5\n資料フォルダー：$6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "タスクの詳細、ユーザーのメモ、受け入れ基準、関連資料を確認し、これまでの進捗を踏まえて作業を続けてください。",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "ここは固定された管理用の会話です。既存の会話を優先してタスクを割り当ててください。実装を開始できるのは担当の会話が実行エリアに入り、実行指示を受けてからです。",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "タスクの詳細とユーザーのメモを読み、分析、相談、計画の作成だけを行ってください。この会話が実行エリアに入り、ワークフローから実行指示を受けるまでは実装を始めないでください。",
+  "Task panel: $1 unfinished": "タスクパネル：未完了 $1 件",
+  "Right-click to open the task panel": "右クリックでタスクパネルを開く",
+  "No tasks to start.": "未着手のタスクはありません。",
+  "Add to the draft in “$1”": "「$1」の下書きに追加",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "次のタスクを手配してください。\n\nタスク名：$1\n優先度：$2\nタスク ID：$3\nタスクファイル：$4\n\nタスクの詳細とユーザーのメモを読み、現在のワークフローに合わせて作業を計画してください。",
   "Task panel": "タスク",
   "Task saved": "タスクを保存しました",
   "Task source folders": "タスクの参照元フォルダー",
@@ -2300,7 +2319,6 @@ export default {
   "Update": "更新",
   "Updated": "更新日時",
   "Updating…": "更新しました…",
-  "Uses this conversation by default.": "既定ではこの会話で実行します。",
   "Value": "価値",
   "Value / ease": "高価値・低難易度",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

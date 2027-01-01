@@ -390,5 +390,5 @@
     body.append(section);
   }
 
-  window.freehandBotPanel = { open, sharedMemory, flush, syncInput };
+  window.freehandBotPanel = { open, sharedMemory, modeSwitch, flush, syncInput };
 })();

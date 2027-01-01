@@ -124,6 +124,294 @@ def assert_conversation_faces(page):
     })()""")
 
 
+def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    second = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    board.post('add', directory='docs', branch='docs', **board.source)
+    sid = board.post('create', flow=second)['id']
+    session.set_title(board.client.hub.controller(sid).dir, '审核搜索排序')
+    board.post('pin', flow=second, id=sid)
+    main, side, docs = [task_panel.Board(Path(f['worktree']) / '.tasks') for f in board.flows()]
+    main.add([dict(title=str(i)) for i in range(103)])
+    side.add([dict(title='排序规则', status='pending_review', progress=100), dict(title='撤回', status='cancelled')])
+    show(board, page)
+    click(page, '.wf-dot.pinned')
+    resize_board(page, 209)
+    counts = "[...document.querySelectorAll('.wf-top-cell')].map(h => h.querySelector('.wf-todos')?.textContent || '')"
+    page.wait_for(f"{counts}.join('/') === '99+/1/0'")
+    assert page.eval("document.querySelector('.wf-todos').title") == '任务面板：103 项未完成\n右键打开任务面板'
+    assert page.eval("""[...document.querySelectorAll('.wf-todos:not([hidden])')].every((n,i) => {
+        const box = n.getBoundingClientRect(), header = n.parentElement.getBoundingClientRect();
+        const plus = n.previousElementSibling.getBoundingClientRect();
+        const center = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        return box.top >= header.top && box.right <= header.right && n.previousElementSibling.contains(center)
+            && (i === 1 ? Math.abs(box.left - plus.right - 4) < 1 : box.top < plus.top);
+    })""")
+    click(page, '.wf-top-cell:nth-child(3) .wf-todos', button='right')
+    page.wait_for("!!document.querySelector('.tp-accept')")
+    click(page, '.tp-accept')
+    page.wait_for("$('dialog').open")
+    click(page, '#dialog .ink')
+    page.wait_for(f"{counts}.join('/') === '99+/0/0'")
+    (side.root.parent / 'plans').mkdir()
+    page.eval("document.querySelector('.tp-folders input').value = 'plans';"
+              "document.querySelector('.tp-folders .tp-row:last-child button').click()")
+    page.wait_for("!document.querySelector('.tp-send').disabled")
+    board.fake.script[0] = [say('{"tasks":[{"title":"检查库存"}]}')]
+    click(page, '.tp-send')
+    page.wait_for(f"{counts}.join('/') === '99+/1/0'")
+    # The panel still has its pre-discovery list. Restoring another item must not lose the newly imported task.
+    click(page, '.tp-card[data-status=cancelled] .btn:last-child')
+    page.wait_for(f"{counts}.join('/') === '99+/2/0'")
+    docs.add([dict(title='说明')])
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for(f"{counts}.join('/') === '99+/2/1'")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+def test_todo_badge_opens_first_pin_and_only_appends_a_draft(board, chrome_page, monkeypatch):
+    from freehand import task_panel
+
+    page = chrome_page
+    task_panel.Board(Path(board.path) / '.tasks').add([dict(title='其他工作树', priority='P0')])
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    older, manager, task = board.create(), board.create(), board.create()
+    for sid, title in [(older, '项目计划'), (manager, '管理对话'), (task, '搜索排序')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.post('pin', id=older)
+    board.post('pin', id=manager)
+    tasks = task_panel.Board(board.client.hub.controller(manager).cwd / '.tasks')
+    # Batch imports can create same-priority tasks within one millisecond, in reverse filename order.
+    with monkeypatch.context() as patch:
+        stamps = iter(f'2026-10-12T11:22:33.12300{i}+00:00' for i in range(4))
+        patch.setattr(task_panel, 'now', lambda: next(stamps))
+        first, second = tasks.add([dict(title='修复排序', priority='P0'), dict(title='优化高亮', priority='P0')])
+    show(board, page)
+    badge = '.wf-top-cell:last-child .wf-todos'
+    page.wait_for(f"document.querySelector('{badge}').textContent === '2'")
+    assert page.eval("document.querySelector('.wf-todos').classList.contains('muted')")
+    assert '管理对话' in page.eval(f"document.querySelector('{badge}').title")
+    click(page, f'.wf-dot[data-id="{manager}"]')
+    page.wait_for(f"view.session === '{manager}'")
+    page.call('Input.insertText', {'text': '管理草稿'})
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{task}'")
+    page.call('Input.insertText', {'text': '原对话草稿'})
+    click(page, badge, button='right')
+    page.wait_for("!!document.querySelector('.tp-card')")
+    assert page.eval("document.querySelector('.tp-card').dataset.task") == first['id']
+    click(page, badge)
+    page.wait_for(f"view.session === '{manager}' && input.value.includes('{first['id']}')")
+    draft = page.eval('input.value')
+    assert draft.startswith('管理草稿\n\n') and '修复排序' in draft and 'P0' in draft
+    assert '.tasks/active/' + tasks.names[first['id']] in draft
+    assert second['id'] not in draft and '其他工作树' not in draft
+    assert page.eval('document.activeElement === input')
+    page.call('Input.insertText', {'text': '（先讨论）'})
+    click(page, badge)
+    page.wait_for('document.activeElement === input')
+    assert page.eval('input.value') == draft + '（先讨论）'
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{task}' && input.value === '原对话草稿'")
+    # The displayed summary can still refer to the previous item when another client changes its state.
+    task_panel.update_task(tasks.root, first['id'], {'status': 'in_progress'}, expected=task_panel.digest(first))
+    click(page, badge)
+    page.wait_for(f"view.session === '{manager}' && input.value.includes('{second['id']}')")
+    assert page.eval('input.value').startswith(draft + '（先讨论）')
+    task_panel.update_task(tasks.root, second['id'], {'status': 'paused'}, expected=task_panel.digest(second))
+    click(page, '#workflow .side-tools > button:last-child')
+    page.wait_for(f"document.querySelector('{badge}').classList.contains('muted')")
+    assert page.eval(f"document.querySelector('{badge}').textContent") == '2'
+    assert not page.eval("!!document.querySelector('.wf-dot.queued,.wf-dot.running')")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_todo_badge_can_draft_while_pinned_conversation_is_busy(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    manager = board.create()
+    board.post('pin', id=manager)
+    task = task_panel.Board(Path(board.path) / '.tasks').add([dict(title='检查库存')])[0]
+    release = threading.Event()
+    board.fake.script[0] = lambda _: release.wait(20) and [say('已查看')]
+    try:
+        board.client.hub.controller(manager).send('先检查上一项')
+        show(board, page)
+        page.wait_for("!!document.querySelector('.wf-todos:not(.muted)')")
+        click(page, '.wf-todos')
+        page.wait_for(f"view.state?.busy && input.value.includes('{task['id']}')")
+        assert page.eval("$('send').classList.contains('stop') && !input.disabled")
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    assert task['id'] in page.eval('input.value') and len(board.fake.requests) == 1
+    assert not page.exceptions
+
+
+def test_background_flow_completion_recounts_only_that_checkout(board, chrome_page, monkeypatch):
+    from freehand import task_panel
+
+    page = chrome_page
+    other = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    open_task = board.create()
+    queued = board.post('create', flow=other)['id']
+    board.post('move', flow=other, id=queued, stage='queued')
+    root = Path(board.flows()[1]['worktree']) / '.tasks'
+    task_panel.Board(root).add([dict(title='商品排序')])
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{open_task}' && "
+                  "document.querySelector('.wf-top-cell:last-child .wf-todos')?.textContent === '1'")
+    reads, original = [], task_panel.workflow_summary
+
+    def count(cwd):
+        reads.append(cwd)
+        return original(cwd)
+
+    monkeypatch.setattr(task_panel, 'workflow_summary', count)
+    release = threading.Event()
+    board.fake.script[0] = lambda _: release.wait(15) and [say('已完成')]
+    try:
+        click(page, f'.wf-controls:has([data-flow="{other}"]) .wf-control')
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        task_panel.Board(root).add([dict(title='排序回归')])
+    finally:
+        release.set()
+    page.wait_for("!!document.querySelector('.wf-dot.done') && "
+                  "document.querySelector('.wf-top-cell:last-child .wf-todos')?.textContent === '2'")
+    assert reads == [root.parent] and page.eval('view.session') == open_task
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+def test_right_click_zero_opens_flow_tasks_without_a_conversation_or_manager(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    side = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    cwd = Path(board.flows()[1]['worktree'])
+    sid = show(board, page)
+    page.eval("setInput('保留当前对话草稿'); grow()")
+    badge = '.wf-top-cell:last-child .wf-todos'
+    page.wait_for(f"document.querySelector('{badge}').textContent !== ''", timeout=4)
+    assert page.eval(f"document.querySelector('{badge}').textContent") == '0'
+    click(page, badge, button='right')
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    assert page.eval("[view.session,input.value]") == [sid, '保留当前对话草稿']
+    assert page.eval("document.querySelector('.wf-lane[aria-pressed=true]').dataset.flow") == side
+    assert page.eval("document.querySelector('.tp-location').title").splitlines()[0].endswith('search')
+    assert not (cwd / '.tasks').exists() and not board.flows()[1]['rows']
+    click(page, '.tp-folders input')
+    page.call('Input.insertText', {'text': 'plans；docs'})
+    key(page, 'Enter')
+    page.wait_for("document.querySelector('.tp-folders input')?.value==='plans;docs'")
+    task_panel.Board(cwd / '.tasks').add([dict(title='审核搜索结果', status='pending_review')])
+    click(page, '.tp-refresh')
+    page.wait_for("!!document.querySelector('.tp-accept')")
+    assert page.eval("!document.querySelector('.tp-run').disabled && document.querySelector('.tp-send').disabled")
+    click(page, '.tp-run')
+    page.wait_for("$('notice').textContent.includes('请先打开当前工作流中的一个对话')")
+    assert page.eval("[view.session,input.value]") == [sid, '保留当前对话草稿']
+    click(page, '#notice .close')
+    click(page, '.tp-card .btn')
+    page.eval("document.querySelector('.tp-edit textarea').value = '未保存说明'")
+    click(page, '.drawer-tabs [data-panel=flowInfo]')
+    page.wait_for("$('dialog').open")
+    key(page, 'Escape')
+    page.wait_for("!$('dialog').open")
+    assert page.eval("document.querySelector('.tp-edit textarea').value") == '未保存说明'
+    click(page, '.tp-edit .tp-row button')
+    click(page, '.tp-accept')
+    page.wait_for("$('dialog').open")
+    click(page, '#dialog .ink')
+    page.wait_for(f"document.querySelector('{badge}').textContent === '0'")
+    click(page, '.drawer-tabs [data-panel=flowInfo]')
+    page.wait_for("document.querySelector('.wf-info h2')?.textContent === 'search'")
+    click(page, '.drawer-tabs [data-panel=taskPanel]')
+    page.wait_for("document.querySelector('.tp-folders input')?.value==='plans;docs'")
+    assert page.eval("[view.session,input.value]") == [sid, '保留当前对话草稿']
+    assert not board.fake.requests and not page.exceptions
+
+
+@pytest.mark.parametrize('pinned', [False, True])
+def test_flow_panel_fills_current_conversation_not_first_manager(board, chrome_page, pinned):
+    from freehand import task_panel
+
+    page = chrome_page
+    other = board.create()
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid, manager = board.create(), board.create()
+    if pinned:
+        board.post('pin', id=sid)
+    board.post('pin', id=manager)
+    tasks = task_panel.Board(board.client.hub.controller(sid).cwd / '.tasks')
+    first, chosen = tasks.add([dict(title='检查排序', priority='P0'), dict(title='商品高亮', priority='P1')])
+    show(board, page)
+    badge = '.wf-top-cell:last-child .wf-todos'
+    for current in (other, sid):
+        click(page, f'.wf-dot[data-id="{current}"]')
+        page.wait_for(f"view.session === '{current}'")
+        page.eval("setInput('原聊天草稿'); grow()")
+        click(page, badge, button='right')
+        page.wait_for("document.querySelectorAll('.tp-card').length === 2")
+        button = f'.tp-card[data-task="{chosen["id"]}"] .tp-run'
+        assert page.eval(f"document.querySelector('{button}').textContent") == '执行'
+        click(page, button)
+        if current == other:
+            page.wait_for("$('notice').textContent.includes('请先打开当前工作流中的一个对话')")
+            assert page.eval("[view.session,input.value]") == [other, '原聊天草稿']
+            click(page, '#notice .close')
+    page.wait_for(f"input.value.includes('{chosen['id']}')")
+    draft = page.eval('input.value')
+    assert draft.startswith('原聊天草稿\n\n') and first['id'] not in draft
+    assert '商品高亮' in draft and 'P1' in draft and '待开始' in draft
+    assert ('置顶管理对话' if pinned else '只允许分析') in draft
+    assert '执行区' in draft and '执行指令' in draft
+    assert page.eval("view.session === '" + sid + "' && document.activeElement === input && !$('dialog').open")
+    click(page, button)
+    page.wait_for('document.activeElement === input')
+    assert page.eval('input.value') == draft
+    assert tasks.items[1] == task_panel.Board(tasks.root).active[chosen['id']]
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_background_manager_organizes_only_the_open_flow_and_keeps_chat_and_list(board, chrome_page):
+    from freehand import task_panel
+    from test_workflow_board import flow_panel
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    manager = board.create()
+    board.post('pin', id=manager)
+    cwd = board.client.hub.controller(manager).cwd
+    (cwd / 'plans').mkdir()
+    flow_panel(board, 'bind', cwd=str(cwd), directories=[], directory='plans')
+    sid = show(board, page)
+    page.eval("setInput('原聊天草稿'); grow()")
+    badge = '.wf-top-cell:last-child .wf-todos'
+    click(page, badge, button='right')
+    page.wait_for("document.querySelector('.tp-folders input')?.value==='plans'")
+    hold = threading.Event()
+    board.fake.script[0] = lambda _: hold.wait(20) and [say('{"tasks":[{"title":"检查价格"}]}')]
+    try:
+        click(page, '.tp-send')
+        page.wait_for(f"view.busyIds?.has('{manager}')")
+        assert page.eval("document.querySelector('.tp-send').disabled")
+    finally:
+        hold.set()
+    page.wait_for(f"document.querySelector('{badge}').textContent === '1' && "
+                  "!document.querySelector('.tp-send').disabled")
+    assert page.eval("[view.session,input.value,!!document.querySelector('.tp-card')]") == [sid, '原聊天草稿', False]
+    assert task_panel.Board(cwd / '.tasks').titles() == {'检查价格'}
+    click(page, '.tp-refresh')
+    page.wait_for("document.querySelector('.tp-card strong')?.textContent === '检查价格'")
+    assert '新增 1 项' in page.eval("document.querySelector('.tp-message').textContent")
+    assert not (Path(board.path) / '.tasks').exists()
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
 def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chrome_page):
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -212,7 +500,8 @@ def test_board_and_details(board, chrome_page):
         board.flows()[1]['worktree'], 'feature/search', 'main']
     page.wait_for("!!document.querySelector('.wf-info .flow-memory .bot-switch')")
     assert page.eval("!document.querySelector('.wf-info button:not(.bot-switch), #drawer-tools button')")
-    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(b => b.textContent)") == [
+        '流信息', '任务面板']
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
     assert page.eval(f"{lane}.textContent") == 'search'
@@ -629,17 +918,34 @@ def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
-def test_create_and_execute(board, chrome_page):
+@pytest.mark.parametrize('auto_commit', [True, False])
+def test_create_and_execute(board, chrome_page, auto_commit):
     page = chrome_page
     show(board, page)
+    lane = f'.wf-lane[data-flow="{board.flow}"]'
+    switch = '.wf-info .wf-auto-worktree .bot-switch'
+    click(page, lane)
+    page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'false'")
+    page.wait_for("!!document.querySelector('.wf-info .flow-memory')")
+    assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 独立工作树开发'
+    assert page.eval("document.querySelector('.wf-auto-worktree .bot-hint').textContent.includes('提交并合回')")
+    click(page, switch)
+    page.wait_for(f"document.querySelector('{switch}:enabled')?.ariaChecked === 'true'")
+    assert board.state()['aiWorktree'] is True
+    review_screenshots(page, 'workflow-auto-worktree')
     click(page, '.wf-plus')
     page.wait_for("view.state?.workflow_stage === 'prep' && !!document.querySelector('.wf-dot')")
+    if not auto_commit:
+        board.post('edit', id=page.eval('view.session'), auto_commit=False)
     click(page, '.wf-dot', button='right')
     page.wait_for("!!document.querySelector('.wf-menu')")
     assert not page.eval("document.querySelector('.wf-menu').textContent.includes('编辑执行消息')")
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
     page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
     assert not board.fake.requests
+    mark = "document.querySelector('#checkout-bar .branch .ai-commit-mark')"
+    tree_mark = "document.querySelector('#checkout-bar .worktree .ai-worktree-mark')"
+    assert not page.eval(f'!!{mark} || !!{tree_mark}')
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
     try:
@@ -649,14 +955,19 @@ def test_create_and_execute(board, chrome_page):
         page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
         page.eval("document.querySelector('.wf-message').select()")
         page.call('Input.insertText', {'text': '下次执行时补充搜索示例'})
-        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.wait_for("document.querySelector('.wf-task .wf-save').textContent === ''")
         assert page.eval("$('input').disabled && view.state.workflow_stage === 'running'")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
             .every(el => getComputedStyle(el).transform === 'none')""")
         assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
-        review_screenshots(page, 'workflow-running')
+        page.wait_for(f'!!{tree_mark}?.checkVisibility()')
+        assert page.eval(f'!!{mark}?.checkVisibility()') is auto_commit
+        assert page.eval("document.querySelector('.wf-auto-commit .switch').ariaChecked") == str(auto_commit).lower()
+        assert page.eval("document.querySelector('.wf-auto-commit .switch').disabled")
+        assert page.eval("document.querySelector('.wf-task .wf-auto-worktree .switch:disabled').ariaChecked") == 'true'
+        review_screenshots(page, 'workflow-running' if auto_commit else 'workflow-worktree-only')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
         })
@@ -664,9 +975,16 @@ def test_create_and_execute(board, chrome_page):
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
+    page.wait_for(f'!{mark} && !{tree_mark}')
+    review_screenshots(page, 'workflow-finished')
     assert page.eval("document.querySelector('.wf-message').value === '下次执行时补充搜索示例'")
     assert board.state()['rows'][0]['run'] == '下次执行时补充搜索示例'
     assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
+    click(page, lane)
+    page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'true'")
+    click(page, switch)
+    page.wait_for(f"document.querySelector('{switch}:enabled')?.ariaChecked === 'false'")
+    assert not board.state()['aiWorktree'] and not page.exceptions
 
 
 def test_pause_before_idle_notification_continues_with_next_task(board, chrome_page, delayed_idle):
@@ -798,7 +1116,7 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
         page.wait_for("!!document.querySelector('.wf-task dd.stopped')")
         page.eval("document.querySelector('.wf-message').select()")
         page.call('Input.insertText', {'text': '下次执行时补充搜索结果分组测试。'})
-        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.wait_for("document.querySelector('.wf-task .wf-save').textContent === ''")
         page.eval("setInput('改为按相关性排序，继续处理。')")
         click(page, '#send')
         wait_until(lambda: len(board.fake.requests) == 2)
@@ -1064,6 +1382,8 @@ def test_pinned_management_area(board, chrome_page):
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
+    assert page.eval("!document.querySelector('.wf-auto-commit').checkVisibility()")
+    assert page.eval("!document.querySelector('.wf-task .wf-auto-worktree').checkVisibility()")
     assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
     review_screenshots(page, 'workflow-pinned')
     click(page, '.wf-archive')
@@ -1439,6 +1759,10 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     click(page, node + ' .name')
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
     review_screenshots(page, 'workflow-tree')
+    click(page, '.drawer-tabs [data-panel=taskPanel]')
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    assert page.eval("document.querySelector('.tp-location').title.split('\\n')[0].endsWith('search')")
+    assert not page.eval('view.session')
     click(page, child + ' .name', button='right')
     page.wait_for("document.querySelector('.pop')?.innerText.includes('归档')")
     assert '新建子对话' not in page.eval("document.querySelector('.pop').innerText")
@@ -1478,35 +1802,25 @@ def test_bot_organize_button_follows_flow_input_lock(board, chrome_page):
 
 
 @pytest.mark.parametrize('stage', ['queued', 'done'])
-def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
+def test_flow_draft_reports_input_lock_and_works_after_pause_without_manager(board, chrome_page, stage):
+    from freehand import task_panel
     from repl_driver import wait_until
-    from test_task_panel import endpoint, seed
 
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     first, sid = board.create(), board.create()
-    session.set_title(board.client.hub.controller(first).dir, '优化搜索排序')
-    c = board.client.hub.controller(sid)
-    session.set_title(c.dir, '更新搜索说明')
+    session.set_title(board.client.hub.controller(sid).dir, '更新搜索说明')
     board.queue(first)
-    (c.cwd / 'docs').mkdir()
-    panel = endpoint(board.client, sid)
-    binding = panel('bind', directory='docs', **panel('binding'))
-    seed(item={'title': '补充搜索示例', 'priority': 'P1'}, **binding)
+    c = board.client.hub.controller(sid)
+    item = task_panel.Board(c.cwd / '.tasks').add([dict(title='补充搜索示例', priority='P1')])[0]
     show(board, page)
-    dot = f'.wf-dot[data-id="{sid}"]'
-    click(page, dot)
+    click(page, f'.wf-dot[data-id="{sid}"]')
     page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
-    page.eval('freehandPanels.openPanel("taskPanel")')
-    page.wait_for("!!document.querySelector('.tp-refresh')")
-    click(page, '.tp-refresh')
-    enabled = "document.querySelectorAll('.tp-send:enabled').length"
-    page.wait_for(f"{enabled} === 2")
-    click(page, dot, button='right')
-    label = '排队执行' if stage == 'queued' else '跳到结束'
-    page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+    page.eval("setInput('已有草稿'); grow()")
+    board.post('move', id=sid, stage=stage)
     page.wait_for(f"view.state.workflow_stage === '{stage}'")
-    assert page.eval(enabled) == (0 if stage == 'queued' else 2)
+    click(page, '.wf-top-cell:last-child .wf-todos', button='right')
+    page.wait_for("!!document.querySelector('.tp-run')")
     button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(25) and [say('first')]
@@ -1514,15 +1828,17 @@ def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
         click(page, button)
         wait_until(lambda: board.fake.requests)
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
-        assert page.eval("document.querySelectorAll('.tp-send:disabled').length") == 2
-        assert page.eval("!document.querySelector('.tp-refresh').disabled")
+        click(page, '.tp-run')
+        page.wait_for("$('notice').textContent.includes('禁止输入')")
+        assert page.eval("[view.session, input.value]") == [sid, '已有草稿']
         review_screenshots(page, f'workflow-panel-{stage}-locked')
-        click(page, '.tp-card .btn:not(.tp-send)')
-        page.eval("document.querySelector('.tp-edit textarea').value = '保留编辑内容'")
+        click(page, '#notice .close')
         click(page, button)
-        page.wait_for(f"!$('input').disabled && {enabled} === 2")
-        assert page.eval("document.querySelector('.tp-edit textarea').value") == '保留编辑内容'
-        review_screenshots(page, f'workflow-panel-{stage}-paused')
+        page.wait_for("!$('input').disabled")
+        click(page, '.tp-run')
+        page.wait_for(f"input.value.includes('{item['id']}')")
+        assert page.eval("input.value.startsWith('已有草稿') && input.value.includes('执行区')")
+        assert board.task(sid)['stage'] == stage
     finally:
         release.set()
     assert len(board.fake.requests) == 1 and not page.exceptions
@@ -1578,31 +1894,28 @@ def test_queued_question_only_answers_a_blocking_tool(board, chrome_page, blocki
             c.interrupt()
 
 
-def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
-    from freehand import task_panel
-    from test_web_task_panel import open_task_panel
+@pytest.mark.parametrize('pinned', [False, True])
+def test_flow_conversation_has_no_private_task_tab_or_reply_branch(board, chrome_page, pinned):
     from repl_driver import wait_until
 
     sid = board.create()
+    if pinned:
+        board.post('pin', id=sid)
     c = board.client.hub.controller(sid)
     c.send('Plan')
     wait_until(lambda: not c.busy)
-    task_panel.Board(c.cwd / '.tasks').add([{'title': '检查排序'}])
     page = chrome_page
-    open_task_panel(page, sid, board.client)
-    page.wait_for("!!document.querySelector('#log .foot .act')")
+    start(page, board.client, sid)
+    page.eval("keep('freehand.panelTab', 'taskPanel'); freehandPanels.togglePanel()")
+    page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=flow]')")
     assert page.eval("document.querySelector('#log .foot [data-action=copy]').checkVisibility()")
     assert not page.eval("document.querySelector('#log .foot [data-action=branch]').checkVisibility()")
-    page.eval("qp('.tp-refresh').click()")
-    page.wait_for("!!qp('.tp-run')")
+    assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=taskPanel],.tp-refresh')")
+    page.eval("freehandWorkbench.open('taskPanel')")
+    assert not page.eval("!!document.querySelector('[data-section=taskPanel]')")
     board.client.hub.flag(sid, 'archived', True)
-    page.wait_for("view.state.archived && qp('.tp-run').disabled")
-    assert page.eval("!qp('.tp-refresh').disabled && !!document.querySelector('#log .foot [data-action=copy]')")
-    board.client.hub.flag(sid, 'archived', False)
-    page.wait_for("!view.state.archived && !qp('.tp-run').disabled")
-    page.eval("qp('.tp-run').click()")
-    page.wait_for("$('dialog').open")
-    assert not page.eval("!!document.querySelector('.tp-child')")
+    page.wait_for('view.state.archived')
+    assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=taskPanel]')")
     assert not page.exceptions
 
 
@@ -1693,7 +2006,8 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     page.wait_for(f"!!document.querySelector('{node}')")
     click(page, node)
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'project'")
-    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(b => b.textContent)") == [
+        '流信息', '任务面板']
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.path, 'main', 'main']
 
@@ -1958,14 +2272,36 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     click(page, tab)
     page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 2 位')")
     assert page.eval("document.querySelectorAll('.wf-task dt').length") == 4
+    switch = '.wf-task .wf-auto-commit [role=switch]'
+    checked = f"document.querySelector('{switch}')?.getAttribute('aria-checked')"
+    assert page.eval(checked) == 'true'
+    assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 自动提交'
+    worktree = '.wf-task .wf-auto-worktree [role=switch]'
+    enabled = f"document.querySelector('{worktree}')?.ariaChecked"
+    assert page.eval(f"document.querySelector('{worktree}').ariaLabel") == 'AI 独立工作树开发'
+    assert page.eval(enabled) == 'false'
+    assert page.eval("document.querySelector('.wf-task .wf-auto-worktree').title") == '此设置对本流的所有任务生效。'
+    divider = "getComputedStyle(document.querySelector('.wf-task .wf-auto-worktree'))"
+    assert page.eval(f"{divider}.borderBottomWidth") == '1px'
     field = "document.querySelector('.wf-message')"
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
-    page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+    page.wait_for("document.querySelector('.wf-task .wf-save').textContent === ''")
     state = board.task(sid)
     assert state['run'] == '请按已确认的方案执行。\n完成后运行相关测试。' and state['queued_at'] == queued
     assert [r['id'] for r in board.state()['rows']] == [first, sid]
     review_screenshots(page, 'flow-tab')
+    click(page, switch)
+    page.wait_for(f"{checked} === 'false' && !document.querySelector('{switch}').disabled")
+    assert board.task(sid)['auto_commit'] is False
+    click(page, worktree)
+    page.wait_for(f"{enabled} === 'true' && !document.querySelector('{worktree}').disabled")
+    assert board.state()['aiWorktree'] and page.eval(checked) == 'false'
+    assert board.task(sid)['auto_commit'] is False and board.task(sid)['run'] == state['run']
+    review_screenshots(page, 'flow-tab-worktree-only')
+    click(page, '.drawer-tabs [data-panel=files]')
+    click(page, tab)
+    page.wait_for(f"{enabled} === 'true' && {checked} === 'false'")
     board.post('move', id=sid, stage='queued', anchor=first, after=False)
     page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
     board.post('move', id=sid, stage='queued', anchor=first, after=True)
@@ -1974,6 +2310,14 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
     board.post('move', id=sid, stage='prep')
     page.wait_for("document.querySelectorAll('.wf-task dt').length === 2")
+    assert page.eval(checked) == 'false'
+    review_screenshots(page, 'flow-auto-commit-off')
+    click(page, switch)
+    page.wait_for(f"{checked} === 'true' && !document.querySelector('{switch}').disabled")
+    assert board.task(sid)['auto_commit'] is True and page.eval(enabled) == 'true'
+    click(page, worktree)
+    page.wait_for(f"{enabled} === 'false' && !document.querySelector('{worktree}').disabled")
+    assert not board.state()['aiWorktree'] and page.eval(checked) == 'true'
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '离开分页保存'})
     click(page, '.drawer-tabs [data-panel=files]')
@@ -2145,7 +2489,7 @@ def test_empty_flow_task_edits_execution_message_below_composer(board, chrome_pa
     page.call('Input.insertText', {'text': '按确认的方案实现搜索建议。'})
     key(page, 'Enter')
     page.call('Input.insertText', {'text': '完成后运行相关测试。'})
-    page.wait_for("document.querySelector('.wf-composer .wf-save').textContent === '已保存'")
+    page.wait_for("document.querySelector('.wf-composer .wf-save').textContent === ''")
     assert not board.fake.requests and board.task(sid)['run'] == '按确认的方案实现搜索建议。\n完成后运行相关测试。'
     page.eval("$('input').focus()")
     review_screenshots(page, 'flow-composer')
@@ -2187,12 +2531,14 @@ def test_execution_message_edits_share_pending_writes_and_dispatch_the_latest(bo
         page.call('Input.insertText', {'text': run})
         page.eval('document.activeElement.blur()')
         page.wait_for('!!window.releaseEdit')
+        if run == 'old plan':
+            assert page.eval("[...document.querySelectorAll('.wf-save')].map(s => s.textContent)") == ['保存中…'] * 2
     pending = page.eval(f'[{fields}, writes]')
     # Another window saves while this one still has a newer unsent edit.
     board.post('edit', id=sid, run='other window')
     page.eval('releaseEdit()')
     page.wait_for("writes.length === 2 && [...document.querySelectorAll('.wf-save')]"
-                  ".every(s => s.textContent === '已保存')")
+                  ".every(s => s.textContent === '')")
     assert page.eval(fields) == ['review only'] * 2
     assert pending == [['review only'] * 2, ['old plan']]
     assert board.task(sid)['run'] == 'review only' and board.task(peer)['run'] != 'review only'
@@ -2329,3 +2675,110 @@ def test_phone_workflow_heading_never_covers_project_buttons(board, chrome_page)
                 project.contains(document.elementFromPoint(r.left + 3, box.top + box.height / 2));
         })()"""), width
     assert not page.exceptions
+
+
+def delay_switch(page, endpoint):
+    page.eval(f"window.endpoint = '/flows/{endpoint}'")
+    page.eval("""const request = window.fetch;
+        window.fetch = async (url, options) => {
+            if (String(url).endsWith(endpoint)) await new Promise(done => window.release = done);
+            return request(url, options);
+        }; void 0""")
+
+
+@pytest.mark.parametrize('endpoint,field,selector,expected', [
+    ('edit', 'auto_commit', '.wf-task .wf-auto-commit .switch', False),
+    ('ai-worktree', 'aiWorktree', '.wf-task .wf-auto-worktree .switch', True),
+])
+def test_pending_flow_switch_survives_panel_refresh(board, chrome_page, endpoint, field, selector, expected):
+    page, sid = chrome_page, board.create()
+    start(page, board.client, sid)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('flow')")
+    switch = f"document.querySelector('{selector}')"
+    page.wait_for(f"!!{switch}")
+    delay_switch(page, endpoint)
+    click(page, selector)
+    page.wait_for('!!window.release')
+    page.eval("freehandLanguage('en')")
+    page.wait_for("document.querySelector('.wf-auto-commit .switch').ariaLabel === 'AI auto-commit'")
+    pending = page.eval(f"[{switch}.disabled, {switch}.ariaChecked]")
+    page.eval('release()')
+    assert pending == [True, str(expected).lower()]
+    page.wait_for(f"!{switch}.disabled && {switch}.ariaChecked === '{str(expected).lower()}'")
+    assert board.client.hub.workflow.task_info(sid)[field] is expected
+    assert not board.fake.requests and not page.exceptions
+
+
+@pytest.mark.parametrize('from_task', [True, False])
+def test_worktree_save_follows_the_flow_not_the_original_panel(board, chrome_page, from_task):
+    page, sid = chrome_page, board.create()
+    show(board, page)
+    task = '.wf-task .wf-auto-worktree .switch'
+    info = '.wf-info .wf-auto-worktree .bot-switch'
+
+    def open_panel(task_panel):
+        if task_panel:
+            click(page, '.wf-dot.prep')
+            page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
+            page.eval("freehandPanels.openPanel('flow')")
+        else:
+            click(page, f'.wf-lane[data-flow="{board.flow}"]')
+        selector = task if task_panel else info
+        page.wait_for(f"!!document.querySelector('{selector}')")
+        return selector
+
+    source = open_panel(from_task)
+    delay_switch(page, 'ai-worktree')
+    click(page, source)
+    page.wait_for('!!window.release')
+    target = open_panel(not from_task)
+    switch = f"document.querySelector('{target}')"
+    pending = page.eval(f"[{switch}.disabled, {switch}.ariaChecked]")
+    page.eval('release()')
+    assert pending == [True, 'true']
+    page.wait_for(f"{switch}.ariaChecked === 'true' && !{switch}.disabled", timeout=4)
+    page.eval("freehandLanguage('en')")
+    page.wait_for("document.documentElement.lang === 'en'")
+    assert page.eval(f"{switch}.ariaChecked") == 'true'
+    assert board.state()['aiWorktree'] and not page.exceptions
+
+
+def test_failed_flow_switch_restores_the_saved_value_and_can_retry(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    start(page, board.client, sid)
+    page.eval("freehandPanels.openPanel('flow')")
+    option = '.wf-task .wf-auto-worktree .switch'
+    page.wait_for(f"!!document.querySelector('{option}')")
+    page.eval("""const realApi = api; api = async (url, ...args) => {
+        if (url.endsWith('/flows/ai-worktree')) { api = realApi; throw new Error('save failed'); }
+        return realApi(url, ...args);
+    }; void 0""")
+    click(page, option)
+    page.wait_for("$('notice').textContent.includes('save failed')")
+    assert page.eval(f"document.querySelector('{option}:enabled').ariaChecked") == 'false'
+    assert not board.state()['aiWorktree']
+    click(page, option)
+    page.wait_for(f"document.querySelector('{option}:enabled')?.ariaChecked === 'true'")
+    assert board.state()['aiWorktree'] and not board.fake.requests and not page.exceptions
+
+
+def test_late_task_snapshot_does_not_undo_worktree_switch(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    start(page, board.client, sid)
+    page.eval("freehandPanels.openPanel('flow')")
+    selector = '.wf-task .wf-auto-worktree .switch'
+    toggle = f"document.querySelector('{selector}')"
+    page.wait_for(f"{toggle}?.ariaChecked === 'false'")
+    page.eval('''const originalApi = api;
+        api = async (url, ...args) => {
+            const result = await originalApi(url, ...args);
+            if (url.endsWith('/flow') && !window.release) await new Promise(go => window.release = go);
+            return result;
+        };
+        document.querySelector('.wf-task').dispatchEvent(new Event('refresh'))''')
+    page.wait_for('!!window.release')
+    click(page, selector)
+    page.wait_for(f"{toggle}.ariaChecked === 'true' && !{toggle}.disabled")
+    page.eval('release(); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval(f'{toggle}.ariaChecked') == 'true'
+    assert board.state()['aiWorktree'] and not page.exceptions

@@ -1805,7 +1805,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "task-panel":
                 from freehand import task_panel
                 try:
-                    return task_panel.api(hub, c, data)
+                    return task_panel.api(c, data)
                 except (ValueError, OSError) as exc:
                     raise ApiError(409, str(exc)) from None
             if action == "bot":

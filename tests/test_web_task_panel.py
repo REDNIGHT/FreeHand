@@ -1,12 +1,10 @@
-"""The task tab loads files only on demand; task actions keep unsaved input and run only after confirmation."""
+"""The task tab loads files only on demand; task actions keep unsaved input and only fill the current draft."""
 
 import json
-import threading
 
 from browser_ui import review_screenshots
-from fakes import FakeResponses, call, say
-from freehand import control, session, task_panel
-from test_task_panel import update_command
+from fakes import FakeResponses, say
+from freehand import session, task_panel
 from test_workspace_context import model as responses
 import test_web_workbench as web
 import test_workbench as wb
@@ -41,17 +39,15 @@ def test_task_location_uses_server_path_style(client, chrome_page):
         assert p.eval(f'taskLocation({json.dumps(cwd)})').splitlines()[-1] == f'{cwd}{sep}.tasks{sep}'
 
 
-def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_path):
+def test_task_panel_discovery_and_draft_in_current_chat(client, chrome_page):
     p = chrome_page
-    fake = FakeResponses([[say('{"tasks":[{"title":"New item"}]}')],
-                          lambda _: [call('bash', 1, command=update)], [say('已记录进度 60%。')]])
+    fake = FakeResponses([[say('{"tasks":[{"title":"New item"}]}')]])
     try:
         session.save_setting('api_base', fake.url)
         sid = web.create(client)
         board = task_panel.Board(client.hub.cwd / '.tasks')
         board.add([{'title': 'Earlier'}, {'title': 'Done', 'status': 'completed'}])
         key = board.items[0]['id']
-        update = update_command(key, status='in_progress', progress=60)
         open_task_panel(p, sid, client)
         assert p.eval("qp('.tp-location').textContent") == '.tasks/'
         assert p.eval("qp('.tp-folders input').previousElementSibling.textContent") == '任务目录'
@@ -80,23 +76,17 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         p.wait_for("tp.querySelectorAll('.tp-card').length===2")
         assert [b['action'] for b in p.eval('taskBodies')] == ['bind', 'refresh', 'completed', 'edit', 'discover',
                                                                'refresh']
+        p.eval("setInput('先检查现状。'); grow()")
         p.eval(f"qp('[data-task={key}] .tp-run').click()")
-        p.wait_for("$('dialog').open && !!document.querySelector('.tp-child input')")
-        assert not p.eval("document.querySelector('.tp-child input').checked")
-        assert p.eval("freehandLanguage('zh'); $('dialog').querySelector('p').textContent") == 'Earlier'
-        review_screenshots(p, 'task-title-confirm')
-        assert key not in p.eval("$('dialog').textContent")
-        p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.row button').click()")
-        p.wait_for(f"!$('dialog').open && !qp('[data-task={key}] .tp-run').disabled")
-        assert len(session.all_sessions()) == 1 and not any(b['action'] == 'execute' for b in p.eval('taskBodies'))
-        p.eval(f"qp('[data-task={key}] .tp-run').click()")
-        p.wait_for("$('dialog').open")
-        assert not p.eval("document.querySelector('.tp-child input').checked")
-        assert key not in p.eval("$('dialog').textContent")
-        p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.ink').click()")
-        p.wait_for(f"view.session && view.session !== '{sid}' && !view.state.busy "
-                   "&& $('log').textContent.includes('已记录进度 60%')")
-        assert task_panel.Board(board.root).active[key]['progress'] == 60
+        p.wait_for(f"input.value.includes('{key}')", timeout=4)
+        assert not p.eval("$('dialog').open")
+        draft = p.eval('input.value')
+        assert draft.startswith('先检查现状。\n\n') and 'Earlier' in draft and '已暂停' in draft
+        assert '执行区' not in draft and '.tasks/active/' + board.names[key] in draft and 'plan' in draft
+        assert p.eval('view.session') == sid and len(session.all_sessions()) == 1
+        assert p.eval('taskBodies.at(-1).action') == 'draft' and len(fake.requests) == 1
+        assert not task_panel.read_turn_state(client.hub.controller(sid).dir)
+        review_screenshots(p, 'task-draft')
         assert not p.exceptions
     finally:
         fake.close()
@@ -114,41 +104,29 @@ def test_task_send_buttons_follow_input_mode_while_open(client, chrome_page, mod
     p.eval("qp('.tp-refresh').click()")
     p.wait_for("!!qp('.tp-run')")
     p.eval("chooseInputMode(view.session, 'input_locked')")
-    assert p.eval("qp('.tp-run').disabled && qp('.tp-send').disabled && !qp('.tp-card .btn').disabled")
+    assert p.eval("!qp('.tp-run').disabled && qp('.tp-send').disabled && !qp('.tp-card .btn').disabled")
     assert p.eval("!$('input').disabled && !qp('.tp-refresh').disabled")
     p.eval("chooseInputMode(view.session, 'read_only')")
     assert p.eval("!qp('.tp-run').disabled && !qp('.tp-send').disabled")
     assert not model.requests and not p.exceptions
 
 
-def test_child_opened_before_first_journal_entry(client, chrome_page, monkeypatch, model):
-    page = chrome_page
-    ready = threading.Event()
-    turn = control.Controller.turn
-
-    def wait_for_open(*args):
-        ready.wait(10)
-        return turn(*args)
-
-    monkeypatch.setattr(control.Controller, 'turn', wait_for_open)
-    model.script[:] = [[say('已回复任务')]]
-    sid = web.create(client)
+def test_late_task_draft_cannot_switch_or_overwrite_another_chat(client, chrome_page, model):
+    p = chrome_page
+    sid, other = web.create(client), web.create(client)
     task_panel.Board(client.hub.cwd / '.tasks').add([{'title': '检查任务', 'status': 'blocked'}])
-    open_task_panel(page, sid, client)
-    page.eval("qp('.tp-refresh').click()")
-    page.wait_for("!!qp('.tp-run')")
-    page.eval("qp('.tp-run').click()")
-    page.wait_for("!!document.querySelector('.tp-child input')")
-    page.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.ink').click()")
-    try:
-        page.wait_for(f"view.session !== '{sid}' && view.state?.busy && view.stream?.readyState === 1")
-    finally:
-        ready.set()
-    page.wait_for("!view.state.busy && log.innerText.includes('已回复任务')")
-    review_screenshots(page, 'task-child')
-    assert page.eval("[...log.querySelectorAll('.you')].map(n => n.innerText.includes('检查任务'))") == [True]
-    assert page.eval("document.querySelectorAll('.timeline-mark').length === 1 && !log.querySelector('.turn.live')")
-    assert len(model.requests) == 1 and not page.exceptions
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("!!qp('.tp-run')")
+    p.eval("window.fetch=async (...args)=>{const r=await origFetch(...args);"
+           "if(String(args[0]).endsWith('/task-panel') && JSON.parse(args[1].body).action==='draft')"
+           "await new Promise(resolve=>window.releaseDraft=resolve);return r};"
+           "window.requestDraft=qp('.tp-run').onclick();void 0")
+    p.wait_for('!!window.releaseDraft')
+    p.eval(f"openSession('{other}')")
+    p.eval("setInput('新草稿');grow();releaseDraft();requestDraft")
+    assert p.eval('[view.session,input.value]') == [other, '新草稿']
+    assert not model.requests and not p.exceptions
 
 
 def test_git_versioned_tasks_switch_clears_list_until_refresh(client, chrome_page, tmp_path):
@@ -296,9 +274,8 @@ def test_status_actions_completion_rate_and_archive_order(client, chrome_page, t
     labels = p.eval("""Object.fromEntries([...tp.querySelectorAll('.tp-card')].map(c => [
         c.querySelector('strong').textContent, [...c.querySelectorAll('.btn')].map(b => b.textContent)]))""")
     assert '恢复' in labels['Cancel me']
-    assert '处理阻塞' in labels['Blocked']
-    assert '处理' in labels['Need input']
-    assert '继续开发' in labels['Review'] and '验收' in labels['Review']
+    assert all('执行' in labels[name] for name in ('Blocked', 'Need input', 'Review'))
+    assert '验收' in labels['Review']
     # The active status filter does not offer completed.
     assert 'completed' not in p.eval("[...qp('select[aria-label=状态]').options].map(o => o.value)")
     # Restore cancelled -> todo, no message sent.
@@ -418,31 +395,21 @@ def test_filtered_edit_save_keeps_other_editor_and_stale_input(client, chrome_pa
     assert not p.exceptions
 
 
-def test_cancelled_only_and_default_run(client, chrome_page):
+def test_restored_task_fills_draft_and_does_not_grant_updates(client, chrome_page, model):
     p = chrome_page
-    fake = FakeResponses([lambda _: [call('bash', 1, command=update)], [say('已更新任务进度，等待验收。')]])
-    try:
-        session.save_setting('api_base', fake.url)
-        sid = web.create(client)
-        board = task_panel.Board(client.hub.cwd / '.tasks')
-        item = board.add([{'title': 'Resume', 'status': 'cancelled'}])[0]
-        update = update_command(item['id'], status='pending_review', progress=100)
-        open_task_panel(p, sid, client)
-        p.eval("qp('.tp-refresh').click()")
-        p.wait_for("!!qp('.tp-card')")
-        assert p.eval("qp('strong').textContent") == '完成率 —'
-        assert not p.eval("qp('.tp-run')")
-        p.eval("qp('.tp-card .btn:last-child').click()")
-        p.wait_for("!!qp('.tp-run')")
-        p.eval("qp('.tp-run').click()")
-        p.wait_for("$('dialog').open")
-        p.eval("$('dialog').querySelector('.ink').click()")
-        p.wait_for("!view.state.busy && $('log').textContent.includes('已更新任务进度，等待验收。')")
-        assert p.eval('view.session') == sid and len(session.all_sessions()) == 1
-        assert task_panel.Board(board.root).active[item['id']]['progress'] == 100
-        p.eval("qp('.tp-refresh').click()")
-        p.wait_for("qp('.tp-state')?.textContent==='待验收'")
-        review_screenshots(p, 'task-cli-only')
-        assert not p.exceptions
-    finally:
-        fake.close()
+    sid = web.create(client)
+    board = task_panel.Board(client.hub.cwd / '.tasks')
+    item = board.add([{'title': 'Resume', 'status': 'cancelled'}])[0]
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("!!qp('.tp-card')")
+    assert p.eval("qp('strong').textContent") == '完成率 —'
+    assert not p.eval("qp('.tp-run')")
+    p.eval("qp('.tp-card .btn:last-child').click()")
+    p.wait_for("!!qp('.tp-run')")
+    p.eval("qp('.tp-run').click()")
+    p.wait_for(f"input.value.includes('{item['id']}')")
+    assert 'Resume' in p.eval('input.value') and not p.eval("$('dialog').open")
+    assert task_panel.Board(board.root).active[item['id']]['status'] == 'todo'
+    assert not task_panel.read_turn_state(client.hub.controller(sid).dir)
+    assert not model.requests and not p.exceptions

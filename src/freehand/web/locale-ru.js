@@ -1959,6 +1959,14 @@ export default {
     "После ответа предлагается следующее сообщение. Нажмите Tab или → для принятия. Автоотправки нет. По "
       + "умолчанию выключено.",
   "AI Cleanup": "Очистка с ИИ",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "При выполнении ИИ делает коммит во временном дереве и сливает его с исходным, даже если автокоммит "
+      + "задачи отключён.",
+  "Applies to all tasks in this flow.": "Применяется ко всем задачам этого потока.",
+  "AI development in a separate worktree": "Разработка с ИИ в отдельном рабочем дереве",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Попросить ИИ работать во временном дереве, проверить изменения, влить их в текущее дерево и удалить "
+      + "временное.",
   "AI auto-commit": "Автоматический коммит с ИИ",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Перед сдачей ИИ коммитит только изменения этой задачи, без отправки.",
@@ -2064,12 +2072,10 @@ export default {
   "Completed archive": "Архив выполненных задач",
   "Completion rate": "Выполнено",
   "Confirm accept": "Подтвердить приёмку",
-  "Confirm run": "Подтвердить запуск",
   "Conflict": "Конфликт",
   "Conflicting branch path.": "Конфликтный путь ветви.",
   "Context used": "Использовано контекста",
   "Context window unknown": "Неизвестно окно контекста",
-  "Continue development": "Продолжаем развитие",
   "Continue the previous work…": "Продолжить предыдущую работу…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2148,8 +2154,6 @@ export default {
   "Goal reached": "Цель достигнута",
   "Grid": "Сетка",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH или доверенная локальная папка.",
-  "Handle": "Обработать",
-  "Handle blocker": "Устранить препятствие",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Действия…",
   "Hg bookmark": "Закладка (Hg)",
@@ -2377,7 +2381,6 @@ export default {
   "Rule file": "Файл правил",
   "Rule name": "Правило имя",
   "Run": "Запустить",
-  "Run in a new child conversation": "Запустить в новом подконференции",
   "SVG source": "Источник SVG",
   "Save and enable": "Сохранить и включить",
   "Save repository path?": "Сохранить путь хранилища?",
@@ -2445,6 +2448,28 @@ export default {
   "Switching files will discard your edits.": "Переход файлов отбросит ваши изменения.",
   "Synchronized $1 changesets": "Синхронизировано наборов изменений: $1",
   "Task data": "Данные задач",
+  "Open a conversation in this workflow first.": "Сначала откройте диалог в этом рабочем процессе.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Название: $1\nПриоритет: $2\nСтатус: $3\nНомер задачи: $4\nФайл задачи: $5\nПапки задач: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Прочитай описание задачи, заметки пользователя, критерии приёмки и связанные материалы, затем "
+      + "продолжи работу.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Это закреплённый управляющий диалог. Распредели работу, используя существующие диалоги. Реализация "
+      + "разрешена только в назначенном диалоге после перехода в область выполнения и получения команды на запуск.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Прочитай описание задачи и заметки пользователя. Ограничься анализом, обсуждением и планированием. "
+      + "Не приступай к реализации до перехода диалога в область выполнения и получения команды на запуск.",
+  "Task panel: $1 unfinished": "Панель задач: не завершено — $1",
+  "Right-click to open the task panel": "Щёлкните правой кнопкой, чтобы открыть панель задач",
+  "No tasks to start.": "Нет задач для запуска.",
+  "Add to the draft in “$1”": "Добавить в черновик в чате «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Распланируй следующую задачу:\n\nНазвание: $1\nПриоритет: $2\nНомер задачи: $3\nФайл задачи: "
+      + "$4\n\nПрочитай описание задачи и заметки пользователя, затем спланируй работу в текущем процессе.",
   "Task panel": "Задачи",
   "Task saved": "Сохранение задачи",
   "Task source folders": "Папки источника задачи",
@@ -2517,7 +2542,6 @@ export default {
   "Update": "Обновить",
   "Updated": "Обновлено",
   "Updating…": "Обновление…",
-  "Uses this conversation by default.": "Использует этот разговор по умолчанию.",
   "Value": "Ценность",
   "Value / ease": "Ценность / легкость",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

@@ -2006,6 +2006,14 @@ export default {
     "Suggerisce il messaggio successivo. Tab o → per accettare. Nessun invio automatico. Disattivato per "
       + "default.",
   "AI Cleanup": "Pulizia con IA",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Durante l’esecuzione, l’IA esegue il commit in un albero temporaneo e lo integra in quello "
+      + "originale anche se il commit automatico è disattivato.",
+  "Applies to all tasks in this flow.": "Si applica a tutte le attività di questo flusso.",
+  "AI development in a separate worktree": "Sviluppo IA in un albero di lavoro separato",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Chiedi all’IA di lavorare in una copia temporanea, verificare le modifiche, integrarle qui ed "
+      + "eliminare la copia.",
   "AI auto-commit": "Commit automatico con IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Prima della consegna, l’IA esegue il commit delle sole modifiche di questa attività, senza push.",
@@ -2110,12 +2118,10 @@ export default {
   "Completed archive": "Archivio attività completate",
   "Completion rate": "Completamento",
   "Confirm accept": "Conferma accettazione",
-  "Confirm run": "Conferma esecuzione",
   "Conflict": "Conflitto",
   "Conflicting branch path.": "Strada di rami in conflitto.",
   "Context used": "Contesto usato",
   "Context window unknown": "Fenestra di contesto sconosciuta",
-  "Continue development": "Proseguire lo sviluppo",
   "Continue the previous work…": "Continua il lavoro precedente…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2197,8 +2203,6 @@ export default {
   "Goal reached": "Obiettivo raggiunto",
   "Grid": "Griglia",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH o cartella locale di fiducia.",
-  "Handle": "Gestisci",
-  "Handle blocker": "Risolvi blocco",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Azioni…",
   "Hg bookmark": "Segnalibro (Hg)",
@@ -2428,7 +2432,6 @@ export default {
   "Rule file": "File delle regole",
   "Rule name": "Nome della regola",
   "Run": "Esegui",
-  "Run in a new child conversation": "Eseguire una nuova conversazione",
   "SVG source": "Origine SVG",
   "Save and enable": "Salva e attiva",
   "Save repository path?": "Salvare il percorso del repository?",
@@ -2495,6 +2498,29 @@ export default {
   "Switching files will discard your edits.": "Cambiare file scarterà le tue modifiche.",
   "Synchronized $1 changesets": "Gruppi di modifiche sincronizzati: $1",
   "Task data": "Dati attività",
+  "Open a conversation in this workflow first.": "Apri prima una conversazione di questo flusso di lavoro.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Titolo: $1\nPriorità: $2\nStato: $3\nID attività: $4\nFile attività: $5\nCartelle attività: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Leggi i dettagli, le note dell’utente, i criteri di accettazione e i riferimenti, poi prosegui il lavoro.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Organizza l’attività in questa conversazione di gestione fissata e riutilizza le conversazioni "
+      + "esistenti. Solo la conversazione assegnata potrà svolgerla, dopo essere entrata nell’area di "
+      + "esecuzione e aver ricevuto il comando di avvio.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Leggi i dettagli e le note dell’utente. Limitati ad analizzare, discutere e pianificare. Non "
+      + "iniziare l’implementazione finché questa conversazione non entra nell’area di esecuzione e non "
+      + "riceve il comando di avvio.",
+  "Task panel: $1 unfinished": "Pannello attività: $1 da completare",
+  "Right-click to open the task panel": "Fai clic con il pulsante destro per aprire il pannello attività",
+  "No tasks to start.": "Nessuna attività da avviare.",
+  "Add to the draft in “$1”": "Aggiungi alla bozza in «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Organizza questa attività:\n\nTitolo: $1\nPriorità: $2\nID attività: $3\nFile attività: $4\n\nLeggi i "
+      + "dettagli e le note dell’utente, poi pianifica il lavoro nel flusso di lavoro corrente.",
   "Task panel": "Attività",
   "Task saved": "Operazione salvata",
   "Task source folders": "Cartelle sorgente attività",
@@ -2568,7 +2594,6 @@ export default {
   "Update": "Aggiorna",
   "Updated": "Modifica",
   "Updating…": "Aggiornamento…",
-  "Uses this conversation by default.": "Usa questa conversazione per impostazione predefinita.",
   "Value": "Valore",
   "Value / ease": "Valore / facilità",
   "Verify the shared repository and trust both the main folder and the Hg Share.":

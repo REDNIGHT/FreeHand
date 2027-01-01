@@ -2,6 +2,7 @@
 window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcileMenu,
   switchWorktree, get, post, refresh }) => {
   const checkoutBar = el("fieldset");
+  const worktreeFooter = el("div", "worktree-footer");
   checkoutBar.id = "checkout-bar";
   const treeChip = button("chip worktree", ""), branchChip = button("chip branch", "");
   treeChip.setAttribute("aria-haspopup", "dialog");
@@ -30,6 +31,13 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     b.append(icon("down"));
     b.title = title;
     b.setAttribute("aria-label", title);
+  }
+  function autoMark(chip, kind, label) {
+    const star = icon('star');
+    star.classList.add(`ai-${kind}-mark`);
+    chip.lastChild.before(star);
+    chip.title += `\n${label}`;
+    chip.setAttribute('aria-label', chip.title);
   }
   function selectedRef(s) {
     const branch = s.branch;
@@ -111,18 +119,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         const key = placeKey();
         shown = previous?.key === key && previous.branch === assigned ? previous
           : { key, branch: assigned, actual: s.preview ? null : s.branch };
-        if (s.aiCommit) {
-          const star = icon('star');
-          star.classList.add('ai-commit-mark');
-          branchChip.lastChild.before(star);
-          branchChip.title += `\n${tr('AI auto-commit')}`;
-          branchChip.setAttribute('aria-label', branchChip.title);
-        }
+        if (s.aiCommit) autoMark(branchChip, 'commit', tr('AI auto-commit'));
+        if (s.aiWorktree) autoMark(treeChip, 'worktree', tr('AI development in a separate worktree'));
         shown.title = branchChip.title;
         if (shown.actual !== null) showMismatch();
       }
     }
     mergeTarget.render(s);
+    if (worktreeFooter.isConnected) worktreeOption(s);
   }
   function treePath(path) {
     const text = el("bdi", "tree-path", path);
@@ -183,7 +187,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
     pop.setAttribute("role", "dialog");
-    if (footer && anchor !== branchChip) pop.classList.add("targets-menu");
+    if (footer && !trees && anchor !== branchChip) pop.classList.add("targets-menu");
     const refs = hg ? tr("Branches and bookmarks") : tr("Branches");
     pop.setAttribute("aria-label", title || (trees ? tr("Choose a worktree") : refs));
     const actions = (rows, cls) => {
@@ -344,6 +348,23 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     });
     return reload;
   }
+  function autoOption(footer, s, kind, field, name, hint) {
+    const key = placeKey();
+    const disabled = !s?.branch || s.preview || s.branch_error || s.assigned_branch !== s.branch;
+    footer.replaceChildren(aiCheckoutOption(kind, name, hint, Boolean(s?.[field]), disabled, async enabled => {
+      if (!footer.isConnected || key !== placeKey()) throw new Error(tr('Reopen the menu.'));
+      const saved = await post(`ai-${kind}`, { [field]: enabled, expected_cwd: s.cwd,
+        root: s.root, branch: s.branch, bookmark: s.bookmark });
+      if (key !== placeKey()) return;
+      s[field] = saved[field];
+      if (s === summary()) drawBranch(s);
+      await refresh({ composerOnly: true });
+    }));
+  }
+  function worktreeOption(s) {
+    autoOption(worktreeFooter, s, 'worktree', 'aiWorktree', tr('AI development in a separate worktree'),
+      tr('Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.'));
+  }
   function branchMenu(initial, switchBranch) {
     const key = placeKey(), hg = initial.vcs === 'hg';
     const reload = refRefresh(tr('Refresh branches'), async () => {
@@ -357,17 +378,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     });
     const heading = el('div', 'ref-heading'), footer = el('div', 'branch-footer');
     function rows(s) {
-      const disabled = !s.branch || s.branch_error || s.assigned_branch !== s.branch;
-      const hint = tr('AI commits only the changes from this task before delivery, without pushing.');
-      footer.replaceChildren(aiCheckoutOption('commit', tr('AI auto-commit'), hint, s.aiCommit, disabled,
-        async enabled => {
-          if (!footer.isConnected || key !== placeKey()) throw new Error(tr('Reopen the menu.'));
-          const saved = await post('ai-commit', { aiCommit: enabled, expected_cwd: s.cwd,
-            root: s.root, branch: s.branch, bookmark: s.bookmark });
-          if (key !== placeKey()) return;
-          s.aiCommit = saved.aiCommit;
-          await refresh({ pr: false });
-        }));
+      autoOption(footer, s, 'commit', 'aiCommit', tr('AI auto-commit'),
+        tr('AI commits only the changes from this task before delivery, without pushing.'));
       reload.stamp(s);
       heading.replaceChildren();
       const select = guard((name, kind) => key === placeKey() && switchBranch(s, name, kind));
@@ -417,7 +429,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
           run: guard(() => key === placeKey() && switchWorktree(w, data.cwd)) }];
       });
     };
-    const update = picker(treeChip, heading, entries(s));
+    // The saved list may be stale. Authorize only the live checkout shown in the composer.
+    worktreeOption(summary());
+    const update = picker(treeChip, heading, entries(s), { footer: worktreeFooter });
     const menu = reload.closest(".worktrees-menu");
     menu.classList.toggle("no-snapshot", !s.worktrees.length);
     const updateEmpty = () => {
