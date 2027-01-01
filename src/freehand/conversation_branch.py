@@ -127,6 +127,22 @@ def check_flow(flow: dict, cwd: Path, name: str | None) -> None:
         raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。请恢复流绑定的分支。')
 
 
+def worktree_enabled(c, saved: dict, source: list) -> bool:
+    _, branch, _ = source
+    return bool(not c.workflow_stage and branch and branch == saved.get('branch') and source == saved.get('aiWorktree'))
+
+
+def commit_enabled(c, saved: dict, source: list) -> bool:
+    root, branch, _ = source
+    if not branch or branch != saved.get('branch'):
+        return False
+    if source == saved.get('aiCommit'):
+        return True
+    # Continuing a flow may adopt a manual turn. Only a new dispatch has a handoff.
+    return (c.workflow_stage == 'running' and c.flow_handoff is not None
+            and root == str(c.cwd) and not c.agent.cfg.get('read_only'))
+
+
 def describe(c, cwd: Path, data: dict) -> dict:
     if not c or not isinstance(data.get('branch'), str) or data.get('error'):
         return data
@@ -145,11 +161,10 @@ def describe(c, cwd: Path, data: dict) -> dict:
         data['assigned_branch'] = name
         if c.workflow_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
-        matches = bool(name and name == data['branch'])
         source = commit_source(data)
-        data['aiCommit'] = matches and saved.get('aiCommit') == source
+        data['aiCommit'] = commit_enabled(c, saved, source)
         if data.get('root'):
-            data['aiWorktree'] = matches and not c.workflow_stage and saved.get('aiWorktree') == source
+            data['aiWorktree'] = worktree_enabled(c, saved, source)
     except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data

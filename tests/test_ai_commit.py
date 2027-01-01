@@ -1,19 +1,26 @@
 """AI commit permission is scoped to one conversation and checkout, not a background write."""
 import json
+import threading
 
+import pytest
+
+from fakes import say
 from freehand import conversation_branch, usercommands
 from freehand.extensions import auto_commit
 from freehand.vcs import hg
+from repl_driver import wait_until
 from test_ai_merge import send_command
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import client as git_client, create, get, git, post
+from test_workflow import board as workflow_board
 from test_workspace_context import model as responses
 
 project = git_client
 mercurial = hg_client
 repo = hg_repo
 model = responses
+board = workflow_board
 
 
 def choices(client, c):
@@ -147,3 +154,36 @@ def test_hg_temporary_worktree_permission_disallows_changed_bookmark(mercurial, 
     assert not auto_commit.prompt_suffix(c) and not choices(mercurial, c)['aiWorktree']
     assert toggle(mercurial, c, True)[0] == 200
     assert '<ai_commit>' in auto_commit.prompt_suffix(c)
+
+
+@pytest.mark.parametrize('board,manual', [('git', False), ('git', True), ('hg', False)], indirect=['board'])
+def test_workflow_auto_commit_is_scoped_to_dispatch(board, manual):
+    c = board.client.hub.controller(board.create())
+    if board.flows()[0]['vcs'] == 'hg':
+        hg(c.cwd, 'bookmark', 'task')
+    if manual:
+        assert toggle(board.client, c, True)[0] == 200
+    original = conversation_branch.read(c.dir)
+    board.queue(c.dir.name)
+    checkout = choices(board.client, c)
+    assert checkout['aiCommit'] is manual
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        assert choices(board.client, c)['aiCommit']
+        assert conversation_branch.read(c.dir) == original
+        prompt = board.fake.requests[0]['instructions']
+        assert prompt.count('<ai_commit>') == 1 and '<ai_merge>' not in prompt
+        source = json.loads(prompt.split('\n</ai_commit>')[0].splitlines()[-1])
+        assert source == dict(path=checkout['root'], branch=checkout['branch'], bookmark=checkout.get('bookmark') or '')
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(c.dir.name)['stage'] == 'done'
+    assert choices(board.client, c)['aiCommit'] is manual
+    assert conversation_branch.read(c.dir) == original
+    c.send('manual follow-up')
+    wait_until(lambda: not c.busy)
+    assert ('<ai_commit>' in board.fake.requests[1]['instructions']) is manual

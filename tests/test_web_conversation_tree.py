@@ -251,11 +251,12 @@ def test_tree_click_survives_overview_redraw_and_coalesces_repeated_selection(tm
         assert page.eval('pressedRow.isConnected')
         page.call('Input.dispatchMouseEvent', dict(point, type='mouseReleased', buttons=0))
         page.wait_for('opens === 1 && !pressedRow.isConnected')
-        ui.click(page, '.tree-row .name')
+        ui.key(page, 'Enter')
         ui.click(page, '.tree-row .name')
         assert page.eval('opens') == 1
         page.eval('resumeOpen()')
         page.wait_for('view.session === choiceId && view.stream?.readyState === 1')
+        assert page.eval('document.activeElement === input')
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
@@ -288,7 +289,7 @@ def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, pag
         assert page.eval('view.session') == child
         assert page.eval("document.querySelector('.tree-row.current').offsetHeight")
         assert page.eval("document.querySelector('.tree-fold').title") == 'Collapse child conversations'
-        ui.click(page, '.tree-row .name')
+        ui.key(page, 'Enter')
         page.wait_for(f"view.session === '{parent}' && view.state && !view.state.busy")
         assert page.eval('document.activeElement.dataset.sid') == parent
         e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
