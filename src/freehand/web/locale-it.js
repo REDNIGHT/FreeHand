@@ -1357,6 +1357,12 @@ export default {
   "The $1 could not report your limits.": "Lo strumento $1 non ha potuto comunicare i tuoi limiti.",
   "The $1 is installed but not signed in.": "Lo strumento $1 è installato, ma non hai effettuato l’accesso.",
   "The branch the work is on": "Il branch su cui si sta lavorando",
+  "Cannot read $1. The index was not overwritten.": "Impossibile leggere $1. L’indice non è stato sovrascritto.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Ripristino incompleto. Alcune modifiche potrebbero essere state salvate. Controlla la "
+      + "conversazione, i file e l’indice di ripristino.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "È stata salvata la conversazione ripristinata, ma non il suo indice. Il ripristino dei file è bloccato.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Il checkpoint è cambiato. Controlla le ultime modifiche e riprova.",
   "The command that starts it, or its address": "Il comando per avviarlo o il suo indirizzo",

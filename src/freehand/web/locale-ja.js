@@ -1216,6 +1216,11 @@ export default {
   "The $1 could not report your limits.": "$1 から利用上限を取得できませんでした。",
   "The $1 is installed but not signed in.": "$1 はインストール済みですが、サインインしていません。",
   "The branch the work is on": "作業中のブランチ",
+  "Cannot read $1. The index was not overwritten.": "$1 を読み取れません。インデックスは上書きされていません。",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "巻き戻しが完了していません。一部の変更は保存されている可能性があります。会話、ファイル、巻き戻し用インデックスを確認してください。",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "会話は巻き戻されましたが、インデックスを保存できませんでした。ファイルの復元はブロックされています。",
   "The checkpoint changed. Review the latest changes and try again.": "チェックポイントが変更されました。最新の変更内容を確認してから、もう一度お試しください。",
   "The command that starts it, or its address": "起動コマンドまたはアドレス",
   "The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is undone.":

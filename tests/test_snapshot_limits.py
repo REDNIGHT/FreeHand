@@ -170,3 +170,93 @@ def test_manual_gc_preserves_older_branch_and_put_back_handles(store, monkeypatc
     assert store._git('show', before + ':a.txt') == 'user edit'
     store.restore_paths(before, paths)
     assert path.read_text() == 'user edit'
+
+
+@pytest.mark.parametrize('force', [False, True])
+def test_private_state_inside_project_is_never_snapshotted_or_restored(tmp_path, isolated_home, force):
+    session.set_trust(tmp_path, True)
+    store = Snapshots(session.create(tmp_path, interactive=True), tmp_path)
+    private = isolated_home / 'settings.txt'
+    private.write_bytes(b'before\r\n')
+    relative = private.relative_to(tmp_path).as_posix()
+    # A previously tracked file and a project negation must not bypass the private boundary.
+    store._git('init', '-q')
+    store._git('add', '--', relative)
+    store._git('commit', '-qm', 'previous index')
+    (tmp_path / '.gitignore').write_text(f'!{isolated_home.name}/**\n')
+    note = tmp_path / 'note'
+    note.write_bytes(b'original\r\n')
+    start = store.checkpoint('edit')
+    assert set(store._git('ls-tree', '-r', '--name-only', start).splitlines()) == {'.gitignore', 'note'}
+    private.write_bytes(b'new preference\n')
+    skill = isolated_home / 'skills' / 'new' / 'SKILL.md'
+    skill.parent.mkdir(parents=True)
+    skill.write_bytes(b'personal skill\n')
+    note.write_bytes(b'changed\n')
+    added = tmp_path / 'new'
+    added.write_bytes(b'project')
+    diff = finish(store, start)
+    assert [f['path'] for f in diff['files']] == ['new', 'note']
+    assert isolated_home.name not in diff['patch']
+    assert [f['path'] for f in store.preview_restore_to(start)] == ['new', 'note']
+    assert store.restore_paths('HEAD', [relative]) == []
+    if force:
+        note.write_bytes(b'another change')
+    assert store.restore_to(start, require_end=True, force=force) == [('A', 'new'), ('M', 'note')]
+    assert private.read_bytes() == b'new preference\n' and skill.read_bytes() == b'personal skill\n'
+    assert note.read_bytes() == b'original\r\n' and not added.exists()
+
+
+def test_instance_root_cannot_be_the_snapshot_work_tree(isolated_home):
+    isolated_home.mkdir(exist_ok=True)
+    store = Snapshots(session.create(isolated_home, interactive=True), isolated_home)
+    assert store.disabled and not store.checkpoint('private') and not store.git_dir.exists()
+
+
+@pytest.mark.parametrize('variant', ['growing', 'negated'])
+def test_git_only_receives_bounded_file_contents(store, monkeypatch, variant):
+    path = store.workdir / 'asset.bin'
+    path.write_bytes(b'tiny')
+    large = b'x' * (snapshots.MAX_FILE_BYTES + 1)
+    run = store._git
+
+    def grow_at_add(*args, **kwargs):
+        if args[0] == 'add':
+            path.write_bytes(large)
+        return run(*args, **kwargs)
+
+    if variant == 'growing':
+        monkeypatch.setattr(store, '_git', grow_at_add)
+    else:
+        (store.workdir / '.gitignore').write_text('!asset.bin\n')
+        path.write_bytes(large)
+    start = store.checkpoint('import')
+    assert start and path.read_bytes() == large
+    monkeypatch.setattr(store, '_git', run)
+    (store.workdir / 'note').write_text('new')
+    assert [f['path'] for f in finish(store, start)['files']] == ['note']
+    rows = run('cat-file', '--batch-all-objects', '--batch-check=%(objecttype) %(objectsize)')
+    blobs = [int(size) for kind, size in map(str.split, rows.splitlines()) if kind == 'blob']
+    assert max(blobs) <= snapshots.MAX_FILE_BYTES
+    assert store.undo(force=True)[1] == [('A', 'note')]
+    assert path.read_bytes() == large and not (store.workdir / 'note').exists()
+
+
+@pytest.mark.parametrize('name', ['pending.part', 'ignored', 'large'])
+def test_unfinished_undo_never_clears_unlisted_files(store, name):
+    paper = store.workdir / 'paper.md'
+    saved = store.workdir / 'saved.md'
+    (store.workdir / '.gitignore').write_text('ignored\n')
+    paper.write_bytes(b'first')
+    start = store.checkpoint('move paper')
+    paper.rename(saved)
+    paper.mkdir()
+    blocker = paper / name
+    original = b'x' * (snapshots.MAX_FILE_BYTES + 1) if name == 'large' else b'unrelated download'
+    blocker.write_bytes(original)
+    before = store.index.read_bytes()
+    assert store.changes_since(start) == [('D', 'paper.md'), ('A', 'saved.md')]
+    with pytest.raises(snapshots.SnapshotBlocked):
+        store.undo(force=True)
+    assert blocker.read_bytes() == original and saved.read_bytes() == b'first'
+    assert store.index.read_bytes() == before

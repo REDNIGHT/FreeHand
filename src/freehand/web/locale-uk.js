@@ -1337,6 +1337,11 @@ export default {
   "The $1 could not report your limits.": "Не вдалося отримати дані про ваші ліміти від $1.",
   "The $1 is installed but not signed in.": "$1 встановлено, але вхід не виконано.",
   "The branch the work is on": "Гілка, у якій ведеться робота",
+  "Cannot read $1. The index was not overwritten.": "Не вдалося прочитати $1. Індекс не перезаписано.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Відкочування не завершено. Деякі зміни могли зберегтися. Перевірте розмову, файли й індекс відкочування.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Після відкочування розмову збережено, але її індекс зберегти не вдалося. Відновлення файлів заблоковано.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Контрольна точка змінилася. Перегляньте останні зміни та спробуйте ще раз.",
   "The command that starts it, or its address": "Команда запуску або адреса",

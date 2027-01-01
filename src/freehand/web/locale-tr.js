@@ -1327,6 +1327,12 @@ export default {
   "The $1 could not report your limits.": "$1 limitlerinizi bildiremedi.",
   "The $1 is installed but not signed in.": "$1 yüklü ancak oturum açılmamış.",
   "The branch the work is on": "Üzerinde çalışılan dal",
+  "Cannot read $1. The index was not overwritten.": "$1 okunamadı. Dizinin üzerine yazılmadı.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Geri sarma tamamlanmadı. Bazı değişiklikler kaydedilmiş olabilir. Konuşmayı, dosyaları ve geri "
+      + "sarma dizinini kontrol edin.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Geri sarılan konuşma kaydedildi ancak dizini kaydedilemedi. Dosya geri yükleme engellendi.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Denetim noktası değişti. Son değişiklikleri gözden geçirip tekrar deneyin.",
   "The command that starts it, or its address": "Başlatmak için kullanılan komut veya adresi",

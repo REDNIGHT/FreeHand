@@ -1335,6 +1335,11 @@ export default {
   "The $1 could not report your limits.": "Не удалось получить данные о ваших лимитах через $1.",
   "The $1 is installed but not signed in.": "Программа $1 установлена, но вход не выполнен.",
   "The branch the work is on": "Ветка, в которой ведётся работа",
+  "Cannot read $1. The index was not overwritten.": "Не удалось прочитать $1. Индекс не перезаписан.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Откат не завершён. Часть изменений могла сохраниться. Проверьте диалог, файлы и индекс отката.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "После отката диалог сохранён, но индекс сохранить не удалось. Восстановление файлов заблокировано.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Контрольная точка изменилась. Просмотрите последние изменения и повторите попытку.",
   "The command that starts it, or its address": "Команда запуска или адрес",

@@ -60,3 +60,25 @@ def test_confirm_whole_file_and_put_it_back(project, chrome_page, status, langua
     page.wait_for("diffData.data.files.length === 1")
     assert not path.exists() if status == "D" else path.read_text() == mine
     assert not page.exceptions and c.agent.meta["model_calls"] == 0
+
+
+def test_undo_cannot_confirm_another_turn_in_the_same_session(project, chrome_page):
+    c, page = conversation(project), chrome_page
+    first = message(c, 'first')
+    a, b = c.cwd / 'parent1', c.cwd / 'parent2'
+    a.write_bytes(b'A')
+    finish(c, first)
+    start(page, project, c.dir.name)
+    page.wait_for('view.stream?.readyState === EventSource.OPEN && sessionReady === null')
+    set_language(page, 'zh')
+    page.eval('window.pendingUndo = undo(); void 0')
+    page.wait_for("dialog.open && dialog.innerText.includes('parent1')")
+    second = message(c, 'second')
+    b.write_bytes(b'B')
+    finish(c, second)
+    assert 'parent2' not in page.eval('dialog.innerText')
+    click(page, '#dialog .row button:last-child')
+    page.eval('pendingUndo')
+    assert a.read_bytes() == b'A' and b.read_bytes() == b'B'
+    page.wait_for("$('notice').innerText.includes('检查点已更新')")
+    assert not page.exceptions and c.agent.meta['model_calls'] == 0

@@ -51,7 +51,7 @@ from freehand.extensions.context import InteractiveAgent, interactive_context
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
                                     image_part, plan_signs)
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
+from freehand.snapshots import SnapshotConflict, SnapshotError, SnapshotIndexError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -2044,7 +2044,7 @@ class Interactive:
                 return None
             try:
                 return self.command(stripped)
-            except conversation_tree.TreeError as exc:
+            except (conversation_tree.TreeError, SnapshotIndexError) as exc:
                 self.say(str(exc), "err")
                 return None
             except session.SettingsError as exc:      # config.json broke while the session was open
@@ -2266,6 +2266,11 @@ class Interactive:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         session.apply_conversation_settings(self.agent)
+        try:
+            self.snaps.check_indexes()
+        except SnapshotIndexError as exc:
+            self.say(str(exc), "err")
+            return False
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
@@ -2420,10 +2425,7 @@ class Interactive:
     # ---- rewind (Esc Esc) ------------------------------------------------------------------------------------------ #
     def messages(self) -> list[dict[str, Any]]:
         """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
-        try:
-            return json.loads(osutil.read_text((self.dir / "messages.json")))
-        except (FileNotFoundError, ValueError):
-            return []
+        return self.snaps.messages()
 
     def save_messages(self, records: list[dict[str, Any]]) -> None:
         session._atomic_write_json(self.dir / "messages.json", records)
@@ -2447,7 +2449,11 @@ class Interactive:
         if not shown:
             self.say("Nothing to rewind yet.", "dim")
             return
-        records = self.messages()
+        try:
+            records = self.snaps.messages(len(shown))
+        except SnapshotIndexError as exc:
+            self.say(str(exc), "err")
+            return
         offset = len(shown) - len(records)                 # records line up with the newest messages
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         rows = [(first, tui.ago(records[i - offset]["time"]) if 0 <= i - offset < len(records) else "")
@@ -2460,12 +2466,15 @@ class Interactive:
         text = shown[pick]["text"]
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
-        if (record and record.get("commit") and not self.snaps.disabled
-                and self.snaps.has_checkpoint(record["commit"])):
-            try:
+        try:
+            if (record and record.get("commit") and not self.snaps.disabled
+                    and self.snaps.has_checkpoint(record["commit"])):
                 changes = self.snaps.changes_since(record["commit"])
-            except SnapshotError:
-                changes = []
+        except SnapshotIndexError as exc:
+            self.say(str(exc), "err")
+            return
+        except SnapshotError:
+            changes = []
         files = f"{len(changes)} file{'s' * (len(changes) != 1)}"
         options = ([("Restore code and conversation", f"{files} and everything from this message on")]
                    if changes and cut is not None else [])
@@ -2493,12 +2502,16 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.cut_items(cut)
-            self.agent.save_transcript()
-            self.questions.clear()
-            self.agent.journal("rewind", users=pick)
-            self.agent.save_meta()
-            self.save_messages(records[:max(pick - offset, 0)])
+            try:
+                with self.snaps.rewind_index(records[:max(pick - offset, 0)]):
+                    self.agent.cut_items(cut)
+                    self.agent.save_transcript()
+                    self.questions.clear()
+                    self.agent.journal("rewind", users=pick)
+                    self.agent.save_meta()
+            except SnapshotIndexError as exc:
+                self.say(str(exc), "err")
+                return
             self.fresh = self.fresh or cut == 0
             self.context_estimate = None
             if "code" not in what and changes:

@@ -7864,7 +7864,7 @@ const undo = guard(async () => {
     + "The model is told with your next message.";
   const sure = await confirmDialog("Undo these changes?", about, "Yes, restore these files", { extra: listing });
   if (!sure || !current()) return;
-  const done = await api(`/api/sessions/${id}/undo`, { expected_cwd });
+  const done = await api(`/api/sessions/${id}/undo`, { expected_cwd, commit: data.commit });
   if (!current()) return;
   setState(done.state);
   toast(`${plural(done.files.length, "file")} restored`);

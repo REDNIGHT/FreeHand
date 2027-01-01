@@ -1,5 +1,6 @@
 """The confirmation previews only the files that the existing ownership-checked rewind can restore."""
 import threading
+import time
 
 import pytest
 
@@ -17,8 +18,9 @@ def conversation(client):
 
 
 def message(c, text):
+    sent = time.time()
     commit = c.snaps.checkpoint(text)
-    c.save_messages([*c.messages(), {'text': text, 'commit': commit, 'items': len(c.agent.items)}])
+    c.save_messages([*c.messages(), {'text': text, 'commit': commit, 'items': len(c.agent.items), 'time': sent}])
     c.agent.items.append(c.agent.provider.user([{'type': 'input_text', 'text': text}]))
     c.agent.journal('user', text=text)
     c.agent.save_transcript()
@@ -175,7 +177,7 @@ def test_a_checkpoint_dropped_by_undo_is_not_offered_for_rewind(project):
     (c.cwd / 'changed.txt').write_text('agent edit\n')
     finish(c, commit)
     at = f'/api/sessions/{c.dir.name}'
-    assert project.request(at + '/undo', {})[0] == 200
+    assert project.request(at + '/undo', {'commit': commit})[0] == 200
     (c.cwd / 'changed.txt').write_text('later edit\n')
     data = project.request(at + '/rewind-preview?n=0')[1]
     assert data['files'] == [] and 'No saved file checkpoint' in data['off']
@@ -285,3 +287,55 @@ def test_an_empty_file_only_rewind_keeps_the_checkpoint(project):
     status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'code'})
     assert status == 409 and 'not changed' in data['error']
     assert c.snaps.has_checkpoint(commit)
+
+
+def test_undo_requires_the_checkpoint_shown_before_another_turn(project):
+    c = conversation(project)
+    at = f'/api/sessions/{c.dir.name}'
+    one, two = c.cwd / 'parent1', c.cwd / 'parent2'
+    first = message(c, 'first')
+    one.write_bytes(b'A')
+    finish(c, first)
+    review = project.request(at + '/changes')[1]
+    assert review['commit'] == first and [f['path'] for f in review['files']] == ['parent1']
+    second = message(c, 'second')
+    two.write_bytes(b'B')
+    finish(c, second)
+    entries = c.snaps.entries()
+    for body in [{'commit': review['commit']}, {}, {'commit': None}]:
+        status, data = project.request(at + '/undo', {'expected_cwd': str(c.cwd), **body})
+        assert status == 409 and 'checkpoint changed' in data['error']
+        assert one.read_bytes() == b'A' and two.read_bytes() == b'B' and c.snaps.entries() == entries
+    fresh = project.request(at + '/changes')[1]
+    status, data = project.request(at + '/undo', {'expected_cwd': str(c.cwd), 'commit': fresh['commit']})
+    assert status == 200 and data['files'] == [{'status': 'A', 'path': 'parent2'}]
+    assert one.read_bytes() == b'A' and not two.exists()
+
+
+@pytest.mark.parametrize('retry', [False, True])
+def test_branch_inherits_only_the_kept_turns_and_their_retries(project, retry):
+    c = conversation(project)
+    a, b = c.cwd / 'a.txt', c.cwd / 'b.txt'
+    first = message(c, 'first')
+    a.write_bytes(b'A')
+    finish(c, first)
+    if retry:
+        again = c.snaps.checkpoint('Try again')
+        a.write_bytes(b'A2')
+        finish(c, again)
+    first_items = list(c.agent.items)
+    kept = c.snaps.entries()
+    second = message(c, 'second')
+    b.write_bytes(b'B')
+    finish(c, second)
+    original = c.snaps.index.read_bytes()
+    child = project.hub.controller(c.branch(0).name)
+    assert [e['text'] for e in child.asked()] == [e['text'] for e in child.messages()] == ['first']
+    assert child.agent.items == first_items and child.snaps.entries() == kept
+    assert [f['path'] for f in preview(project, child)['files']] == ['a.txt']
+    at = f'/api/sessions/{child.dir.name}'
+    status, data = project.request(at + '/undo', {'commit': kept[-1]['commit']})
+    assert status == 200 and data['label'] == kept[-1]['label']
+    assert (a.read_bytes() == b'A' if retry else not a.exists()) and b.read_bytes() == b'B'
+    assert c.snaps.index.read_bytes() == original and [e['text'] for e in c.asked()] == ['first', 'second']
+    assert len(c.agent.items) == 2 and [f['path'] for f in preview(project, c, 1)['files']] == ['b.txt']

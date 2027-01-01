@@ -1329,6 +1329,12 @@ export default {
   "The $1 could not report your limits.": "$1 tidak dapat melaporkan batas penggunaan Anda.",
   "The $1 is installed but not signed in.": "$1 sudah terinstal, tetapi Anda belum masuk.",
   "The branch the work is on": "Branch tempat pekerjaan dilakukan",
+  "Cannot read $1. The index was not overwritten.": "Tidak dapat membaca $1. Indeks tidak ditimpa.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Pemunduran belum selesai. Sebagian perubahan mungkin sudah tersimpan. Periksa percakapan, berkas, "
+      + "dan indeks pemunduran.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Percakapan telah dikembalikan, tetapi indeksnya tidak tersimpan. Pemulihan berkas diblokir.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Titik pemulihan telah berubah. Tinjau perubahan terbaru dan coba lagi.",
   "The command that starts it, or its address": "Perintah untuk menjalankannya atau alamatnya",

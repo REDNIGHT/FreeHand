@@ -661,7 +661,7 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
 
         status, since = project.request(at + "/changes")                          # since the last message
         assert since["label"] == "second" and [f["path"] for f in since["files"]] == ["b.txt"]
-        status, undone = project.request(at + "/undo", {})
+        status, undone = project.request(at + "/undo", {"commit": since["commit"]})
         assert status == 200 and undone["files"] == [{"status": "A", "path": "b.txt"}]
         assert not (cwd / "b.txt").exists() and (cwd / "a.txt").read_text() == "one\n"
 

@@ -408,20 +408,20 @@ def test_switch_keeps_undo_scoped_to_each_worktree(client):
     session._atomic_write_json(c.snaps.index, entries)
     assert switch(client, sid, cwd, target)[0] == 200
     undo = f"/api/sessions/{sid}/undo"
-    assert client.request(undo, {})[0] == 409
+    assert client.request(undo, {"commit": first})[0] == 409
     with pytest.raises(SnapshotError, match="another worktree"):
         c.snaps.restore_to(first, force=True)
     second = c.snaps.checkpoint("linked change")
     (target / "a.txt").write_text("linked changed")
     c.report_changes(second)
     c.mine()
-    assert client.request(undo, {"expected_cwd": str(cwd)})[0] == 409  # confirmed in another tab before the switch
+    assert client.request(undo, {"expected_cwd": str(cwd), "commit": second})[0] == 409
     assert (target / "a.txt").read_text() == "linked changed"
     assert switch(client, sid, target, cwd, "main")[0] == 200
-    assert client.request(undo, {})[0] == 200
+    assert client.request(undo, {"commit": first})[0] == 200
     assert (cwd / "a.txt").read_text() == "one\n" and (target / "a.txt").read_text() == "linked changed"
     assert switch(client, sid, cwd, target)[0] == 200
-    assert client.request(undo, {})[0] == 200
+    assert client.request(undo, {"commit": second})[0] == 200
     assert (target / "a.txt").read_text() == "one\n"
 
 

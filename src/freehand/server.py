@@ -1894,7 +1894,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {**c.put_back(str(data["recovery"]) if "recovery" in data else None), "state": c.state()}
             if action == "undo":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
-                return {**c.undo(), "state": c.state()}
+                return {**c.undo(str(data.get("commit", ""))), "state": c.state()}
             if action == "rewind":
                 c.idle()
                 if data.get("what") in ("code", "both"):

@@ -270,13 +270,13 @@ def test_safe_undo_preserves_other_files_and_refuses_same_file_edit(client):
     file.write_text("after A")
     c.report_changes(commit)
     (c.cwd / "external.txt").write_text("not the model")
-    assert client.request(f"/api/sessions/{sid}/undo", {})[0] == 200
+    assert client.request(f"/api/sessions/{sid}/undo", {"commit": commit})[0] == 200
     assert file.read_text() == "before" and (c.cwd / "external.txt").read_text() == "not the model"
     commit = c.snaps.checkpoint("another A")
     file.write_text("A")
     c.report_changes(commit)
     file.write_text("later editor")
-    status, data = client.request(f"/api/sessions/{sid}/undo", {})
+    status, data = client.request(f"/api/sessions/{sid}/undo", {"commit": commit})
     assert status == 409 and "changed after" in data["error"]
     assert file.read_text() == "later editor"
 
@@ -357,9 +357,9 @@ def test_explicit_project_move_leaves_original_context_and_empty_folder(client, 
 def test_legacy_or_unfinished_undo_is_not_assumed_to_be_this_sessions_work(client):
     sid = create(client)
     c = client.hub.controller(sid)
-    c.snaps.checkpoint("no recorded turn end")
+    commit = c.snaps.checkpoint("no recorded turn end")
     (c.cwd / "external.txt").write_text("unknown authorship")
-    status, data = client.request(f"/api/sessions/{sid}/undo", {})
+    status, data = client.request(f"/api/sessions/{sid}/undo", {"commit": commit})
     assert status == 409 and "authorship" in data["error"]
     assert (c.cwd / "external.txt").read_text() == "unknown authorship"
 

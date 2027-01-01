@@ -1320,6 +1320,12 @@ export default {
   "The $1 could not report your limits.": "$1 không thể cung cấp thông tin về hạn mức của bạn.",
   "The $1 is installed but not signed in.": "Đã cài đặt $1 nhưng bạn chưa đăng nhập.",
   "The branch the work is on": "Nhánh đang làm việc",
+  "Cannot read $1. The index was not overwritten.": "Không thể đọc $1. Chỉ mục chưa bị ghi đè.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Chưa hoàn tất việc quay lại. Một số thay đổi có thể đã được lưu. Hãy kiểm tra cuộc trò chuyện, tệp "
+      + "và chỉ mục quay lại.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Đã lưu cuộc trò chuyện sau khi quay lại nhưng không lưu được chỉ mục. Tính năng khôi phục tệp đã bị chặn.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Điểm khôi phục đã thay đổi. Hãy xem lại các thay đổi mới nhất rồi thử lại.",
   "The command that starts it, or its address": "Lệnh khởi động hoặc địa chỉ của nó",

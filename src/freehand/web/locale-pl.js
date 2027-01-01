@@ -1341,6 +1341,12 @@ export default {
   "The $1 could not report your limits.": "Narzędzie $1 nie mogło podać Twoich limitów.",
   "The $1 is installed but not signed in.": "Narzędzie $1 jest zainstalowane, ale wymaga zalogowania.",
   "The branch the work is on": "Gałąź, na której trwają prace",
+  "Cannot read $1. The index was not overwritten.": "Nie można odczytać pliku $1. Indeks nie został nadpisany.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "Cofanie nie zostało zakończone. Część zmian mogła zostać zapisana. Sprawdź rozmowę, pliki i indeks "
+      + "cofania.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "Po cofnięciu zapisano rozmowę, ale nie jej indeks. Przywracanie plików jest zablokowane.",
   "The checkpoint changed. Review the latest changes and try again.":
     "Punkt kontrolny się zmienił. Przejrzyj najnowsze zmiany i spróbuj ponownie.",
   "The command that starts it, or its address": "Polecenie uruchamiające lub adres",

@@ -1176,6 +1176,10 @@
     "The $1 could not report your limits.": "$1 未能返回额度。",
     "The $1 is installed but not signed in.": "$1 已安装但尚未登录。",
     "The branch the work is on": "当前工作所在的分支",
+    "Cannot read $1. The index was not overwritten.": "无法读取 $1。未覆盖原索引。",
+    "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+      "回退未完成，部分更改可能已保存。请检查对话、文件和回退索引。",
+    "Rewind saved the conversation but not its index. File restore is blocked.": "对话已回退，但未能保存索引。已阻止文件恢复。",
     "The checkpoint changed. Review the latest changes and try again.": "检查点已更新，请查看最新改动后重试。",
     "The command that starts it, or its address": "启动命令或服务地址",
     "The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is undone.":
@@ -2344,6 +2348,8 @@
     "New conversation ($1)": "新建会话（$1）",
   };
   const patterns = [
+    [/^Cannot read ((?:messages|snapshots)\.json)\. The index was not overwritten\.$/,
+      "Cannot read $1. The index was not overwritten."],
     [new RegExp("^(Git .+) does not support git worktree list -z\\. Upgrade Git or check Freehand's PATH, then "
         + "restart Freehand\\.$"),
       "$1 does not support git worktree list -z. Upgrade Git or check Freehand's PATH, then "

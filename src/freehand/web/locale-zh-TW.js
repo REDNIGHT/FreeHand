@@ -1179,6 +1179,10 @@ export default {
   "The $1 could not report your limits.": "$1 未能返回額度。",
   "The $1 is installed but not signed in.": "$1 已安裝但尚未登入。",
   "The branch the work is on": "當前工作所在的分支",
+  "Cannot read $1. The index was not overwritten.": "無法讀取 $1。未覆寫原索引。",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "回溯未完成，部分變更可能已儲存。請檢查對話、檔案和回溯索引。",
+  "Rewind saved the conversation but not its index. File restore is blocked.": "對話已回溯，但未能儲存索引。已封鎖檔案還原。",
   "The checkpoint changed. Review the latest changes and try again.": "檢查點已更新，請檢視最新改動後重試。",
   "The command that starts it, or its address": "啟動命令或服務地址",
   "The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is undone.":

@@ -1216,6 +1216,11 @@ export default {
   "The $1 could not report your limits.": "$1에서 사용 한도 정보를 가져올 수 없습니다.",
   "The $1 is installed but not signed in.": "$1 설치는 완료되었지만 로그인하지 않은 상태입니다.",
   "The branch the work is on": "작업 중인 브랜치",
+  "Cannot read $1. The index was not overwritten.": "$1 파일을 읽을 수 없습니다. 색인을 덮어쓰지 않았습니다.",
+  "Rewind incomplete. Some changes may be saved. Check the conversation, files and rewind index.":
+    "되돌리기가 완료되지 않았습니다. 일부 변경 사항이 저장되었을 수 있습니다. 대화, 파일 및 되돌리기 색인을 확인하세요.",
+  "Rewind saved the conversation but not its index. File restore is blocked.":
+    "대화는 되돌렸지만 색인을 저장하지 못했습니다. 파일 복원이 차단되었습니다.",
   "The checkpoint changed. Review the latest changes and try again.": "체크포인트가 변경되었습니다. 최신 변경 사항을 검토하고 다시 시도하세요.",
   "The command that starts it, or its address": "시작 명령 또는 주소",
   "The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is undone.":

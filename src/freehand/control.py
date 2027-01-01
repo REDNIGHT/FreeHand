@@ -720,6 +720,7 @@ class Controller:
             if self.workflow_stage or isinstance(text, Resume):
                 self.idle()
             conversation_branch.check_send(self)
+            self.snaps.check_indexes()
             if isinstance(text, Resume):
                 self.agent.sync()
                 if not self.agent.can_resume(text.turn):
@@ -879,6 +880,12 @@ class Controller:
                         break                        # Stop came while the finished turn's file changes were compared
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
+                    if self.waiting or self.deferred:
+                        try:
+                            self.snaps.check_indexes()
+                        except session.SettingsError as exc:
+                            branch_problem = str(exc)
+                            break
                     own = self._next_model()
                     changed = bool(self.pending or own)
                     if changed:
@@ -1253,11 +1260,8 @@ class Controller:
             self.agent.journal("changes", files=found["files"][:200], commit=commit, to=found["to"])
             self.emit({"type": "changes", "files": found["files"][:200], "commit": commit, "to": found["to"]})
 
-    def messages(self) -> list[dict[str, Any]]:
-        try:
-            return json.loads(osutil.read_text((self.dir / "messages.json")))
-        except (FileNotFoundError, ValueError):
-            return []
+    def messages(self, turns: int | None = None) -> list[dict[str, Any]]:
+        return self.snaps.messages(turns)
 
     def save_messages(self, records: list[dict[str, Any]]) -> None:
         """messages.json, as the terminal interface keeps it: what a rewind and an undo go back to."""
@@ -1467,20 +1471,22 @@ class Controller:
                                "here. The Git panel still shows the folder's uncommitted changes.",
                                detail=str(exc)) from None
 
-    def undo(self) -> dict[str, Any]:
+    def undo(self, commit: str | None = None) -> dict[str, Any]:
         """Put the files back as they were before the person's last message; the model is told with the next one."""
         self.idle()
         self.invalidate_suggestion()
         self._wait_snapshot()
         if self.snaps.disabled:
             raise ControlError(self.snaps.disabled)
-        entries = self.snaps.entries()
-        if not entries:
-            raise ControlError("Nothing to undo in this session.")
         try:
-            last, done = self.snaps.undo(require_end=True) or (entries[-1], [])
+            undone = self.snaps.undo(require_end=True, expected=commit)
         except SnapshotError as exc:
             raise ControlError(f"The files could not be restored: {exc}") from None
+        if not undone:
+            if commit is not None:
+                raise ControlError("The checkpoint changed. Review the latest changes and try again.")
+            raise ControlError("Nothing to undo in this session.")
+        last, done = undone
         if done:
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
@@ -1531,7 +1537,8 @@ class Controller:
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
-        count, records = self.asked_count(), self.messages()
+        count = self.asked_count()
+        records = self.messages(count)
         if not 0 <= n < count:
             raise ControlError("There is no such message to go back to.")
         at = n - (count - len(records))
@@ -1559,7 +1566,7 @@ class Controller:
         shown = self.asked()
         if not 0 <= n < len(shown) or what not in ("conversation", "code", "both"):
             raise ControlError("There is no such message to go back to.")
-        records = self.messages()
+        records = self.messages(len(shown))
         offset = len(shown) - len(records)                 # records line up with the newest messages
         record = self._local_record(records[n - offset]) if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
@@ -1580,16 +1587,15 @@ class Controller:
             raise ControlError("The files have not changed since this message.")
         if talk and cut is not None:
             with self.lock:
-                self.agent.cut_items(cut)
-                self.agent.save_transcript()
-                self.questions.clear()
-                self.agent.meta.update(status="idle", finish_summary=None)
-                self.agent.journal("rewind", users=n)
-                self.agent.save_meta()
-                self.mine()
-                # A background checkpoint may just have filled in an earlier message's placeholder. Keep it,
-                # and truncate under the same lock as record() so a late callback cannot restore withdrawn rows.
-                self.save_messages(self.messages()[:max(n - offset, 0)])
+                # Re-read under record()'s lock: a checkpoint may just have filled an earlier placeholder.
+                with self.snaps.rewind_index(self.messages(len(shown))[:max(n - offset, 0)]):
+                    self.agent.cut_items(cut)
+                    self.agent.save_transcript()
+                    self.questions.clear()
+                    self.agent.meta.update(status="idle", finish_summary=None)
+                    self.agent.journal("rewind", users=n)
+                    self.agent.save_meta()
+                    self.mine()
             self.fresh = self.fresh or cut == 0
         elif code and changes:
             more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
@@ -1638,9 +1644,10 @@ class Controller:
         shown = self.asked()
         if not 0 <= n < len(shown):
             raise ControlError("There is no such reply to branch from.")
-        records = self.messages()
+        records = self.messages(len(shown))
         offset = len(shown) - len(records)                 # records line up with the newest messages
         items, kept = list(self.agent.items), records[:max(n + 1 - offset, 0)]
+        checkpoints = self.snaps._all_entries()
         if n + 1 < len(shown):                             # a reply before the last: cut before the next message
             nxt = n + 1
             record = records[nxt - offset] if 0 <= nxt - offset < len(records) else None
@@ -1650,8 +1657,13 @@ class Controller:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")
             items = items[:cut]
+            # The snapshot index groups entries by worktree, not turn. Retries have no message of their own;
+            # a retained message's background checkpoint may finish after the next question was sent.
+            commits = {oid for r in kept for oid in (r.get("commit"), *r.get("worktree_commits", {}).values())}
+            before = record.get("time", 0) if record else 0
+            checkpoints = [e for e in checkpoints if e["commit"] in commits or e["time"] < before]
         d = conversation_tree.child(self.dir, self.cwd)
-        for name in ("config.json", "prompt.md", "snapshots.json"):
+        for name in ("config.json", "prompt.md"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)
         for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
@@ -1664,6 +1676,8 @@ class Controller:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
                                     "kind": "rewind", "users": n + 1}) + "\n")
         session._atomic_write_json(d / "messages.json", kept)
+        if checkpoints:
+            session._atomic_write_json(d / "snapshots.json", checkpoints)
         (d / ".state").mkdir(exist_ok=True)
         meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
         session._atomic_write_json(d / ".state" / "meta.json", meta)
