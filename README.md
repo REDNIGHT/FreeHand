@@ -69,6 +69,19 @@ Branch and bookmark search · Context usage · Compaction threshold
 </details>
 
 <details>
+<summary>Quote a sentence and ask a follow-up</summary>
+
+Jump back to a reply from a bookmark and select a sentence. Press Space or right-click and choose **Add quote**
+to insert it at the cursor in your draft. The message includes the full text, not just the short label.
+
+> **Example**: Quote “Fall back to JPEG if the browser can’t display WebP.”
+> Ask “How should we build the cache key?”
+
+![The JPEG fallback sentence selected and quoted in the draft](docs/assets/rednight/excerpt-en.png)
+
+</details>
+
+<details>
 <summary>Local benchmark: opening a 3,520-event conversation went from 39.47 seconds to 174 ms</summary>
 
 On an Intel Mac running Chrome, the test alternated between a short chat and a synthetic conversation containing

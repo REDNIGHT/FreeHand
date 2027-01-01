@@ -43,7 +43,7 @@ def test_builtin_command_labels_follow_language_without_changing_input(client, c
         if lang in ('ja', 'zh', 'en'):
             review_screenshots(p, f'command-labels-{lang}')
     p.eval("freehandLanguage('zh')")
-    for name, label in [('investigate', '调查与分析'), ('qa', '探索性测试')]:
+    for name, label in [('build', '构建与版本管理'), ('investigate', '调查与分析'), ('qa', '探索性测试')]:
         p.eval(f"setInput('/{name}'); suggest()")
         p.wait_for(f"$('popup').querySelector('.command-name')?.textContent === '{label}'")
         review_screenshots(p, f'command-label-{name}-zh')

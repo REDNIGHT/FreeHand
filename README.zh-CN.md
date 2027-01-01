@@ -61,6 +61,18 @@
 </details>
 
 <details>
+<summary>引用原话继续追问</summary>
+
+从书签跳回回答，选中一句话，按空格或右键选择「添加引用」。引用会插入草稿的光标位置。
+输入框里只显示短标签，发送时会带上选中的完整原文。
+
+> **示例**：引用「如果浏览器不支持 WebP，就返回 JPEG。」再问「缓存键该怎么设计？」
+
+![选中 JPEG 回退说明，右键添加引用，草稿中保留后续问题](docs/assets/rednight/excerpt-zh.png)
+
+</details>
+
+<details>
 <summary>性能实测：3,520 个事件的会话，首次打开从 39.47 秒降到 174 毫秒</summary>
 
 在 Intel Mac 的 Chrome 中，交替点击短会话和包含 1,600 次工具调用的合成长会话。

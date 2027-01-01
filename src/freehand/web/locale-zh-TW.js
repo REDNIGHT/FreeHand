@@ -1526,6 +1526,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "驗收測試",
   "Architecture": "架構設計",
+  "Build and versioning": "建置與版本管理",
   "Cleanup": "清理",
   "Debugging": "偵錯",
   "Task dispatch": "任務調度",

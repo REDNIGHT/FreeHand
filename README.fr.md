@@ -67,6 +67,20 @@ Recherche de branches et de signets · Utilisation du contexte · Seuil de compr
 </details>
 
 <details>
+<summary>Citer une phrase pour poser une autre question</summary>
+
+Revenez à la réponse grâce au signet et sélectionnez une phrase. Appuyez sur Espace ou faites un clic droit et
+choisissez **Ajouter une citation**. La citation s’insère à la position du curseur dans le brouillon. Seul un extrait
+s’affiche, mais le message envoyé contient toute la sélection.
+
+> **Exemple** : citez « Si le navigateur ne prend pas en charge WebP, renvoyez un JPEG. » Puis demandez :
+> « Comment construire la clé de cache ? »
+
+![Citation sur le format JPEG insérée dans le brouillon](docs/assets/rednight/excerpt-en.png)
+
+</details>
+
+<details>
 <summary>Mesure locale : de 39,47 s à 174 ms pour ouvrir une conversation de 3 520 événements</summary>
 
 Sur un Mac Intel avec Chrome, le test alternait entre une courte conversation et une conversation simulée contenant

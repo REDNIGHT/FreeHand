@@ -1743,6 +1743,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "Приймальні тести",
   "Architecture": "Архітектура",
+  "Build and versioning": "Збирання та керування версіями",
   "Cleanup": "Очищення",
   "Debugging": "Налагодження",
   "Task dispatch": "Розподіл завдань",

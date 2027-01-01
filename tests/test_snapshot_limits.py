@@ -21,6 +21,43 @@ def finish(store, start):
     return diff
 
 
+def test_index_updates_read_once_and_preserve_other_worktrees(store, monkeypatch, tmp_path):
+    other = {'commit': 'other', 'workdir': str(tmp_path / 'elsewhere')}
+    session._atomic_write_json(store.index, [other])
+    reads = []
+    read = snapshots.osutil.read_text
+
+    def count(path):
+        if path == store.index:
+            reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(snapshots.osutil, 'read_text', count)
+    start = store.checkpoint('sample')
+    assert start and len(reads) == 1
+    store.finish(start, start)
+    assert len(reads) == 2
+    assert store.preview_restore_to(start) == [] and len(reads) == 3
+    assert store.drop(start) and len(reads) == 4
+    assert store._all_entries() == [other]
+
+
+def test_undo_keeps_another_checkout_record_published_during_restore(store, tmp_path, monkeypatch):
+    start = store.checkpoint('first')
+    store.finish(start, start)
+    other = {'commit': 'new', 'workdir': str(tmp_path / 'different')}
+    apply = store._apply
+
+    def publish(*args, **kwargs):
+        result = apply(*args, **kwargs)
+        session._atomic_write_json(store.index, store._all_entries() + [other])
+        return result
+
+    monkeypatch.setattr(store, '_apply', publish)
+    assert store.undo(expected=start)
+    assert store._all_entries() == [other]
+
+
 def test_downloads_are_excluded_but_an_ordinary_document_is_saved(store):
     assert snapshots.MAX_FILE_BYTES == 10 * 1024**2
     for name in ['demo.part', 'test.crdownload', 'sample.DOWNLOAD']:

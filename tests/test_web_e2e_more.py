@@ -1073,6 +1073,11 @@ def test_regression_completion_and_separate_scopes(tmp_path, page):
     check_command_message(tmp_path, page, steps, ('regression',), 'regression-commands')
 
 
+def test_build_completion_and_release_check_scope(tmp_path, page):
+    steps = {'build': '保留软件版本号，构建当前平台的开发版，不安装', 'release-check': '仅核对本次产物，不发布'}
+    check_command_message(tmp_path, page, steps, ('build',), 'build-commands')
+
+
 def test_release_check_completion_and_acceptance_scope(tmp_path, page):
     steps = {'release-check': '核对预览版安装包与更新渠道，不发布', 'acceptance': '按需求验收导出功能'}
     check_command_message(tmp_path, page, steps, ('release-check',), 'release-check-commands')

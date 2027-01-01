@@ -28,6 +28,24 @@ def test_withdraw_a_deferred_message_by_id_keeps_its_identical_neighbor(client):
         c.busy = False
 
 
+def test_queue_state_omits_recovery_files_until_the_selected_entry_is_withdrawn(client):
+    session.set_trust(client.hub.cwd, True)
+    c = client.hub.create(client.hub.cwd)
+    files = [{"name": "note.txt", "text": "draft only", "size": 10}]
+    text = "Read this\n\nnote.txt:\n```txt\ndraft only\n```"
+    c.busy = True
+    try:
+        c.send(text, mode="queue", draft_files=files)
+        entry, = c.state()["queued_messages"]
+        assert entry["text"] == text and "draft_files" not in entry
+        event = next(e for e in c.buffer if e["type"] == "queue_changed")
+        assert event["state"]["queued_messages"] == [entry]
+        receipt = c.unqueue(text, entry["id"])["returned"]
+        assert receipt["files"] == files and receipt["texts"] == [text]
+    finally:
+        c.busy = False
+
+
 def test_same_text_in_both_modes_withdraws_only_the_selected_message(client):
     session.set_trust(client.hub.cwd, True)
     c = client.hub.create(client.hub.cwd)

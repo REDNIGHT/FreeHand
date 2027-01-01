@@ -16,7 +16,7 @@ from freehand.runtime import osutil
 from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
-from test_workbench import create, get, git, git_review, post
+from test_workbench import checkout_review, create, get, git, git_review, post
 
 
 @pytest.fixture()
@@ -222,7 +222,7 @@ def test_push_rejects_leading_dash_branch_name(client):
     git(cwd, "remote", "add", "origin", ".")
 
     with pytest.raises(WorkbenchError, match="Invalid branch name"):
-        gitflow.push(cwd)
+        gitflow.push(cwd, review={})
     assert not (cwd / "PWNED_BY_GITFLOW_PUSH").exists()
 
     sid = create(client)
@@ -542,9 +542,9 @@ def test_a_branch_started_from_origin_main_is_not_pushed_onto_main(tmp_path, pus
         git(work, "config", "push.default", push_default)
     (work / "a.txt").write_text("two\n")
     git(work, "commit", "-am", "feature work")
-    shown = gitflow.summary(work, pr=False)["push_to"]
-    assert shown == f"origin/{into}"
-    gitflow.push(work, expect=shown)
+    shown = gitflow.summary(work, pr=False)
+    assert shown["push_to"] == f"origin/{into}"
+    gitflow.push(work, review=checkout_review(shown))
     assert git(remote, "log", "-1", "--format=%s", into).strip() == "feature work"
     assert git(work, "rev-parse", "--abbrev-ref", "@{upstream}").strip() == f"origin/{into}"
     if into == "feature":
