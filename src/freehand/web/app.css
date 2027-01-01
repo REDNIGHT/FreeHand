@@ -277,6 +277,9 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 }
 #sessions .row { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 5px 8px 5px 24px;
                  border-radius: 8px; cursor: pointer; }
+#sessions :is(#pinned-list, #conversation-list, #project-list, #conversation-tree) .row {
+  min-height: 30px; padding-block: 3px; align-items: center;
+}
 /* a conversation's row keeps room on its left for its dot (working, finished), as a project's rows do: the dot
    sat on the first letters of the title */
 #session-search > .row:not(.project), #conversation-list .row { padding-left: 24px; }
