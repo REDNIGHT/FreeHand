@@ -2,10 +2,11 @@
 .session-views [aria-pressed=false] { color: var(--faint); }
 .session-views [aria-pressed=false] .i { opacity: .5; }
 .session-views [aria-pressed=true] { color: light-dark(#000, #fff); }
-/* Keep the switch at the same height in all views, trimming only the space below it in Projects. */
+/* Centering 34px buttons in a 35px bar must not overlap the navigation above it. */
+#sessions:has(:is(#projects, #conversation-tree):not([hidden])) { margin-top: -2px; }
 :is(#projects, #conversation-tree) {
-  --project-toolbar-height: 37px;
-  & > .side-head { height: var(--project-toolbar-height); padding-top: 3px; }
+  --project-toolbar-height: 35px;
+  & > .side-head { height: var(--project-toolbar-height); }
 }
 #conversation-tree .side-head, #workflow .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
