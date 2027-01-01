@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from freehand import conversation_branch, gitflow, hgflow, hgremote, merge_target, remote_choices
-from freehand.git_executable import MAINLINE_FETCH, git_command
+from freehand.git_executable import MAINLINE_FETCH, MERGE_TREE, git_command, unsupported_option
 from freehand.vcs import HgError, hg
 from freehand.workbench import GIT, WorkbenchError, git, read_git, require, run
 
@@ -164,13 +167,56 @@ def _hg(bench, state: dict, data: dict) -> dict:
     return {k: result[k] for k in ('total', 'preview') if k in result}
 
 
-def _git_checkout(root: Path, branch: str, node: str) -> None:
+def _git_checkout(root: Path, branch: str, node: str) -> Path:
     merge_target._check_head(root, branch, node)
     try:
-        merge_target._check_clean(root, '当前')
+        git_dir = merge_target._check_clean(root, '当前')
     except merge_target.MergeBlocked as exc:
         raise WorkbenchError(str(exc), 409) from None
     require(not git(root, 'ls-files', '--others', '--exclude-standard'), '请先处理未跟踪文件。', 409)
+    return git_dir
+
+
+def _merge_tree(root: Path, command: list[str], node: str, tip: str) -> str | None:
+    # Exit 1 with a result tree means conflicts. Usage errors and failed Git processes are not conflicts.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    try:
+        result = subprocess.run([*command, '--no-messages', node, tip], cwd=root, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=120, env=dict(env, GIT_TERMINAL_PROMPT='0'))
+    except (OSError, subprocess.TimeoutExpired):
+        raise WorkbenchError('Git merge-tree failed.', 409) from None
+    if result.returncode == 129:
+        raise WorkbenchError(unsupported_option('git merge-tree --write-tree'), 409)
+    tree, _, rest = result.stdout.partition(b'\n')
+    require(result.returncode in (0, 1) and len(tree) == len(node) and re.fullmatch(b'[0-9a-f]+', tree)
+            and (result.returncode == 1 or not rest), 'Git merge-tree failed.', 409)
+    return tree.decode() if result.returncode == 0 else None
+
+
+def _merge_pull(bench, root: Path, branch: str, node: str, tip: str) -> bool:
+    command = git_command(GIT, *MERGE_TREE)
+    tree = _merge_tree(root, command, node, tip)
+    if tree is None:
+        return False
+    gitflow.protect_merge(root, tree)
+    bench.idle_folder(root, tree_action='merge')
+    git_dir = _git_checkout(root, branch, node)
+    # Use the same Git as the preview, without branch options that could squash or leave a pending merge.
+    try:
+        run(root, [command[0], *GIT[1:], '-c', f'branch.{branch}.mergeOptions=', 'merge', '--no-ff', '--no-edit',
+                   '--no-autostash', '--no-overwrite-ignore', tip], timeout=120)
+    except WorkbenchError:
+        try:
+            merge_target._abort_merge(root, git_dir)
+        except merge_target.MergeConflict:
+            return False
+        except merge_target.MergeBlocked as exc:
+            raise WorkbenchError(str(exc), 409) from None
+        raise
+    head, *parents = git(root, 'rev-list', '--parents', '-1', 'HEAD').split()
+    require(parents == [node, tip], merge_target.STALE, 409)
+    merge_target._check_head(root, branch, head)
+    return True
 
 
 def _counts(root: Path, node: str, tip: str) -> tuple[int, int]:
@@ -247,8 +293,8 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
     if tip:
         require(gitflow._try(root, 'merge-base', tip, node), 'No common ancestor. 没有共同祖先。', 409)
         ahead, behind = _counts(root, node, tip)
-        if behind and (not pull or (ahead and action == 'pull')):
-            return {'integrate': '双方分叉' if ahead else '远端领先', 'remote': plan['pullRemote' if pull else 'remote'],
+        if behind and not pull:
+            return {'integrate': '双方分叉' if ahead else '远端领先', 'remote': plan['remote'],
                     'tip': tip, 'ahead': ahead, 'behind': behind}
         total = behind if pull else ahead
     else:
@@ -259,7 +305,10 @@ def _git(bench, root: Path, branch: str, node: str, data: dict) -> dict:
     if pull:
         bench.idle_folder(root, tree_action='merge')
         _git_checkout(root, branch, node)
-        git(root, 'merge', '--ff-only', '--no-overwrite-ignore', tip, timeout=120)
+        if not ahead:
+            git(root, 'merge', '--ff-only', '--no-overwrite-ignore', tip, timeout=120)
+        elif not _merge_pull(bench, root, branch, node, tip):
+            return {'integrate': '双方分叉', 'remote': plan['pullRemote'], 'tip': tip, 'ahead': ahead, 'behind': behind}
     else:
         merge_target._check_head(root, branch, node)
         require(gitflow.push_url(root, remote) == url, CHANGED, 409)

@@ -1,10 +1,11 @@
 """Mainline transfers use only local test remotes and the reviewed revision."""
 import json
+import subprocess
 
 import pytest
 
 from fakes import developer_texts
-from freehand import conversation_branch, hgremote, session
+from freehand import conversation_branch, hgremote, mainline_push, session
 from freehand.control_events import ControlError
 from freehand.extensions.history import history
 from freehand.vcs import hg
@@ -112,6 +113,102 @@ def test_transfer_note_survives_reopen_without_starting_a_turn(project, tmp_path
     assert sum(e['type'] == 'remote_result' for e in history(c.dir)) == 1
 
 
+@pytest.fixture()
+def diverged(project, tmp_path, monkeypatch):
+    root, remote = project.hub.cwd, tmp_path / 'upstream.git'
+    git_targets.repo(root, remote)
+    git(tmp_path, 'clone', str(remote), 'peer')
+    peer = tmp_path / 'peer'
+    (peer / 'new.txt').write_text('remote change')
+    git(peer, 'add', 'new.txt')
+    git(peer, 'commit', '-m', 'remote change')
+    git(peer, 'push', 'origin', 'main')
+    git_targets.commit(root, 'local change')
+    c = project.hub.controller(create(project))
+    monkeypatch.setattr(c, 'send', lambda *_a, **_kw: pytest.fail('unexpected handoff'))
+    state = git_targets.status(project, c)
+    plan = operation(project, c, state, 'push-info')[1]
+    code, review = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1 and not history(c.dir)
+    assert not (root / 'new.txt').exists() and git(root, 'rev-parse', 'HEAD').strip() == state['sourceId']
+    return c, state, dict(plan=plan, preview=review['preview'], confirm=True)
+
+
+def test_git_pull_merges_clean_divergence_without_push_or_ai(project, diverged, tmp_path):
+    c, state, args = diverged
+    git(c.cwd, 'config', 'branch.main.mergeOptions', '--squash --no-commit')
+    assert operation(project, c, state, 'pull', **args) == (200, {'total': 1})
+    assert git(c.cwd, 'rev-parse', 'HEAD^1', 'HEAD^2').split() == [state['sourceId'], args['preview']]
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'main'
+    assert (c.cwd / 'a.txt').read_text() == 'local change' and (c.cwd / 'new.txt').read_text() == 'remote change'
+    assert not git(c.cwd, 'status', '--porcelain') and not (c.cwd / '.git' / 'MERGE_HEAD').exists()
+    assert git(tmp_path / 'upstream.git', 'rev-parse', 'main').strip() == args['preview']
+    assert [e['transfer']['status'] for e in history(c.dir)] == ['ok']
+    note, = developer_texts(c.agent.items)
+    assert '手动拉取成功' in note and c.asked_count() == 0
+
+
+@pytest.mark.parametrize('case', ['dirty', 'ignored', 'busy', 'branch', 'remote', 'hook'])
+def test_diverged_pull_blocks_unsafe_or_failed_merge(project, diverged, tmp_path, monkeypatch, case):
+    c, state, args = diverged
+    root = c.cwd
+    if case == 'dirty':
+        (root / 'a.txt').write_text('keep')
+        git(root, 'add', 'a.txt')
+    elif case == 'ignored':
+        (root / '.git' / 'info' / 'exclude').write_text('new.txt\n')
+        (root / 'new.txt').write_text('keep')
+    elif case == 'remote':
+        git_targets.commit(tmp_path / 'peer', 'changed again')
+        git(tmp_path / 'peer', 'push', 'origin', 'main')
+    elif case == 'hook':
+        hooks = tmp_path / 'hooks'
+        hooks.mkdir()
+        hook = hooks / 'commit-msg'
+        hook.write_bytes(b'#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        git(root, 'config', 'core.hooksPath', str(hooks))
+    else:
+        preview = mainline_push._merge_tree
+
+        def change(*params):
+            tree = preview(*params)
+            if case == 'branch':
+                git(root, 'switch', '-c', 'another')
+            else:
+                monkeypatch.setattr(c, 'busy', True)
+            return tree
+
+        monkeypatch.setattr(mainline_push, '_merge_tree', change)
+    before = git(root, 'status', '--porcelain')
+    assert operation(project, c, state, 'pull', **args)[0] == 409
+    assert git(root, 'rev-parse', 'HEAD').strip() == state['sourceId']
+    assert git(root, 'status', '--porcelain') == before and not (root / '.git' / 'MERGE_HEAD').exists()
+    assert (root / 'a.txt').read_text() == ('keep' if case == 'dirty' else 'local change')
+    if case == 'ignored':
+        assert (root / 'new.txt').read_text() == 'keep'
+    else:
+        assert not (root / 'new.txt').exists()
+    assert not c.agent.items
+
+
+@pytest.mark.parametrize('code', [0, 1, 128, 129])
+def test_merge_tree_error_or_invalid_output_never_merges(project, diverged, monkeypatch, code):
+    c, state, args = diverged
+    run = subprocess.run
+
+    def fail_preview(command, **kwargs):
+        if 'merge-tree' in command and state['sourceId'] in command:
+            return subprocess.CompletedProcess(command, code, stdout=b'bad output\n', stderr=b'')
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', fail_preview)
+    assert operation(project, c, state, 'pull', **args)[0] == 409
+    assert git(c.cwd, 'rev-parse', 'HEAD').strip() == state['sourceId']
+    assert not git(c.cwd, 'status', '--porcelain') and not c.agent.items
+    assert [e['transfer']['status'] for e in history(c.dir)] == ['failed']
+
+
 def test_git_remote_with_new_work_hands_off_once(project, tmp_path, monkeypatch):
     root, remote = project.hub.cwd, tmp_path / 'upstream.git'
     git_targets.repo(root, remote)
@@ -131,8 +228,13 @@ def test_git_remote_with_new_work_hands_off_once(project, tmp_path, monkeypatch)
     code, preview = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
     assert code == 200 and preview['total'] == 1 and len(sent) == 1
     args = dict(plan=plan, confirm=True, preview=preview['preview'])
+    # Even an aborted real merge would overwrite ORIG_HEAD. Conflicts must stop at merge-tree.
+    git(root, 'update-ref', 'ORIG_HEAD', preview['preview'])
     assert operation(project, c, state, 'pull', **args) == (200, {'handoff': 'queued'})
+    assert git(root, 'rev-parse', 'ORIG_HEAD').strip() == preview['preview']
     assert len(sent) == 2 and '拉取' in sent[-1][0] and (root / 'a.txt').read_text() == 'my changes'
+    assert git(root, 'rev-parse', 'HEAD').strip() == state['sourceId']
+    assert not git(root, 'status', '--porcelain') and not (root / '.git' / 'MERGE_HEAD').exists()
     (root / 'a.txt').write_text('unfinished')
     assert operation(project, c, state, 'pull', **args)[0] == 409
     assert len(sent) == 2 and (root / 'a.txt').read_text() == 'unfinished'
@@ -231,6 +333,7 @@ def test_git_pull_rechecks_remote_and_never_updates_dirty_checkout(project, tmp_
     assert git(root, 'rev-parse', 'HEAD').strip() == state['sourceId']
     assert operation(project, c, state, 'pull', **args) == (200, {'total': 2})
     assert (root / 'a.txt').read_text() == 'second' and git(root, 'branch', '--show-current').strip() == 'main'
+    assert git(root, 'rev-parse', 'HEAD').strip() == review['preview']
     assert git(root, 'rev-parse', 'HEAD') == git(peer, 'rev-parse', 'HEAD')
     assert git(root, 'rev-parse', 'origin/main') == git(root, 'rev-parse', 'HEAD')
     remote.rename(tmp_path / 'gone.git')

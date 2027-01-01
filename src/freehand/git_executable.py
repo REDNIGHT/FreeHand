@@ -17,6 +17,7 @@ INITIAL_BRANCH = ('init', '--template=', '--initial-branch=main', 'project')
 MAINLINE_FETCH = ('fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--refmap=')
 # An empty wildcard match succeeds even in an unborn bare repository. Never probe against a user's remote.
 FETCH_PROBE = (*MAINLINE_FETCH, '--dry-run', '--', '.', 'refs/heads/*:refs/remotes/probe/*')
+MERGE_TREE = ('merge-tree', '--write-tree')
 MACOS = sys.platform == 'darwin'
 SYSTEM_GIT = '/usr/bin/git'
 LOCAL_GITS = ('/opt/homebrew/bin/git', '/usr/local/bin/git')
@@ -39,6 +40,8 @@ def git_command(prefix: Sequence[str], *args: str) -> list[str]:
             argv[0] = _capable_git(path, SNAPSHOT_ADD)
         elif args[:1] == ('init',) and any(arg.startswith('--initial-branch=') for arg in args):
             argv[0] = _capable_git(path, INITIAL_BRANCH)
+        elif args[:2] == MERGE_TREE:
+            argv[0] = _capable_git(path, (*MERGE_TREE, '--stdin'))
         elif args[:len(MAINLINE_FETCH)] == MAINLINE_FETCH:
             argv[0] = _capable_git(path, FETCH_PROBE)
     return argv

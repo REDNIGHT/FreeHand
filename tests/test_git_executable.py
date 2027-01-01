@@ -118,6 +118,16 @@ def test_unsupported_snapshot_and_initial_branch_report_upgrade(tmp_path, monkey
 OLD_FETCH = 'case "$*" in *--no-write-fetch-head*) exit 129 ;; esac'
 
 
+def test_merge_tree_selects_capable_git_without_changing_path(tmp_path, monkeypatch):
+    old = 'case "$*" in *"merge-tree --write-tree"*) exit 129 ;; esac'
+    system = wrapper(tmp_path / 'Apple Git', old)
+    local = wrapper(tmp_path / 'local git', '')
+    graphical_path(monkeypatch, system, wrapper(tmp_path / 'old', old), local)
+    assert selection.git_command(vcs.GIT, *selection.MERGE_TREE)[0] == local
+    assert selection.git_command(vcs.GIT, 'merge', '--ff-only', 'main')[0] == 'git'
+    assert shutil.which('git') == system
+
+
 def test_mainline_fetch_selects_a_capable_git_without_changing_preview_state(tmp_path, monkeypatch):
     remote, root = tmp_path / 'remote', tmp_path / 'checkout'
     remote.mkdir()

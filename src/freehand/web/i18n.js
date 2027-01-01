@@ -1807,12 +1807,10 @@
     "Completed archive": "已完成归档",
     "Completion rate": "完成率",
     "Confirm accept": "确认验收",
-    "Confirm run": "确认执行",
     "Conflict": "冲突",
     "Conflicting branch path.": "与已有分支路径冲突。",
     "Context used": "上下文用量",
     "Context window unknown": "上下文窗口未知，无法换算百分比",
-    "Continue development": "继续开发",
     "Continue the previous work…": "继续之前的工作…",
     ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
       + "Close this conversation’s terminals first."]: "在 $1 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。",
@@ -1886,8 +1884,6 @@
     "Goal reached": "目标已完成",
     "Grid": "棋盘格",
     "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS、SSH 或可信本地仓库，禁止包含密码。",
-    "Handle": "处理",
-    "Handle blocker": "处理阻塞",
     "Hg Share": "Hg 共享目录",
     "Hg actions…": "Hg 操作…",
     "Hg bookmark": "Hg 书签",
@@ -2114,7 +2110,6 @@
     "Rule file": "规则文件",
     "Rule name": "规则名称",
     "Run": "执行",
-    "Run in a new child conversation": "创建子对话执行此任务",
     "SVG source": "SVG 源码",
     "Save and enable": "保存并启用",
     "Save repository path?": "保存仓库路径？",
@@ -2175,7 +2170,19 @@
     "Switching files will discard your edits.": "切换文件后将丢失本次编辑。",
     "Synchronized $1 changesets": "已同步 $1 个变更集",
     "Task data": "任务数据",
+    "Open a conversation in this workflow first.": "请先打开当前工作流中的一个对话。",
+    "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+      "任务名称：$1\n优先级：$2\n当前状态：$3\n任务编号：$4\n任务文件：$5\n资料目录：$6",
+    "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+      "请先阅读任务详情、用户备注、验收标准及关联资料，根据已有进度继续执行任务。",
+    ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+      + "conversation may implement it, once in the execution area and instructed to start."]:
+      "当前是置顶管理对话。请根据工作流现状安排任务，优先复用已有对话。只有负责实施的对话进入执行区并收到执行指令后，才能开始实施。",
+    ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+      + "conversation enters the execution area and receives the execution instruction."]:
+      "请先阅读任务详情和用户备注。当前只允许分析、讨论和制定方案。只有本对话进入执行区并收到工作流的执行指令后，才能开始实施。",
     "Task panel: $1 unfinished": "任务面板：$1 项未完成",
+    "Right-click to open the task panel": "右键打开任务面板",
     "No tasks to start.": "暂无待开始任务。",
     "Add to the draft in “$1”": "添加到「$1」的草稿",
     ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
@@ -2242,7 +2249,6 @@
     "Update": "更新",
     "Updated": "修改时间",
     "Updating…": "更新中…",
-    "Uses this conversation by default.": "默认在当前对话中执行。",
     "Value": "价值",
     "Value / ease": "高价值低难度",
     "Verify the shared repository and trust both the main folder and the Hg Share.": "请核实共享关系，并信任主目录和 Hg Share。",

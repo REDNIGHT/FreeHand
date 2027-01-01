@@ -20,7 +20,7 @@ def document(root: Path, directories: list[str], name: str) -> Path:
             and all(part.casefold() != '.tasks' for part in relative.parts),
             'Task data and instruction files are not editable.')
     require(any(p.parts and p.as_posix() in directories for p in relative.parents),
-            'Choose a configured task source folder. 请先在项目中配置任务资料目录。', 403)
+            'Choose a configured task source folder. 请先在本流配置任务资料目录。', 403)
     # The task panel already rejects traversal, linked directories and VCS metadata.
     task_panel.source_directory(root, relative.parent.as_posix())
     for parent in relative.parents:
@@ -60,7 +60,7 @@ def operate(parent, project: str, flow: dict, data: dict) -> dict:
         require(not unresolved, 'Resolve merge conflicts before editing task documents.', 409)
     try:
         with task_panel.locked():
-            folders = task_panel.location(root, task_panel.project_settings(project))['directories']
+            folders = task_panel.location(root, task_panel.settings_file(parent))['directories']
             if 'document' not in data:
                 require('write' not in data, 'Supply a document path.')
                 return {'directories': folders}

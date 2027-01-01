@@ -175,8 +175,7 @@ def test_input_lock_preserves_late_answer_until_unlocked(client, model, answers)
     assert ('report.csv' if answers else 'Skipped.') in str(model.requests[-1]['input'])
 
 
-@pytest.mark.parametrize('action', ['execute', 'discover'])
-def test_input_lock_blocks_task_turn_without_importing_or_authorizing_updates(client, model, action):
+def test_input_lock_blocks_discovery_but_allows_task_drafts(client, model):
     from freehand import task_panel
     from test_task_panel import endpoint, seed
 
@@ -187,18 +186,17 @@ def test_input_lock_blocks_task_turn_without_importing_or_authorizing_updates(cl
     (c.cwd / 'docs').mkdir()
     args = panel('bind', directory='docs', **panel('binding'))
     old = seed(item={'title': 'Existing'}, **args)
-    if action == 'execute':
-        args.update(id=old['task']['id'], version=old['version'])
     c.configure('input_locked', True)
-    assert '禁止发送' in panel(action, 409, **args)['error']
+    assert panel('draft', id=old['task']['id'], version=old['version'], **args)['title'] == 'Existing'
+    assert '禁止发送' in panel('discover', 409, **args)['error']
     assert not model.requests and not c.asked_count() and not task_panel.read_turn_state(c.dir)
     assert panel('refresh', **args)['tasks'] == [old['task']]
     c.configure('input_locked', False)
-    assert panel(action, **args)['session'] == sid
+    assert panel('discover', **args)['session'] == sid
     c.worker.join(10)
     assert len(model.requests) == 1 and c.asked_count() == 1
     titles = {t['title'] for t in panel('refresh', **args)['tasks']}
-    assert titles == ({'Existing', 'New'} if action == 'discover' else {'Existing'})
+    assert titles == {'Existing', 'New'}
 
 
 def test_input_lock_blocks_conflict_handoff_but_keeps_merge_result(client, model):

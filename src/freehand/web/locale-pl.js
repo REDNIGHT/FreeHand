@@ -2085,12 +2085,10 @@ export default {
   "Completed archive": "Archiwum ukończonych zadań",
   "Completion rate": "Ukończono",
   "Confirm accept": "Potwierdź akceptację",
-  "Confirm run": "Potwierdź uruchomienie",
   "Conflict": "Konflikt",
   "Conflicting branch path.": "W przeciwnym kierunku.",
   "Context used": "Użyty kontekst",
   "Context window unknown": "Okno kontekstu nieznane",
-  "Continue development": "Dalsze rozwój",
   "Continue the previous work…": "Kontynuuj poprzednią pracę…",
   ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
     + "Close this conversation’s terminals first."]:
@@ -2170,8 +2168,6 @@ export default {
   "Goal reached": "Cel osiągnięty",
   "Grid": "Siatka",
   "HTTPS, SSH or trusted local folder. No passwords.": "HTTPS, SSH lub zaufany folder lokalny.",
-  "Handle": "Obsłuż",
-  "Handle blocker": "Usuń blokadę",
   "Hg Share": "Hg Share",
   "Hg actions…": "Hg · Akcje…",
   "Hg bookmark": "Zakładka (Hg)",
@@ -2396,7 +2392,6 @@ export default {
   "Rule file": "Plik reguł",
   "Rule name": "Nazwa reguły",
   "Run": "Uruchom",
-  "Run in a new child conversation": "Uruchom nową konwersację",
   "SVG source": "Źródło SVG",
   "Save and enable": "Zapisz i włącz",
   "Save repository path?": "Zapisz ścieżkę do repozytorium?",
@@ -2464,7 +2459,24 @@ export default {
   "Switching files will discard your edits.": "Zmiana plików pozbawi cię poprawek.",
   "Synchronized $1 changesets": "Zsynchronizowane zestawy zmian: $1",
   "Task data": "Dane zadań",
+  "Open a conversation in this workflow first.": "Najpierw otwórz rozmowę w tym przepływie pracy.",
+  "Title: $1\nPriority: $2\nStatus: $3\nTask ID: $4\nTask file: $5\nTask folders: $6":
+    "Tytuł: $1\nPriorytet: $2\nStan: $3\nIdentyfikator zadania: $4\nPlik zadania: $5\nFoldery zadań: $6",
+  "Read the task details, user notes, acceptance criteria and references, then continue the work.":
+    "Przeczytaj szczegóły zadania, notatki użytkownika, kryteria akceptacji i materiały źródłowe, a "
+      + "następnie kontynuuj pracę.",
+  ["As the pinned manager, plan this task and reuse existing conversations. Only the assigned "
+    + "conversation may implement it, once in the execution area and instructed to start."]:
+    "Zaplanuj zadanie w tej przypiętej rozmowie zarządzającej, korzystając z istniejących rozmów. Tylko "
+      + "wyznaczona rozmowa może rozpocząć realizację po przejściu do obszaru wykonywania i otrzymaniu "
+      + "polecenia startu.",
+  ["Read the task details and user notes. Only analyze, discuss and plan. Do not implement until this "
+    + "conversation enters the execution area and receives the execution instruction."]:
+    "Przeczytaj szczegóły zadania i notatki użytkownika. Ogranicz się do analizy, dyskusji i planowania. "
+      + "Nie rozpoczynaj realizacji, dopóki ta rozmowa nie trafi do obszaru wykonywania i nie otrzyma "
+      + "polecenia startu.",
   "Task panel: $1 unfinished": "Panel zadań: do ukończenia: $1",
+  "Right-click to open the task panel": "Kliknij prawym przyciskiem myszy, aby otworzyć panel zadań",
   "No tasks to start.": "Brak zadań do rozpoczęcia.",
   "Add to the draft in “$1”": "Dodaj do wersji roboczej w rozmowie „$1”",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
@@ -2543,7 +2555,6 @@ export default {
   "Update": "Aktualizuj",
   "Updated": "Zaktualizowano",
   "Updating…": "Aktualizacja…",
-  "Uses this conversation by default.": "Używa tej rozmowy domyślnie.",
   "Value": "Wartość",
   "Value / ease": "Wartość / łatwość",
   "Verify the shared repository and trust both the main folder and the Hg Share.":
