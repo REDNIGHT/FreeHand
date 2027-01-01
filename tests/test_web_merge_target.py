@@ -813,7 +813,7 @@ def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path)
     review_screenshots(page, 'push-reopened')
 
 
-@pytest.mark.parametrize('action, scenario', [('push', 'confirm'), ('pull', 'confirm'), ('push', 'dialog'),
+@pytest.mark.parametrize('action, scenario', [('push', 'confirm'), ('pull', 'direct'), ('push', 'dialog'),
                                               ('push', 'unchanged'), ('pull', 'unchanged')])
 def test_remote_preview_outlives_menu(client, chrome_page, tmp_path, action, scenario):
     changed = scenario != 'unchanged'
@@ -856,22 +856,26 @@ def test_remote_preview_outlives_menu(client, chrome_page, tmp_path, action, sce
         page.wait_for(f"view.session === '{other}' && !!document.querySelector('.merge-target:enabled')")
     page.eval('releasePreview()')
     label = '推送' if action == 'push' else '拉取'
-    feedback = '等待你的回答' if changed else f'无需{label}'
-    page.wait_for(f"$('toasts').textContent.includes('{feedback}')")
-    assert page.eval("!transfers.length && !log.querySelector('.remote-result')")
-    if scenario == 'dialog':
-        assert page.eval("dialog.open && dialog.textContent.includes('保留此对话框')")
-        click(page, 'dialog[open] .btn:not(.ink)')
-    else:
-        assert not page.eval('dialog.open')
-        if changed:
-            review_screenshots(page, f'{action}-awaiting')
+    if changed and action == 'push':
+        page.wait_for("$('toasts').textContent.includes('等待你的回答')")
+        assert page.eval("!transfers.length && !log.querySelector('.remote-result')")
+        if scenario == 'dialog':
+            assert page.eval("dialog.open && dialog.textContent.includes('保留此对话框')")
+            click(page, 'dialog[open] .btn:not(.ink)')
+        else:
+            assert not page.eval('dialog.open')
+            review_screenshots(page, 'push-awaiting')
             click(page, '.toast button')
-    if changed:
         page.wait_for(f"view.session === '{sid}' && dialog.open && dialog.textContent.includes('origin/main')")
         assert not page.eval('transfers.length')
         click(page, 'dialog[open] .ink')
     else:
+        feedback = '已拉取' if changed else f'无需{label}'
+        page.wait_for(f"$('toasts').textContent.includes('{feedback}')")
+        assert page.eval(f"view.session === '{other}' && !dialog.open && !log.querySelector('.remote-result')")
+        if changed:
+            assert (root / 'a.txt').read_text() == 'remote change'
+            assert not history(client.hub.controller(other).dir)
         page.eval(f"openSession('{sid}')")
     page.wait_for(f"view.session === '{sid}' && !!log.querySelector('.remote-result.ok')")
     assert page.eval('transfers') == ([[action, sid]] if changed else [])
@@ -913,9 +917,11 @@ def test_remote_transfer_follows_original_chat(client, chrome_page, tmp_path, mo
     click(page, '.merge-target')
     page.wait_for(f"!!document.querySelector('.mainline-{action}:enabled')")
     click(page, f'.mainline-{action}')
-    page.wait_for('dialog.open')
-    click(page, 'dialog[open] .ink')
+    if action == 'push':
+        page.wait_for('dialog.open')
+        click(page, 'dialog[open] .ink')
     page.wait_for('!!window.releaseTransfer')
+    assert not page.eval('dialog.open')
     label, route = ('推送', 'main → origin/main') if action == 'push' else ('拉取', 'main ← origin/main')
     busy = f"document.querySelector('.merge-target:disabled[aria-busy=true]')?.textContent === '{label}中…'"
     assert page.eval(busy)
@@ -958,7 +964,7 @@ def test_remote_transfer_follows_original_chat(client, chrome_page, tmp_path, mo
     assert not page.exceptions
 
 
-def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(client, chrome_page, tmp_path, monkeypatch):
+def test_direct_pull_fast_forwards_and_push_divergence_queues_once(client, chrome_page, tmp_path, monkeypatch):
     root, remote = client.hub.cwd, tmp_path / 'test.git'
     targets.repo(root, remote)
     wb.git(tmp_path, 'clone', str(remote), 'peer')
@@ -980,18 +986,10 @@ def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(clien
         'main → origin/main', 'main ← origin/main']
     review_screenshots(page, 'mainline-pull')
     click(page, '.mainline-pull')
-    page.wait_for("!!document.querySelector('dialog[open] .ink')")
-    assert page.eval("dialog.textContent.includes('origin/main') && dialog.textContent.includes('1 个提交')")
-    review_screenshots(page, 'pull-confirm')
-    click(page, 'dialog[open] .btn:not(.ink)')
-    assert (root / 'a.txt').read_text() == 'one\n'
-    click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.mainline-pull:enabled')")
-    click(page, '.mainline-pull')
-    page.wait_for("!!document.querySelector('dialog[open] .ink')")
-    click(page, 'dialog[open] .ink')
-    page.wait_for("!!document.querySelector('.merge-target:enabled')")
+    page.wait_for("!!document.querySelector('.merge-target:enabled') && !!log.querySelector('.remote-result.ok')")
+    assert not page.eval('dialog.open')
     assert (root / 'a.txt').read_text() == 'from remote' and not sent
+    review_screenshots(page, 'direct-pull')
     commit(root, 'local work')
     commit(peer, 'remote work')
     wb.git(peer, 'push', 'origin', 'main')

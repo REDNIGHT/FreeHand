@@ -410,7 +410,7 @@ def test_push_mainline_active_bookmark(client, repo, chrome_page, tmp_path):
     assert hgflow.current(repo)['bookmark'] == 'stable' and not page.exceptions
 
 
-def test_hg_remote_pull_confirmation_keeps_active_bookmark(client, repo, chrome_page, tmp_path):
+def test_hg_direct_pull_keeps_active_bookmark(client, repo, chrome_page, tmp_path):
     from freehand import hgremote, session
     remote = tmp_path / 'remote'
     targets.hg(repo, 'clone', str(repo), str(remote))
@@ -428,13 +428,11 @@ def test_hg_remote_pull_confirmation_keeps_active_bookmark(client, repo, chrome_
     assert page.eval("document.querySelector('.mainline-pull').textContent") == 'stable ← default'
     review_screenshots(page, 'hg-remote')
     click(page, '.mainline-pull')
-    page.wait_for("!!document.querySelector('dialog[open] .ink')", 35)
-    assert page.eval("dialog.textContent.includes('default')")
-    click(page, 'dialog[open] .ink')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 35)
     page.wait_for("log.querySelector('.remote-result.ok')?.textContent === '拉取成功：stable ← default（1 个提交）'")
-    assert (repo / 'code').read_text() == 'new'
+    assert not page.eval('dialog.open') and (repo / 'code').read_text() == 'new'
     assert hgflow.current(repo)['bookmark'] == 'stable' and not page.exceptions
+    review_screenshots(page, 'hg-direct-pull')
 
 
 def test_share_private_remote_in_composer_and_panel(client, repo, task, tmp_path, chrome_page):
