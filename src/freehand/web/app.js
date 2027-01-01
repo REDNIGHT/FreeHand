@@ -2420,7 +2420,7 @@ function showEvent(ev) {
   if (ev.at) view.clock = ev.at * 1000; else if (!view.replaying) view.clock = Date.now();
   switch (ev.type) {
     case "deleted":                                   // in another tab or window
-      if (view.deleting === view.session) break;
+      if (deleting.has(view.session)) break;
       toast("this session was deleted (moved to Freehand's trash folder)");
       clearSession();
       pollOverview(true);
@@ -4439,6 +4439,10 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
   if (view.tree) query.set("tree", "1");
+  else {
+    const reminders = Object.keys(seen).filter(id => seen[id] === MANUAL_UNREAD);
+    if (reminders.length) query.set("unread", reminders.join(","));
+  }
   const url = "/api/state" + (String(query) ? `?${query}` : "");
   // Switching projects or changing between tree and list invalidates all earlier answers, even on a switch back.
   if (loadOverview.url !== url) {
@@ -4551,24 +4555,31 @@ async function loadCommands(cwd = view.cwd, refresh = false) {
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
-const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
+const seen = recall("freehand.seen", {});
+let seenChanges = null;
+function setSeen(id, at) {
+  if (seen[id] === at) return;
+  seen[id] = at;
+  // Batch a whole redraw, but only change our own IDs in the shared storage mirror.
+  if (!seenChanges) {
+    seenChanges = {};
+    queueMicrotask(() => {
+      const changes = seenChanges;
+      seenChanges = null;
+      keep("freehand.seen", { ...recall("freehand.seen", {}), ...changes });
+      if (!view.tree && Object.values(changes).includes(MANUAL_UNREAD)) pollOverview(true);
+    });
+  }
+  seenChanges[id] = at;
+}
+
 function markSeen(id, at) {
-  const updated = Math.max(seen[id] || 0, at || Date.now() / 1000);
-  if (seen[id] === updated) return;
-  seen[id] = updated;
-  // The storage mirror diffs the entire dictionary. Write once for all the rows drawn together.
-  if (markSeen.pending) return;
-  markSeen.pending = true;
-  queueMicrotask(() => {
-    markSeen.pending = false;
-    keep("freehand.seen", seen);
-  });
+  setSeen(id, Math.max(seen[id] || 0, at || Date.now() / 1000));
 }
 
 // Undoing "Mark reviewed" in Activity: the time it was seen goes back to what it was (0, never, makes it unread).
 function unmarkSeen(id, at) {
-  seen[id] = at || 0;
-  try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
+  setSeen(id, at || 0);
 }
 
 // A manual reminder, unlike a completion in the background, survives redraws of the open session.
@@ -4586,8 +4597,8 @@ function sessionTime(s) {
   return when(Math.max(since || 0, s.asked || 0) || s.updated);
 }
 
-const unreadRow = (s) => !rowBusy(s) && s.id in seen && !readingSession(s.id)
-  && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
+const unreadRow = (s) => !s.archived && !rowBusy(s) && s.id in seen && !readingSession(s.id)
+  && (seen[s.id] === MANUAL_UNREAD || (!s.no_messages && s.updated > seen[s.id] + 1));
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
 function hasDraft(id) {
@@ -5137,11 +5148,24 @@ function setupSection(id) {
   toggle.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
 }
 
+addEventListener("storage", (event) => {
+  if (event.key !== "freehand.seen") return;
+  try {
+    const before = JSON.parse(event.oldValue || "{}"), stored = JSON.parse(event.newValue || "{}");
+    for (const [id, at] of Object.entries(stored)) if (before[id] !== at) seen[id] = at;
+  } catch { return; }
+  if (view.overview) drawSessions();
+  dispatchEvent(new Event("freehand-read-change"));
+});
+
 // Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
   const counted = new Set();
   let answers = 0, running = 0, unread = 0;
-  for (const s of activityRows(view.overview)) {
+  const rows = activityRows(view.overview);
+  // Count a reminder on a later page immediately, before the next overview includes it.
+  if (view.sidebarPage?.group) rows.push(...view.sidebarPage.rows);
+  for (const s of rows) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
     // A conversation can still be working, or have finished with a question draft open.
@@ -5213,25 +5237,33 @@ const flagSession = guard(async (id, name, on, undone = false) => {
   name === "archived" && on && !undone ? ["Undo", () => flagSession(id, name, false, true)] : null);
 });
 
+async function saveSessionTitle(id, title) {
+  const { state } = await api(`/api/sessions/${id}/title`, { title });
+  if (id === view.session) setState(state);
+  // A body match may stay in the list. A second edit must not offer the old name while search refreshes.
+  const hit = view.found?.hits.find(s => s.id === id);
+  if (hit) Object.assign(hit, { title: state.title, quoted_title: false });
+  if (view.filter) find.dispatchEvent(new Event("input"));
+  await loadOverview();
+}
+
 const renameSession = guard(async (id, title) => {
   const name = await askText("Rename", "A title for this session.", title || "", { action: "Rename" });
-  if (!name) return;
-  const data = await api(`/api/sessions/${id}/title`, { title: name });
-  if (id === view.session) setState(data.state);
-  await loadOverview();
+  if (name && name !== title) await saveSessionTitle(id, name);
 });
 
+const deleting = new Set();
 const deleteSession = guard(async (id, title) => {
   const choice = view.tree ? await view.treeUI.confirmDelete(id, title)
     : await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
       + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
   if (!choice) return;
-  view.deleting = id;                                 // its "deleted" event is this tab's own doing
+  deleting.add(id);                                  // Only this removal is our own, not another after Undo.
   try {
     if (choice.confirmation) {
       await api(`/api/sessions/${id}/tree-delete`, { confirmation: choice.confirmation });
     } else await api(`/api/sessions/${id}/delete`, {});
-  } catch (err) { view.deleting = null; throw err; }
+  } finally { deleting.delete(id); }
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
   await loadOverview();
@@ -8117,12 +8149,18 @@ const tryAgain = guard(async (turn, button) => {
   }
 }, true);
 
+const branching = new Set();
 const branch = guard(async (n) => {
   if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
-  const done = await api(at("branch"), { n });
-  await openSession(done.id);
-  loadOverview();
-  toast("branched into a new chat");
+  const id = view.session, load = folderLoad, key = `${id}:${n}`;
+  if (branching.has(key)) return;
+  branching.add(key);
+  try {
+    const done = await api(at("branch"), { n });
+    if (view.session === id && load === folderLoad) await openSession(done.id);
+    loadOverview();
+    toast("branched into a new chat");
+  } finally { branching.delete(key); }
 });
 
 function pickRewind() {
@@ -9148,8 +9186,7 @@ $("title").addEventListener("click", () => {
     const cur = titlePreview(view.state);
     const name = title.textContent.trim();
     if (!save || !view.session || !name || name === cur) { title.textContent = conversationHeading(); return; }
-    setState((await api(at("title"), { title: name })).state);
-    loadOverview();
+    await saveSessionTitle(view.session, name);
   });
   const keys = (event) => {
     if (composing(event)) return;
@@ -9172,12 +9209,13 @@ $("title").addEventListener("click", () => {
 // the middle of a word being composed with an input method, which then entered it a second time.
 // A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
 // left open.
-let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
   if (view.overview?.unloaded?.includes(folder)) {
+    cancelSessionOpen();
+    const previous = sessionLoad;
     await setProjectLoaded(folder, true);
-    if (load !== folderLoad) return;
+    if (load !== folderLoad || previous !== sessionLoad) return;
   }
   // Already listed paths can restore their own draft immediately. The service still checks every checkout request.
   const known = view.overview && (folder === view.cwd || folder === null ||
@@ -9186,7 +9224,7 @@ const openFolder = guard(async (folder, parent = null) => {
   if (known) clearSession(false, parent, folder);
   else clearSession(false, parent, undefined, null, { cwd: folder });
   const generation = sessionLoad;
-  const current = () => load === folderLoad && generation === sessionLoad;
+  const current = () => generation === sessionLoad;
   if (pending) pending.generation = generation;
   if (known) {
     desktop?.rememberFolder?.(folder);

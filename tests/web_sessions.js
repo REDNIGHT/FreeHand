@@ -37,7 +37,7 @@ function browser(render = false) {
            append(...nodes) { visible.push(...nodes); },
            querySelector() { return null; }, querySelectorAll() { return []; } },
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
-    markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
+    drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
     drawProjectName() {},
     clearRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
@@ -65,8 +65,7 @@ function browser(render = false) {
   vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[3]), "text-quotes.js"), "utf8"), context);
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
   vm.runInContext(app.slice(app.indexOf("const place ="), app.indexOf("const locationBody =")), context);
-  vm.runInContext(app.slice(app.indexOf("async function loadOverview("), sessionStatus), context);
-  vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("function sessionRow(")), context);
+  vm.runInContext(app.slice(app.indexOf("async function loadOverview("), app.indexOf("function sessionRow(")), context);
   vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[3]), "session-open.js"), "utf8"), context);
   vm.runInContext(app.slice(app.indexOf("// ---- sessions"), app.indexOf("// ---- the composer")), context);
   if (render) {
@@ -107,10 +106,11 @@ const cases = {
   async status_order() {
     const context = vm.createContext({
       localStorage: { getItem() { return null; }, setItem() {} },
-      view: { session: null }, document: { hidden: false }, queueMicrotask, keep() {},
+      view: { session: null }, document: { hidden: false }, queueMicrotask,
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });
+    vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
     vm.runInContext(app.slice(sessionStatus, app.indexOf("function sessionRow(")), context);
     vm.runInContext(app.slice(app.indexOf("function recent("), app.indexOf("function viewAll(")), context);
     vm.runInContext(`

@@ -821,3 +821,64 @@ def test_project_commit_stats_are_on_demand_and_independent_of_conversations(cli
     page.wait_for("!!document.querySelector('.commit-filter')")
     assert page.eval(checked) and page.eval(summary)[0] == '3'
     assert str(root) in session.unloaded_projects() and not client.hub.controllers and not page.exceptions
+
+
+def test_delayed_project_load_cannot_replace_a_newer_conversation(client, chrome_page, tmp_path):
+    root, page = client.hub.cwd, chrome_page
+    other = tmp_path / 'other'
+    other.mkdir()
+    saved(root, 'First', 1)
+    target = saved(other, 'Second', 2)
+    client.hub.set_project_loaded(str(root), False)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("!view.cwd && !!document.querySelector('.load-project')")
+    page.eval("""const real = api;
+        api = async (...args) => {
+          const data = await real(...args);
+          if (args[0] === '/api/projects/load') await new Promise(go => window.loaded = go);
+          return data;
+        };
+        const opening = openFolder(view.overview.unloaded[0]);""")
+    page.wait_for('!!window.loaded')
+    click(page, '#project-list .row .name')
+    page.wait_for(f"view.session === '{target.name}' && view.cwd === {str(other)!r}")
+    page.eval("setInput('Only for Second'); loaded(); opening.then(() => true)")
+    assert page.eval('[view.session, view.cwd, draftText()]') == [target.name, str(other), 'Only for Second']
+
+
+def test_search_opens_a_project_unloaded_after_the_last_overview(client, chrome_page, tmp_path):
+    root, page = client.hub.cwd, chrome_page
+    other = tmp_path / 'other'
+    other.mkdir()
+    target = saved(other, 'Find me', 2)
+    start(page, client, saved(root, 'Current', 1).name)
+    client.hub.set_project_loaded(str(other), False)
+    page.eval("search(true); find.value = 'Find me'; find.dispatchEvent(new Event('input'))")
+    page.wait_for("view.found?.q === 'find me'")
+    assert page.eval('!view.overview.unloaded.length')
+    click(page, '#session-search .row:not(.project)')
+    page.wait_for(f"view.session === '{target.name}' && view.cwd === {str(other)!r}")
+    assert not session.unloaded_projects()
+    page.call('Page.reload')
+    page.wait_for(f"typeof view !== 'undefined' && view.session === '{target.name}' && !!view.stream")
+
+
+def test_unloaded_button_stays_under_the_pointer_when_the_project_menu_appears(client, chrome_page):
+    page, root = chrome_page, client.hub.cwd
+    saved(root, 'Unloaded', 1)
+    client.hub.set_project_loaded(str(root), False)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("!view.cwd && !!document.querySelector('.load-project')")
+    page.eval("$('tree-view').click()")
+    page.wait_for("!!document.querySelector('#tree-groups .load-project')")
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 700, 'y': 250})
+    x, y = page.eval("""(() => {
+        const r = document.querySelector('.load-project').getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+    })()""")
+    # The click helper re-aims when hover moves a button. Click the original point instead.
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+    assert page.eval(f"!!document.elementFromPoint({x}, {y}).closest('.load-project')")
+    for kind in ('mousePressed', 'mouseReleased'):
+        page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+    page.wait_for("!view.overview.unloaded.length && !!document.querySelector('.tree-row')")

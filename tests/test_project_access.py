@@ -54,3 +54,22 @@ def test_occupancy_only_on_demand_for_registered_folders(client, monkeypatch):
     assert activity['worktrees'][0]['identity'] == data['worktrees'][0]['identity']
     user, = activity['occupancy'][str(root)]['users']
     assert user['id'] == d.name and not user['running'] and user['updated'] > 0
+
+
+def test_retained_empty_session_lists_its_project_after_launch_folder_changes(client, tmp_path):
+    from test_server import Client
+
+    root = client.hub.cwd
+    status, created = client.request('/api/sessions', {'title': 'Not sent'})
+    assert status == 200
+    sid = created['id']
+    other = Client(tmp_path / 'another')
+    try:
+        assert other.hub.overview(None)['projects'][0]['sessions'][0]['id'] == sid
+        for action in ('project-info', 'scripts', 'worktree-snapshot', 'project-skills'):
+            assert get(other, action, folder=root, project_session=sid)[0] == 200
+        assert get(other, 'scripts', folder=root)[0] == 200
+        other.hub.list_project(root, False)
+        assert get(other, 'scripts', folder=root, project_session=sid)[0] == 404
+    finally:
+        other.close()

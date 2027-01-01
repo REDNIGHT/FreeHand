@@ -583,6 +583,7 @@ class Hub:
                 "project": project or (Path(folder).name if folder else "No project"),
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "waiting": bool(c and c.wait_message),
+                **({"no_messages": True} if not s.get("turns") and not s.get("has_messages") else {}),
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
                 "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
@@ -722,7 +723,7 @@ class Hub:
         return {"rows": page, "total": len(rows), "matches": len(matches)}
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (), *,
-                 tree: bool = False) -> dict[str, Any]:
+                 tree: bool = False, unread: frozenset[str] = frozenset()) -> dict[str, Any]:
         unloaded = session.unloaded_projects()
         found = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) not in unloaded)
         projects = self.projects(cwd, limit=10**6, every=every, found=found, sessions=not tree)
@@ -762,10 +763,10 @@ class Hub:
             projects = [groups[path] for path in layout.projects if path in groups]
             limit = len(projects)
         total, projects = len(projects), projects[:max(limit, 1)]
-        # A long turn can fall off the first page. Keep its activity visible through completion without sending
-        # the entire history on every poll. Pinned sessions are already included across all pages.
+        # Long turns and manual reminders can fall off the first page. Only include still-listed conversations.
         listed = {r["id"] for group in [no_project, *projects] for r in group["sessions"]}
-        activity = [self.row(s, names) for s in found if s["id"] in self.controllers and s["id"] not in listed
+        activity = [self.row(s, names) for s in found
+                    if s["id"] not in listed and (s["id"] in self.controllers or s["id"] in unread)
                     and not s.get("pinned") and not s.get("archived")
                     and (session.project_path(s) is None or session.project_path(s) in names)]
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
@@ -1330,7 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
-            self.json(hub.overview(hub.location(query), limit, every, tree=query.get("tree") == "1"))
+            unread = frozenset(query.get("unread", "").split(","))
+            self.json(hub.overview(hub.location(query), limit, every, tree=query.get("tree") == "1", unread=unread))
         elif parts == ["api", "compaction"]:
             # Preview a draft's model without starting a session or asking a provider for its catalog.
             model = query.get("model")
@@ -1426,9 +1428,12 @@ class Handler(BaseHTTPRequestHandler):
             if before:
                 self.json(page)
                 return
+            state = c.opening_state()
             if query.get("page") == "recent":
                 page.update(reading_bookmark.load(c.dir))
-            self.json({"state": c.opening_state(), **page,
+                if state["project"] in session.unloaded_projects():
+                    page["unloaded"] = True
+            self.json({"state": state, **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in ("history", "timeline"):

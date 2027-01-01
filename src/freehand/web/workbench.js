@@ -1808,12 +1808,10 @@
         more.hidden = matches.length <= limit;
       }, "act-more");
       bar.append(tabs, all);
-      const reviewedAt = (s) => (s.id in seen ? seen[s.id] : s.seen || 0);
-      const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
       // failed ones wait here until looked at, as the unread do: reviewed, they leave, and All still lists them
       const tests = { answers: (s) => s.question_count > 0, running: (s) => s.busy,
-        failed: (s) => failed(s) && unread(s), unread, all: () => true };
+        failed: (s) => failed(s) && unreadRow(s), unread: unreadRow, all: () => true };
       const ago = (ts) => {
         const m = Math.round(Math.max(Date.now() / 1000 - ts, 0) / 60);
         return m < 1 ? tr("just now") : m < 60 ? tr("$1 min ago", m)
@@ -1875,7 +1873,8 @@
         const [dot, main, side, actions] = card.children;
         const [title, sub, now] = main.children;
         const answering = filter === "answers";
-        const kind = answering ? "answers" : s.busy ? "working" : failed(s) ? "failed" : unread(s) ? "unread" : "idle";
+        const kind = answering ? "answers" : s.busy ? "working" : failed(s) ? "failed"
+          : unreadRow(s) ? "unread" : "idle";
         if (card.dataset.kind !== kind) {
           card.dataset.kind = kind;
           dot.className = `act-dot ${kind}`;
@@ -1957,7 +1956,7 @@
         // Prioritize questions on open, but never interrupt someone browsing another tab on a refresh.
         const answers = items.some(tests.answers);
         if (first || (filter === "answers" && !answers)) {
-          filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
+          filter = answers ? "answers" : !items.some(tests.running) && items.some(unreadRow) ? "unread" : "running";
         }
         if (first) body.replaceChildren(bar, list, more);
         first = false;

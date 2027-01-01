@@ -267,6 +267,10 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 .load-project:hover > :first-child, .load-project:not(:hover) > :last-child { visibility: hidden; }
 .proj-head .load-project:hover { color: var(--ink); background: var(--hover); border-radius: 4px; }
 .proj-head.unloaded .tools { margin-left: 0; }
+@media (hover: hover) {
+  /* Reserve the menu slot so hovering the row cannot move Load away from the pointer. */
+  .proj-head.unloaded:not(:hover, :focus-within) .tools:not(:has(.open)) { display: flex; visibility: hidden; }
+}
 .proj-head input { flex: 1; min-width: 0; background: var(--raised); border: 1px solid var(--muted);
   padding: 1px 4px; margin: -2px 0; border-radius: var(--radius-s); box-shadow: var(--ring); }
 .proj-head .tools { display: none; margin: 0 -5px 0 auto; }

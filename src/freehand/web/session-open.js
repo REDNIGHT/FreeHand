@@ -1,5 +1,7 @@
 // A selection is tentative until its history arrives. Keep the displayed conversation live in the meantime.
 let pendingSession = null;
+// Invalidate a waiting project selection as soon as a conversation is chosen, not when its history arrives.
+let folderLoad = 0;
 
 function markOpening(request) {
   pendingSession = request;
@@ -26,6 +28,7 @@ function reloadCurrentSession(id) {
 
 function openSession(id, carry = false, onOpen, restoring = false) {
   if (pendingSession?.id === id) return pendingSession.promise;
+  ++folderLoad;
   clearTimeout(changedTimer);  // Cancel the old file refresh without disconnecting the displayed conversation.
   const request = { id, restoring, controller: new AbortController(), reload: pendingSession?.reload };
   pendingSession?.controller.abort();
@@ -39,16 +42,16 @@ async function fetchSession(request, carry, onOpen) {
   const focusStart = document.activeElement;
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const restore = request.restoring && view.overview?.unloaded?.length ? "&restore=1" : "";
+    const restore = request.restoring ? "&restore=1" : "";
     const data = await api(`/api/sessions/${id}?page=recent${restore}`, undefined, controller.signal);
     // Even an aborted fetch can finish parsing a response already received.
     if (pendingSession !== request) return false;
-    if (data?.unloaded) return openFolder(null);
+    if (request.restoring && data?.unloaded) return openFolder(null);
     if (!data?.asset_ticket) {
       throw new Error("This page is from a server that does not issue session tickets; reload it.");
     }
     if (data.state?.id !== id || !Array.isArray(data.history)) throw new Error("The request failed.");
-    if (view.overview?.unloaded?.includes(data.state.project)) {
+    if (data.unloaded) {
       await setProjectLoaded(data.state.project, true);
       if (pendingSession !== request) return false;
     }

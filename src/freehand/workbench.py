@@ -632,15 +632,18 @@ class Workbench:
             rows = []
             seen = json.loads(workbench_state.read().get("freehand.seen", "{}"))
             # Filter before resolving missing titles: a headless job can have a large untitled transcript.
+            names = None
             if action == "tasks":
                 unloaded = session.unloaded_projects()
                 sessions = self.hub.listed_sessions(
                     lambda s: bool(s.get("interactive")) and session.project_path(s) not in unloaded)
+                projects = self.hub.projects(self.hub.cwd, limit=10**6, found=sessions, sessions=False)
+                names = {p["path"]: p["name"] for p in projects}
             else:
                 sessions = self.hub.listed_sessions()
             activity = {}
             for s in sessions:
-                row = self.hub.row(s)
+                row = self.hub.row(s, names)
                 meta = s.get("meta") or {}
                 row["busy"] = row["busy"] or locked(s["path"])
                 if action == "tasks":

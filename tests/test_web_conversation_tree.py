@@ -979,3 +979,32 @@ def test_text_and_conversation_quotes_can_be_edited_and_recalled_inline(tmp_path
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
+
+
+def test_branch_once_without_overriding_a_new_selection(tmp_path, page):
+    model = FakeResponses([[say('answer')]])
+    other = saved(tmp_path, 'Other', 1)
+    httpd, _ = e2e.serve(tmp_path, model.url, page)
+    try:
+        e2e.send(page, 'source')
+        page.wait_for("!view.state?.busy && !!document.querySelector('.foot [data-action=branch]')")
+        source = page.eval('view.session')
+        page.eval("""const real = api;
+            let copies = 0;
+            api = async (...args) => {
+              if (!args[0].endsWith('/branch')) return real(...args);
+              copies++;
+              const data = await real(...args);
+              await new Promise(go => window.finishBranch = go);
+              return data;
+            };
+            const result = branch(0);""")
+        page.wait_for('!!window.finishBranch')
+        page.eval("document.querySelector('.foot [data-action=branch]').click()")
+        assert page.eval('copies') == 1
+        page.eval(f"openSession('{other.name}')")
+        page.eval("setInput('Keep here'); finishBranch(); result.then(() => true)")
+        assert page.eval('[view.session, draftText()]') == [other.name, 'Keep here']
+        assert [s['tree_parent'] for s in session.all_sessions() if s.get('tree_parent')] == [source]
+    finally:
+        e2e.stop(httpd, model)

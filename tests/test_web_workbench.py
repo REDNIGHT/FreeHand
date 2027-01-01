@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from browser_ui import click, key as press_key, review_screenshots
-from freehand import server, session
+from freehand import server, session, workbench_state
+from test_conversation_tree import saved
 from test_server import Client
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -1138,3 +1139,121 @@ def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_noth
     chrome_page.eval("freehandWorkbench.open('git')")
     chrome_page.wait_for("!!document.querySelector('.git-content .git-files')")
     assert not chrome_page.exceptions
+
+
+def test_undo_delete_allows_a_later_delete_notification(client, chrome_page):
+    page = chrome_page
+    folder = saved(client.hub.cwd, 'To restore', 1)
+    start(page, client, folder.name)
+    page.eval('void deleteSession(view.session, view.state.title)')
+    click(page, '#dialog .danger')
+    page.wait_for("!view.session && !!document.querySelector('#toasts button')")
+    assert not folder.exists()
+    page.eval("[...document.querySelectorAll('#toasts button')].find(b => b.textContent === 'Undo').click()")
+    page.wait_for(f"view.session === '{folder.name}' && view.stream?.readyState === 1")
+    assert folder.exists()
+    client.hub.remove(folder.name)
+    page.wait_for("!view.session && document.body.innerText.includes('was deleted')")
+
+
+def test_read_changes_from_another_window_survive_marking_a_different_id(client, chrome_page):
+    page, root = chrome_page, client.hub.cwd
+    first, second, current = [saved(root, 'Same title', i).name for i in range(3)]
+    start(page, client, current)
+    page.eval('freehandStorage.flush()')
+    workbench_state.patch({'freehand.seen': {first: 0}})
+    # A different browsing context shares native storage, not the app's in-memory copy.
+    page.eval(f"""const other = document.body.appendChild(document.createElement('iframe')).contentWindow;
+        const readKey = 'freehand.seen';
+        other.localStorage.setItem(readKey, JSON.stringify({{...seen, '{first}': 0}}));""")
+    page.wait_for(f"JSON.parse(localStorage.getItem(readKey))['{first}'] === 0")
+    page.eval(f"unmarkSeen('{second}', 0); drawSessions()")
+    page.eval('freehandStorage.flush()')
+    stored = json.loads(workbench_state.read()['freehand.seen'])
+    assert stored[first] == stored[second] == 0
+    assert page.eval("$('inbox').querySelector('.unread').textContent") == '2'
+
+
+def test_unread_beyond_first_page_in_list_tree_and_activity(client, chrome_page):
+    page = chrome_page
+    rows = [saved(client.hub.cwd, f'Card {i}', i + 1) for i in range(61)]
+    start(page, client, rows[-1].name)
+    click(page, '.proj .all')
+    page.wait_for('view.sidebarPage.rows.length === 60 && !view.sidebarPage.request')
+    page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+    page.wait_for('view.sidebarPage.rows.length === 61')
+    click(page, f'#history-list .row:has([data-menu="session:{rows[0].name}"])', button='right')
+    badge = "$('inbox').querySelector('.badge.unread').textContent"
+    mark = "[...document.querySelectorAll('.pop button')].find(b => b.textContent === 'Mark as unread')"
+    assert page.eval(f"{mark}.click(); {badge}") == '1'
+    page.eval('freehandStorage.flush()')
+    assert rows[0].name not in client.hub.controllers
+    page.call('Page.reload')
+    page.wait_for("typeof view !== 'undefined' && !!view.stream")
+    assert page.eval(badge) == '1'
+    click(page, '#tree-view')
+    page.wait_for("!!document.querySelector('.tree-row .checkCircle')")
+    assert page.eval(badge) == '1'
+    click(page, '#list-view')
+    page.wait_for('!view.overview.tree_revision')
+    assert page.eval(badge) == '1'
+    click(page, '#inbox')
+    page.wait_for("!!document.querySelector('.act-tabs .on[data-filter=unread]')")
+    assert page.eval("[...document.querySelectorAll('.act-card')].map(c => c.dataset.id)") == [rows[0].name]
+    click(page, '.act-all')
+    assert not page.eval(badge)
+    page.eval("[...document.querySelectorAll('#toasts button')].find(b => b.textContent === 'Undo').click()")
+    assert page.eval(badge) == '1'
+
+
+def test_empty_session_metadata_is_not_a_completion_but_manual_unread_still_works(client, chrome_page):
+    page = chrome_page
+    status, data = client.request('/api/sessions', {'title': 'Not sent'})
+    assert status == 200
+    sid = data['id']
+    workbench_state.patch({'freehand.seen': {sid: 1}})
+    client.hub.flag(sid, 'pinned', True)
+    session.set_title(client.hub.controller(sid).dir, 'Renamed')
+    start(page, client, saved(client.hub.cwd, 'Other', 2).name)
+    badge = "$('inbox').querySelector('.badge.unread').textContent"
+    assert not page.eval(badge)
+    click(page, '#inbox')
+    page.wait_for("!!document.querySelector('.act-tabs')")
+    count = "document.querySelector('.act-tabs [data-filter=unread] .count').textContent"
+    assert not page.eval(count)
+    page.eval(f"unmarkSeen('{sid}', 0); drawSessions(); dispatchEvent(new Event('freehand-read-change'))")
+    assert page.eval(badge) == page.eval(count) == '1'
+
+
+def test_activity_keeps_project_aliases_after_the_preview(client, chrome_page, tmp_path):
+    page = chrome_page
+    projects = [tmp_path / region / 'common' for region in ('North', 'South')]
+    names = {str(folder): folder.parent.name + ' team' for folder in projects}
+    session.save_setting('web_projects', {'names': names})
+    for folder in projects:
+        folder.mkdir(parents=True)
+    ids = [saved(folder, 'Shared task', 1).name for folder in projects]
+    tasks = [client.hub.controller(sid) for sid in ids]
+    try:
+        for task in tasks:
+            task.questions({'questions': [{'title': 'Scope?'}]}, lambda: None)
+        start(page, client, saved(client.hub.cwd, 'Other', 2).name)
+        page.eval("""const real = api;
+            api = async (...args) => {
+              if (args[0].includes('/workbench/tasks')) await new Promise(go => window.finishTasks = go);
+              return real(...args);
+            };
+            void freehandWorkbench.open('tasks')""")
+        page.wait_for('!!window.finishTasks')
+        labels = """Object.fromEntries([...document.querySelectorAll('.act-card')].map(c =>
+            [c.dataset.id, c.querySelector('.act-sub').textContent.split(' · ')[0]]))"""
+        expected = dict(zip(ids, names.values()))
+        assert page.eval(labels) == expected
+        page.eval('finishTasks()')
+        page.wait_for("!!document.querySelector('.act-tabs')")
+        assert page.eval(labels) == expected
+        click(page, f'.act-card[data-id="{ids[1]}"]')
+        page.wait_for(f"view.session === '{ids[1]}' && view.state.project === {str(projects[1])!r}")
+    finally:
+        for task in tasks:
+            task.questions.clear()
