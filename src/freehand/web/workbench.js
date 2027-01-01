@@ -3670,14 +3670,19 @@
     async health(body) {
       const data = await request("health");
       if (!active(body)) return;
-      const draftError = window.freehandStorage?.error;
+      const draftError = text(window.freehandStorage?.error || "", "lede warn");
+      draftError.hidden = !draftError.textContent;
       const help = [];
       help.push(card(tr("Diagnostics"), tr("The service's state for a bug report, without your files or "
         + "keys"), button(tr("Copy diagnostics"),
         () => copy(JSON.stringify({ ...data, home: "[local user directory]", origin: location.origin,
           draft_error: window.freehandStorage?.error || null }, null, 2)))));
       help.push(card(tr("The message box"), tr("What you are writing is saved as you type"), button(tr("Flush drafts"), async () => {
-        keepDraft(); saveDrafts(); await window.freehandStorage.flush(); toast(tr("Drafts saved"));
+        keepDraft(); saveDrafts();
+        const saved = await window.freehandStorage.flush();
+        draftError.textContent = window.freehandStorage.error;
+        draftError.hidden = !draftError.textContent;
+        if (saved) toast(tr("Drafts saved"));
       }), button(tr("Export current draft"), () => {
         const blob = new Blob([JSON.stringify({ text: draftText(), files: view.files, images: view.images },
           null, 2)], { type: "application/json" });
@@ -3718,7 +3723,7 @@
           size(data.ui_bytes), data.terminals), value(tr("$1 free",
             size(data.disk_free)))),
         config,
-        ...(draftError ? [text(draftError, "lede warn")] : []),
+        draftError,
         el("h3", "", tr("Help")), ...help);
     },
   };
