@@ -2193,6 +2193,8 @@ def test_execution_message_edits_share_pending_writes_and_dispatch_the_latest(bo
         page.eval('document.activeElement.blur()')
         page.wait_for('!!window.releaseEdit')
     pending = page.eval(f'[{fields}, writes]')
+    # Another window saves while this one still has a newer unsent edit.
+    board.post('edit', id=sid, run='other window')
     page.eval('releaseEdit()')
     page.wait_for("writes.length === 2 && [...document.querySelectorAll('.wf-save')]"
                   ".every(s => s.textContent === '已保存')")

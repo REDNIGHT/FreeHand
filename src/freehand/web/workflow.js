@@ -683,7 +683,7 @@ window.freehandWorkflow = (() => {
       edit.saving = true;
       report(tr('Saving…'));
       try {
-        await act('edit', {id: sid, flow: data.flow, run, expected_run: edit.saved}, project);
+        await act('edit', {id: sid, flow: data.flow, run}, project);
       } catch (err) {
         edit.saving = false;
         const message = tr('Not saved: ') + tr(err.message);

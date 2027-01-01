@@ -909,7 +909,7 @@ class Workflow:
             c = self.hub.controller(sid)
             with c.lock:
                 state = load_task(c.dir)
-                require(state and state['run'] == data.get('expected_run'), 'Conflict', 409)
+                require(state, STALE, 409)
                 self.save(c, dict(state, run=run.strip()))
         elif action == 'move':
             anchor = data.get('anchor')
