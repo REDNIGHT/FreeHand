@@ -197,6 +197,9 @@ pub struct BranchBar {
     /// `s.aiCommit` truthiness adds the `star` (`ai-commit-mark`) before the dropdown chevron and
     /// appends `\nAI auto-commit` to the chip title/aria-label.
     pub ai_commit: bool,
+    /// `s.aiWorktree` truthiness adds the `star` (`ai-worktree-mark`) to the tree chip and appends
+    /// `\nAI development in a separate worktree` to its title/aria-label.
+    pub ai_worktree: bool,
     pub shown: Option<ShownBranch>,
 }
 
@@ -229,6 +232,7 @@ pub fn branch_bar(
             branch_warning: false,
             mismatch: false,
             ai_commit: false,
+            ai_worktree: false,
             shown: None,
         };
     }
@@ -275,10 +279,12 @@ pub fn branch_bar(
     };
     let root = summary.get("root").and_then(Value::as_str).unwrap_or("");
     let tree_label = crate::checkout::base_name(root);
+    let mut tree_title = root.to_string();
     let mut branch_label = label;
     let mut branch_warning = false;
     let mut mismatch = false;
     let mut ai_commit = false;
+    let mut ai_worktree = false;
     let mut shown = None;
     if truthy_string(summary.get("branch_error")) {
         branch_label = "Invalid branch settings".to_string();
@@ -288,6 +294,10 @@ pub fn branch_bar(
         ai_commit = truthy_string(summary.get("aiCommit"));
         if ai_commit {
             branch_title.push_str("\nAI auto-commit");
+        }
+        ai_worktree = truthy_string(summary.get("aiWorktree"));
+        if ai_worktree {
+            tree_title.push_str("\nAI development in a separate worktree");
         }
         let mut record = match previous {
             Some(prev) if prev.key == place_key && prev.branch == assigned => prev.clone(),
@@ -316,23 +326,26 @@ pub fn branch_bar(
     BranchBar {
         hidden: false,
         tree_label,
-        tree_title: root.to_string(),
+        tree_title,
         branch_label,
         branch_title,
         branch_bookmark,
         branch_warning,
         mismatch,
         ai_commit,
+        ai_worktree,
         shown,
     }
 }
 
 pub const AI_AUTO_COMMIT_LABEL: &str = "AI auto-commit";
 pub const AI_COMMIT_HINT: &str = "AI commits only the changes from this task before delivery, without pushing.";
+pub const AI_WORKTREE_LABEL: &str = "AI development in a separate worktree";
+pub const AI_WORKTREE_HINT: &str =
+    "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.";
 pub const REOPEN_MENU_MESSAGE: &str = "Reopen the menu.";
 
-/// `aiCheckoutOption('commit', 'AI auto-commit', hint, s.aiCommit, disabled, save)` from
-/// `branchMenu` in `checkout-bar.js`.
+/// `aiCheckoutOption(kind, name, hint, s[field], disabled, save)` from `checkout-bar.js`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiCommitOption {
     pub kind: &'static str,
@@ -353,24 +366,46 @@ fn js_strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
     }
 }
 
-pub fn ai_commit_option(summary: &Value) -> AiCommitOption {
+fn ai_option(
+    summary: &Value,
+    kind: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    field: &str,
+) -> AiCommitOption {
     let disabled = !truthy_string(summary.get("branch"))
+        || truthy_string(summary.get("preview"))
         || truthy_string(summary.get("branch_error"))
         || !js_strict_eq(summary.get("assigned_branch"), summary.get("branch"));
     AiCommitOption {
-        kind: "commit",
-        label: AI_AUTO_COMMIT_LABEL,
-        hint: AI_COMMIT_HINT,
-        enabled: truthy_string(summary.get("aiCommit")),
+        kind,
+        label,
+        hint,
+        enabled: truthy_string(summary.get(field)),
         disabled,
     }
 }
 
-/// `POST ai-commit` body from the branch footer callback: `{aiCommit, expected_cwd, root, branch,
-/// bookmark}` (`undefined` summary fields are omitted like `JSON.stringify`).
-pub fn ai_commit_payload(summary: &Value, enabled: bool) -> Value {
+pub fn ai_commit_option(summary: &Value) -> AiCommitOption {
+    ai_option(summary, "commit", AI_AUTO_COMMIT_LABEL, AI_COMMIT_HINT, "aiCommit")
+}
+
+/// Shared worktree-footer option beside the live checkout summary.
+pub fn ai_worktree_option(summary: &Value) -> AiCommitOption {
+    ai_option(
+        summary,
+        "worktree",
+        AI_WORKTREE_LABEL,
+        AI_WORKTREE_HINT,
+        "aiWorktree",
+    )
+}
+
+/// `POST ai-commit` / `POST ai-worktree` body from the footer callback: `{<field>, expected_cwd,
+/// root, branch, bookmark}` (`undefined` summary fields are omitted like `JSON.stringify`).
+pub fn ai_permission_payload(field: &str, summary: &Value, enabled: bool) -> Value {
     let mut body = Map::new();
-    body.insert("aiCommit".into(), Value::Bool(enabled));
+    body.insert(field.to_string(), Value::Bool(enabled));
     for (target, source) in [
         ("expected_cwd", "cwd"),
         ("root", "root"),
@@ -382,6 +417,14 @@ pub fn ai_commit_payload(summary: &Value, enabled: bool) -> Value {
         }
     }
     Value::Object(body)
+}
+
+pub fn ai_commit_payload(summary: &Value, enabled: bool) -> Value {
+    ai_permission_payload("aiCommit", summary, enabled)
+}
+
+pub fn ai_worktree_payload(summary: &Value, enabled: bool) -> Value {
+    ai_permission_payload("aiWorktree", summary, enabled)
 }
 
 /// The footer callback starts with `if (!footer.isConnected || key !== placeKey()) throw new
@@ -401,9 +444,22 @@ pub struct AiCommitSaved {
 }
 
 /// After `post('ai-commit', ...)` returns: stale menus ignore the response, otherwise assign
-/// `s.aiCommit = saved.aiCommit` and call `refresh({ pr: false })`.
+/// `s.aiCommit = saved.aiCommit` and call `refresh({ composerOnly: true })`.
 pub fn ai_commit_saved(response: &Value, place_current: bool) -> Option<AiCommitSaved> {
     place_current.then(|| AiCommitSaved { ai_commit: response.get("aiCommit").cloned() })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiWorktreeSaved {
+    pub ai_worktree: Option<Value>,
+}
+
+/// After `post('ai-worktree', ...)` returns: stale menus ignore the response, otherwise assign
+/// `s.aiWorktree = saved.aiWorktree` and refresh the composer.
+pub fn ai_worktree_saved(response: &Value, place_current: bool) -> Option<AiWorktreeSaved> {
+    place_current.then(|| AiWorktreeSaved {
+        ai_worktree: response.get("aiWorktree").cloned(),
+    })
 }
 
 /// Folder/worktree glyph for checkout bar rows (`icon("worktree")`, formerly `folder`).
@@ -1520,4 +1576,52 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn ai_worktree_option_payload_and_mark_follow_checkout_summary() {
+        let summary = json!({
+            "vcs": "git", "repo": "/w/.git", "cwd": "/w", "root": "/w/.worktrees/a",
+            "branch": "main", "assigned_branch": "main", "bookmark": "bm",
+            "aiCommit": true, "aiWorktree": true
+        });
+        let bar = branch_bar(&summary, true, "place", None);
+        assert!(bar.ai_commit && bar.ai_worktree);
+        assert_eq!(bar.tree_title, "/w/.worktrees/a\nAI development in a separate worktree");
+        assert_eq!(
+            ai_worktree_option(&summary),
+            AiCommitOption {
+                kind: "worktree",
+                label: AI_WORKTREE_LABEL,
+                hint: AI_WORKTREE_HINT,
+                enabled: true,
+                disabled: false,
+            }
+        );
+        assert_eq!(
+            ai_worktree_payload(&summary, false),
+            json!({
+                "aiWorktree": false, "expected_cwd": "/w", "root": "/w/.worktrees/a",
+                "branch": "main", "bookmark": "bm"
+            })
+        );
+        assert_eq!(
+            ai_worktree_saved(&json!({"aiWorktree": true}), true),
+            Some(AiWorktreeSaved { ai_worktree: Some(Value::Bool(true)) })
+        );
+        assert_eq!(ai_worktree_saved(&json!({"aiWorktree": true}), false), None);
+
+        let preview = json!({"branch": "main", "assigned_branch": "main", "preview": true});
+        assert!(ai_commit_option(&preview).disabled);
+        assert!(ai_worktree_option(&preview).disabled);
+        let hidden = json!({"root": "/w", "branch": "main", "aiWorktree": true});
+        assert!(!branch_bar(&hidden, true, "place", None).ai_worktree);
+        let invalid = json!({
+            "repo": "/w/.git", "root": "/w", "branch": "main",
+            "branch_error": "bad", "aiWorktree": true
+        });
+        let invalid_bar = branch_bar(&invalid, true, "place", None);
+        assert!(!invalid_bar.ai_worktree);
+        assert_eq!(invalid_bar.tree_title, "/w");
+    }
+
 }

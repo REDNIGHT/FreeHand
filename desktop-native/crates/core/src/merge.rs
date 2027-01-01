@@ -1370,6 +1370,157 @@ pub fn mainline_hg_push_decision(incoming: u64, remote: &str) -> HgPushDecision 
     }
 }
 
+pub const MERGE_TREE_UNSUPPORTED: &str = "Git does not support git merge-tree --write-tree. Upgrade Git or check \
+Freehand's PATH, then restart Freehand. 当前 Git 不支持该参数。请升级 Git 或检查 Freehand 的 PATH，然后重启 Freehand。";
+pub const MERGE_TREE_FAILED: &str = "Git merge-tree failed.";
+pub const MERGE_ABORT_FAILED: &str = "合并中断且未能撤销，请先检查当前工作树。";
+pub const MERGE_CONFLICT_ABORTED: &str = "合并遇到冲突，已撤销本次合并。";
+pub const MERGE_COMMIT_BLOCKED_ABORTED: &str = "无法提交，已撤销本次合并，请检查当前工作树。";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeTreeError {
+    Unsupported,
+    Failed,
+}
+
+impl MergeTreeError {
+    pub fn message(self) -> &'static str {
+        match self {
+            MergeTreeError::Unsupported => MERGE_TREE_UNSUPPORTED,
+            MergeTreeError::Failed => MERGE_TREE_FAILED,
+        }
+    }
+}
+
+/// Parse `git merge-tree --write-tree --no-messages <node> <tip>` output.
+/// `Ok(Some(tree))` is a clean merge, `Ok(None)` is a conflict; usage/process/output errors never merge.
+pub fn parse_merge_tree_result(
+    exit_code: Option<i32>,
+    stdout: &[u8],
+    node: &str,
+) -> Result<Option<String>, MergeTreeError> {
+    let Some(code) = exit_code else {
+        return Err(MergeTreeError::Failed);
+    };
+    if code == 129 {
+        return Err(MergeTreeError::Unsupported);
+    }
+    let (tree, rest) = match stdout.iter().position(|&byte| byte == b'\n') {
+        Some(index) => (&stdout[..index], &stdout[index + 1..]),
+        None => (stdout, &[][..]),
+    };
+    let valid_tree = tree.len() == node.len()
+        && !tree.is_empty()
+        && tree
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte));
+    // Python: `returncode in (0, 1) and ... and (returncode == 1 or not rest)`.
+    if !matches!(code, 0 | 1) || !valid_tree || (code == 0 && !rest.is_empty()) {
+        return Err(MergeTreeError::Failed);
+    }
+    if code == 0 {
+        Ok(Some(String::from_utf8_lossy(tree).into_owned()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Response for a diverged/behind remote transfer that needs AI integration instead of merging.
+pub fn mainline_git_handoff(ahead: u64, behind: u64, tip: &str, remote: &str) -> Value {
+    json!({
+        "integrate": if ahead > 0 { "双方分叉" } else { "远端领先" },
+        "remote": remote,
+        "tip": tip,
+        "ahead": ahead,
+        "behind": behind,
+    })
+}
+
+/// Git mainline transfer decision after merging counts. Pull previews stay previews even when
+/// diverged; a clean divergence is preflighted with merge-tree before touching the checkout.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GitRemotePlan {
+    Preview { total: u64, preview: String },
+    Push { total: u64 },
+    PullFastForward { total: u64 },
+    PullMerge { total: u64, ahead: u64, behind: u64, tip: String, pull_remote: String },
+    Handoff(Value),
+    Changed,
+}
+
+pub fn mainline_git_remote_plan(
+    action: &str,
+    ahead: u64,
+    behind: u64,
+    tip: &str,
+    push_remote: &str,
+    pull_remote: &str,
+) -> GitRemotePlan {
+    let pull = action.starts_with("pull");
+    if behind > 0 && !pull {
+        return GitRemotePlan::Handoff(mainline_git_handoff(ahead, behind, tip, push_remote));
+    }
+    let total = if pull { behind } else { ahead };
+    if action.ends_with("-preview") {
+        return GitRemotePlan::Preview { total, preview: tip.to_string() };
+    }
+    if total == 0 {
+        return GitRemotePlan::Changed;
+    }
+    if !pull {
+        return GitRemotePlan::Push { total };
+    }
+    if ahead == 0 {
+        GitRemotePlan::PullFastForward { total }
+    } else {
+        GitRemotePlan::PullMerge {
+            total,
+            ahead,
+            behind,
+            tip: tip.to_string(),
+            pull_remote: pull_remote.to_string(),
+        }
+    }
+}
+
+/// Clean merge postcondition (`git rev-list --parents -1 HEAD`): parents are exactly [node, tip].
+pub fn merge_commit_parents_match(actual: &[String], node: &str, tip: &str) -> bool {
+    actual.len() == 2 && actual[0] == node && actual[1] == tip
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeFailureOutcome {
+    NotStarted,
+    AbortFailed,
+    Conflict,
+    Blocked,
+}
+
+/// `merge_target._abort_merge`: only a started merge is aborted; unmerged conflicts are a handoff,
+/// while commit failure or an abort failure blocks locally.
+pub fn merge_failure_outcome(merge_head_exists: bool, conflicts: bool, abort_ok: bool) -> MergeFailureOutcome {
+    if !merge_head_exists {
+        MergeFailureOutcome::NotStarted
+    } else if !abort_ok {
+        MergeFailureOutcome::AbortFailed
+    } else if conflicts {
+        MergeFailureOutcome::Conflict
+    } else {
+        MergeFailureOutcome::Blocked
+    }
+}
+
+impl MergeFailureOutcome {
+    pub fn message(self) -> &'static str {
+        match self {
+            MergeFailureOutcome::NotStarted => "",
+            MergeFailureOutcome::AbortFailed => MERGE_ABORT_FAILED,
+            MergeFailureOutcome::Conflict => MERGE_CONFLICT_ABORTED,
+            MergeFailureOutcome::Blocked => MERGE_COMMIT_BLOCKED_ABORTED,
+        }
+    }
+}
+
 /// Transfer receipt fields recorded in the conversation journal (`remote_result`).
 pub fn mainline_error_transfer(action: &str, confirm: bool, message: &str) -> Option<Value> {
     if !matches!(action, "push" | "pull") || !confirm {
@@ -2357,4 +2508,95 @@ mod tests {
         assert_eq!(mainline_operate_checkout_guard("push", true), Ok(()));
         assert_eq!(mainline_operate_checkout_guard("push-info", true), Ok(()));
     }
+
+    #[test]
+    fn git_pull_previews_and_diverged_clean_merge_decisions_follow_mainline_push() {
+        let clean_tree = "a".repeat(40);
+        let parsed = parse_merge_tree_result(Some(0), format!("{clean_tree}\n").as_bytes(), &clean_tree);
+        assert_eq!(parsed, Ok(Some(clean_tree.clone())));
+        assert_eq!(parse_merge_tree_result(Some(1), b"deadbeef\n", "deadbeef").unwrap(), None);
+        assert_eq!(
+            parse_merge_tree_result(Some(0), b"deadbeef\nextra", "deadbeef").unwrap_err(),
+            MergeTreeError::Failed
+        );
+        assert_eq!(parse_merge_tree_result(Some(1), b"bad\nmore", "bad").unwrap(), None);
+        assert_eq!(parse_merge_tree_result(Some(128), b"bad\n", "bad").unwrap_err(), MergeTreeError::Failed);
+        assert_eq!(
+            parse_merge_tree_result(Some(129), b"", "bad").unwrap_err().message(),
+            MERGE_TREE_UNSUPPORTED
+        );
+        assert_eq!(parse_merge_tree_result(None, b"", "bad").unwrap_err(), MergeTreeError::Failed);
+        assert_eq!(
+            parse_merge_tree_result(Some(0), b"nothex\n", "nothex").unwrap_err(),
+            MergeTreeError::Failed
+        );
+
+        assert_eq!(
+            mainline_git_remote_plan("pull-preview", 1, 2, "tip", "origin/main", "origin/main"),
+            GitRemotePlan::Preview { total: 2, preview: "tip".into() }
+        );
+        assert_eq!(
+            mainline_git_remote_plan("pull", 1, 2, "tip", "origin/main", "origin/main"),
+            GitRemotePlan::PullMerge {
+                total: 2,
+                ahead: 1,
+                behind: 2,
+                tip: "tip".into(),
+                pull_remote: "origin/main".into(),
+            }
+        );
+        assert_eq!(
+            mainline_git_remote_plan("pull", 0, 2, "tip", "origin/main", "origin/main"),
+            GitRemotePlan::PullFastForward { total: 2 }
+        );
+        assert_eq!(
+            mainline_git_remote_plan("pull", 1, 0, "tip", "origin/main", "origin/main"),
+            GitRemotePlan::Changed
+        );
+        assert_eq!(
+            mainline_git_remote_plan("push-preview", 1, 0, "tip", "origin/main", "origin/main"),
+            GitRemotePlan::Preview { total: 1, preview: "tip".into() }
+        );
+        assert_eq!(
+            mainline_git_remote_plan("push", 1, 0, "tip", "origin/main", "origin/main"),
+            GitRemotePlan::Push { total: 1 }
+        );
+        match mainline_git_remote_plan("push-preview", 1, 2, "tip", "origin/main", "origin/pull") {
+            GitRemotePlan::Handoff(value) => {
+                assert_eq!(value["integrate"], "双方分叉");
+                assert_eq!(value["remote"], "origin/main");
+                assert_eq!(value["ahead"], 1);
+                assert_eq!(value["behind"], 2);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(
+            mainline_git_handoff(0, 2, "tip", "origin/main")["integrate"],
+            "远端领先"
+        );
+        assert!(merge_commit_parents_match(
+            &["node".to_string(), "tip".to_string()],
+            "node",
+            "tip"
+        ));
+        assert!(!merge_commit_parents_match(
+            &["tip".to_string(), "node".to_string()],
+            "node",
+            "tip"
+        ));
+        assert_eq!(merge_failure_outcome(false, false, false), MergeFailureOutcome::NotStarted);
+        assert_eq!(
+            merge_failure_outcome(true, true, false).message(),
+            MERGE_ABORT_FAILED
+        );
+        assert_eq!(
+            merge_failure_outcome(true, true, true).message(),
+            MERGE_CONFLICT_ABORTED
+        );
+        assert_eq!(
+            merge_failure_outcome(true, false, true).message(),
+            MERGE_COMMIT_BLOCKED_ABORTED
+        );
+    }
+
 }

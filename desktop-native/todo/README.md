@@ -577,6 +577,16 @@
   `registered_archive`、保留损坏归档 ID 的 `ordered_ids`、缺失任务文件报错模型及侧边栏可见性判定。
 - [x] **W3** 对齐 `workflow.js::applyUpdates`：流列表按服务端顺序重建（支持新增/移除流），新增流与运行结束流进入版本刷新列表，问题提示保持原条件。
 
+## 2027-01-01 23:27 拉取批次差异复刻记录（自动提交工作树、分叉预检与引用预览）
+
+- [x] **A1** 对齐 `auto_commit.py` / `conversation_branch.py` / `checkout-bar.js`：新增
+  `aiWorktree` 保存、清理、描述与 `checkout_permissions` 共享判定；`<ai_worktree>` 与工作流续跑规则、
+  提交/工作树选项禁用和树标签标记。
+- [x] **A2** 对齐 `mainline_push.py` / `merge_target.py` / `git_executable.py`：Git 分叉拉取预览保持预览，
+  实际拉取按 fast-forward 或 merge-tree 预检结果决定干净合并、冲突交接或阻断；补父提交校验与失败撤销模型。
+- [x] **A3** 对齐 `text-quotes.js` / `command-chips.js`：`quoteLabel` 支持区域/帧、已保存回复图片与本地图片名；
+  共享点击详情支持会话打开与图片预览及区域缩放百分比。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

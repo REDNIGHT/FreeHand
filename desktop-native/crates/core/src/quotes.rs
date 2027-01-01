@@ -154,8 +154,185 @@ pub fn base_name(path: &str) -> String {
     path.split('/').filter(|part| !part.is_empty()).next_back().unwrap_or("/").to_string()
 }
 
+fn lower_ends_with(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len() && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
+pub fn is_svg_path(path: &str) -> bool {
+    lower_ends_with(path, ".svg")
+}
+
+pub fn is_image_path(path: &str) -> bool {
+    is_svg_path(path)
+        || lower_ends_with(path, ".png")
+        || lower_ends_with(path, ".jpg")
+        || lower_ends_with(path, ".jpeg")
+        || lower_ends_with(path, ".gif")
+        || lower_ends_with(path, ".webp")
+}
+
+/// `savedReplyImage`: `/image-blobs/(reply-N)-<64 lowercase hex>$`.
+pub fn saved_reply_image(path: &str) -> Option<(String, String)> {
+    let key = crate::util::path_key(path);
+    let marker = "/image-blobs/";
+    let tail = &key[key.rfind(marker)? + marker.len()..];
+    let rest = tail.strip_prefix("reply-")?;
+    let dash = rest.find('-')?;
+    let number = &rest[..dash];
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let hash = &rest[dash + 1..];
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        return None;
+    }
+    Some((format!("reply-{number}"), hash.to_string()))
+}
+
+fn short_reply_name(name: &str) -> String {
+    let Some(rest) = name.strip_prefix("reply-") else {
+        return name.to_string();
+    };
+    let Some(dash) = rest.find('-') else {
+        return name.to_string();
+    };
+    let number = &rest[..dash];
+    let hash = &rest[dash + 1..];
+    let prefix_len = 6;
+    let suffix_len = 58;
+    if !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && hash.len() == prefix_len + suffix_len
+        && hash[..prefix_len]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && hash[prefix_len..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        format!("reply-{number}-{}…", &hash[..prefix_len])
+    } else {
+        name.to_string()
+    }
+}
+
+fn parse_digits(text: &str) -> Option<usize> {
+    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// Region line: `^(\d+) × (\d+) px$`.
+fn region_dimensions(line: &str) -> Option<(usize, usize)> {
+    let (left, right) = line.split_once(" × ")?;
+    let right = right.strip_suffix(" px")?;
+    Some((parse_digits(left)?, parse_digits(right)?))
+}
+
+/// Following line contains `: x=X, y=Y, width=W, height=H` with a non-empty label before the colon.
+fn region_bounds(line: &str) -> Option<(usize, usize, usize, usize)> {
+    let colon = line.find(": x=")?;
+    if colon == 0 {
+        return None;
+    }
+    let rest = &line[colon + 4..];
+    let (x, rest) = rest.split_once(", y=")?;
+    let (y, rest) = rest.split_once(", width=")?;
+    let (width, height) = rest.split_once(", height=")?;
+    Some((parse_digits(x)?, parse_digits(y)?, parse_digits(width)?, parse_digits(height)?))
+}
+
+fn quote_region_match(raw: &str) -> Option<(usize, usize, usize, usize, usize, usize)> {
+    let lines: Vec<&str> = raw.split('\n').collect();
+    for index in 1..lines.len().saturating_sub(1) {
+        let Some((w, h)) = region_dimensions(lines[index]) else {
+            continue;
+        };
+        let Some((x, y, width, height)) = region_bounds(lines[index + 1]) else {
+            continue;
+        };
+        return Some((w, h, x, y, width, height));
+    }
+    None
+}
+
+fn quote_region_label_match(raw: &str) -> bool {
+    let lines: Vec<&str> = raw.split('\n').collect();
+    if lines.len() < 3 || lines[0].is_empty() {
+        return false;
+    }
+    region_dimensions(lines[1]).is_some()
+        && (lines[2].starts_with("框选区域 (") || lines[2].starts_with("Region ("))
+}
+
+fn leading_digits(text: &str) -> (&str, &str) {
+    let end = text
+        .bytes()
+        .position(|byte| !byte.is_ascii_digit())
+        .unwrap_or(text.len());
+    (&text[..end], &text[end..])
+}
+
+fn quote_frame_match(raw: &str) -> Option<String> {
+    let marker = "\n@ ";
+    let mut offset = 0;
+    while let Some(found) = raw[offset..].find(marker) {
+        let start = offset + found + marker.len();
+        let tail = &raw[start..];
+        let candidate = tail.split('\n').next().unwrap_or("");
+        if let Some((time, rest)) = candidate.split_once(" · ") {
+            if let Some((minutes, seconds)) = time.split_once(':') {
+                let valid = parse_digits(minutes).is_some()
+                    && seconds.len() >= 6
+                    && seconds.as_bytes()[..2].iter().all(u8::is_ascii_digit)
+                    && seconds.as_bytes()[2] == b'.'
+                    && seconds.as_bytes()[3..6].iter().all(u8::is_ascii_digit)
+                    && seconds[6..].is_empty();
+                if valid {
+                    let frame = if let Some(trimmed) = rest.strip_prefix('第') {
+                        trimmed
+                    } else if let Some(trimmed) = rest.strip_prefix("Frame ") {
+                        trimmed
+                    } else {
+                        offset = start;
+                        continue;
+                    };
+                    let (number, after) = leading_digits(frame);
+                    if !number.is_empty() {
+                        if let Some(denominator) = after.strip_prefix('/') {
+                            let (value, _) = leading_digits(denominator);
+                            if !value.is_empty() {
+                                return Some(number.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        offset = start;
+    }
+    None
+}
+
 /// A short display label for a quoted value (`quoteLabel`). `query` keeps a search hit visible.
 pub fn quote_label(raw: &str, query: &str) -> String {
+    let has_region = query.is_empty() && quote_region_label_match(raw);
+    let frame = if query.is_empty() { quote_frame_match(raw) } else { None };
+    if has_region || frame.is_some() {
+        let first = raw.split('\n').next().unwrap_or("");
+        let name = short_reply_name(&base_name(first))
+            .replace('❞', "”")
+            .replace('❝', "“");
+        let mut parts = vec![name];
+        if let Some(frame) = frame {
+            parts.push(format!("Frame {frame}"));
+        }
+        if has_region {
+            parts.push("Selected region".into());
+        }
+        let icon = if has_region { '▣' } else { '▶' };
+        return format!("❝{icon} {}❞", parts.join(" · "));
+    }
     let text = raw
         .trim()
         .split_whitespace()
@@ -163,6 +340,17 @@ pub fn quote_label(raw: &str, query: &str) -> String {
         .join(" ")
         .replace('❞', "”")
         .replace('❝', "“");
+    if query.is_empty() {
+        if let Some((id, hash)) = saved_reply_image(&text) {
+            return format!("❝▧ {id}-{}…❞", &hash[..6]);
+        }
+        if (text.starts_with('/') || crate::util::windows_path(&text))
+            && is_image_path(&text)
+            && !raw.contains('\n')
+        {
+            return format!("❝▧ {}❞", base_name(&text));
+        }
+    }
     let chars: Vec<char> = text.chars().collect();
     let limit = 10usize;
     let hit = if query.is_empty() {
@@ -185,6 +373,78 @@ pub fn quote_label(raw: &str, query: &str) -> String {
     let leading = if start > 0 || (hit.is_some() && start > 0) { "…" } else { "" };
     let trailing = if end < chars.len() { "…" } else { "" };
     format!("❝{leading}{body}{trailing}❞")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuoteRegion {
+    pub left_pct: f64,
+    pub top_pct: f64,
+    pub width_pct: f64,
+    pub height_pct: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuoteImagePreview {
+    pub path: String,
+    pub alt: String,
+    pub svg: bool,
+    pub region: Option<QuoteRegion>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum QuoteDetailContent {
+    Conversation { open_session: String },
+    Image(QuoteImagePreview),
+    RawText,
+}
+
+/// Shared click-detail content for draft and sent quote chips (`showQuoteDetail`).
+pub fn quote_detail_content(raw: &str, conversation: Option<&str>, has_session: bool) -> QuoteDetailContent {
+    if let Some(id) = conversation.filter(|id| !id.is_empty()) {
+        return QuoteDetailContent::Conversation { open_session: id.to_string() };
+    }
+    if has_session {
+        if let Some(preview) = quote_image_preview(raw) {
+            return QuoteDetailContent::Image(preview);
+        }
+    }
+    QuoteDetailContent::RawText
+}
+
+/// `previewQuoteImage`: only absolute image/saved reply paths without incompatible extra lines.
+pub fn quote_image_preview(raw: &str) -> Option<QuoteImagePreview> {
+    let (path, next) = match raw.split_once('\n') {
+        Some((path, next)) => (path, Some(next)),
+        None => (raw, None),
+    };
+    if !path.starts_with('/') && !crate::util::windows_path(path) {
+        return None;
+    }
+    if !is_image_path(path) && saved_reply_image(path).is_none() {
+        return None;
+    }
+    let bounds = quote_region_match(raw);
+    if next.is_some() && bounds.is_none() && !next.is_some_and(|line| line.starts_with("@ ")) {
+        return None;
+    }
+    let region = bounds.and_then(|(w, h, x, y, width, height)| {
+        if width > 0 && height > 0 && x + width <= w && y + height <= h {
+            Some(QuoteRegion {
+                left_pct: x as f64 / w as f64 * 100.0,
+                top_pct: y as f64 / h as f64 * 100.0,
+                width_pct: width as f64 / w as f64 * 100.0,
+                height_pct: height as f64 / h as f64 * 100.0,
+            })
+        } else {
+            None
+        }
+    });
+    Some(QuoteImagePreview {
+        path: path.to_string(),
+        alt: base_name(path),
+        svg: is_svg_path(path),
+        region,
+    })
 }
 
 pub fn quote_preview(text: &str, query: &str) -> String {
@@ -641,4 +901,108 @@ mod tests {
         popover.click(&chips[0]);
         assert_eq!(popover.leave_menu(false), MenuLeaveOutcome::RestoreAnchorFocus);
     }
+
+    #[test]
+    fn quote_labels_handle_regions_frames_and_saved_images() {
+        let hash = "a".repeat(64);
+        let saved = format!("/sessions/s/image-blobs/reply-7-{hash}");
+        assert_eq!(
+            saved_reply_image(&saved),
+            Some(("reply-7".into(), hash.clone()))
+        );
+        let windows = format!(r"C:\s\image-blobs\reply-7-{hash}");
+        assert_eq!(
+            saved_reply_image(&windows),
+            Some(("reply-7".into(), hash.clone()))
+        );
+        assert!(saved_reply_image(&format!("/sessions/s/reply-7-{hash}.png")).is_none());
+        assert_eq!(
+            quote_label(&format!("/project/image-blobs/reply-7-{hash}"), ""),
+            "❝▧ reply-7-aaaaaa…❞"
+        );
+        assert_eq!(quote_label("/project/test.gif", ""), "❝▧ test.gif❞");
+        assert_eq!(
+            quote_label(r"C:\pics\shot.PNG", ""),
+            "❝▧ shot.PNG❞"
+        );
+        assert_eq!(
+            quote_label("/project/notes.txt", ""),
+            "❝/project/n…❞"
+        );
+
+        let region = "/project/test.gif\n480 × 240 px\nRegion (px, top-left origin): x=1, y=2, width=80, height=60";
+        assert_eq!(
+            quote_label(region, ""),
+            "❝▣ test.gif · Selected region❞"
+        );
+        let chinese = "/project/test.gif\n480 × 240 px\n框选区域 (px，原点左上): x=1, y=2, width=80, height=60";
+        assert_eq!(
+            quote_label(chinese, ""),
+            "❝▣ test.gif · Selected region❞"
+        );
+        let frame = "/project/test.gif\n@ 0:01.250 · Frame 3/12";
+        assert_eq!(
+            quote_label(frame, ""),
+            "❝▶ test.gif · Frame 3❞"
+        );
+        assert_eq!(
+            quote_label("/project/test.gif\n@ 0:01.250 · 第3/12", ""),
+            "❝▶ test.gif · Frame 3❞"
+        );
+        let both = format!("{region}\n@ 0:01.250 · Frame 3/12");
+        assert_eq!(
+            quote_label(&both, ""),
+            "❝▣ test.gif · Frame 3 · Selected region❞"
+        );
+        let reply_region = format!(
+            "/sessions/s/image-blobs/reply-7-{hash}\n480 × 240 px\n\
+Region (px, top-left origin): x=1, y=2, width=80, height=60"
+        );
+        assert_eq!(
+            quote_label(&reply_region, ""),
+            "❝▣ reply-7-aaaaaa… · Selected region❞"
+        );
+        let search_label = quote_label(&both, "Frame");
+        assert!(!search_label.contains('▣') && !search_label.contains('▶'));
+    }
+
+    #[test]
+    fn quote_detail_preview_extracts_image_and_scaled_region() {
+        let raw = "/w/chart.png";
+        let preview = quote_image_preview(raw).unwrap();
+        assert_eq!(preview.path, raw);
+        assert_eq!(preview.alt, "chart.png");
+        assert!(!preview.svg);
+        assert!(preview.region.is_none());
+        assert!(quote_image_preview("/w/anim.svg").unwrap().svg);
+
+        let hash = "b".repeat(64);
+        let saved = format!("/s/image-blobs/reply-2-{hash}");
+        assert!(quote_image_preview(&saved).is_some());
+        assert!(quote_image_preview("relative/chart.png").is_none());
+        assert!(quote_image_preview("/w/notes.txt").is_none());
+        assert!(quote_image_preview("/w/chart.png\nunexpected").is_none());
+        assert!(quote_image_preview("/w/chart.png\n@ 0:00.500 · Frame 1/2").is_some());
+
+        let region = "/w/chart.png\n400 × 200 px\nRegion: x=100, y=100, width=200, height=50";
+        let preview = quote_image_preview(region).unwrap();
+        let box_ = preview.region.unwrap();
+        assert_eq!(box_.left_pct, 25.0);
+        assert_eq!(box_.top_pct, 50.0);
+        assert_eq!(box_.width_pct, 50.0);
+        assert_eq!(box_.height_pct, 25.0);
+        let out_of_bounds = "/w/chart.png\n400 × 200 px\nRegion: x=300, y=0, width=200, height=50";
+        assert!(quote_image_preview(out_of_bounds).unwrap().region.is_none());
+
+        assert_eq!(
+            quote_detail_content(raw, Some("s1"), true),
+            QuoteDetailContent::Conversation { open_session: "s1".into() }
+        );
+        assert!(matches!(
+            quote_detail_content(raw, None, true),
+            QuoteDetailContent::Image(_)
+        ));
+        assert_eq!(quote_detail_content(raw, None, false), QuoteDetailContent::RawText);
+    }
+
 }
