@@ -100,6 +100,7 @@ def test_reuse_sent_references_after_reload(page, tmp_path):
         # Dragging a chip recovers its value, not the visible label or another chat with the same name.
         for selector, value in [('.you .reference .raw', b.name), ('.you .quote-chip', raw)]:
             assert select(page, selector, drag=True)
+            assert not page.eval("!!document.querySelector('.draft-quote-detail')")
             key(page, ' ')
             assert page.eval('view.session') == sid
             assert page.eval('draftQuotes(input.value).map(q => q.conversation || q.raw)') == [value]
@@ -132,6 +133,9 @@ def test_reuse_sent_references_after_reload(page, tmp_path):
         assert sent.index(b.name) < sent.index(a.name) and sent.count('<q>') == 2
         assert '保留 &lt;标记&gt; &amp; /review' in sent and region in sent
         click(page, '.you .reference')
+        assert page.eval('view.session') == sid
+        assert page.eval("document.querySelector('.draft-quote-detail .raw').textContent") == title
+        click(page, '.draft-quote-detail button')
         page.wait_for(f"view.session === '{b.name}'")
         assert not page.exceptions
     finally:
@@ -150,7 +154,7 @@ def test_click_draft_quotes_for_details_without_changing_commands_or_draft(page,
             + ' ' + conversationTag('notes', '界面交互设计和验收记录')); grow(); true""")
         draft = page.eval('draftText()')
         first = '#command-marks .quote-chip'
-        detail = "document.querySelector('.draft-quote-detail')?.textContent"
+        detail = "document.querySelector('.draft-quote-detail .raw')?.textContent"
         assert page.eval("[...$('command-marks').children].every(n => !n.title)")
         assert page.eval("[...$('command-marks').querySelectorAll('.file,.skill')].length === 2 && "
                          "!$('command-marks').querySelector('.file [aria-expanded],.skill [aria-expanded]')")
@@ -219,8 +223,9 @@ def test_middle_and_alt_drag_quote_one_region_in_original_pixels(page, tmp_path)
         page.wait_for("picture.open && !picture.querySelector('.picture-copy').disabled")
         assert not page.eval("!!picture.querySelector('.quote-hint')")
         area = """(() => {
-          const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
-          const b = picture.querySelector('.picture-region').getBoundingClientRect();
+          const frame = document.querySelector('.picture-region');
+          const r = frame.parentElement.querySelector('img').getBoundingClientRect();
+          const b = frame.getBoundingClientRect();
           return [(b.left-r.left)/r.width*240, (b.top-r.top)/r.height*96,
                   b.width/r.width*240, b.height/r.height*96].map(Math.round);
         })()"""
@@ -279,7 +284,10 @@ def test_middle_and_alt_drag_quote_one_region_in_original_pixels(page, tmp_path)
         page.wait_for("!view.state.busy && log.innerText.includes('收到')")
         parts = srv.requests[-1]['input'][-1]['content']
         assert len(parts) == 1 and parts[0]['type'] == 'input_text' and f'<q>{raw}</q>' in parts[0]['text']
-        assert page.eval("log.querySelector('.you .quote-chip').title") == raw
+        click(page, '.you .quote-chip')
+        page.wait_for("document.querySelector('.draft-quote-detail img')?.naturalWidth === 240")
+        assert page.eval("document.querySelector('.draft-quote-detail .raw').textContent") == raw
+        assert page.eval(area) == [16, 16, 64, 64]
         assert not page.exceptions
     finally:
         e2e.stop(httpd, srv)
@@ -420,6 +428,10 @@ def test_reply_image_quotes_follow_the_displayed_version_after_deletion_and_reus
         key(page, ' ')
         page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
         assert page.eval('draftText().trim()') == f'<q>{first}</q>'
+        click(page, '#command-marks .quote-chip')
+        page.wait_for("document.querySelector('.draft-quote-detail img')?.naturalWidth === 224")
+        assert page.eval("document.querySelector('.draft-quote-detail .raw').textContent") == str(first)
+        key(page, 'Escape')
         page.eval("setInput(''); grow()")
         click(page, '.say img.md-img')
         page.wait_for("picture.querySelector('img')?.naturalWidth === 224 && "
@@ -459,6 +471,12 @@ def test_reply_image_quotes_follow_the_displayed_version_after_deletion_and_reus
         parts = srv.requests[-1]['input'][-1]['content']
         assert len(parts) == 1 and parts[0]['type'] == 'input_text' and expected in parts[0]['text']
         assert set(folder.glob('reply-*')) == {first, second}
+        first.unlink()
+        click(page, '.you .quote-chip')
+        page.wait_for("document.querySelector('.quote-picture')?.textContent === "
+                      "freehandI18n.tr('Could not load this image.')")
+        page.eval("getSelection().selectAllChildren(document.querySelector('.draft-quote-detail .raw'))")
+        assert page.eval('getSelection().toString()') == str(first)
         assert not page.exceptions
     finally:
         e2e.stop(httpd, srv)
@@ -519,7 +537,11 @@ def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
         assert '/collect hidden &lt;/q&gt; &amp; more</q>' in sent and '解释一下' in sent
         page.eval("openSession(window.sid).then(()=>true)")
         assert page.eval("log.querySelector('.you .quote-chip').textContent") == preview
-        assert page.eval("log.querySelector('.you .quote-chip').title") == selected
+        assert not page.eval("log.querySelector('.you .quote-chip').title")
+        click(page, '.you .quote-chip')
+        assert page.eval("document.querySelector('.draft-quote-detail .raw').textContent") == selected
+        click(page, '.you .quote-chip')
+        assert not page.eval("document.querySelector('.draft-quote-detail')")
         assert page.eval("!log.innerText.includes('<q>') && log.innerText.includes('解释一下')")
         assert not page.exceptions
     finally:
@@ -618,7 +640,9 @@ def test_recalled_first_message_previews_the_quote_and_returns_it_intact_on_fail
         key(page, 'Enter')
         page.wait_for("!!window.refuse && !!log.querySelector('.pending-first .starting')")
         preview = page.eval("log.querySelector('.pending-first .text').textContent")
-        assert page.eval("log.querySelector('.pending-first .quote-chip').title.includes('需要保留完整引用')")
+        click(page, '.pending-first .quote-chip')
+        assert page.eval("document.querySelector('.draft-quote-detail .raw').textContent.includes('需要保留完整引用')")
+        key(page, 'Escape')
         assert preview == '❝项目进展与回归验证结…❞ 请核对时间线'
         review_screenshots(page, 'quoted-first-send')
         page.eval('refuse()')
