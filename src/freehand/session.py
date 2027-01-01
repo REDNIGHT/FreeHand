@@ -175,6 +175,9 @@ def read_settings() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise SettingsError(f"{path} must hold a JSON object ({{...}}), not {type(data).__name__}. Fix it, or move "
                             "the file away to start from the defaults.")
+    gateway = data.get("gateway")
+    if isinstance(gateway, dict) and "model_providers" in gateway:
+        validate_model_providers(gateway["model_providers"])
     try:
         compaction_settings.validate(data.get("compaction"))
     except ValueError as exc:

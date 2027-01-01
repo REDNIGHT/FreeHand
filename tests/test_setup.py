@@ -586,3 +586,42 @@ def test_headless_login_hint_does_not_echo_custom_configuration(tmp_path, monkey
     assert name not in err and name not in out
     assert "freehand login anthropic" in err
     assert json.loads(out)["error_code"] == "credentials"
+
+
+def test_bad_gateway_produces_structured_startup_error(capsys):
+    from freehand.workbench import Workbench
+
+    gateway = {'api_base': 'http://127.0.0.1:1', 'model_providers': {'bad*name': 'openai-chat'}}
+    session.write_settings({'gateway': gateway})
+    before = session.settings_path().read_bytes()
+    assert cli.main(['-p', 'no request', '--json']) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert (result['type'], result['status'], result['error_code']) == ('result', 'error', 'invalid_settings')
+    assert 'model_providers' in result['summary'] and 'model_providers' in Workbench.config_problem()
+    assert session.settings_path().read_bytes() == before
+
+
+def test_resume_id_uses_saved_project_and_rejects_missing_folder(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    from freehand import ui
+
+    start = tmp_path / 'other'
+    work = tmp_path / 'original'
+    start.mkdir()
+    work.mkdir()
+    session.set_trust(work, True)
+    d = session.create(work, interactive=True)
+    opened = []
+
+    def interactive(folder, cwd, **options):
+        opened.append((folder, cwd))
+        return SimpleNamespace(agent=SimpleNamespace(cfg={}), run=lambda: 0)
+
+    monkeypatch.setattr(ui, 'Interactive', interactive)
+    monkeypatch.setattr(sys.stdin, 'isatty', lambda: True)
+    args = SimpleNamespace(resume=d.name, cont=False)
+    assert cli.run_interactive(start, args, {}) == 0
+    assert opened == [(d, work)]
+    work.rename(tmp_path / 'moved')
+    assert cli.run_interactive(start, args, {}) != 0
+    assert 'folder' in capsys.readouterr().err and opened == [(d, work)]
