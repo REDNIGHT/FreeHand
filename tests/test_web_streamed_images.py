@@ -172,12 +172,15 @@ def test_large_reply_displays_thumbnail_but_opens_the_original(page, tmp_path, r
     stream(page, '![Large](large.jpg)')
     page.wait_for("log.querySelector('img.md-img')?.naturalWidth > 0")
     assert page.eval("log.querySelector('img.md-img').naturalWidth") == 800
+    assert page.eval("!log.querySelector('img.md-img').closest('[title]')")
     assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/file?'))"
                      ".map(r=>new URL(r.name).searchParams.has('thumbnail'))") == [True]
     (tmp_path / 'large.jpg').unlink()
     click(page, '.say img.md-img')
     assert_fitted(page)
     assert page.eval("picture.querySelector('.picture-stage img').naturalWidth") == 2400
+    assert page.eval("!picture.querySelector('.picture-stage img').closest('[title]')")
+    assert page.eval("picture.querySelector('.picture-name').title") == 'Large'
 
 
 def test_appending_the_same_picture_keeps_the_first_occurrence_mounted(page, reply_images):
