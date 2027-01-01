@@ -1,8 +1,9 @@
 //! Explicit AI task discovery (`extensions/task_turn.py`): build the discovery prompt, extract the
 //! last JSON code block from the assistant reply and derive the persisted state note.
 
+use crate::task_board::{TaskAddError, import_write_failure_note};
 use crate::tasks::TASK_STATUSES;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::Path;
 
 pub const DISCOVERY_BUSY: &str = "请等待当前对话空闲";
@@ -114,6 +115,75 @@ pub fn missing_sources_error(missing: &[String]) -> String {
     format!("没有可用的资料目录：{}", missing.join("；"))
 }
 
+/// Result of `finish_discovery` after the turn ended: one of the three persisted note forms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiscoveryOutcome {
+    Imported {
+        count: usize,
+    },
+    ImportWriteFailed {
+        saved: usize,
+        remaining: usize,
+        title: String,
+        error: String,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+impl DiscoveryOutcome {
+    pub fn note(&self) -> String {
+        match self {
+            Self::Imported { count } => discovery_import_note(*count),
+            Self::ImportWriteFailed { saved, remaining, title, error } => {
+                import_write_failure_note(*saved, *remaining, title, error)
+            }
+            Self::Failed { error } => discovery_import_failure(error),
+        }
+    }
+}
+
+/// `task_turn.finish_discovery`: skip when the session's root changed, require a replied/done
+/// turn, extract tasks, then import with discovery rules. `parse` and `import` are only invoked
+/// when the preceding guard passes; partial publication keeps its dedicated note.
+pub fn finish_discovery_plan<P, I>(
+    root_matches: bool,
+    status: Option<&str>,
+    parse: P,
+    import: I,
+) -> Option<DiscoveryOutcome>
+where
+    P: FnOnce() -> Result<Value, String>,
+    I: FnOnce(Value) -> Result<usize, TaskAddError>,
+{
+    if !root_matches {
+        return None;
+    }
+    if let Err(error) = discovery_status_guard(status) {
+        return Some(DiscoveryOutcome::Failed { error: error.to_string() });
+    }
+    let tasks = match parse() {
+        Ok(tasks) => tasks,
+        Err(error) => return Some(DiscoveryOutcome::Failed { error }),
+    };
+    Some(match import(tasks) {
+        Ok(count) => DiscoveryOutcome::Imported { count },
+        Err(TaskAddError::WriteFailed { saved, remaining, title, error, .. }) => {
+            DiscoveryOutcome::ImportWriteFailed { saved, remaining, title, error }
+        }
+        Err(error) => DiscoveryOutcome::Failed { error: error.message() },
+    })
+}
+
+/// State file written by `finish_discovery`: `{'root': str(root), 'message': note}`.
+pub fn discovery_state_payload(root: &Path, outcome: &DiscoveryOutcome) -> Value {
+    json!({
+        "root": root.to_string_lossy(),
+        "message": outcome.note(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +248,97 @@ mod tests {
         assert_eq!(
             missing_sources_error(&["docs".into(), "待办".into()]),
             "没有可用的资料目录：docs；待办"
+        );
+    }
+
+    #[test]
+    fn finish_discovery_plan_skips_changed_root_and_reports_notes() {
+        let mut parse_called = false;
+        let mut import_called = false;
+        let skipped = finish_discovery_plan(
+            false,
+            Some("replied"),
+            || {
+                parse_called = true;
+                Ok(json!({"tasks": []}))
+            },
+            |_| {
+                import_called = true;
+                Ok(0)
+            },
+        );
+        assert_eq!(skipped, None);
+        assert!(!parse_called && !import_called);
+
+        let mut parsed = false;
+        let incomplete = finish_discovery_plan(
+            true,
+            Some("interrupted"),
+            || {
+                parsed = true;
+                Ok(Value::Null)
+            },
+            |_| Ok(0),
+        );
+        assert_eq!(
+            incomplete,
+            Some(DiscoveryOutcome::Failed { error: DISCOVERY_INCOMPLETE.into() })
+        );
+        assert!(!parsed);
+
+        let parse_error = finish_discovery_plan(
+            true,
+            Some("done"),
+            || Err("bad json".into()),
+            |_| Ok(0),
+        );
+        assert_eq!(
+            parse_error.unwrap().note(),
+            "上次整理未导入 AI 结果：bad json"
+        );
+
+        let imported = finish_discovery_plan(
+            true,
+            Some("replied"),
+            || Ok(json!({"tasks": [{"title": "A"}, {"title": "B"}]})),
+            |tasks| Ok(tasks["tasks"].as_array().unwrap().len()),
+        )
+        .unwrap();
+        assert_eq!(imported, DiscoveryOutcome::Imported { count: 2 });
+        assert_eq!(imported.note(), "上次整理新增 2 项任务");
+
+        let partial = finish_discovery_plan(
+            true,
+            Some("done"),
+            || Ok(json!({"tasks": [{}, {}, {}]})),
+            |_| {
+                Err(TaskAddError::WriteFailed {
+                    saved: 1,
+                    remaining: 1,
+                    title: "Second".into(),
+                    error: "disk full".into(),
+                    discover: true,
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            partial.note(),
+            "上次整理新增 1 项，写入失败 1 项，未处理 1 项。失败任务「Second」：disk full"
+        );
+        assert!(!partial.note().contains("未导入 AI 结果"));
+
+        let invalid = finish_discovery_plan(
+            true,
+            Some("done"),
+            || Ok(json!({"tasks": []})),
+            |_| Err(TaskAddError::Message("需要任务数组".into())),
+        )
+        .unwrap();
+        assert_eq!(invalid.note(), "上次整理未导入 AI 结果：需要任务数组");
+        assert_eq!(
+            discovery_state_payload(Path::new("/work/.tasks"), &imported),
+            json!({"root": "/work/.tasks", "message": "上次整理新增 2 项任务"})
         );
     }
 }
