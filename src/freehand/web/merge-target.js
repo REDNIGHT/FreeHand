@@ -449,28 +449,28 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
             toast(unchangedTitle(pull) + route, null, 'done');
             return;
           }
-          // Never replace an unrelated dialog or ask for confirmation in another conversation.
-          if (view.session !== session || dialog.open) {
-            const open = view.session !== session ? [tr('Open'), guard(() => openSession(session))] : null;
-            const waiting = toast(source + tr('Waiting for your answer'), open);
-            while (view.session !== session || dialog.open) {
-              if (dialog.open) await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
-              else await new Promise(resolve => addEventListener('freehand-state', resolve, { once: true }));
+          if (!pull) {
+            // Never replace an unrelated dialog or ask for confirmation in another conversation.
+            if (view.session !== session || dialog.open) {
+              const open = view.session !== session ? [tr('Open'), guard(() => openSession(session))] : null;
+              const waiting = toast(source + tr('Waiting for your answer'), open);
+              while (view.session !== session || dialog.open) {
+                const target = dialog.open ? dialog : window;
+                const event = dialog.open ? 'close' : 'freehand-state';
+                await new Promise(resolve => target.addEventListener(event, resolve, { once: true }));
+              }
+              waiting.remove();
             }
-            waiting.remove();
-          }
-          if (here !== placeKey()) return;
-          const detail = pull
-            ? tr(check.total === 1 ? 'Pull $1 commit from $2' : 'Pull $1 commits from $2', check.total, remote)
-            : tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
+            if (here !== placeKey()) return;
+            const detail = tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
               check.total, local, remote);
-          const notice = pull ? `\n${tr('On conflict, ask AI in this chat to take over.')}` : '';
-          const url = s.vcs === 'hg' ? (pull ? plan.pullUrl : plan.url) : address;
-          const message = detail + (url ? `\n${url}` : '') + notice;
-          if (!await confirmDialog(pull ? tr('Pull?') : tr('Push?'), message, label) || here !== placeKey()) return;
+            const url = s.vcs === 'hg' ? plan.url : address;
+            const message = detail + (url ? `\n${url}` : '');
+            if (!await confirmDialog(tr('Push?'), message, label) || here !== placeKey()) return;
+          }
           remoteJobs.set(here, pull ? 'Pulling…' : 'Pushing…');
-          draw(state);
-          const result = await request(action, { plan, confirm: true, preview: check.preview });
+          if (here === placeKey()) draw(state);
+          const result = await request(action, { session, plan, confirm: true, preview: check.preview });
           if (!showHandoff(result, source)) {
             const count = tr(result.total === 1 ? ' ($1 commit)' : ' ($1 commits)', result.total);
             toast(`${pull ? tr('Pulled') : tr('Pushed')} · ${route}${count}`, null, 'done');
