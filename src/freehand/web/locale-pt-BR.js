@@ -1970,6 +1970,14 @@ export default {
     "Sugere a próxima mensagem após uma resposta. Aceite com Tab ou →. Não há envio automático. "
       + "Desativado por padrão.",
   "AI Cleanup": "Limpeza com IA",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Durante a execução, a IA faz commit em uma árvore temporária e mescla na original, mesmo com o "
+      + "commit automático da tarefa desativado.",
+  "Applies to all tasks in this flow.": "Aplica-se a todas as tarefas deste fluxo.",
+  "AI development in a separate worktree": "Desenvolvimento com IA em árvore de trabalho separada",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Peça à IA para trabalhar em uma árvore temporária, verificar as alterações, mesclá-las aqui e "
+      + "remover a árvore temporária.",
   "AI auto-commit": "Commit automático com IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Antes da entrega, a IA faz commit só das alterações desta tarefa, sem fazer push.",
@@ -2455,6 +2463,13 @@ export default {
   "Switching files will discard your edits.": "Trocar arquivos irá descartar as suas edições.",
   "Synchronized $1 changesets": "Conjuntos de alterações sincronizados: $1",
   "Task data": "Dados das tarefas",
+  "Task panel: $1 unfinished": "Painel de tarefas: $1 por concluir",
+  "No tasks to start.": "Não há tarefas para iniciar.",
+  "Add to the draft in “$1”": "Adicionar ao rascunho em “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Organize a seguinte tarefa:\n\nTítulo: $1\nPrioridade: $2\nID da tarefa: $3\nArquivo da tarefa: "
+      + "$4\n\nLeia os detalhes da tarefa e as notas do usuário e planeje o trabalho no fluxo atual.",
   "Task panel": "Tarefas",
   "Task saved": "Tarefa guardada",
   "Task source folders": "Pastas de origem da tarefa",
@@ -2594,6 +2609,8 @@ export default {
   "Queued for AI in the original conversation.": "Na fila da IA na conversa original.",
   "Sent to AI in the original conversation.": "Enviado à IA na conversa original.",
   "AI handoff failed: ": "Falha ao encaminhar à IA: ",
+  "Nothing to push: ": "Nada para enviar: ",
+  "Nothing to pull: ": "Nada para puxar: ",
   "Push successful: ": "Push concluído: ",
   "Pull successful: ": "Pull concluído: ",
   "Push failed: ": "Falha no push: ",

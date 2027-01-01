@@ -200,11 +200,15 @@
       if (sort === "created") return stamp(b.created_at) - stamp(a.created_at);
       if (sort === "time") return stamp(modified(b)) - stamp(modified(a));
       return (a.priority || "Z").localeCompare(b.priority || "Z")
-        || stamp(a.created_at) - stamp(b.created_at);
+        || stamp(a.created_at) - stamp(b.created_at)
+        // Tasks from a single import can be microseconds apart, below Date.parse's resolution.
+        || (a.created_at || "").localeCompare(b.created_at || "");
     }
     async function save(action, extra, source) {
       const current = data;
       const next = await request(action, extra);
+      // Other tasks may have changed since the last manual refresh of this list.
+      freehandWorkflow.panelTasksChanged(cwd);
       if (!live() || current !== data) return;
       const t = next.task, prior = cards.get(t.id);
       const index = data.tasks.findIndex(row => row.id === t.id);
@@ -427,6 +431,7 @@
         data = {...next, time: new Date().toLocaleTimeString()};
         cache = {sid, cwd, data};
         draw();
+        freehandWorkflow.panelTasksChanged(cwd, next.workflow);
       } finally {
         if (live()) body.inert = false;
       }

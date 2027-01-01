@@ -1959,6 +1959,14 @@ export default {
     "После ответа предлагается следующее сообщение. Нажмите Tab или → для принятия. Автоотправки нет. По "
       + "умолчанию выключено.",
   "AI Cleanup": "Очистка с ИИ",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "При выполнении ИИ делает коммит во временном дереве и сливает его с исходным, даже если автокоммит "
+      + "задачи отключён.",
+  "Applies to all tasks in this flow.": "Применяется ко всем задачам этого потока.",
+  "AI development in a separate worktree": "Разработка с ИИ в отдельном рабочем дереве",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Попросить ИИ работать во временном дереве, проверить изменения, влить их в текущее дерево и удалить "
+      + "временное.",
   "AI auto-commit": "Автоматический коммит с ИИ",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Перед сдачей ИИ коммитит только изменения этой задачи, без отправки.",
@@ -2445,6 +2453,13 @@ export default {
   "Switching files will discard your edits.": "Переход файлов отбросит ваши изменения.",
   "Synchronized $1 changesets": "Синхронизировано наборов изменений: $1",
   "Task data": "Данные задач",
+  "Task panel: $1 unfinished": "Панель задач: не завершено — $1",
+  "No tasks to start.": "Нет задач для запуска.",
+  "Add to the draft in “$1”": "Добавить в черновик в чате «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Распланируй следующую задачу:\n\nНазвание: $1\nПриоритет: $2\nНомер задачи: $3\nФайл задачи: "
+      + "$4\n\nПрочитай описание задачи и заметки пользователя, затем спланируй работу в текущем процессе.",
   "Task panel": "Задачи",
   "Task saved": "Сохранение задачи",
   "Task source folders": "Папки источника задачи",
@@ -2582,6 +2597,8 @@ export default {
   "Queued for AI in the original conversation.": "В очереди на обработку ИИ в исходной беседе.",
   "Sent to AI in the original conversation.": "Отправлено ИИ в исходной беседе.",
   "AI handoff failed: ": "Не удалось передать ИИ: ",
+  "Nothing to push: ": "Нет изменений для отправки: ",
+  "Nothing to pull: ": "Нет изменений для получения: ",
   "Push successful: ": "Изменения отправлены: ",
   "Pull successful: ": "Изменения получены: ",
   "Push failed: ": "Ошибка отправки изменений: ",

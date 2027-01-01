@@ -1973,6 +1973,14 @@ export default {
     "Po odpowiedzi pojawia się propozycja wiadomości. Tab lub → ją akceptuje. Bez automatycznej wysyłki. "
       + "Domyślnie wyłączone.",
   "AI Cleanup": "Czyszczenie z AI",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Podczas wykonywania zadania AI tworzy commit w tymczasowym drzewie i scala go z pierwotnym, nawet "
+      + "gdy automatyczne commity są wyłączone.",
+  "Applies to all tasks in this flow.": "Dotyczy wszystkich zadań w tym przepływie.",
+  "AI development in a separate worktree": "Rozwój z AI w osobnym drzewie roboczym",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Poproś AI o pracę w tymczasowym drzewie, sprawdzenie zmian, scalenie ich z bieżącym drzewem i "
+      + "usunięcie kopii.",
   "AI auto-commit": "Automatyczne commity z AI",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Przed oddaniem AI zatwierdza tylko zmiany z tego zadania, bez wysyłania ich.",
@@ -2456,6 +2464,14 @@ export default {
   "Switching files will discard your edits.": "Zmiana plików pozbawi cię poprawek.",
   "Synchronized $1 changesets": "Zsynchronizowane zestawy zmian: $1",
   "Task data": "Dane zadań",
+  "Task panel: $1 unfinished": "Panel zadań: do ukończenia: $1",
+  "No tasks to start.": "Brak zadań do rozpoczęcia.",
+  "Add to the draft in “$1”": "Dodaj do wersji roboczej w rozmowie „$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Zaplanuj następujące zadanie:\n\nTytuł: $1\nPriorytet: $2\nIdentyfikator zadania: $3\nPlik zadania: "
+      + "$4\n\nPrzeczytaj szczegóły zadania i notatki użytkownika, a następnie zaplanuj pracę w bieżącym "
+      + "przepływie.",
   "Task panel": "Zadania",
   "Task saved": "Zadanie zapisane",
   "Task source folders": "Foldery źródła zadań",
@@ -2592,6 +2608,8 @@ export default {
   "Queued for AI in the original conversation.": "Dodano do kolejki AI w pierwotnej rozmowie.",
   "Sent to AI in the original conversation.": "Wysłano do AI w pierwotnej rozmowie.",
   "AI handoff failed: ": "Nie udało się przekazać do AI: ",
+  "Nothing to push: ": "Brak zmian do wysłania: ",
+  "Nothing to pull: ": "Brak zmian do pobrania: ",
   "Push successful: ": "Wysłano zmiany: ",
   "Pull successful: ": "Pobrano zmiany: ",
   "Push failed: ": "Błąd wysyłania zmian: ",

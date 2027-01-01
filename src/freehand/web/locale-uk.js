@@ -1964,6 +1964,14 @@ export default {
     "Після відповіді пропонує наступне повідомлення. Tab або → приймає пропозицію. Без автоматичного "
       + "надсилання. Типово вимкнено.",
   "AI Cleanup": "Очищення з ШІ",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Під час виконання ШІ робить коміт у тимчасовому дереві та зливає його з початковим, навіть якщо "
+      + "автокоміт завдання вимкнено.",
+  "Applies to all tasks in this flow.": "Застосовується до всіх завдань цього потоку.",
+  "AI development in a separate worktree": "Розробка з ШІ в окремому робочому дереві",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Попросити ШІ працювати в тимчасовому дереві, перевірити зміни, злити їх із поточним деревом і "
+      + "видалити тимчасове.",
   "AI auto-commit": "Автоматичний коміт із ШІ",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Перед здачею ШІ комітить лише зміни цього завдання, без надсилання.",
@@ -2450,6 +2458,14 @@ export default {
   "Switching files will discard your edits.": "Перемикання файлів скасує ваші зміни.",
   "Synchronized $1 changesets": "Синхронізовано наборів змін: $1",
   "Task data": "Дані завдань",
+  "Task panel: $1 unfinished": "Панель завдань: не завершено — $1",
+  "No tasks to start.": "Немає завдань для запуску.",
+  "Add to the draft in “$1”": "Додати до чернетки в чаті «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Організуй роботу над цим завданням:\n\nНазва: $1\nПріоритет: $2\nІдентифікатор завдання: $3\nФайл "
+      + "завдання: $4\n\nПрочитай опис завдання й нотатки користувача та сплануй роботу в поточному робочому "
+      + "процесі.",
   "Task panel": "Завдання",
   "Task saved": "Застосоване завдання",
   "Task source folders": "Поширені папки",
@@ -2585,6 +2601,8 @@ export default {
   "Queued for AI in the original conversation.": "У черзі на обробку ШІ в початковій розмові.",
   "Sent to AI in the original conversation.": "Надіслано ШІ в початковій розмові.",
   "AI handoff failed: ": "Не вдалося передати ШІ: ",
+  "Nothing to push: ": "Немає змін для надсилання: ",
+  "Nothing to pull: ": "Немає змін для отримання: ",
   "Push successful: ": "Зміни надіслано: ",
   "Pull successful: ": "Зміни отримано: ",
   "Push failed: ": "Помилка надсилання змін: ",

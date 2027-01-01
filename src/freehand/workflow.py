@@ -32,7 +32,15 @@ ARCHIVE_BUSY = 'Wait for the conversation to finish or stop it before archiving.
 
 
 def task_state(row):
-    return {k: row[k] for k in ('stage', 'run', 'queued_at', 'stop', 'awaiting_reply', 'started_at') if k in row}
+    keys = ('stage', 'run', 'auto_commit', 'queued_at', 'stop', 'awaiting_reply', 'started_at')
+    return {k: row[k] for k in keys if k in row}
+
+
+def stage_state(row, stage):
+    state = dict(stage=stage, run=row['run'], queued_at=time.time() if stage == 'queued' else None)
+    if 'auto_commit' in row:
+        state['auto_commit'] = row['auto_commit']
+    return state
 
 
 def task_row(rows, sid):
@@ -71,6 +79,7 @@ def load_task(folder):
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
     require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
             and isinstance(state.get('run'), str) and state['run'].strip() and 'queued_at' in state
+            and isinstance(state.get('auto_commit', True), bool)
             and ('started_at' not in state or type(state['started_at']) in (int, float)),
             f'Invalid {FILE}: {folder.name}', 409)
     return task_state(state)
@@ -100,7 +109,7 @@ def set_archived(info, on, *, save_task=None):
             revoke(folder.name)
     # Clear scheduling state before making a restored conversation visible to advance().
     if state:
-        prep = dict(stage='prep', run=state['run'], queued_at=None)
+        prep = stage_state(state, 'prep')
         if save_task:
             save_task(prep)
         else:
@@ -238,7 +247,7 @@ def add(root, data):
         node = tree.empty_nodes[tree.created_id]
         node['title'] = target.name
         node['flow'] = dict(worktree=str(target), branch=branch, vcs=choices['vcs'], created=time.time(),
-                            held=False, order=[])
+                            held=False, order=[], aiWorktree=False)
 
     return {'id': conversation_tree.layout(projects=[path], edit=register).created_id}
 
@@ -382,6 +391,8 @@ class Workflow:
             row = task_row(rows, sid)
             stage = 'archive' if archived else 'pinned' if pin_time(tree, row) else row['stage']
             result = dict(flow=fid, title=node['title'], stage=stage, run=row['run'], queued_at=row['queued_at'])
+            result['auto_commit'] = row.get('auto_commit', True)
+            result['aiWorktree'] = node['flow'].get('aiWorktree') is True
             if stage == 'stopped':
                 result['stop'] = row.get('stop')
             if stage == 'queued':
@@ -511,7 +522,7 @@ class Workflow:
             if flow:
                 workflow_checkout.rebind_restored(source, info, cfg, flow, undo)
                 cfg['read_only'] = True
-                session._atomic_write_json(task, dict(stage='prep', run=state['run'], queued_at=None))
+                session._atomic_write_json(task, stage_state(state, 'prep'))
             else:
                 # Keep the message as history only; a new flow at the same path does not own it.
                 info.pop('tree_parent', None)
@@ -598,7 +609,7 @@ class Workflow:
             node['flow'] = self.update_flow(node['project'], fid, **changes)
             return
 
-        state = dict(stage=stage, run=row['run'], queued_at=time.time() if stage == 'queued' else None)
+        state = stage_state(row, stage)
         if stop:
             state['stop'] = stop
         c = self.hub.controller(sid)
@@ -738,7 +749,10 @@ class Workflow:
                 self.change(tree, fid, rows, row, 'running', held=False)
                 if not c.busy:
                     handoff = flow_handoff.snapshot(visible, sid, flow.get('last_execution'))
-                    c.send(RESUME if resuming else row['run'], unattended=True, flow_handoff=handoff)
+                    if node['flow'].get('aiWorktree') is True:
+                        handoff['aiWorktree'] = True
+                    c.send(RESUME if resuming else row['run'], unattended=True, flow_handoff=handoff,
+                           flow_auto_commit=row.get('auto_commit', True))
             except Exception as exc:
                 # A failed change already rolled back. Only undo a published dispatch that failed to send.
                 try:
@@ -904,13 +918,19 @@ class Workflow:
                 c.emit({'type': 'flags', 'state': c.state()})
         elif action == 'edit':
             require(not pin_time(tree, row), 'Pinned conversations do not run. 置顶对话不参与执行。', 409)
-            run = data.get('run')
-            require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
             c = self.hub.controller(sid)
             with c.lock:
                 state = load_task(c.dir)
                 require(state, STALE, 409)
-                self.save(c, dict(state, run=run.strip()))
+                if 'auto_commit' in data:
+                    require(state['stage'] != 'running', STALE, 409)
+                    require(isinstance(data['auto_commit'], bool), 'auto_commit must be true or false.')
+                    state['auto_commit'] = data['auto_commit']
+                else:
+                    run = data.get('run')
+                    require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
+                    state['run'] = run.strip()
+                self.save(c, state)
         elif action == 'move':
             anchor = data.get('anchor')
             require(not pin_time(tree, row) and not (isinstance(anchor, str)
@@ -979,6 +999,12 @@ class Workflow:
             return self.snapshot(path, refresh=True, current=data.get('session'))
         if action == 'options':
             return options(root)
+        if action == 'task-counts':
+            from freehand import task_panel
+            ids = data.get('flows')
+            require(isinstance(ids, list), STALE)
+            bindings = conversation_tree.flow_worktrees(path)
+            return {fid: task_panel.workflow_summary(Path(cwd)) for fid, cwd in bindings.items() if fid in ids}
         if action == 'versions':
             heads = data.get('heads')
             require(isinstance(heads, dict), STALE)
@@ -1007,7 +1033,11 @@ class Workflow:
             if action == 'preview':
                 return tree_delete.preview(self.hub, fid, flow=Path(flow['worktree']))
             result = {'ok': True}
-            if action == 'create':
+            if action == 'ai-worktree':
+                enabled = data.get('enabled')
+                require(isinstance(enabled, bool), 'enabled must be true or false.')
+                conversation_tree.update_flow(path, fid, ai_worktree=enabled)
+            elif action == 'create':
                 result = self.create(path, fid, flow, data)
             elif action == 'delete':
                 self.delete_flow(tree, fid, path, flow, data.get('confirmation'))

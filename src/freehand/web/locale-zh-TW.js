@@ -1719,6 +1719,12 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "回覆後顯示一條下一問建議。按 Tab、→ 或點選採用，不會自動傳送。預設關閉。",
   "AI Cleanup": "AI 清理",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "自動執行時，AI 會在暫存工作樹中提交並合併回來，即使任務未啟用「AI 自動提交」。",
+  "Applies to all tasks in this flow.": "此設定適用於此流程中的所有任務。",
+  "AI development in a separate worktree": "AI 獨立工作樹開發",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "讓 AI 在暫存工作樹中開發，驗證後合併回目前的工作樹並清理暫存工作樹。",
   "AI auto-commit": "AI 自動提交",
   "AI commits only the changes from this task before delivery, without pushing.": "AI 只在交付前提交本次任務的變更，不會推送。",
   "AI auto-merge": "AI 自動合併",
@@ -2172,6 +2178,12 @@ export default {
   "Switching files will discard your edits.": "切換檔案後將丟失本次編輯。",
   "Synchronized $1 changesets": "已同步 $1 個變更集",
   "Task data": "任務資料",
+  "Task panel: $1 unfinished": "任務面板：$1 項未完成",
+  "No tasks to start.": "目前沒有待開始的任務。",
+  "Add to the draft in “$1”": "加入「$1」的草稿",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "請安排以下任務：\n\n任務名稱：$1\n優先順序：$2\n任務編號：$3\n任務檔案：$4\n\n請閱讀任務詳情與使用者備註，再依目前的工作流程安排處理。",
   "Task panel": "任務面板",
   "Task saved": "任務已儲存",
   "Task source folders": "任務資料目錄",
@@ -2293,6 +2305,8 @@ export default {
   "Queued for AI in the original conversation.": "已在原對話中排隊等待 AI 處理。",
   "Sent to AI in the original conversation.": "已交給原對話的 AI 處理。",
   "AI handoff failed: ": "無法交給 AI 處理： ",
+  "Nothing to push: ": "無需推送： ",
+  "Nothing to pull: ": "無需拉取： ",
   "Push successful: ": "推送成功： ",
   "Pull successful: ": "拉取成功： ",
   "Push failed: ": "推送失敗： ",

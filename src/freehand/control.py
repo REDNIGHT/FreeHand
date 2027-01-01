@@ -179,6 +179,7 @@ class Controller:
         context_limits.fill_missing_window(self.agent.cfg, session.context_window)
         self.workflow_stage = (workflow.load_task(self.dir) or {}).get("stage")
         self.flow_handoff: dict | None = None
+        self.flow_auto_commit = False
         session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
@@ -737,7 +738,7 @@ class Controller:
 
     def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
              *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False,
-             flow_handoff: dict | None = None, draft_files: list | None = None) -> str:
+             flow_handoff: dict | None = None, flow_auto_commit: bool = False, draft_files: list | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -806,6 +807,7 @@ class Controller:
             self.agent.reset_cancel()
             self.stopping = False
             self.flow_handoff = flow_handoff
+            self.flow_auto_commit = flow_auto_commit
             self.last_turn = None  # A pause may arrive before the new worker starts.
             self.busy = True
             self.asked_at = time.time()
@@ -1145,7 +1147,7 @@ class Controller:
                 command = index.question(self.dir, len(index.turns) - 1).get("command", {})
             else:
                 command = _shown(asked).get("command", {})
-            suffix = turn_prompt.suffix(self, command=command)
+            prompt = turn_prompt.compose(self, command=command)
         except (OSError, ValueError, ControlError) as exc:
             self.flow_handoff = None
             self.emit({"type": "turn_end", "status": "error", "summary": str(exc)})
@@ -1237,7 +1239,7 @@ class Controller:
         status = ""
         try:
             self.agent.turn_recorded = recorded
-            self.agent.prompt = base_prompt + suffix
+            self.agent.prompt = prompt
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""

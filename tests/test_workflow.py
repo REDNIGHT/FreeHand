@@ -94,6 +94,11 @@ def test_create_board_and_flow(board):
     other = board.post('add', directory='test-flow', branch='side', **board.source)['id']
     main, side = board.flows()
     assert 'history' not in main
+    assert not main['aiWorktree'] and not side['aiWorktree']
+    board.post('ai-worktree', enabled='true', status=400)
+    board.post('ai-worktree', enabled=True, flow=other)
+    main, side = board.flows()
+    assert not main['aiWorktree'] and side['aiWorktree']
     versions = board.post('versions', heads={board.flow: None, other: None})
     assert versions[board.flow]['history'][0]['message'] == 'initial'
     assert side['id'] == other and side['branch'] == 'side'
@@ -363,10 +368,11 @@ def test_restore_deleted_queue_member_never_requeues_or_reorders(board):
         board.post('edit', id=sid, run=title)
         board.queue(sid)
     hub = board.client.hub
+    board.post('edit', id=b, auto_commit=False)
     workflow.queue_reply(hub.controller(b), pending=True)
     hub.remove(b)
     restore_from_trash(board, b)
-    assert board.task(b) == dict(stage='prep', run='B', queued_at=None)
+    assert board.task(b) == dict(stage='prep', run='B', queued_at=None, auto_commit=False)
     assert board.config(b)['read_only'] and not hub.controller(b).state()['workflow_locked']
     assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [a, c]
     board.post('start')
@@ -587,7 +593,10 @@ def test_restart_does_not_reuse_a_previous_reply(board):
     assert len(board.fake.requests) == 1
 
 
-def test_pause_and_manual_turn(board):
+@pytest.mark.parametrize('separate', [False, True])
+def test_pause_and_manual_turn(board, separate):
+    if separate:
+        board.post('ai-worktree', enabled=True)
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(5) and [say('slow')]
     a, b = board.create(), board.create()
@@ -614,10 +623,14 @@ def test_pause_and_manual_turn(board):
     wait_until(lambda: not c.busy)
     assert board.state()['held'] and len(board.fake.requests) == 2
     assert '<flow_handoff>' not in board.fake.requests[1]['instructions']
+    assert '<ai_worktree>' not in board.fake.requests[1]['instructions']
     board.post('start')
     wait_until(lambda: not board.state()['active'])
     assert [r['stage'] for r in board.state()['rows']] == ['done', 'done']
     assert len(board.fake.requests) == 4
+    for tag, enabled in [('<ai_worktree>', separate), ('<ai_commit>', not separate)]:
+        expected = [1, 0, 1, 1] if enabled else [0, 0, 0, 0]
+        assert [r['instructions'].count(tag) for r in board.fake.requests] == expected
     assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == '继续执行未完成的任务'
     assert execution_context(board.fake.requests[2])['next'] == dict(id=b, title='更新后的任务名')
     assert board.task(a)['run'] == '下一次排队的执行消息'
@@ -870,6 +883,7 @@ def test_resume_without_another_queued_task(board):
 
 @pytest.mark.parametrize('interrupt', [False, True])
 def test_resume_follows_the_current_manual_turn_without_resending(board, interrupt):
+    board.post('ai-worktree', enabled=True)
     a, b = board.create(), board.create()
     board.queue(a)
     board.queue(b)
@@ -889,6 +903,7 @@ def test_resume_follows_the_current_manual_turn_without_resending(board, interru
         board.post('start')
         assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
         assert controller.state()['workflow_locked'] and not controller.waiting
+        assert controller.flow_handoff is None and '<ai_worktree>' not in board.fake.requests[1]['instructions']
         board.post('edit', id=a, run='下次执行')
         board.post('move', id=a, stage='prep', status=409)
         assert board.state()['active'] and not board.state()['held']
@@ -1997,8 +2012,10 @@ def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch)
     board.post('edit', id=second, run='本对话执行消息')
     status, detail = info(second)
     assert status == 200 and detail == dict(flow=board.flow, title=board.state()['title'], stage='queued',
-                                             run='本对话执行消息', position=2,
+                                             run='本对话执行消息', position=2, auto_commit=True, aiWorktree=False,
                                              queued_at=board.task(second)['queued_at'])
+    board.post('ai-worktree', enabled=True)
+    assert info(first)[1]['aiWorktree'] and info(second)[1]['aiWorktree']
     board.post('move', id=first, stage='prep')
     assert info(second)[1]['position'] == 1 and 'position' not in info(first)[1]
     assert info(create(board.client))[0] == 409

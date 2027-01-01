@@ -99,10 +99,10 @@ window.freehandWorkflow = (() => {
       setState(data.state);
       refreshTask();
     }
-    lanes = data.flows;
-    if (lanes.length) refresh.before(addFlow);
+    if (data.flows.length) refresh.before(addFlow);
     else addFlow.remove();
-    paint();
+    const changed = applyUpdates(data.flows);
+    refreshCounts(manual ? lanes : changed);
     if (expanded === 'versions') await refreshVersions(lanes);
     if (ticket === request && lanes.some(f => f.watching)) {
       stream = new AbortController();
@@ -115,23 +115,78 @@ window.freehandWorkflow = (() => {
     for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
-  function applyUpdates(flows) {
+  function taskBadge(flow, summary = flow.taskSummary) {
+    flow.taskSummary = summary;
+    const {count, todo} = summary || {};
+    const manager = flow.rows.find(row => row.stage === 'pinned');
+    const badge = flow.badge ??= button('wf-todos raw', '');
+    badge.hidden = !count;
+    badge.disabled = !manager || !todo;
+    badge.textContent = count > 99 ? '99+' : String(count || '');
+    if (!count) return badge;
+    const hint = [tr('Task panel: $1 unfinished', count)];
+    if (!todo) hint.push(tr('No tasks to start.'));
+    else if (manager) {
+      hint.push(`${todo.priority || tr('Not set')} · ${todo.title}`, tr('Add to the draft in “$1”', name(manager)));
+    }
+    badge.title = hint.join('\n');
+    badge.setAttribute('aria-label', badge.title);
+    badge.onclick = badge.disabled ? null : guard(() => draftTask(flow, manager.id));
+    return badge;
+  }
+  async function draftTask(flow, sid) {
+    // The task may have started in another window since the badge was drawn.
+    const from = view.session;
+    if (!await refreshCounts([flow]) || from !== view.session || !path || !lanes.includes(flow)) return;
+    const todo = flow.taskSummary?.todo;
+    if (!todo || flow.rows.find(row => row.stage === 'pinned')?.id !== sid) return;
+    if (from === sid) await open(sid);
+    else await freehandTaskPanel.leave(() => open(sid));
+    if (view.session !== sid || !view.state?.workflow_pinned || input.disabled) return;
+    if (input.value.includes(todo.id)) return input.focus();
+    const draft = tr("Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\n"
+      + "Read the task details and user notes, then plan the work in the current workflow.",
+      todo.title, todo.priority || tr('Not set'), todo.id, `.tasks/active/${todo.filename}`);
+    setInput(input.value ? `${input.value}\n\n${draft}` : draft);
+    grow();
+    saveDrafts();
+  }
+  const refreshCounts = guard(async flows => {
+    if (!flows.length) return;
+    const pending = act('task-counts', {flows: flows.map(f => f.id)});
+    for (const f of flows) f.countRequest = pending;
+    const counts = await pending;
+    for (const f of flows) {
+      if (f.countRequest !== pending) continue;
+      f.countRequest = null;
+      taskBadge(f, counts[f.id] ?? null);
+    }
+    return true;
+  });
+  function panelTasksChanged(cwd, summary) {
+    const flow = path && lanes.find(f => f.worktree === cwd);
+    if (!flow) return;
+    if (summary === undefined) return refreshCounts([flow]);
+    flow.countRequest = null;
+    taskBadge(flow, summary);
+  }
+  function applyUpdates(flows, live = false) {
     // A peer may add or remove a lane while another one is executing.
     const previous = new Map(lanes.map(f => [f.id, f]));
-    const versionChanges = [];
+    const changed = [];
     lanes = flows.map(next => {
       const lane = previous.get(next.id);
       if (!lane) {
-        versionChanges.push(next);
+        changed.push(next);
         return next;
       }
-      if (next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
+      if (live && next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
       const running = lane.rows.find(r => r.stage === 'running');
-      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) versionChanges.push(lane);
+      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) changed.push(lane);
       return Object.assign(lane, next);
     });
     paint();
-    return versionChanges;
+    return changed;
   }
   async function watch(signal) {
     try {
@@ -143,8 +198,9 @@ window.freehandWorkflow = (() => {
         const lines = (buffer + chunk).split('\n');
         buffer = lines.pop();
         for (const line of lines) if (line) {
-          const versionChanges = applyUpdates(JSON.parse(line).flows);
-          if (expanded === 'versions' && versionChanges.length) await refreshVersions(versionChanges);
+          const changed = applyUpdates(JSON.parse(line).flows, true);
+          refreshCounts(changed);
+          if (expanded === 'versions' && changed.length) await refreshVersions(changed);
         }
       }
     } catch (err) { if (!signal.aborted) throw err; }
@@ -232,6 +288,9 @@ window.freehandWorkflow = (() => {
   }
   function tasksChanged({id, project, client: sender}) {
     if (id === view.session) refreshTask();
+    else if (!id && sender !== client && project === view.state?.project) {
+      document.querySelector('.wf-task')?.dispatchEvent(new Event('refresh'));
+    }
     if (project !== path || sender === client) return;
     if (!id && lanes.some(f => f.watching)) return;  // The running board already has a stream.
     return load(path);
@@ -550,8 +609,9 @@ window.freehandWorkflow = (() => {
     const top = el('div', 'wf-grid wf-top');
     top.append(el('span'));
     for (const lane of views) {
-      const header = el('div', 'wf-top-cell');
-      header.append(plus(lane.flow));
+      const header = el('div', lane.wide ? 'wf-top-cell wf-wide' : 'wf-top-cell');
+      const f = lane.flow;
+      header.append(plus(f), taskBadge(f));
       top.append(header);
     }
     track.append(top);
@@ -623,13 +683,44 @@ window.freehandWorkflow = (() => {
     guard(taskPanel)(body, sid, true);
   }
   addEventListener('freehand-state', syncComposer);
+  // A task owns auto-commit; the same flow switch can appear in either drawer.
+  const optionWrites = new Map();
+  let optionRevision = 0;
+  function showOption(owner, target) {
+    const {control, data, key} = target;
+    const pending = optionWrites.get(owner);
+    // Refreshes and drawer switches can replace both the control and the displayed snapshot.
+    if (pending) pending.target = target;
+    control.setAttribute('aria-checked', String(pending?.enabled ?? (data[key] === true)));
+    control.disabled = !!pending || data.stage === 'running';
+  }
+  async function saveOption(owner, target, enabled, write) {
+    const pending = {enabled, target};
+    optionWrites.set(owner, pending);
+    showOption(owner, target);
+    try {
+      await write(enabled);
+      const {data, key} = pending.target;
+      data[key] = enabled;
+      optionRevision++;
+    } finally {
+      optionWrites.delete(owner);
+      showOption(owner, pending.target);
+    }
+  }
+  async function setFlowWorktree(project, flow, enabled) {
+    await act('ai-worktree', {flow, enabled}, project);
+    const lane = path === project && lanes.find(item => item.id === flow);
+    if (lane) lane.aiWorktree = enabled;
+  }
   async function taskPanel(body, sid, inline = false) {
     const project = view.state.project;
     const fields = el('dl', 'project-info'), text = el('textarea', inline ? 'raw' : 'wf-message raw');
     if (inline) text.rows = 3;
     const title = el('span'), status = el('small', 'wf-save');
     status.setAttribute('role', 'status');
-    const heading = el('div', 'wf-heading');
+    const heading = el('div', 'wf-heading'), commit = el('div', 'wf-heading wf-auto-commit');
+    const worktree = el('div', 'wf-heading wf-auto-worktree');
     heading.append(title, status);
     const edit = edits.get(sid) || {version: 0};
     edits.set(sid, edit);
@@ -645,9 +736,11 @@ window.freehandWorkflow = (() => {
     }
     const field = (key, value, cls = '') => fields.append(el('dt', '', key), el('dd', 'raw ' + cls, value));
     async function update() {
-      const ticket = ++seq, version = edit.version;
+      const ticket = ++seq, version = edit.version, revision = optionRevision;
       const next = await api(`/api/sessions/${sid}/flow`);
       if (ticket !== seq || !body.isConnected || view.session !== sid) return;
+      // A response started before the save can still carry a new stage or queue position.
+      if (!inline && revision !== optionRevision) return update();
       data = next;
       text.readOnly = data.stage === 'pinned';
       if (!edit.dirty && !edit.saving && edit.version === version && edit.saved !== data.run) {
@@ -673,6 +766,19 @@ window.freehandWorkflow = (() => {
       if (data.queued_at) field(tr('Queued at'), new Date(data.queued_at * 1000).toLocaleString(dateLocale()));
       body.toggleAttribute('data-pinned', text.readOnly);
       if (text.readOnly) field(tr('Purpose'), tr('Manual chat only; not queued.'));
+      else {
+        option(commit, sid, 'auto_commit', tr('AI auto-commit'), enabled =>
+          act('edit', {id: sid, flow: data.flow, auto_commit: enabled}, project));
+        option(worktree, data.flow, 'aiWorktree', tr('AI development in a separate worktree'), enabled =>
+          setFlowWorktree(project, data.flow, enabled));
+        worktree.title = tr('Applies to all tasks in this flow.');
+      }
+    }
+    function option(row, owner, key, name, saveValue) {
+      const control = toggle(data[key], guard(enabled => saveOption(owner, target, enabled, saveValue)), name);
+      const target = {control, data, key};
+      showOption(owner, target);
+      row.replaceChildren(el('span', '', name), control);
     }
     async function save() {
       clearTimeout(edit.timer);
@@ -696,7 +802,7 @@ window.freehandWorkflow = (() => {
       edit.saved = run;
       edit.dirty = edit.value.trim() !== run;
       if (edit.dirty) return save();
-      report(tr('Saved'));
+      report('');
     }
     text.oninput = () => {
       edit.value = text.value;
@@ -712,7 +818,7 @@ window.freehandWorkflow = (() => {
     body.addEventListener('freehand-language', render);
     await update();
     if (inline) body.replaceChildren(heading, text);
-    else body.replaceChildren(fields, heading, text);
+    else body.replaceChildren(fields, commit, worktree, heading, text);
   }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);
@@ -723,12 +829,20 @@ window.freehandWorkflow = (() => {
     field(tr('Mainline'), main?.branch);
     if (f.problem) field(tr('Flow stopped'), f.problem);
     body.replaceChildren(el('h2', 'raw', f.title), details);
+    detail.option = {control: detail.toggle, data: f, key: 'aiWorktree'};
+    showOption(f.id, detail.option);
   }
   async function info(project, id, all) {
     // Board updates replace only the summary, not an active memory editor.
     const body = el('div'), panel = el('div', 'workbench project-panel wf-info');
+    const section = el('section', 'bot-panel wf-auto-worktree'), head = el('div', 'project-heading');
+    const title = tr('AI development in a separate worktree');
+    const toggle = freehandBotPanel.modeSwitch(title, false, false);
+    head.append(el('h3', '', title), toggle);
+    section.append(head, el('div', 'bot-hint',
+      tr('During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.')));
     panel.append(body);
-    detail = {path: project, id, body};
+    detail = {path: project, id, body, toggle};
     openDrawer('flowInfo', tr('Flow info'), [], [panel]);
     try {
       const data = all || (await api(url + query(project))).flows;
@@ -736,10 +850,15 @@ window.freehandWorkflow = (() => {
       const f = data.find(lane => lane.id === id);
       if (!f) return;
       describe(body, f, data);
+      toggle.onclick = guard(async () => {
+        const enabled = toggle.getAttribute('aria-checked') !== 'true';
+        await saveOption(id, detail.option, enabled, value => setFlowWorktree(project, id, value));
+      });
+      panel.append(section);
       await freehandBotPanel.flush(id);
       const memory = await act('memory', {flow: id, action: 'get'}, project);
       if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged};
+  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged, panelTasksChanged};
 })();

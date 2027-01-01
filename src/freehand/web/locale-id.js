@@ -1970,6 +1970,14 @@ export default {
     "Saran pesan setelah balasan. Tekan Tab atau → untuk menerima. Tidak dikirim otomatis. Nonaktif "
       + "secara default.",
   "AI Cleanup": "Pembersihan AI",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Saat dijalankan, AI melakukan commit di pohon kerja sementara dan menggabungkannya kembali meski "
+      + "commit otomatis tugas nonaktif.",
+  "Applies to all tasks in this flow.": "Berlaku untuk semua tugas dalam alur ini.",
+  "AI development in a separate worktree": "Pengembangan AI di pohon kerja terpisah",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Minta AI bekerja di pohon kerja sementara, memverifikasi hasilnya, menggabungkannya ke sini, lalu "
+      + "membersihkannya.",
   "AI auto-commit": "Commit otomatis AI",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Sebelum penyerahan, AI hanya membuat commit atas perubahan tugas ini, tanpa push.",
@@ -2456,6 +2464,13 @@ export default {
   "Switching files will discard your edits.": "Mengganti file akan membuang suntingan Anda.",
   "Synchronized $1 changesets": "Kumpulan perubahan tersinkron: $1",
   "Task data": "Data tugas",
+  "Task panel: $1 unfinished": "Panel tugas: $1 belum selesai",
+  "No tasks to start.": "Tidak ada tugas untuk dimulai.",
+  "Add to the draft in “$1”": "Tambahkan ke draf di “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Tolong atur tugas berikut:\n\nJudul: $1\nPrioritas: $2\nID tugas: $3\nFile tugas: $4\n\nBaca detail tugas "
+      + "dan catatan pengguna, lalu rencanakan pekerjaan dalam alur kerja saat ini.",
   "Task panel": "Tugas",
   "Task saved": "Tugas yang disimpan",
   "Task source folders": "Folder sumber tugas",
@@ -2592,6 +2607,8 @@ export default {
   "Queued for AI in the original conversation.": "Masuk antrean AI di percakapan asal.",
   "Sent to AI in the original conversation.": "Dikirim ke AI di percakapan asal.",
   "AI handoff failed: ": "Gagal meneruskan ke AI: ",
+  "Nothing to push: ": "Tidak ada yang perlu dikirim: ",
+  "Nothing to pull: ": "Tidak ada yang perlu ditarik: ",
   "Push successful: ": "Push berhasil: ",
   "Pull successful: ": "Pull berhasil: ",
   "Push failed: ": "Push gagal: ",

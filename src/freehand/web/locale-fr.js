@@ -2020,6 +2020,14 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Suggestion après une réponse. Tab ou → pour l’accepter. Aucun envoi automatique. Désactivé par défaut.",
   "AI Cleanup": "Nettoyage par IA",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Pendant l’exécution, l’IA crée un commit dans un arbre temporaire et le fusionne dans l’original, "
+      + "même si le commit automatique de la tâche est désactivé.",
+  "Applies to all tasks in this flow.": "S’applique à toutes les tâches de ce flux.",
+  "AI development in a separate worktree": "Développement IA dans un arbre de travail distinct",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Demander à l’IA de travailler dans une copie temporaire, de vérifier les modifications, de les "
+      + "fusionner ici et de supprimer la copie.",
   "AI auto-commit": "Commit automatique par IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Avant la livraison, l’IA ne valide que les modifications de cette tâche, sans les pousser.",
@@ -2513,6 +2521,14 @@ export default {
   "Switching files will discard your edits.": "Le changement de fichier éliminera vos modifications.",
   "Synchronized $1 changesets": "Jeux de modifications synchronisés : $1",
   "Task data": "Données des tâches",
+  "Task panel: $1 unfinished": "Panneau des tâches : $1 à terminer",
+  "No tasks to start.": "Aucune tâche à démarrer.",
+  "Add to the draft in “$1”": "Ajouter au brouillon de « $1 »",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Merci de planifier cette tâche :\n\nTitre : $1\nPriorité : $2\nIdentifiant de la tâche : $3\nFichier de "
+      + "la tâche : $4\n\nLis les détails de la tâche et les notes de l’utilisateur, puis organise le travail "
+      + "dans le flux actuel.",
   "Task panel": "Tâches",
   "Task saved": "Travail enregistré",
   "Task source folders": "Dossiers de source des tâches",
@@ -2657,6 +2673,8 @@ export default {
   "Queued for AI in the original conversation.": "En attente de traitement par l’IA dans la conversation d’origine.",
   "Sent to AI in the original conversation.": "Transmis à l’IA dans la conversation d’origine.",
   "AI handoff failed: ": "Échec du transfert à l’IA : ",
+  "Nothing to push: ": "Rien à envoyer : ",
+  "Nothing to pull: ": "Rien à récupérer : ",
   "Push successful: ": "Envoi réussi : ",
   "Pull successful: ": "Récupération réussie : ",
   "Push failed: ": "Échec de l’envoi : ",

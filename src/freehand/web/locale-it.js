@@ -2006,6 +2006,14 @@ export default {
     "Suggerisce il messaggio successivo. Tab o → per accettare. Nessun invio automatico. Disattivato per "
       + "default.",
   "AI Cleanup": "Pulizia con IA",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Durante l’esecuzione, l’IA esegue il commit in un albero temporaneo e lo integra in quello "
+      + "originale anche se il commit automatico è disattivato.",
+  "Applies to all tasks in this flow.": "Si applica a tutte le attività di questo flusso.",
+  "AI development in a separate worktree": "Sviluppo IA in un albero di lavoro separato",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Chiedi all’IA di lavorare in una copia temporanea, verificare le modifiche, integrarle qui ed "
+      + "eliminare la copia.",
   "AI auto-commit": "Commit automatico con IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Prima della consegna, l’IA esegue il commit delle sole modifiche di questa attività, senza push.",
@@ -2495,6 +2503,13 @@ export default {
   "Switching files will discard your edits.": "Cambiare file scarterà le tue modifiche.",
   "Synchronized $1 changesets": "Gruppi di modifiche sincronizzati: $1",
   "Task data": "Dati attività",
+  "Task panel: $1 unfinished": "Pannello attività: $1 da completare",
+  "No tasks to start.": "Nessuna attività da avviare.",
+  "Add to the draft in “$1”": "Aggiungi alla bozza in «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Organizza questa attività:\n\nTitolo: $1\nPriorità: $2\nID attività: $3\nFile attività: $4\n\nLeggi i "
+      + "dettagli e le note dell’utente, poi pianifica il lavoro nel flusso di lavoro corrente.",
   "Task panel": "Attività",
   "Task saved": "Operazione salvata",
   "Task source folders": "Cartelle sorgente attività",
@@ -2633,6 +2648,8 @@ export default {
   "Queued for AI in the original conversation.": "In coda per l’IA nella conversazione originale.",
   "Sent to AI in the original conversation.": "Inviato all’IA nella conversazione originale.",
   "AI handoff failed: ": "Trasferimento all’IA non riuscito: ",
+  "Nothing to push: ": "Nessun commit da inviare: ",
+  "Nothing to pull: ": "Nessun commit da recuperare: ",
   "Push successful: ": "Push riuscito: ",
   "Pull successful: ": "Pull riuscito: ",
   "Push failed: ": "Push non riuscito: ",

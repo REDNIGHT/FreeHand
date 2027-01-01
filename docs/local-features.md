@@ -82,6 +82,7 @@
 | F066 | 对话内静态大图缩略图缓存，点开查看原图 | `long-chat-dev` | 应用层 | 无 |
 | F067 | 项目右侧提交统计：今日、本周、本月及日、周趋势 | `FreeHand-项目unload` | 应用层 | 无 |
 | F068 | 对话分支菜单按检出授权 AI 自动提交 | `local-dev-分支` | 适配 | 无 |
+| F069 | 工作树菜单及流信息页授权 AI 独立工作树开发 | `FreeHand-Waterfall-01` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -137,7 +138,7 @@
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
-| F028、F037、F041、F065、F068 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
+| F028、F037、F041、F065、F068、F069 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待期间不回收控制器，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
@@ -147,6 +148,7 @@
 | F041 执行交接 | `workflow.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
 | F041 流记忆 | `extensions/flow_memory.py`、`workflow.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、移区、排序与控制本流 |
+| F041 资料 | `commands/flow_doc.py`、`extensions/turn_prompt.py` | 置顶管理对话按用户要求即时维护本流任务资料中的 Markdown |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 64 轮内查找合并多页后一次插入；保留按需工具预览、已加载内容和手动重试 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
@@ -196,6 +198,7 @@
 | F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
 | F067 | `commit_stats.py`、`workbench.py`、`web/commit-stats.js`、`web/project-panel.*` | 按需统计本地 Git/Hg 提交，可排除合并，不加载对话 |
 | F068 | `extensions/auto_commit.py`、`conversation_branch.py`、`web/checkout-bar.js` | `worktree.json` 保存当前检出授权 |
+| F069 | `extensions/auto_commit.py`、`conversation_branch.py`、`web/checkout-bar.js` | `worktree.json` 的 `aiWorktree` |
 | F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
 
 F066 原图权限与回复快照先于缩略图；缩略图只用于行内显示，不改发送、下载、框选坐标或原图预览。动图和 SVG 保持原流程。
@@ -228,6 +231,8 @@ F041 同一实例的流领取、运行和排队变更共用 `locks/flow-*.lock` 
 任务阶段或队序发布失败时尝试还原，无法还原则暂停运行。
 F041 普通面板各流独立居中执行区，置顶、准备和排队超出中线只下推本列；短列不随长列滚动，区名只跟第一列。
 选中流优先展开，其余从左往右按宽度展开，所有流均分余量。
+F041 每列顶部的加号旁显示本工作树任务面板的未完成数量，排除已完成和已取消任务，只读统计，不触发归档。
+有待开始任务和置顶对话时，点击数字把优先级最高、同级最早的待开始任务填入最上方置顶对话草稿，不重复追加、不发送。
 F041 左下版本按钮与归档互斥展开；按工作树展示最近 30 条提交、合并连线和提交详情，不与对话绑定。
 F041 每条流可将多个准备对话置顶用于管理。仅有置顶对话时在准备区上方显示，按最近置顶排序；可手动聊天，
 不参与排队。取消置顶回到准备，归档或删除后恢复不自动置顶。
@@ -248,6 +253,9 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
 `flow config` 不加选项时查询当前及待生效配置；只管理本流未置顶、未归档任务。修改只影响目标对话，
 进行中的回合结束后应用模型和压缩设置，执行消息用于下次执行。
+`flow doc` 列出项目设置中的任务资料目录；`flow doc 相对路径` 读取本流工作树内的 Markdown 正文和版本。
+`flow doc 相对路径 --write 版本` 从标准输入读入完整内容，`--write new` 仅新建。只有置顶管理对话可用。
+运行中也即时写入，不暂停、不排队、不暂存或提交；文件会出现在共享工作树中。配置变更撤销权限或版本不匹配时拒绝写入。
 空闲面板复用同项目对话的变更通知同步其他窗口和置顶命令的操作，切回窗口时刷新当前可见的流面板。
 F041 未置顶的准备任务在首条消息前可在输入框下编辑执行消息，与右栏自动同步；发送后只保留右栏入口。
 两处共用同一任务的未保存文本和写入顺序。多个窗口或置顶管理对话编辑同一任务时，以最后保存成功的执行消息为准。
@@ -282,6 +290,7 @@ F041 选中附有流的空节点或工作流底部流按钮，共用「流信息
 F012、F015 对话树和列表滚动时，文件夹项目行及其全宽顶部分割线吸附在可见分区标题下方，随本项目最后一行滚出。
 定位会话时避开吸顶标题；收起项目时标题留在原位。
 F012 同项目对话拖入输入框时与 F061 共用行内标签，按正文位置发送，服务端按项目复核 ID 并填入标题。
+F061 输入框和已发送消息中的引用点击后显示原文。图片按需预览并标出框选区域，无法读取时保留路径；对话显示完整标题，点「打开」再跳转。
 F061 在已发送的单条消息内选中包含引用的正文，按空格或右键「添加引用」可在光标处复用原标签，前后文字仍可编辑。
 保留对话 ID、完整引文、图片路径、框选坐标和帧信息。单击对话标签仍跳转，只选普通文字仍创建文字引用。
 标签不展开对话全文，保留草稿、撤回、点击跳转及 F038 等待状态。
@@ -516,18 +525,34 @@ Hg 对话和底栏优先使用当前可信 Share 自己的 `[paths]`，没有独
 `mainline_push.py` 仅点击后联网，确认后复核目标和版本。Git 徽标读取本地跟踪记录，推送目标和拉取上游分别解析。
 Hg 优先推至 default-push、从 default 拉取，限指定版本或当前命名分支及必要祖先，不发布其他分支头或移动远端书签。
 主线菜单的拉取仅快进干净工作目录，保留分支和活动书签；原 Hg 远端面板拉取仍只下载，不更新工作目录。
-确认推拉后切换对话不中断执行，原对话底栏显示进度并防止重复操作，完成后全局提示分支、远端和结果。
+点击推拉后立即关闭菜单，原对话底栏显示检查进度并防止重复操作。切换对话不打断检查，有提交时回到原对话确认。
+确认后切换对话不中断执行，完成后全局提示分支、远端和结果。
 推拉成功、确认后失败或交接 AI 时，发起对话时间线按手动合并样式保留一条回执，重开可见。
 仅实际推拉成功时向原对话模型历史追加一次工作区事件，包含操作、分支、书签、远端名称和提交数，不含地址。
 事件随下次请求发送，不启动回合，不计为用户提问。
-普通预览、取消确认或已同步不记录。回归：`test_web_merge_target.py`、`test_web_hg_merge_target.py`。
+已同步时显示无需推拉的零提交回执和全局提示，不写模型历史。其余普通预览、取消确认不记录。
+回归：`test_web_merge_target.py`、`test_web_hg_merge_target.py`。
 推送遇到远端待整合提交、确认拉取遇到分叉或 Hg 多头时交给发起操作的对话。权限、网络、占用、未提交修改等不交接。
 不自动提交、强推或交给 AI 重试推送，整合完仍需用户重新确认。测试见 `test_mainline_push.py`。
 菜单首项「无主线」按对话记住取消选择，隐藏两个合并按钮与「AI 自动合并」。
 F068 底栏「分支」菜单的「AI 自动提交」默认关闭、每对话独立，与「AI 自动合并」分开；开启时显示星标。
 后续回合复核当前工作树、分支与 Hg 活动书签，仅为匹配的可写回合追加内置 `/commit` 规则。
+右侧「流」分页并列显示两个开关，执行中不可改，置顶对话不显示。「AI 自动提交」按任务保存在 `waterfall.json`，默认开启。
+「AI 独立工作树开发」和「流信息」页共用同一个流级设置，悬停说明作用范围。
+自动执行或续跑新发起的可写回合按此开关决定是否临时授权并显示星标，不改写底栏分支设置。
+回合结束或中断后恢复原设置。暂停后手动聊天或接续已在处理的手动回合时，不追加临时授权。
 AI 只提交本轮开发的改动，不推送、不自动合并。与自动合并同开时先提交再合入，不重复提交。
 只读、显式 `/commit` 或 `/merge` 回合不追加自动提交规则；关闭时不为此功能读取版本库。
+
+F069 普通对话的「AI 独立工作树开发」自带临时工作树内的提交与合回授权，不依赖或改变「AI 自动提交」开关。
+独立工作树默认关闭，开启后工作树按钮显示星标。仅用每轮指令让 AI 为已授权的开发任务
+创建临时 Git 工作树或独立 Hg 本地克隆，在其中验证并提交，合回原工作树后仅清理本轮临时副本与已合入的临时分支。
+不改变对话绑定；失败保留现场。与 F068 共用一次提交指令；另有 F028 授权时合回原工作树后再从原处交付主线。
+只读及显式 `/worktree`、`/commit`、`/merge` 不追加临时工作树指令。不在后台创建、合并或删除。
+「流信息」页的同名开关按流保存到 `conversation-tree.json` 的 `flow.aiWorktree`，默认关闭。仅在自动执行或续跑
+新发起的可写回合临时生效并显示工作树星标；结束、中断或暂停后失效，流开关本身不变。不继承或更改对话授权。
+执行期间更改开关从下次派发生效。置顶、手动聊天和接续已有手动回合不生效。
+流级「AI 独立工作树开发」与任务级「AI 自动提交」互不联动。独立开发包含临时工作树内的提交和合回，不改任务开关。
 
 F028 Git 提交复核会话绑定、仓库根、分支和提交；推送同时复核目标地址，不能跟随同名远端改址。
 删除已选远端后 `branch.<name>.freehandRemote=none` 表示待重新选择；不自动改投其他远端。
@@ -805,7 +830,8 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |
 | F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 | F067 | `test_commit_stats.py`、`test_web_project_panel.py` |
-| F068 | `test_ai_commit.py`、`test_web_checkout_menus.py` |
+| F068 | `test_ai_commit.py`、`test_web_checkout_menus.py`、`test_workflow.py`、`test_web_workflow.py` |
+| F069 | `test_ai_commit.py`、`test_web_checkout_menus.py`、`test_workflow.py`、`test_web_workflow.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

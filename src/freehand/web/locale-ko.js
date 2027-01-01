@@ -1781,6 +1781,12 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "답변 후 다음 메시지를 제안합니다. Tab 또는 →로 수락하며 자동 전송되지 않습니다. 기본값은 꺼짐입니다.",
   "AI Cleanup": "AI 정리",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "작업의 자동 커밋이 꺼져 있어도 실행 시 AI가 임시 작업 트리에서 커밋한 후 원래 작업 트리로 병합합니다.",
+  "Applies to all tasks in this flow.": "이 흐름의 모든 작업에 적용됩니다.",
+  "AI development in a separate worktree": "별도 작업 트리에서 AI 개발",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "AI가 임시 작업 트리에서 작업하고 검증한 뒤 현재 작업 트리로 병합하고 임시 작업 트리를 정리하도록 합니다.",
   "AI auto-commit": "AI 자동 커밋",
   "AI commits only the changes from this task before delivery, without pushing.":
     "AI는 전달 전에 이 작업의 변경 사항만 커밋하며 푸시하지 않습니다.",
@@ -2243,6 +2249,13 @@ export default {
   "Switching files will discard your edits.": "파일을 변경하면 편집이 삭제됩니다.",
   "Synchronized $1 changesets": "동기화된 변경 세트: $1",
   "Task data": "작업 데이터",
+  "Task panel: $1 unfinished": "작업 패널: 미완료 $1개",
+  "No tasks to start.": "시작할 작업이 없습니다.",
+  "Add to the draft in “$1”": "‘$1’의 초안에 추가",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "다음 작업을 배정해 주세요.\n\n작업 이름: $1\n우선순위: $2\n작업 ID: $3\n작업 파일: $4\n\n작업 세부 정보와 사용자 메모를 읽고 현재 워크플로에 맞게 작업을 계획해 "
+      + "주세요.",
   "Task panel": "작업",
   "Task saved": "작업 저장",
   "Task source folders": "작업 소스 폴더",
@@ -2367,6 +2380,8 @@ export default {
   "Queued for AI in the original conversation.": "원래 대화에서 AI 처리 대기열에 추가했습니다.",
   "Sent to AI in the original conversation.": "원래 대화의 AI에 보냈습니다.",
   "AI handoff failed: ": "AI 인계 실패: ",
+  "Nothing to push: ": "푸시할 커밋 없음: ",
+  "Nothing to pull: ": "풀할 커밋 없음: ",
   "Push successful: ": "푸시 성공: ",
   "Pull successful: ": "가져오기 성공: ",
   "Push failed: ": "푸시 실패: ",

@@ -29,8 +29,14 @@
 .text .command-chip, .queue-body .command-chip { padding: 1px 5px; vertical-align: text-bottom; }
 
 .quote-chip { color: var(--accent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 12%, transparent);
-  cursor: help; padding: 1px 4px; overflow-wrap: anywhere; }
-#command-marks .quote-chip { pointer-events: auto; cursor: pointer; color: transparent; padding: 0; }
+  cursor: pointer; padding: 1px 4px; overflow-wrap: anywhere; }
+.quote-chip[role="button"] { display: inline-flex; max-width: 100%; }
+#command-marks .quote-chip { pointer-events: auto; color: transparent; padding: 0; }
 #command-marks .quote-chip:hover { background: color-mix(in srgb, var(--accent) 23%, transparent); }
 .pop.draft-quote-detail { min-width: 0; max-width: min(440px, 100vw - 16px); padding: 10px 14px;
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; line-height: 1.55; }
+.draft-quote-detail .quote-open { margin-top: 8px; color: var(--accent); justify-content: space-between; }
+.draft-quote-detail:has(.quote-picture) { width: 400px; }
+.quote-picture { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 8px; overflow: hidden;
+  border-radius: 6px; color: var(--muted); }
+.quote-picture img { display: block; max-width: 100%; max-height: min(190px, 30vh); }

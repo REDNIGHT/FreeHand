@@ -2001,6 +2001,13 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Vorschlag nach einer Antwort. Mit Tab oder → übernehmen. Kein automatischer Versand. Standardmäßig aus.",
   "AI Cleanup": "KI-Bereinigung",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Die KI führt bei der Ausführung Commits im temporären Arbeitsbaum aus und führt sie zurück, auch "
+      + "wenn automatische Commits für die Aufgabe aus sind.",
+  "Applies to all tasks in this flow.": "Gilt für alle Aufgaben in diesem Workflow.",
+  "AI development in a separate worktree": "KI-Entwicklung im separaten Arbeitsbaum",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Die KI soll in einem temporären Arbeitsbaum arbeiten, nach Prüfung hierher zusammenführen und aufräumen.",
   "AI auto-commit": "Automatische Commits mit KI",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Die KI committet vor der Übergabe nur Änderungen dieser Aufgabe, ohne Push.",
@@ -2498,6 +2505,13 @@ export default {
   "Switching files will discard your edits.": "Wenn Sie Dateien wechseln, werden Ihre Bearbeitungen verworfen.",
   "Synchronized $1 changesets": "Synchronisierte Changesets: $1",
   "Task data": "Aufgabendaten",
+  "Task panel: $1 unfinished": "Aufgabenbereich: $1 offen",
+  "No tasks to start.": "Keine Aufgaben zum Starten.",
+  "Add to the draft in “$1”": "Zum Entwurf in „$1“ hinzufügen",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Bitte plane folgende Aufgabe ein:\n\nTitel: $1\nPriorität: $2\nAufgaben-ID: $3\nAufgabendatei: $4\n\nLies "
+      + "die Aufgabendetails und die Notizen des Benutzers und plane die Arbeit im aktuellen Workflow.",
   "Task panel": "Aufgaben",
   "Task saved": "Aufgabe gespeichert",
   "Task source folders": "Taskschlüsselordner",
@@ -2642,6 +2656,8 @@ export default {
   "Queued for AI in the original conversation.": "In der ursprünglichen Unterhaltung für die KI eingereiht.",
   "Sent to AI in the original conversation.": "In der ursprünglichen Unterhaltung an die KI gesendet.",
   "AI handoff failed: ": "Übergabe an die KI fehlgeschlagen: ",
+  "Nothing to push: ": "Nichts zu pushen: ",
+  "Nothing to pull: ": "Nichts abzurufen: ",
   "Push successful: ": "Push erfolgreich: ",
   "Pull successful: ": "Pull erfolgreich: ",
   "Push failed: ": "Push fehlgeschlagen: ",

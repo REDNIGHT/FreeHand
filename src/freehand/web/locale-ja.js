@@ -1776,6 +1776,12 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "返信後に次の質問を提案します。Tab または → で採用。自動送信はしません。既定ではオフです。",
   "AI Cleanup": "AI クリーンアップ",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "タスクの自動コミットがオフでも、実行時に AI が一時ワークツリーでコミットし、元のワークツリーにマージします。",
+  "Applies to all tasks in this flow.": "このフローのすべてのタスクに適用されます。",
+  "AI development in a separate worktree": "独立したワークツリーで AI 開発",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "AI に一時ワークツリーで作業させ、検証後に現在のワークツリーへマージし、一時ワークツリーを削除させます。",
   "AI auto-commit": "AI 自動コミット",
   "AI commits only the changes from this task before delivery, without pushing.": "AI は提出前にこのタスクの変更だけをコミットし、プッシュしません。",
   "AI auto-merge": "AI 自動マージ",
@@ -2237,6 +2243,12 @@ export default {
   "Switching files will discard your edits.": "ファイルを切り替えると編集中の内容は失われます。",
   "Synchronized $1 changesets": "同期した変更セット：$1",
   "Task data": "タスクデータ",
+  "Task panel: $1 unfinished": "タスクパネル：未完了 $1 件",
+  "No tasks to start.": "未着手のタスクはありません。",
+  "Add to the draft in “$1”": "「$1」の下書きに追加",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "次のタスクを手配してください。\n\nタスク名：$1\n優先度：$2\nタスク ID：$3\nタスクファイル：$4\n\nタスクの詳細とユーザーのメモを読み、現在のワークフローに合わせて作業を計画してください。",
   "Task panel": "タスク",
   "Task saved": "タスクを保存しました",
   "Task source folders": "タスクの参照元フォルダー",
@@ -2361,6 +2373,8 @@ export default {
   "Queued for AI in the original conversation.": "元の会話で AI の処理待ちです。",
   "Sent to AI in the original conversation.": "元の会話の AI に送信しました。",
   "AI handoff failed: ": "AI への引き継ぎに失敗しました： ",
+  "Nothing to push: ": "プッシュは不要です： ",
+  "Nothing to pull: ": "プルは不要です： ",
   "Push successful: ": "プッシュ成功： ",
   "Pull successful: ": "プル成功： ",
   "Push failed: ": "プッシュ失敗： ",

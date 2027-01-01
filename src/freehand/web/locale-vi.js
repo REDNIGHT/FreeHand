@@ -1948,6 +1948,13 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Gợi ý tin nhắn sau câu trả lời. Nhấn Tab hoặc → để chấp nhận. Không tự gửi. Mặc định tắt.",
   "AI Cleanup": "Dọn dẹp bằng AI",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Khi chạy, AI thực hiện commit trong cây làm việc tạm rồi hợp nhất vào cây gốc, ngay cả khi tác vụ "
+      + "đã tắt tự động commit.",
+  "Applies to all tasks in this flow.": "Áp dụng cho tất cả tác vụ trong luồng này.",
+  "AI development in a separate worktree": "Phát triển bằng AI trong cây làm việc riêng",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Yêu cầu AI làm việc trong cây tạm, kiểm tra thay đổi, hợp nhất vào cây hiện tại rồi dọn dẹp cây tạm.",
   "AI auto-commit": "AI tự động tạo commit",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Trước khi bàn giao, AI chỉ commit thay đổi của tác vụ này và không đẩy lên máy chủ.",
@@ -2438,6 +2445,13 @@ export default {
   "Switching files will discard your edits.": "Chuyển đổi tệp sẽ loại bỏ các chỉnh sửa của bạn.",
   "Synchronized $1 changesets": "Số bộ thay đổi đã đồng bộ: $1",
   "Task data": "Dữ liệu tác vụ",
+  "Task panel: $1 unfinished": "Bảng nhiệm vụ: $1 chưa hoàn thành",
+  "No tasks to start.": "Không có nhiệm vụ nào để bắt đầu.",
+  "Add to the draft in “$1”": "Thêm vào bản nháp trong “$1”",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Hãy sắp xếp nhiệm vụ sau:\n\nTên nhiệm vụ: $1\nĐộ ưu tiên: $2\nMã nhiệm vụ: $3\nTệp nhiệm vụ: $4\n\nĐọc "
+      + "chi tiết nhiệm vụ và ghi chú của người dùng, sau đó lên kế hoạch theo quy trình hiện tại.",
   "Task panel": "Tác vụ",
   "Task saved": "Nhiệm vụ được lưu",
   "Task source folders": "Các thư mục nguồn nhiệm vụ",
@@ -2575,6 +2589,8 @@ export default {
   "Queued for AI in the original conversation.": "Đã xếp hàng chờ AI xử lý trong cuộc trò chuyện ban đầu.",
   "Sent to AI in the original conversation.": "Đã gửi cho AI trong cuộc trò chuyện ban đầu.",
   "AI handoff failed: ": "Không thể chuyển cho AI: ",
+  "Nothing to push: ": "Không có gì để đẩy lên: ",
+  "Nothing to pull: ": "Không có gì để kéo về: ",
   "Push successful: ": "Đẩy thành công: ",
   "Pull successful: ": "Kéo thành công: ",
   "Push failed: ": "Đẩy thất bại: ",

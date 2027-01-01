@@ -152,12 +152,12 @@
     }
   }
   let refreshTimer;
-  async function refresh({ pr = true, overview, initial = false } = {}) {
+  async function refresh({ pr = true, overview, initial = false, composerOnly = false } = {}) {
     if (!overview) clearTimeout(refreshTimer);
     if (view.projectView) return;
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
-    const panel = !overview && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
+    const panel = !overview && !composerOnly && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
     const localView = tab === "Branches";
     const current = () => id === summaryReq && key === placeKey() && (!overview || overview());
     const showing = () => panel && panel === checkout() && tab === panel.tab;
@@ -771,10 +771,12 @@
         else void refresh({ initial: true });
       }
       terminal.sessionChanged();
-    } else if (wasBusy && !busy) {
-      // A turn can remove worktrees; leave the visible snapshot alone until a manual refresh.
-      if (checkout()?.tab === "Worktrees") void checkBranch();
-      else soon();
+    } else if (busy !== wasBusy) {
+      // Refresh the flow's temporary commit mark without reloading a visible worktree snapshot.
+      const worktrees = checkout()?.tab === "Worktrees";
+      if (view.state?.workflow_stage === "running" && (busy || worktrees)) void refresh({ composerOnly: true });
+      else if (!busy && worktrees) void checkBranch();
+      else if (!busy) soon();
     }
     wasBusy = busy;
     drawHeader();

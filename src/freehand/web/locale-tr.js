@@ -1951,6 +1951,14 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Yanıt sonrası mesaj önerir. Tab veya → ile kabul edilir. Otomatik gönderilmez. Varsayılan olarak kapalı.",
   "AI Cleanup": "YZ ile temizle",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "Görevin otomatik commit ayarı kapalı olsa bile yapay zekâ geçici çalışma ağacında commit yapıp asıl "
+      + "ağaçla birleştirir.",
+  "Applies to all tasks in this flow.": "Bu akıştaki tüm görevler için geçerlidir.",
+  "AI development in a separate worktree": "Ayrı çalışma ağacında yapay zekâ ile geliştirme",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Yapay zekâdan geçici bir çalışma ağacında çalışmasını, değişiklikleri doğrulayıp buraya "
+      + "birleştirmesini ve geçici ağacı silmesini isteyin.",
   "AI auto-commit": "Yapay zekâ ile otomatik commit",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Yapay zekâ teslimden önce yalnızca bu görevin değişikliklerini commit eder, push yapmaz.",
@@ -2433,6 +2441,13 @@ export default {
   "Switching files will discard your edits.": "Dosyaları değiştirmek düzenlemelerinizi atmak anlamına gelir.",
   "Synchronized $1 changesets": "Eşitlenen değişiklik kümeleri: $1",
   "Task data": "Görev verileri",
+  "Task panel: $1 unfinished": "Görev paneli: $1 tamamlanmamış görev",
+  "No tasks to start.": "Başlatılacak görev yok.",
+  "Add to the draft in “$1”": "“$1” sohbetindeki taslağa ekle",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Lütfen şu görevi planla:\n\nBaşlık: $1\nÖncelik: $2\nGörev kimliği: $3\nGörev dosyası: $4\n\nGörev "
+      + "ayrıntılarını ve kullanıcı notlarını oku, ardından işi mevcut iş akışına göre planla.",
   "Task panel": "Görevler",
   "Task saved": "Görev kaydedildi",
   "Task source folders": "Görev kaynağı klasörleri",
@@ -2568,6 +2583,8 @@ export default {
   "Queued for AI in the original conversation.": "İlk sohbette YZ için kuyruğa alındı.",
   "Sent to AI in the original conversation.": "İlk sohbette YZ’ye gönderildi.",
   "AI handoff failed: ": "YZ’ye aktarılamadı: ",
+  "Nothing to push: ": "Gönderilecek değişiklik yok: ",
+  "Nothing to pull: ": "Alınacak değişiklik yok: ",
   "Push successful: ": "Gönderme başarılı: ",
   "Pull successful: ": "Çekme başarılı: ",
   "Push failed: ": "Gönderme başarısız: ",

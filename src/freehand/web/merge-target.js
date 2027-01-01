@@ -54,11 +54,17 @@ function mergeSuccessNote(merge) {
   return checkoutReceipt('ok merge-success', freehandI18n.tr('Merge successful: '), from, '→', to);
 }
 
+function unchangedTitle(pull) {
+  const { tr } = freehandI18n;
+  return (pull ? tr('Nothing to pull: ') : tr('Nothing to push: ')).replace(/： $/, '：');
+}
+
 function remoteResultNote({ action, status, local, remote, total }) {
   const { tr } = freehandI18n;
   const pull = action === 'pull', arrow = pull ? '←' : '→';
-  if (status === 'ok') {
-    const title = pull ? tr('Pull successful: ') : tr('Push successful: ');
+  if (status === 'ok' || status === 'unchanged') {
+    const title = status === 'unchanged' ? unchangedTitle(pull)
+      : pull ? tr('Pull successful: ') : tr('Push successful: ');
     const count = tr(total === 1 ? ' ($1 commit)' : ' ($1 commits)', total);
     return checkoutReceipt('ok remote-result', title, local, arrow, remote, count);
   }
@@ -432,27 +438,28 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       control.title = [title, address, tr('On conflict, ask AI in this chat to take over.')].filter(Boolean).join('\n');
       control.onclick = guard(async () => {
         if (here !== placeKey() || anchor.disabled) return;
-        const nodes = [...control.childNodes];
-        control.disabled = true;
-        control.textContent = tr('Checking connection…');
+        const session = view.session;
+        closeMenus();
         remoteJobs.set(here, 'Checking connection…');
         draw(state);
         try {
           const check = await request(`${action}-preview`, { plan, confirm: true });
-          if (showHandoff(check, source)) {
-            if (here === placeKey() && row.isConnected) closeMenus();
-            return;
-          }
-          if (here !== placeKey() || !row.isConnected) return;
+          if (showHandoff(check, source)) return;
           if (check.total === 0) {
-            delete control.dataset.count;
-            const status = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
-            control.replaceChildren(icon('cloud'), el('span', '', status));
-            control.setAttribute('aria-label', control.textContent);
-            control.title = [status, address].filter(Boolean).join('\n');
+            toast(unchangedTitle(pull) + route, null, 'done');
             return;
           }
-          closeMenus();
+          // Never replace an unrelated dialog or ask for confirmation in another conversation.
+          if (view.session !== session || dialog.open) {
+            const open = view.session !== session ? [tr('Open'), guard(() => openSession(session))] : null;
+            const waiting = toast(source + tr('Waiting for your answer'), open);
+            while (view.session !== session || dialog.open) {
+              if (dialog.open) await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+              else await new Promise(resolve => addEventListener('freehand-state', resolve, { once: true }));
+            }
+            waiting.remove();
+          }
+          if (here !== placeKey()) return;
           const detail = pull
             ? tr(check.total === 1 ? 'Pull $1 commit from $2' : 'Pull $1 commits from $2', check.total, remote)
             : tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
@@ -470,8 +477,6 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           }
           if (here === placeKey()) refresh({ pr: false });
         } catch (err) {
-          control.replaceChildren(...nodes);
-          control.disabled = false;
           toast(source + err.message);
         } finally {
           remoteJobs.delete(here);

@@ -1704,6 +1704,12 @@
     "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
       "回复后显示一条下一问建议。按 Tab、→ 或点击采用，不会自动发送。默认关闭。",
     "AI Cleanup": "AI清理",
+    "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+      "自动执行时，AI 在临时工作树中提交并合回，即使任务未开启「AI 自动提交」。",
+    "Applies to all tasks in this flow.": "此设置对本流的所有任务生效。",
+    "AI development in a separate worktree": "AI 独立工作树开发",
+    "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+      "让 AI 在临时工作树中开发，验证后合回当前工作树并清理临时工作树。",
     "AI auto-commit": "AI 自动提交",
     "AI commits only the changes from this task before delivery, without pushing.": "AI 只在交付前提交本次任务的改动，不推送。",
     "AI auto-merge": "AI 自动合并",
@@ -1950,6 +1956,8 @@
     "Merge in progress. Wait for it to finish before sending.": "正在合并，请等待合并完成后再发送。",
     "Merge into current branch?": "合并到当前分支？",
     "Merge successful: ": "合并成功： ",
+    "Nothing to push: ": "无需推送： ",
+    "Nothing to pull: ": "无需拉取： ",
     "Push successful: ": "推送成功： ",
     "Pull successful: ": "拉取成功： ",
     "Push failed: ": "推送失败： ",
@@ -2167,6 +2175,12 @@
     "Switching files will discard your edits.": "切换文件后将丢失本次编辑。",
     "Synchronized $1 changesets": "已同步 $1 个变更集",
     "Task data": "任务数据",
+    "Task panel: $1 unfinished": "任务面板：$1 项未完成",
+    "No tasks to start.": "暂无待开始任务。",
+    "Add to the draft in “$1”": "添加到「$1」的草稿",
+    ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+      + "and user notes, then plan the work in the current workflow."]:
+      "请安排以下任务：\n\n任务名称：$1\n优先级：$2\n任务编号：$3\n任务文件：$4\n\n请读取任务详情及用户备注，根据当前工作流情况安排处理。",
     "Task panel": "任务面板",
     "Task saved": "任务已保存",
     "Task source folders": "任务资料目录",

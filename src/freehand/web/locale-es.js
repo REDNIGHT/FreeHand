@@ -1983,6 +1983,14 @@ export default {
     "Sugiere el siguiente mensaje. Pulsa Tab o → para aceptarlo. No se envía automáticamente. "
       + "Desactivado por defecto.",
   "AI Cleanup": "Limpieza con IA",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "La IA confirma los cambios en un árbol temporal y los fusiona con el original, aunque el commit "
+      + "automático de la tarea esté desactivado.",
+  "Applies to all tasks in this flow.": "Se aplica a todas las tareas de este flujo.",
+  "AI development in a separate worktree": "Desarrollo con IA en un árbol de trabajo independiente",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Pide a la IA que trabaje en un árbol temporal, verifique los cambios, los fusione aquí y elimine el "
+      + "árbol temporal.",
   "AI auto-commit": "Commit automático con IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Antes de la entrega, la IA solo crea commits con cambios de esta tarea, sin hacer push.",
@@ -2478,6 +2486,13 @@ export default {
   "Switching files will discard your edits.": "Cambiar archivos descartará sus ediciones.",
   "Synchronized $1 changesets": "Conjuntos de cambios sincronizados: $1",
   "Task data": "Datos de tareas",
+  "Task panel: $1 unfinished": "Panel de tareas: $1 sin terminar",
+  "No tasks to start.": "No hay tareas por iniciar.",
+  "Add to the draft in “$1”": "Añadir al borrador de «$1»",
+  ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "
+    + "and user notes, then plan the work in the current workflow."]:
+    "Organiza la siguiente tarea:\n\nTítulo: $1\nPrioridad: $2\nID de tarea: $3\nArchivo de tarea: $4\n\nLee "
+      + "los detalles de la tarea y las notas del usuario, y planifica el trabajo en el flujo actual.",
   "Task panel": "Tareas",
   "Task saved": "Tarea guardada",
   "Task source folders": "Carpetas de origen de tarea",
@@ -2617,6 +2632,8 @@ export default {
   "Queued for AI in the original conversation.": "En cola para la IA en la conversación original.",
   "Sent to AI in the original conversation.": "Enviado a la IA en la conversación original.",
   "AI handoff failed: ": "Error al transferir a la IA: ",
+  "Nothing to push: ": "Nada que enviar: ",
+  "Nothing to pull: ": "Nada que traer: ",
   "Push successful: ": "Envío correcto: ",
   "Pull successful: ": "Recepción correcta: ",
   "Push failed: ": "Error al enviar: ",

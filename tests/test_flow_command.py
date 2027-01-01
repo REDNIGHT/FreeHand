@@ -1,16 +1,18 @@
 """Exercise the project-scoped flow CLI through the local workbench, never a real provider."""
 import io
 import json
+from pathlib import Path
 import sys
 import threading
 
 import pytest
 
 from fakes import say
-from freehand import cli, daemon, session
+from freehand import cli, daemon, session, task_panel, vcs
+from freehand.extensions import read_only
 from repl_driver import wait_until
 from test_workflow import board as board_fixture, hg_repo as hg_fixture
-from test_workbench import create
+from test_workbench import create, git
 
 board = board_fixture
 hg_repo = hg_fixture
@@ -41,20 +43,26 @@ def test_flow_identity_follows_pinning_without_entering_history(board):
     c = board.client.hub.controller(sid)
     command = session.own_command()
     task = f'\n\n当前对话属于工作流，可通过 `{command} flow --help` 查询相关流和对话信息。'
-    manager = f'\n\n当前对话是工作流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。'
 
     def check_turn(expected):
         base = c.agent.prompt
         c.send('继续讨论')
         wait_until(lambda: not c.busy)
         request = board.fake.requests[-1]
-        assert request['instructions'] == base + expected
+        if expected == 'manager':
+            prompt = request['instructions']
+            assert read_only.PROMPT not in prompt and '置顶管理对话' in prompt
+            assert f'`{command} flow doc --help`' in prompt and '唯一例外' in prompt
+            assert c.agent.cfg['read_only'] and c.agent.pre_bash_hook('rm file') == read_only.BLOCKED
+            assert not c.agent.pre_bash_hook(f'printf %s notes | {command} flow doc docs/todo/x.md --write new')
+        else:
+            assert request['instructions'] == base + expected
         assert c.agent.prompt == base and 'flow --help' not in str(request['input'])
 
     board.client.hub.flag(sid, 'pinned', True)  # Sidebar pinning does not make a flow manager.
     check_turn(task)
     board.post('pin', id=sid)
-    check_turn(manager)
+    check_turn('manager')
     board.post('unpin', id=sid)
     check_turn(task)
     board.post('delete')
@@ -139,6 +147,7 @@ def test_flow_mutations_require_live_pin_and_same_flow_target(board, flow):
     board.post('pin', id=sid)
     parent = board.client.hub.controller(sid)
     flow(sid, 'create', 'inactive', error='active desktop')
+    flow(sid, 'doc', 'docs/todo/a.md', '--write', 'new', text='disabled', error='active desktop')
     parent.busy = True
     parent.checkout_turn = object()
     for target in (outside, old, sid):
@@ -159,6 +168,7 @@ def test_flow_mutations_require_live_pin_and_same_flow_target(board, flow):
     for op in ('start', 'pause', 'resume'):
         flow(sid, op, error='pinned')
     flow(sid, 'create', 'not pinned', error='pinned')
+    flow(sid, 'doc', 'docs/todo/a.md', '--write', 'new', text='disabled', error='pinned')
     flow(sid, 'queue', task, error='pinned')
     flow(sid, 'send', task, text='not pinned either', error='pinned')
     assert not board.fake.requests and not child.waiting
@@ -225,10 +235,9 @@ def test_flow_creation_uses_pinned_settings_not_new_global_defaults(board, flow,
 
 
 def test_flow_create_rejects_changed_branch_before_creating_task(board, flow, manager):
-    from test_workbench import git
-
     git(board.path, 'switch', '-c', 'temporary')
     flow(manager, 'create', '检查排序', error='temporary')
+    flow(manager, 'doc', 'docs/todo/a.md', '--write', 'new', text='disabled', error='temporary')
     assert [r['id'] for r in board.state()['rows']] == [manager]
 
 
@@ -492,3 +501,126 @@ def test_failed_queue_with_run_preserves_message_and_mode(board, manager, monkey
     assert board.client.hub.controller(task).workflow_stage == 'done'
     board.post('start')
     assert not board.fake.requests
+
+
+def sources(board, text):
+    settings = task_panel.project_settings(board.path)
+    current = task_panel.location(board.client.hub.cwd, settings)
+    task_panel.location(board.client.hub.cwd, settings, dict(current, directory=text))
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_pinned_doc_writes_immediately_while_flow_runs(board, flow, manager):
+    sources(board, 'docs/todo；待办')
+    assert flow(manager, 'doc')['directories'] == ['docs/todo', '待办']
+    first, second = board.create(), board.create()
+    board.queue(first)
+    board.queue(second)
+    release = threading.Event()
+    board.fake.script[0] = lambda _: release.wait(30) and [say('finished')]
+    name = 'docs/todo/设计/搜索.md'
+    target = board.client.hub.cwd / name
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        before = board.state()
+        assert before['active'] and board.task(first)['stage'] == 'running'
+        assert flow(manager, 'doc', name) == dict(version='new', text=None)
+        receipt = flow(manager, 'doc', name, '--write', 'new', text='# 搜索\r\n')
+        assert target.read_bytes() == '# 搜索\r\n'.encode()
+        previous = flow(manager, 'doc', name)
+        assert previous == dict(receipt, text='# 搜索\r\n')
+        flow(manager, 'doc', name, '--write', previous['version'], text='# 搜索\n- [ ] 验证\n')
+        assert target.read_bytes() == '# 搜索\r\n- [ ] 验证\r\n'.encode()
+        flow(manager, 'doc', name, '--write', previous['version'], text='stale', error='未覆盖')
+        flow(manager, 'doc', name, '--write', 'new', text='duplicate', error='未覆盖')
+        assert '验证' in target.read_text(encoding='utf-8')
+        assert board.state() == before and board.task(second)['stage'] == 'queued'
+        assert board.config(manager)['read_only'] and len(board.fake.requests) == 1
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(first)['stage'] == board.task(second)['stage'] == 'done'
+    assert len(board.fake.requests) == 2
+    root = board.client.hub.cwd
+    if before['vcs'] == 'git':
+        assert git(root, 'rev-parse', 'HEAD').strip() == board.source['node']
+        assert not git(root, 'diff', '--cached', '--name-only').strip()
+    else:
+        assert vcs.hg(root, 'log', '-r', '.', '-T', '{node}') == board.source['node']
+        assert not vcs.hg(root, 'status', '-a')
+
+
+def test_pinned_doc_is_bound_to_the_current_flow_and_live_sources(board, flow):
+    hub = board.client.hub
+    side = board.post('add', directory='side', branch='feature/side', **board.source)['id']
+    manager = board.post('create', flow=side)['id']
+    board.post('pin', flow=side, id=manager)
+    c = hub.controller(manager)
+    c.busy = True
+    c.checkout_turn = object()
+    assert c.cwd != hub.cwd and flow(manager, 'doc') == {'directories': []}
+    name = 'todo/开发.md'
+    flow(manager, 'doc', name, '--write', 'new', text='outside', error='配置任务资料目录')
+    sources(board, 'todo')
+    version = flow(manager, 'doc', name, '--write', 'new', text='本流')['version']
+    assert not (hub.cwd / name).exists() and (c.cwd / name).read_text(encoding='utf-8') == '本流'
+    sources(board, '资料')
+    flow(manager, 'doc', name, '--write', version, text='old location', error='配置任务资料目录')
+    assert (c.cwd / name).read_text(encoding='utf-8') == '本流'
+    status, _ = board.client.request('/api/workbench/flow', dict(session=manager, flow=board.flow, op='doc',
+                                                                document='资料/a.md', write='new', text='other'))
+    assert status == 409 and not (hub.cwd / '资料').exists() and not (c.cwd / '资料').exists()
+
+
+def test_pinned_doc_rejects_non_documents_and_outside_paths(board, flow, manager):
+    sources(board, 'docs/todo')
+    root = Path(board.path)
+    for name, error in [('docs/todo2/a.md', '配置任务资料目录'), ('docs/todo/../a.md', '普通子目录'),
+                        ('docs/todo/a.txt', '.md file'), ('docs/todo/code.py', '.md file'),
+                        ('docs/todo/AGENTS.md', 'instruction'), ('docs/todo/agents.MD', 'instruction'),
+                        ('docs/todo/.git/config.md', '普通子目录'), ('docs/todo/.hg/x.md', '普通子目录'),
+                        ('.tasks/active/a.md', 'Task data'), ('docs/todo/.tasks/a.md', 'Task data')]:
+        flow(manager, 'doc', name, '--write', 'new', text='not allowed', error=error)
+    assert not (root / 'docs').exists() and not (root / '.tasks').exists()
+    folder = root / 'docs/todo'
+    (folder / 'nested/.git').mkdir(parents=True)
+    flow(manager, 'doc', 'docs/todo/nested/a.md', '--write', 'new', text='其他工作树', error='checkout')
+    file = folder / 'broken.md'
+    file.write_bytes(b'\xff')
+    flow(manager, 'doc', 'docs/todo/broken.md', '--write', 'new', text='overwrite', error='decode')
+    assert file.read_bytes() == b'\xff'
+
+
+def test_pinned_doc_rejects_links(board, flow, manager, tmp_path):
+    sources(board, 'docs/todo')
+    folder = board.client.hub.cwd / 'docs/todo'
+    folder.mkdir(parents=True)
+    outside = tmp_path / 'outside.md'
+    outside.write_text('original')
+    try:
+        (folder / 'link.md').symlink_to(outside)
+        (folder / 'redirect').symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pytest.skip('symlinks unavailable')
+    flow(manager, 'doc', 'docs/todo/link.md', '--write', 'new', text='禁止写入链接', error='regular Markdown')
+    flow(manager, 'doc', 'docs/todo/redirect/outside.md', '--write', 'new', text='禁止写入链接', error='link')
+    assert outside.read_text() == 'original'
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_pinned_doc_can_read_but_not_write_during_unresolved_merge(board, flow, manager):
+    from test_vcs_review import git_conflict, hg_conflict
+
+    root = board.client.hub.cwd
+    sources(board, 'todo')
+    name = 'todo/a.md'
+    flow(manager, 'doc', name, '--write', 'new', text='保留原文')
+    if board.state()['vcs'] == 'git':
+        git_conflict(root)
+    else:
+        hg_conflict(root)
+    original = flow(manager, 'doc', name)
+    assert original['text'] == '保留原文'
+    flow(manager, 'doc', name, '--write', original['version'], text='不可写入', error='merge conflicts')
+    assert flow(manager, 'doc', name) == original

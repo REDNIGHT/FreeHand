@@ -2449,7 +2449,14 @@ function showEvent(ev) {
         working("Retrying…");
       }
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
-      if (ev.type === "idle") { pollOverview(true); refreshChanged(); }
+      if (ev.type === "idle") {
+        pollOverview(true);
+        refreshChanged();
+        // Automatic handoffs already update their lane via the workflow stream.
+        if (!view.replaying && ev.state?.workflow_stage !== "running") {
+          freehandWorkflow.panelTasksChanged(ev.state?.cwd);
+        }
+      }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "stored_images": {
