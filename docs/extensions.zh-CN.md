@@ -318,7 +318,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## 官方 Agent 与应用层回退（F001、F014）
 
-以 `07b98cca` 为基线，`runtime/` 和 `prompt.md` 与官方逐文件一致。上下文编辑交给模型接口校验，
+以 `d99e89f3` 为基线，`runtime/` 和 `prompt.md` 与官方逐文件一致。上下文编辑交给模型接口校验，
 轮中保存、压缩、损坏历史修复、离线加载、跨进程同步和拒绝后的恢复均使用官方实现。应用层不替换 Agent 方法。
 
 - 回退和分叉使用当前活动上下文，不额外读取磁盘编辑或检查工具配对。回退调用官方 `cut_items()` 和
@@ -713,10 +713,38 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
   `test_web_checkout_refresh.py` 通过末个按钮定位合并，实际点到删除。仅在临时副本改用轮次标识、补齐菜单项、
   定位 `.ref-merge`，三项通过。
 
+### v0.2.2 Preview 后续同步（`07b98cca..d99e89f3`，本地起点 `4503995d`）
+
+微软 `main` 新增 8 个提交，目标在 `v0.2.2` 标签之后 56 个提交，四处版本号仍为 `0.2.2`。
+`runtime/` 和 `prompt.md` 与目标逐文件一致。当前内核基线以本节为准，不重新引入已撤销的本地工具配对检查。
+
+| 官方终点 | 本地合并 | 适配与验证重点 |
+|---|---|---|
+| `f78756d5` | `19d037cd` | #1387 活动面板并排时保留筛选和滚动位置；沿用本地异步切换、工作树首发和项目恢复。 |
+| `aa9de5fa` | `1cb70e1d` | #5 将 pytest 锁至 9.2.0；#1483 将三份发布说明中的下载链接改为行内链接，保留定制版提示。 |
+| `eeda8ef2` | `2be7369c` | #549、#542 按错误类型重试 Anthropic 流内故障及空流；#1401 补齐 Mythos 5.2 价格与上下文窗口。 |
+| `7e035826` | `7c678be3` | #1485 稳定网页终端尺寸，保留本地 12.5px 字号和 Windows 工作流检查。 |
+| `d99e89f3` | `983062db` | #1488 空事件或异常用量字段不丢有效回答；无法解析的响应只重试一次，仍失败则报告格式错误。 |
+
+- `openSession` 用命名选项传递 `carry`、`onOpen`、`restoring` 和 `activityPanel`。仅在历史加载成功后决定是否保留
+  原活动面板；窄屏遮挡会话时收起。失败或迟到的切换不接管另一个会话的草稿。
+- macOS 隔离对照：48 项协议及计价、3 项网页交互在同步前共 7 通过、44 失败，官方和合并快照均为 51 通过。
+  用 80 轮合成历史分别在工具执行前、首个结果保存后和整批结果保存后中断进程；第二进程未改写持锁内容，重开未重放工具。
+- 0.2.0 至 0.2.2 的 21 个下载与校验和地址未变，均完整落在发布说明前 10,000 个字符内。未发布或下载任何安装器。
+- 核心 4,208 项首跑 4,191 通过、14 跳过、3 失败。两项 `test_integrate_on_source_before_updating_main` 并发时
+  请求超时；合并前后均按原时限单独复测通过。以复测结果计，4,193 通过、14 跳过、1 项原有失败。
+- 组合测试 89 项通过，其中 21 项会话加载用例与核心重复，另 68 项为真实浏览器用例。Python 3.9 标准库导入、
+  Pyflakes、16 种界面语言、六语首页和离线锁文件检查通过。使用已安装的 pytest 9.1.1，未安装新依赖或打包。
+  跳过项涉及 Windows、PowerShell、可选 Copilot SDK、Copilot 运行时及 Harbor，未在 Windows 或 Linux 实机验证。
+
+同步前后均可复现 `test_flow_command.py::test_manager_controls_flow_and_resumes_before_next_task` 失败：
+`flow start` 的 `running` 字段返回 `ActiveFlow` 对象，无法编码为 JSON，服务返回 HTTP 500。
+仅在同步前的临时副本改为返回任务 ID 后原测试通过。本次未修改工作流命令。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=07b98cca
+upstream=d99e89f3
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts

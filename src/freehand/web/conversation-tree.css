@@ -2,6 +2,12 @@
 .session-views [aria-pressed=false] { color: var(--faint); }
 .session-views [aria-pressed=false] .i { opacity: .5; }
 .session-views [aria-pressed=true] { color: light-dark(#000, #fff); }
+/* Centering 34px buttons in a 35px bar must not overlap the navigation above it. */
+#sessions:has(:is(#projects, #conversation-tree):not([hidden])) { margin-top: -2px; }
+:is(#projects, #conversation-tree) {
+  --project-toolbar-height: 35px;
+  & > .side-head { height: var(--project-toolbar-height); }
+}
 #conversation-tree .side-head, #workflow .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
@@ -16,7 +22,7 @@
 #pinned-list, #conversation-list, #project-list { padding-inline: 12px; }
 #project-list > .proj { margin-inline: -12px; }
 :is(#tree-groups, #project-list) > .proj {
-  --project-top: calc((var(--above, 0) + 1) * var(--side-heading-height));
+  --project-top: calc(var(--above, 0) * var(--side-heading-height) + var(--project-toolbar-height));
   padding-inline: 12px;
 }
 /* The project bounds the sticky bar. Its opaque backing stays behind the button's hover and drag highlights. */
@@ -35,7 +41,7 @@
   --title-start: 22px;
   --line-half: calc((100% - var(--title-start) - 2px) / 2);
   --click-width: calc(var(--line-half) * var(--tree-click, 0));
-  align-items: center; padding: 3px 5px 3px var(--title-start); min-height: 30px; gap: 3px;
+  padding-inline: var(--title-start) 5px; gap: 3px;
 }
 /* Leave space for all five status icons on narrow folded projects. */
 #tree-groups { container-type: inline-size; }
@@ -62,9 +68,11 @@
   width: calc(var(--line-half) * var(--tree-time, 0)); background: var(--ok);
 }
 #sessions .tree-empty:focus { background: var(--press); }
-#sessions .tree-kind { color: var(--muted); }
+#sessions .tree-kind {
+  display: inline-flex; align-items: center; height: 1lh; vertical-align: top; color: var(--muted);
+}
 #sessions .current .tree-kind { color: var(--ink); }
-#sessions .row .name .tree-kind .i { width: 14px; height: 14px; vertical-align: -2px; color: inherit; }
+#sessions .row .name .tree-kind .i { width: 14px; height: 14px; color: inherit; }
 .tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
 .tree-fold .i { width: 15px; height: 15px; }
 .tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }

@@ -5155,9 +5155,9 @@ function setupSection(id) {
     const where = stuck(id);
     if (where) {                                      // out of its place: bring its list into sight, unfolded
       if (box.classList.contains("folded")) fold(false);
-      const above = Number(box.style.getPropertyValue("--above") || 0);
+      const stickyTop = parseFloat(getComputedStyle(head).top);
       const offset = box.querySelector(".side-mark").getBoundingClientRect().bottom - root.getBoundingClientRect().top;
-      root.scrollTo({ top: root.scrollTop + offset - above * head.offsetHeight, behavior: "smooth" });
+      root.scrollTo({ top: root.scrollTop + offset - stickyTop, behavior: "smooth" });
     } else fold(!box.classList.contains("folded"));
     markStuck();
   };
@@ -5811,7 +5811,8 @@ function drawOpening(data, opening, opened = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function displaySession(id, data, carry, focusStart, onOpen) {
+// activityPanel: the Activity queue whose card asked for this; it stays open while it is beside the conversation
+async function displaySession(id, data, focusStart, { carry, onOpen, activityPanel }) {
   window.freehandSuggestions?.leave();
   const load = stopListening();
   const current = () => load === sessionLoad;
@@ -5819,8 +5820,12 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const opening = window.freehandCheckout?.beforeOpen();
   const switching = view.session !== id;
+  // The drawer may have changed while loading: another panel replaces the queue's own node, closing hides it.
+  // Element.checkVisibility would say the same, but WebKit before Safari 17.4 does not have it.
+  const reviewing = view.drawer === "workbench" && activityPanel?.getClientRects().length;
+  const keepActivity = reviewing && getComputedStyle($("drawer")).position !== "fixed";
+  if ((switching || reviewing) && !keepActivity) closeDrawer();
   if (switching) {
-    closeDrawer();
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -5853,6 +5858,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
+  if (keepActivity) dispatchEvent(new Event("freehand-read-change"));
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
     // A new draft in this same project can take over the lookup, even on the fast path without view.opening.
@@ -5979,7 +5985,7 @@ async function ensureSession(useCheckout = false, { title, onOpen, selection } =
   if (sessionLoad !== load) return false;
   const id = await createSession(useCheckout, title, selection?.picker);
   if (!id || load !== sessionLoad) return false;
-  if (!(await openSession(id, true, onOpen))) return false;
+  if (!(await openSession(id, { carry: true, onOpen }))) return false;
   const chosen = selection?.next || view.next || {};
   view.next = null;
   keep("next", null);
@@ -7711,8 +7717,9 @@ function closeDrawer() {
   restoreReading(reading);
   drawSideButtons();
   if (returnFocus) {
-    const target = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
-      && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
+    // Not checkVisibility, which older WebKit lacks: a detached or hidden control has no client rects either.
+    const target = drawerFocusFrom?.getClientRects().length && drawerFocusFrom !== document.body
+      ? drawerFocusFrom : document.querySelector(".panel-toggle");
     target?.focus({ preventScroll: true });
   }
   drawerFocusFrom = null;
@@ -9660,7 +9667,7 @@ view.treeUI = initConversationTree();
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session || pendingSession) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted, false, null, true).catch(missing);
+    } else if (wanted) await openSession(wanted, { restoring: true }).catch(missing);
     else if (view.overview.unloaded?.includes(view.cwd)) await openFolder(null);
     else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.

@@ -99,6 +99,107 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
     assert not page.exceptions
 
 
+def open_review_queue(page, client, count):
+    from test_no_project import record
+
+    ids = [wb.create(client, True) for _ in range(count)]
+    for i, sid in enumerate(ids):
+        c = client.hub.controller(sid)
+        title = f"Check report {i}"
+        record(c.dir, title)
+        c.agent.journal("user", text=title)
+        c.agent.journal("assistant", text=f"Result for {sid}")
+        c.emit({"type": "turn_end", "status": "replied"})
+        c.mine()
+    start(page, client, wb.create(client, True))
+    page.set_viewport(1100, 800)
+    page.eval(f"for (const id of {json.dumps(ids)}) unmarkSeen(id, MANUAL_UNREAD); drawSessions()")
+    click_control(page, "#inbox")
+    page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'unread' && "
+                  f"document.querySelectorAll('.act-card').length === {count}")
+
+
+@pytest.mark.parametrize("count, index", [(3, 0), (16, 6)])
+def test_activity_keeps_the_review_queue_beside_consecutive_conversations(client, chrome_page, count, index):
+    page = chrome_page
+    open_review_queue(page, client, count)
+    cards = "[...document.querySelectorAll('.act-card:not(.leaving)')].map(c => c.dataset.id)"
+    remaining = page.eval(cards)
+    page.eval(f"document.querySelectorAll('.act-card')[{index}].scrollIntoView({{block: 'center'}})")
+    position = page.eval("$('drawer-body').scrollTop")
+    if index:
+        assert position > 0
+    for _ in range(3):
+        sid = remaining.pop(index)
+        click_control(page, f'.act-card[data-id="{sid}"]')
+        page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+        assert page.eval("$('drawer').checkVisibility() && $('side').inert")
+        assert page.eval("document.querySelector('.act-tabs .on').dataset.filter") == "unread"
+        assert page.eval(cards) == remaining
+        page.wait_for("!document.querySelector('.act-card.leaving')")
+        assert page.eval("$('drawer-body').scrollTop") == position
+    assert not page.exceptions
+
+
+def test_activity_closes_when_it_covers_the_opened_conversation(client, chrome_page):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    page.set_viewport(390, 844)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    click_control(page, ".act-card")
+    page.wait_for(f"view.session === {sid!r}")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
+def test_activity_does_not_keep_files_opened_while_a_conversation_loads(client, chrome_page):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    page.eval("const readApi = api; api = async (path, ...args) => { const data = await readApi(path, ...args); "
+              "if (path.endsWith('?page=recent')) await new Promise(resolve => window.releaseRead = resolve); "
+              "return data; }")
+    click_control(page, ".act-card")
+    page.wait_for("typeof releaseRead === 'function'")
+    page.eval("freehandWorkbench.open('files')")
+    assert page.eval("document.querySelector('.workbench[data-section=files]').checkVisibility()")
+    page.eval("api = readApi; releaseRead()")
+    page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize("width", [1100, 390])
+def test_activity_cards_work_without_check_visibility(client, chrome_page, width):
+    page = chrome_page
+    open_review_queue(page, client, 1)
+    page.set_viewport(width, 844)
+    sid = page.eval("document.querySelector('.act-card').dataset.id")
+    assert page.eval("delete Element.prototype.checkVisibility")
+    click_control(page, ".act-card")
+    page.wait_for(f"view.session === {sid!r} && log.textContent.includes('Result for {sid}')")
+    assert page.eval("$('drawer').hidden") == (width == 390)
+    assert not page.exceptions
+
+
+def test_switching_conversations_closes_files_git_and_previews(client, chrome_page):
+    page = chrome_page
+    first, second = wb.create(client), wb.create(client)
+    (client.hub.cwd / "notes.txt").write_text("Notes")
+    start(page, client, first)
+    page.set_viewport(1100, 800)
+    for panel, target in (("files", second), ("git", first), ("preview", second)):
+        page.eval(f"freehandWorkbench.open({panel!r})")
+        assert page.eval(f"document.querySelector('.workbench[data-section={panel}]').checkVisibility()")
+        assert page.eval(f"openSession({target!r})")
+        assert page.eval("$('drawer').hidden && !view.drawer"), panel
+    page.eval("previewFile(view.session, 'notes.txt')")
+    page.wait_for("view.drawer === 'files' && $('drawer-body').textContent.includes('Notes')")
+    assert page.eval(f"openSession({first!r})")
+    assert page.eval("$('drawer').hidden && !view.drawer")
+    assert not page.exceptions
+
+
 def test_menu_triggers_toggle_with_real_pointer_and_keyboard_events(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
@@ -343,11 +444,12 @@ def assert_sidebar_controls(page, tree):
         && buttons.map(b => b.id).join() === 'list-view,tree-view,workflow-view,' + add.id
         && getComputedStyle(views).backgroundColor === 'rgba(0, 0, 0, 0)'
         && buttons.every(b => getComputedStyle(b).boxShadow === 'none')
+        && bounds.height === 35 && Math.abs(title.top + title.bottom - bounds.top - bounds.bottom) < 1
         && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
         && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
         && boxes.every((b, i) => buttons[i].offsetWidth === 34 && buttons[i].offsetHeight === 34
           && buttons[i].querySelector('svg.i').getBoundingClientRect().width === 20
-          && Math.abs(b.top + b.height / 2 - title.top - title.height / 2) < 1
+          && Math.abs(b.top + b.bottom - bounds.top - bounds.bottom) < 1
           && (!i || (b.left >= boxes[i-1].right && b.left - boxes[i-1].right <= 8))
           && buttons[i].querySelector('svg.i').checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && buttons[i].contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)));
@@ -405,7 +507,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         page.wait_for("getComputedStyle($('side')).paddingTop === '24px'")
         assert page.eval("document.querySelector('.drag').offsetHeight") == 24
         assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
-        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 40
+        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 35
     assert page.eval("!!document.querySelector('.brand #service') && !document.querySelector('.side-foot')")
     assert page.eval("$('service').getBoundingClientRect().bottom <= "
                      "$('list-view').getBoundingClientRect().top")
@@ -499,7 +601,6 @@ def test_workflow_sidebar_remembers_selection(client, chrome_page):
         const box = node.getBoundingClientRect(); return [box.left, box.top];
     })"""
     expected = page.eval(positions)
-    assert expected[1][1] == 51
     assert expected[1][1] > page.eval("document.querySelector('.primary-nav').getBoundingClientRect().bottom")
     for target in ("tree", "list"):
         page.eval("$('workflow-view').focus()")
@@ -508,7 +609,9 @@ def test_workflow_sidebar_remembers_selection(client, chrome_page):
         assert page.eval("document.activeElement.id") == "workflow-view"
         assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["workflow"]
         page.wait_for("!!document.querySelector('#wf-projects button')")
-        assert page.eval(positions) == expected
+        # The workflow heading is 40px tall, while the project toolbar is 35px.
+        assert page.eval("document.querySelector('#workflow .side-head').offsetHeight") == 40
+        assert all(abs(y - expected[1][1]) <= 0.5 for _, y in page.eval(positions)[1:])
         assert page.eval("[...document.querySelectorAll('#workflow .session-views button')]"
                          ".map(b => [b.id, b.ariaPressed])") == [
             ["list-view", "false"], ["tree-view", "false"], ["workflow-view", "true"]]

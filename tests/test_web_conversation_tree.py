@@ -751,7 +751,7 @@ def test_list_project_headers_follow_visible_sections_and_stop_at_the_next_proje
         def check_stack(count):
             page.eval("side.scrollTop = 0; loadOverview().then(() => true)")
             page.eval('scrollIntoProject(0)')
-            assert page.eval('edge() - topOf(side)') == count * 40
+            assert page.eval('edge() - topOf(side)') == (count - 1) * 40 + 35
             assert page.eval('Math.abs(topOf(head(0)) - edge()) < 1')
             check_project_dividers(page)
 
@@ -810,17 +810,23 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
                 head.left === left + 12 && head.right === band.right - 12 &&
                 [...group.querySelectorAll('.row')].every(row => {
                   const r = row.getBoundingClientRect();
-                  return r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
+                  const aligned = [...row.querySelectorAll('.name, .meta, svg')].every(node => {
+                    const box = node.getBoundingClientRect();
+                    return !box.height || Math.abs(box.top + box.bottom - r.top - r.bottom) < 1;
+                  });
+                  return r.height === 30 && aligned &&
+                    getComputedStyle(row.querySelector('.name')).fontSize === '14px' &&
+                    r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
                 });
             })""".replace('GROUPS', json.dumps(groups)))
             head = f"document.querySelector('{groups} .proj-head')"
-            assert page.eval(f"{head}.offsetHeight") == 34
+            assert page.eval(f"{head}.offsetHeight") == 30
             page.eval(f"{head}.focus()")
             assert page.eval("""(() => {
               const head = document.activeElement, tools = [...head.querySelectorAll('.tools button')];
-              return head.offsetHeight === 34 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
+              return head.offsetHeight === 30 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
                 && head.querySelector('.fold-mark').getBoundingClientRect().width === 20 && tools.length >= 2
-                && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 34 &&
+                && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 30 &&
                     b.querySelector('svg').getBoundingClientRect().width === 20);
             })()""")
             ui.review_screenshots(page, f'{mode}-even-project-bands')

@@ -144,7 +144,7 @@ jobs:
           uv run --no-sync pytest -q --suite=browser --require-browser
           tests/test_web_workbench.py tests/test_web_images.py tests/test_web_workflow.py
           -k "test_drive_paths or test_terminal_does_not_send or test_workbench_panels_file_csv_git
-          or test_files_shows_its_folder or test_image_actions_copy
+          or test_files_shows_its_folder or test_image_actions_copy or test_terminal_fits_once
           or test_add_and_remove_checkout_from_board or test_switch_flow_from_board_and_tree
           or test_interrupted_queue_marks_d or test_pause_allows_queue_messages"
           --junitxml=test-results/browser.xml -o faulthandler_timeout=120

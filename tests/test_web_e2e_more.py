@@ -1032,6 +1032,11 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         stop(httpd, srv)
 
 
+def test_skill_create_completion_and_separate_scope(tmp_path, page):
+    steps = {'skill-create': '从本次对话提炼更新说明技能，只提供草稿', 'review': '核对草稿与原始需求'}
+    check_command_message(tmp_path, page, steps, ('skill-create',), 'skill-create-commands')
+
+
 def test_investigate_completion_and_design_scope(tmp_path, page):
     steps = {'investigate': '查阅官方源码，核实长对话的分页机制', 'simple-design': '根据调查结果提出最简单的改进方案'}
     check_command_message(tmp_path, page, steps, ('investigate',), 'investigate-commands')
@@ -1186,8 +1191,9 @@ def test_dispatch_command_chips_and_followup_scope(tmp_path, page):
 
 
 def test_maintenance_commands_keep_separate_scopes_in_one_message(tmp_path, page):
-    steps = {'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
-             'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明'}
+    steps = {'investigate': '梳理导出功能的调用路径，对比当前分支和主线的导出逻辑',
+             'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明',
+             'init': '在 AGENTS.md 中核实导出功能的测试命令'}
     check_command_message(tmp_path, page, steps, steps, 'maintenance-commands')
 
 
@@ -1200,8 +1206,9 @@ def check_command_message(tmp_path, page, steps, complete, group):
         page.eval("freehandLanguage('zh')")
         page.wait_for(f"view.commands.some(c => c.name === '{next(iter(steps))}' && c.kind === 'builtin')")
         remaining = text
-        # Avoid completing /login, /archive or /test instead of the longer command.
-        prefixes = {'logic-review': 'logic', 'architecture': 'archit', 'test-review': 'test-r'}
+        # Use a distinct prefix when a shorter command would be selected first.
+        prefixes = {'logic-review': 'logic', 'architecture': 'archit', 'test-review': 'test-r',
+                    'skill-create': 'skill-'}
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
             prefix = prefixes.get(name, name[:4])
