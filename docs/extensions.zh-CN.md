@@ -291,7 +291,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
 `workflow.py` 使用实例的 `locks/flow-*.lock` 对流、队列变更和检出目录分别加锁。`workbench.py` 让目录预留覆盖原生写入。
 工作树绑定在创建流时固定，`workflow_checkout.py` 用于废纸篓恢复和置顶资料命令的工作树核对。
-编辑携带 `expected_run`，与锁内读取的执行消息比较。损坏任务按流隔离；工作流不能用会话头重建丢失的队列顺序。
+编辑时在锁内读取最新任务记录，只替换执行消息，以最后一次成功写入为准。损坏任务按流隔离；工作流不能用会话头重建丢失的队列顺序。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
 `Controller` 在对话锁内保留所属流信息，释放锁后调用 `Workflow.on_idle()`；外部进程结束沿用 `Controller.watch()`。
 `turn_end` 只记录结果，真正空闲后才读取 `last_turn`、核对当前执行项并接续最新队首。无独立调度轮询和永久监听器。

@@ -13,9 +13,8 @@ board = fixture
 delayed_idle = idle_fixture
 
 
-def test_run_edit_rejects_an_older_view_after_a_manager_change(board):
+def test_last_saved_run_wins_between_manager_and_board(board):
     sid, manager = board.create(), board.create()
-    original = board.task(sid)['run']
     board.post('pin', id=manager)
     hub = board.client.hub
     parent = hub.controller(manager)
@@ -24,12 +23,14 @@ def test_run_edit_rejects_an_older_view_after_a_manager_change(board):
     hub.workbench.post('flow', dict(session=manager, op='config', target=sid, run='review only'))
     parent.busy = False
     board.queue(sid)
-    board.post('edit', id=sid, expected_run=original, run='old plan', status=409)
-    assert board.task(sid)['run'] == 'review only'
+    queued = board.task(sid)
+    assert queued['run'] == 'review only'
+    board.post('edit', id=sid, run='check inventory')
+    assert board.task(sid) == dict(queued, run='check inventory')
     board.post('start')
     wait_until(lambda: not board.state()['active'])
     assert len(board.fake.requests) == 1
-    assert board.fake.requests[0]['input'][-1]['content'][-1]['text'].endswith('review only')
+    assert board.fake.requests[0]['input'][-1]['content'][-1]['text'].endswith('check inventory')
 
 
 @pytest.mark.parametrize('kind', ['empty', 'answered', 'queued', 'running', 'done'])
