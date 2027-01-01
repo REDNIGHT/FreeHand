@@ -2243,6 +2243,8 @@ export default {
   "Synchronized $1 changesets": "同期した変更セット：$1",
   "Task data": "タスクデータ",
   "Task panel: $1 unfinished": "タスクパネル：未完了 $1 件",
+  "Arrange": "手配",
+  "Right-click to open the task panel": "右クリックでタスクパネルを開く",
   "No tasks to start.": "未着手のタスクはありません。",
   "Add to the draft in “$1”": "「$1」の下書きに追加",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

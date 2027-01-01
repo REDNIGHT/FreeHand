@@ -29,9 +29,14 @@
     return node;
   };
   function busy() {
-    const blocked = atWork(view.state) || isSendLocked();
-    for (const b of document.querySelectorAll(".tp-send")) {
-      b.disabled = blocked || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
+    const body = taskBody();
+    if (!body) return;
+    const manager = body.manager;
+    const blocked = body.dataset.flow ? !manager || view.busyIds?.has(manager.id)
+      : atWork(view.state) || isSendLocked();
+    for (const b of body.querySelectorAll(".tp-send, .tp-arrange")) {
+      const unavailable = b.classList.contains("tp-arrange") ? !manager : blocked;
+      b.disabled = unavailable || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
     }
   }
 
@@ -149,31 +154,49 @@
   addEventListener("freehand-state", () => {
     const body = taskBody(), cwd = view.state?.cwd;
     if (cache && (cache.sid !== view.session || cache.cwd !== cwd)) cache = null;
+    if (body?.dataset.flow) return;
     if (!body || !view.session || !cwd || body.dataset.cwd === cwd) return;
     body.replaceChildren();
     guard(open)(body, view.session);
   });
 
-  async function open(body, sid) {
-    if (!sid) {
+  async function open(body, sid, {project, flow} = {}) {
+    if (!sid && !flow) {
       body.replaceChildren(panelEmpty("folder", tr("Task panel"),
         tr("Start a conversation to use tasks.")));
       return;
     }
-    const cwd = view.state.cwd;
+    const cwd = flow?.worktree ?? view.state.cwd;
+    const heading = el("h2", "raw");
+    if (flow) {
+      body.dataset.flow = flow.id;
+      body.updateFlow = lane => {
+        body.manager = lane.rows.find(row => row.stage === "pinned");
+        heading.textContent = `${tr("Task panel")} · ${lane.title}`;
+        busy();
+      };
+      body.updateFlow(flow);
+    }
     body.inert = false;
     body.dataset.cwd = cwd;
     const instance = body.taskView = Symbol();
     const live = () => body.isConnected && body.taskView === instance &&
-      sid === view.session && cwd === view.state?.cwd;
+      (flow ? view.drawer === "flowInfo" : sid === view.session && cwd === view.state?.cwd);
     let directories = [], data, filter = "", sort = "priority", query = "";
-    const request = (action, extra = {}) => api(`/api/sessions/${sid}/task-panel`,
-      {action, cwd, directories, ...extra});
+    function request(action, extra = {}) {
+      const args = {action, cwd, directories, ...extra};
+      if (!flow) return api(`/api/sessions/${sid}/task-panel`, args);
+      return api("/api/workflow/flows/task-panel", {path: project, flow: flow.id, manager: body.manager?.id, ...args});
+    }
     const binding = await request("binding");
     if (!live()) return;
     if (binding.cwd !== cwd) throw new Error(tr("Reopen this conversation."));
     directories = binding.directories;
-    if (cache?.sid === sid && cache.cwd === cwd) data = cache.data;
+    if (flow) {
+      cache = null;
+      data = {...binding.board, time: new Date().toLocaleTimeString()};
+      freehandWorkflow.panelTasksChanged(cwd, data.workflow);
+    } else if (cache?.sid === sid && cache.cwd === cwd) data = cache.data;
     else cache = null;
     const cards = new Map();
     const refs = {};
@@ -266,10 +289,18 @@
         if (t.status === "cancelled") {
           actions.append(button("rewind", tr("Restore"), () => edit({status: "todo"})));
         } else {
-          const label = {todo: tr("Run"), blocked: tr("Handle blocker"),
-            pending_confirmation: tr("Handle"), pending_review: tr("Continue development")
-          }[t.status] || tr("Continue");
-          actions.append(button("play", label, () => send(t, version, label), "tp-send tp-run"));
+          if (flow) {
+            actions.append(button("workflow", tr("Arrange"), async () => {
+              const manager = body.manager;
+              const task = await request("arrange", target);
+              if (live()) await freehandWorkflow.fillTaskDraft(manager.id, task);
+            }, "tp-arrange tp-run"));
+          } else {
+            const label = {todo: tr("Run"), blocked: tr("Handle blocker"),
+              pending_confirmation: tr("Handle"), pending_review: tr("Continue development")
+            }[t.status] || tr("Continue");
+            actions.append(button("play", label, () => send(t, version, label), "tp-send tp-run"));
+          }
           if (t.status === "pending_review") {
             actions.append(button("check", tr("Accept"), async () => {
               if (await confirmDialog(tr("Accept task"), `${t.title}\n`
@@ -304,8 +335,12 @@
       if (!live() || current !== data || folders !== directories) return;
       const sent = task ? await request("execute", {id: task.id, version, child: child.checked,
         filename: data.filenames[task.id]}) : await request("discover");
+      if (flow) {
+        if (sent.session !== view.session) flow.organizing = sent.session;
+        await loadOverview();
+      }
       if (!live() || folders !== directories) return;
-      if (sent.session !== sid) await openSession(sent.session);
+      if (!flow && sent.session !== sid) await openSession(sent.session);
       const skipped = sent.missing?.length ? `${tr("Skipped")} ${sent.missing.join("; ")} · ` : "";
       toast(skipped + tr("Refresh manually after the reply."));
     }
@@ -415,6 +450,7 @@
       const reload = button("refresh", tr("Refresh"), refresh, "tp-refresh");
       top.append(storage, row(el("span", "", folderLabel), folder, choose, discover, reload));
       body.replaceChildren(top);
+      if (flow) body.prepend(heading);
       sync();
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();
@@ -429,7 +465,7 @@
         const next = await request("refresh");
         if (!live()) return;
         data = {...next, time: new Date().toLocaleTimeString()};
-        cache = {sid, cwd, data};
+        if (!flow) cache = {sid, cwd, data};
         draw();
         freehandWorkflow.panelTasksChanged(cwd, next.workflow);
       } finally {

@@ -2464,6 +2464,8 @@ export default {
   "Synchronized $1 changesets": "Zsynchronizowane zestawy zmian: $1",
   "Task data": "Dane zadań",
   "Task panel: $1 unfinished": "Panel zadań: do ukończenia: $1",
+  "Arrange": "Zaplanuj",
+  "Right-click to open the task panel": "Kliknij prawym przyciskiem myszy, aby otworzyć panel zadań",
   "No tasks to start.": "Brak zadań do rozpoczęcia.",
   "Add to the draft in “$1”": "Dodaj do wersji roboczej w rozmowie „$1”",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

@@ -2503,6 +2503,8 @@ export default {
   "Synchronized $1 changesets": "Gruppi di modifiche sincronizzati: $1",
   "Task data": "Dati attività",
   "Task panel: $1 unfinished": "Pannello attività: $1 da completare",
+  "Arrange": "Pianifica",
+  "Right-click to open the task panel": "Fai clic con il pulsante destro per aprire il pannello attività",
   "No tasks to start.": "Nessuna attività da avviare.",
   "Add to the draft in “$1”": "Aggiungi alla bozza in «$1»",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

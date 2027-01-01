@@ -2486,6 +2486,8 @@ export default {
   "Synchronized $1 changesets": "Conjuntos de cambios sincronizados: $1",
   "Task data": "Datos de tareas",
   "Task panel: $1 unfinished": "Panel de tareas: $1 sin terminar",
+  "Arrange": "Asignar",
+  "Right-click to open the task panel": "Clic derecho para abrir el panel de tareas",
   "No tasks to start.": "No hay tareas por iniciar.",
   "Add to the draft in “$1”": "Añadir al borrador de «$1»",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

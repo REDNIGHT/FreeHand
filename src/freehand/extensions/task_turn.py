@@ -62,7 +62,7 @@ def finish_discovery(c, root, event):
             note = str(exc)
         except (ValueError, OSError) as exc:
             note = f'上次整理未导入 AI 结果：{exc}'
-        session._atomic_write_json(panel.state_file(c), {'root': str(root), 'message': note})
+        session._atomic_write_json(panel.state_file(c.dir), {'root': str(root), 'message': note})
 
 
 def start(hub, c, root, item, child, task_path, sources):

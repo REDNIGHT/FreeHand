@@ -2441,6 +2441,8 @@ export default {
   "Synchronized $1 changesets": "Eşitlenen değişiklik kümeleri: $1",
   "Task data": "Görev verileri",
   "Task panel: $1 unfinished": "Görev paneli: $1 tamamlanmamış görev",
+  "Arrange": "Görevi ata",
+  "Right-click to open the task panel": "Görev panelini açmak için sağ tıklayın",
   "No tasks to start.": "Başlatılacak görev yok.",
   "Add to the draft in “$1”": "“$1” sohbetindeki taslağa ekle",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

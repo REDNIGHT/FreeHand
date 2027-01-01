@@ -56,7 +56,8 @@
 /* Absolutely positioned so the plus stays on the same axis as the conversation buttons. */
 .wf-todos { position: absolute; transform: translateX(calc(50% + var(--wf-dot-size) / 2 + 4px));
   color: var(--accent); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.wf-todos:disabled { color: var(--muted); opacity: 1; }
+.wf-todos.muted { color: var(--muted); cursor: context-menu; }
+.wf-todos.zero { color: var(--faint); }
 .wf-top-cell.wf-wide .wf-todos { padding-block: 4px; }
 .wf-top-cell:not(.wf-wide) .wf-todos { transform: translate(calc(var(--wf-dot-size) / 2 + 3px - 50%), -9px);
   font-size: 9px; line-height: 10px; padding-inline: 1px; border-radius: 4px; background: var(--side); }

@@ -139,12 +139,14 @@ def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
     click(page, '.wf-dot.prep')
     resize_board(page, 209)
     counts = "[...document.querySelectorAll('.wf-top-cell')].map(h => h.querySelector('.wf-todos')?.textContent || '')"
-    page.wait_for(f"{counts}.join('/') === '99+/1/'")
-    assert page.eval("document.querySelector('.wf-todos').title") == '任务面板：103 项未完成'
+    page.wait_for(f"{counts}.join('/') === '99+/1/0'")
+    assert page.eval("document.querySelector('.wf-todos').title") == '任务面板：103 项未完成\n右键打开任务面板'
     assert page.eval("""[...document.querySelectorAll('.wf-todos:not([hidden])')].every((n,i) => {
         const box = n.getBoundingClientRect(), header = n.parentElement.getBoundingClientRect();
         const plus = n.previousElementSibling.getBoundingClientRect();
-        return box.right <= header.right && (i ? Math.abs(box.left - plus.right - 4) < 1 : box.top < plus.top);
+        const center = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        return box.top >= header.top && box.right <= header.right && n.previousElementSibling.contains(center)
+            && (i === 1 ? Math.abs(box.left - plus.right - 4) < 1 : box.top < plus.top);
     })""")
     page.eval("freehandPanels.openPanel('taskPanel')")
     page.wait_for("!!document.querySelector('.tp-refresh')")
@@ -153,17 +155,17 @@ def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
     click(page, '.tp-accept')
     page.wait_for("$('dialog').open")
     click(page, '#dialog .ink')
-    page.wait_for(f"{counts}.join('/') === '99+//'")
+    page.wait_for(f"{counts}.join('/') === '99+/0/0'")
     (side.root.parent / 'plans').mkdir()
     page.eval("document.querySelector('.tp-folders input').value = 'plans';"
               "document.querySelector('.tp-folders .tp-row:last-child button').click()")
     page.wait_for("!document.querySelector('.tp-send').disabled")
     board.fake.script[0] = [say('{"tasks":[{"title":"检查库存"}]}')]
     click(page, '.tp-send')
-    page.wait_for(f"{counts}.join('/') === '99+/1/'")
+    page.wait_for(f"{counts}.join('/') === '99+/1/0'")
     # The panel still has its pre-discovery list. Restoring another item must not lose the newly imported task.
     click(page, '.tp-card[data-status=cancelled] .btn:last-child')
-    page.wait_for(f"{counts}.join('/') === '99+/2/'")
+    page.wait_for(f"{counts}.join('/') === '99+/2/0'")
     docs.add([dict(title='说明')])
     click(page, '#workflow .side-tools > button:last-child')
     page.wait_for(f"{counts}.join('/') === '99+/2/1'")
@@ -190,7 +192,7 @@ def test_todo_badge_opens_first_pin_and_only_appends_a_draft(board, chrome_page,
     show(board, page)
     badge = '.wf-top-cell:last-child .wf-todos'
     page.wait_for(f"document.querySelector('{badge}').textContent === '2'")
-    assert page.eval("document.querySelector('.wf-todos').disabled")
+    assert page.eval("document.querySelector('.wf-todos').classList.contains('muted')")
     assert '管理对话' in page.eval(f"document.querySelector('{badge}').title")
     click(page, f'.wf-dot[data-id="{manager}"]')
     page.wait_for(f"view.session === '{manager}'")
@@ -223,7 +225,7 @@ def test_todo_badge_opens_first_pin_and_only_appends_a_draft(board, chrome_page,
     assert page.eval('input.value').startswith(draft + '（先讨论）')
     task_panel.update_task(tasks.root, second['id'], {'status': 'paused'}, expected=task_panel.digest(second))
     click(page, '#workflow .side-tools > button:last-child')
-    page.wait_for(f"document.querySelector('{badge}').disabled")
+    page.wait_for(f"document.querySelector('{badge}').classList.contains('muted')")
     assert page.eval(f"document.querySelector('{badge}').textContent") == '2'
     assert not page.eval("!!document.querySelector('.wf-dot.queued,.wf-dot.running')")
     assert not board.fake.requests and not page.exceptions
@@ -241,7 +243,7 @@ def test_todo_badge_can_draft_while_pinned_conversation_is_busy(board, chrome_pa
     try:
         board.client.hub.controller(manager).send('先检查上一项')
         show(board, page)
-        page.wait_for("!!document.querySelector('.wf-todos:enabled:not([hidden])')")
+        page.wait_for("!!document.querySelector('.wf-todos:not(.muted)')")
         click(page, '.wf-todos')
         page.wait_for(f"view.state?.busy && input.value.includes('{task['id']}')")
         assert page.eval("$('send').classList.contains('stop') && !input.disabled")
@@ -265,7 +267,7 @@ def test_background_flow_completion_recounts_only_that_checkout(board, chrome_pa
     show(board, page)
     click(page, '.wf-dot.prep')
     page.wait_for(f"view.session === '{open_task}' && "
-                  "document.querySelector('.wf-todos:not([hidden])')?.textContent === '1'")
+                  "document.querySelector('.wf-top-cell:last-child .wf-todos')?.textContent === '1'")
     reads, original = [], task_panel.workflow_summary
 
     def count(cwd):
@@ -282,8 +284,115 @@ def test_background_flow_completion_recounts_only_that_checkout(board, chrome_pa
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && "
-                  "document.querySelector('.wf-todos:not([hidden])')?.textContent === '2'")
+                  "document.querySelector('.wf-top-cell:last-child .wf-todos')?.textContent === '2'")
     assert reads == [root.parent] and page.eval('view.session') == open_task
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+def test_right_click_zero_opens_flow_tasks_without_a_conversation_or_manager(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    side = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    cwd = Path(board.flows()[1]['worktree'])
+    sid = show(board, page)
+    page.eval("setInput('保留当前对话草稿'); grow()")
+    badge = '.wf-top-cell:last-child .wf-todos'
+    page.wait_for(f"document.querySelector('{badge}').textContent !== ''", timeout=4)
+    assert page.eval(f"document.querySelector('{badge}').textContent") == '0'
+    click(page, badge, button='right')
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    assert page.eval("[view.session,input.value]") == [sid, '保留当前对话草稿']
+    assert page.eval("document.querySelector('.wf-lane[aria-pressed=true]').dataset.flow") == side
+    assert page.eval("document.querySelector('.tp-location').title").splitlines()[0].endswith('search')
+    assert not (cwd / '.tasks').exists() and not board.flows()[1]['rows']
+    click(page, '.tp-folders input')
+    page.call('Input.insertText', {'text': 'plans；docs'})
+    key(page, 'Enter')
+    page.wait_for("document.querySelector('.tp-folders input')?.value==='plans;docs'")
+    task_panel.Board(cwd / '.tasks').add([dict(title='审核搜索结果', status='pending_review')])
+    click(page, '.tp-refresh')
+    page.wait_for("!!document.querySelector('.tp-accept')")
+    assert page.eval("document.querySelector('.tp-run').disabled && document.querySelector('.tp-send').disabled")
+    click(page, '.tp-card .btn')
+    page.eval("document.querySelector('.tp-edit textarea').value = '未保存说明'")
+    click(page, '.drawer-tabs [data-panel=flowInfo]')
+    page.wait_for("$('dialog').open")
+    key(page, 'Escape')
+    page.wait_for("!$('dialog').open")
+    assert page.eval("document.querySelector('.tp-edit textarea').value") == '未保存说明'
+    click(page, '.tp-edit .tp-row button')
+    click(page, '.tp-accept')
+    page.wait_for("$('dialog').open")
+    click(page, '#dialog .ink')
+    page.wait_for(f"document.querySelector('{badge}').textContent === '0'")
+    click(page, '.drawer-tabs [data-panel=flowInfo]')
+    page.wait_for("document.querySelector('.wf-info h2')?.textContent === 'search'")
+    click(page, '.drawer-tabs [data-panel=taskPanel]')
+    page.wait_for("document.querySelector('.tp-folders input')?.value==='plans;docs'")
+    assert page.eval("[view.session,input.value]") == [sid, '保留当前对话草稿']
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_task_panel_arranges_selected_task_without_sending_or_switching_on_open(board, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    manager = board.create()
+    session.set_title(board.client.hub.controller(manager).dir, '搜索管理')
+    board.post('pin', id=manager)
+    tasks = task_panel.Board(board.client.hub.controller(manager).cwd / '.tasks')
+    first, chosen = tasks.add([dict(title='检查排序', priority='P0'), dict(title='商品高亮', priority='P1')])
+    sid = show(board, page)
+    page.eval("setInput('原聊天草稿'); grow()")
+    badge = '.wf-top-cell:last-child .wf-todos'
+    page.wait_for(f"document.querySelector('{badge}').textContent === '2'")
+    click(page, badge, button='right')
+    page.wait_for("document.querySelectorAll('.tp-card').length === 2", timeout=5)
+    assert page.eval("[view.session,input.value]") == [sid, '原聊天草稿']
+    button = f'.tp-card[data-task="{chosen["id"]}"] .tp-run'
+    assert page.eval(f"document.querySelector('{button}').textContent") == '安排'
+    click(page, button)
+    page.wait_for(f"view.session === '{manager}' && input.value.includes('{chosen['id']}')")
+    assert first['id'] not in page.eval('input.value')
+    assert page.eval('document.activeElement === input')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_background_manager_organizes_only_the_open_flow_and_keeps_chat_and_list(board, chrome_page):
+    from freehand import task_panel
+    from test_task_panel import endpoint
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    manager = board.create()
+    board.post('pin', id=manager)
+    cwd = board.client.hub.controller(manager).cwd
+    (cwd / 'plans').mkdir()
+    panel = endpoint(board.client, manager)
+    panel('bind', **panel('binding'), directory='plans')
+    sid = show(board, page)
+    page.eval("setInput('原聊天草稿'); grow()")
+    badge = '.wf-top-cell:last-child .wf-todos'
+    click(page, badge, button='right')
+    page.wait_for("document.querySelector('.tp-folders input')?.value==='plans'")
+    hold = threading.Event()
+    board.fake.script[0] = lambda _: hold.wait(20) and [say('{"tasks":[{"title":"检查价格"}]}')]
+    try:
+        click(page, '.tp-send')
+        page.wait_for(f"view.busyIds?.has('{manager}')")
+        assert page.eval("document.querySelector('.tp-send').disabled")
+    finally:
+        hold.set()
+    page.wait_for(f"document.querySelector('{badge}').textContent === '1' && "
+                  "!document.querySelector('.tp-send').disabled")
+    assert page.eval("[view.session,input.value,!!document.querySelector('.tp-card')]") == [sid, '原聊天草稿', False]
+    assert task_panel.Board(cwd / '.tasks').titles() == {'检查价格'}
+    click(page, '.tp-refresh')
+    page.wait_for("document.querySelector('.tp-card strong')?.textContent === '检查价格'")
+    assert '新增 1 项' in page.eval("document.querySelector('.tp-message').textContent")
+    assert not (Path(board.path) / '.tasks').exists()
     assert len(board.fake.requests) == 1 and not page.exceptions
 
 
@@ -375,7 +484,8 @@ def test_board_and_details(board, chrome_page):
         board.flows()[1]['worktree'], 'feature/search', 'main']
     page.wait_for("!!document.querySelector('.wf-info .flow-memory .bot-switch')")
     assert page.eval("!document.querySelector('.wf-info button:not(.bot-switch), #drawer-tools button')")
-    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(b => b.textContent)") == [
+        '流信息', '任务面板']
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
     assert page.eval(f"{lane}.textContent") == 'search'
@@ -1631,6 +1741,10 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     click(page, node + ' .name')
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
     review_screenshots(page, 'workflow-tree')
+    click(page, '.drawer-tabs [data-panel=taskPanel]')
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    assert page.eval("document.querySelector('.tp-location').title.split('\\n')[0].endsWith('search')")
+    assert not page.eval('view.session')
     click(page, child + ' .name', button='right')
     page.wait_for("document.querySelector('.pop')?.innerText.includes('归档')")
     assert '新建子对话' not in page.eval("document.querySelector('.pop').innerText")
@@ -1885,7 +1999,8 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     page.wait_for(f"!!document.querySelector('{node}')")
     click(page, node)
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'project'")
-    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(b => b.textContent)") == [
+        '流信息', '任务面板']
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.path, 'main', 'main']
 

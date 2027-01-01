@@ -2464,6 +2464,8 @@ export default {
   "Synchronized $1 changesets": "Kumpulan perubahan tersinkron: $1",
   "Task data": "Data tugas",
   "Task panel: $1 unfinished": "Panel tugas: $1 belum selesai",
+  "Arrange": "Atur",
+  "Right-click to open the task panel": "Klik kanan untuk membuka panel tugas",
   "No tasks to start.": "Tidak ada tugas untuk dimulai.",
   "Add to the draft in “$1”": "Tambahkan ke draf di “$1”",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

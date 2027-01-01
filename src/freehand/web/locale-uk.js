@@ -2458,6 +2458,8 @@ export default {
   "Synchronized $1 changesets": "Синхронізовано наборів змін: $1",
   "Task data": "Дані завдань",
   "Task panel: $1 unfinished": "Панель завдань: не завершено — $1",
+  "Arrange": "Доручити",
+  "Right-click to open the task panel": "Клацніть правою кнопкою миші, щоб відкрити панель завдань",
   "No tasks to start.": "Немає завдань для запуску.",
   "Add to the draft in “$1”": "Додати до чернетки в чаті «$1»",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

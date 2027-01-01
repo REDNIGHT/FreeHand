@@ -2175,6 +2175,8 @@
     "Synchronized $1 changesets": "已同步 $1 个变更集",
     "Task data": "任务数据",
     "Task panel: $1 unfinished": "任务面板：$1 项未完成",
+    "Arrange": "安排",
+    "Right-click to open the task panel": "右键打开任务面板",
     "No tasks to start.": "暂无待开始任务。",
     "Add to the draft in “$1”": "添加到「$1」的草稿",
     ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

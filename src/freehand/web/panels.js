@@ -489,8 +489,10 @@
   function drawTabs(kind) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
-    const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
-    const available = active === "flowInfo" ? [["flowInfo", "Flow info"]]
+    const flow = kind === "flowInfo";
+    const active = flow ? freehandWorkflow.selectedTab() : kind === "workbench" ? window.freehandWorkbench?.selected()
+      : kind === "files" ? null : kind;
+    const available = flow ? [["flowInfo", "Flow info"], ["taskPanel", "Task panel"]]
       : view.projectView ? window.freehandProject.tabs() : conversationTabs();
     tabs.hidden = !available.some(([key]) => key === active);
     back.hidden = kind !== "files";
@@ -502,7 +504,7 @@
       const b = panelButton(tabIcons[key], title, key === active ? "on" : "");
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
-      if (key !== "flowInfo") b.addEventListener("click", () => openPanel(key));
+      b.addEventListener("click", () => flow ? freehandWorkflow.showTab(key) : openPanel(key));
       return b;
     }));
     if (focused && !tabs.hidden) tabs.querySelector(`[data-panel="${focused}"]`)?.focus({ preventScroll: true });

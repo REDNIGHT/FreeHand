@@ -42,6 +42,7 @@ window.freehandWorkflow = (() => {
     keep('freehand.waterfallSelected', selected);
   };
   function sync() {
+    if (view.drawer === 'flowInfo' && detail.tab === 'taskPanel') freehandTaskPanel.syncInput();
     if ($('workflow').hidden) {
       stream?.abort();
       if (path) ++request;
@@ -50,6 +51,13 @@ window.freehandWorkflow = (() => {
     }
     if (!view.overview || view.overview.projects === projectList) return;
     projectList = view.overview.projects;
+    // The organizer can finish in a different conversation, outside the open chat's idle stream.
+    for (const lane of lanes) {
+      if (lane.organizing && !view.busyIds.has(lane.organizing)) {
+        delete lane.organizing;
+        refreshCounts([lane]);
+      }
+    }
     const list = projectList.filter(p => !p.unloaded);
     const current = [path, selected.path, view.cwd].find(p => list.some(item => item.path === p)) || list[0]?.path;
     projects.replaceChildren(...list.map(p => {
@@ -117,21 +125,26 @@ window.freehandWorkflow = (() => {
   });
   function taskBadge(flow, summary = flow.taskSummary) {
     flow.taskSummary = summary;
-    const {count, todo} = summary || {};
+    const {count = 0, todo} = summary || {};
     const manager = flow.rows.find(row => row.stage === 'pinned');
     const badge = flow.badge ??= button('wf-todos raw', '');
-    badge.hidden = !count;
-    badge.disabled = !manager || !todo;
-    badge.textContent = count > 99 ? '99+' : String(count || '');
-    if (!count) return badge;
+    // A muted count still opens the flow's panel via the context menu.
+    badge.classList.toggle('muted', !manager || !todo);
+    badge.classList.toggle('zero', !count);
+    badge.textContent = count > 99 ? '99+' : String(count);
     const hint = [tr('Task panel: $1 unfinished', count)];
     if (!todo) hint.push(tr('No tasks to start.'));
     else if (manager) {
       hint.push(`${todo.priority || tr('Not set')} · ${todo.title}`, tr('Add to the draft in “$1”', name(manager)));
     }
+    hint.push(tr('Right-click to open the task panel'));
     badge.title = hint.join('\n');
     badge.setAttribute('aria-label', badge.title);
-    badge.onclick = badge.disabled ? null : guard(() => draftTask(flow, manager.id));
+    badge.onclick = manager && todo ? guard(() => draftTask(flow, manager.id)) : null;
+    badge.oncontextmenu = event => {
+      event.preventDefault();
+      showLane(flow, 'taskPanel');
+    };
     return badge;
   }
   async function draftTask(flow, sid) {
@@ -140,9 +153,10 @@ window.freehandWorkflow = (() => {
     if (!await refreshCounts([flow]) || from !== view.session || !path || !lanes.includes(flow)) return;
     const todo = flow.taskSummary?.todo;
     if (!todo || flow.rows.find(row => row.stage === 'pinned')?.id !== sid) return;
-    if (from === sid) await open(sid);
-    else await freehandTaskPanel.leave(() => open(sid));
-    if (view.session !== sid || !view.state?.workflow_pinned || input.disabled) return;
+    return fillTaskDraft(sid, todo);
+  }
+  async function fillTaskDraft(sid, todo) {
+    if (!await open(sid) || view.session !== sid || !view.state?.workflow_pinned || input.disabled) return;
     if (input.value.includes(todo.id)) return input.focus();
     const draft = tr("Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\n"
       + "Read the task details and user notes, then plan the work in the current workflow.",
@@ -210,10 +224,13 @@ window.freehandWorkflow = (() => {
     await act(action, data);
     if (current === path) await load(current);
   }
-  const open = guard(async id => {
-    if (view.drawer === 'emptyNode' || view.drawer === 'flowInfo') closeDrawer();
-    if (path) { select(id); paint(true); }
-    if (view.session !== id) await openSession(id);
+  const open = guard(id => {
+    const show = () => {
+      if (view.drawer === 'emptyNode' || view.drawer === 'flowInfo') closeDrawer();
+      if (path) { select(id); paint(true); }
+      return view.session === id || openSession(id);
+    };
+    return view.session !== id || view.drawer === 'flowInfo' ? freehandTaskPanel.leave(show) : show();
   });
   function menu(b, items) {
     b.oncontextmenu = event => {
@@ -530,11 +547,7 @@ window.freehandWorkflow = (() => {
     if (wide) b.prepend(icon('treeFlow'));
     b.dataset.flow = f.id;
     b.setAttribute('aria-pressed', String(f.id === selected.id));
-    b.onclick = () => freehandTaskPanel.leave(() => {
-      select(f.id);
-      paint(true);
-      info(path, f.id, lanes);
-    });
+    b.onclick = () => showLane(f, 'flowInfo');
     menu(b, () => [[tr('Delete flow'), guard(() => remove(path, f.id, f.title)), 'danger']]);
     controls.append(run, b);
     return controls;
@@ -639,7 +652,8 @@ window.freehandWorkflow = (() => {
     if (pressed !== null) { deferred = true; return; }
     if (detail?.path === path && detail.body.isConnected) {
       const lane = lanes.find(f => f.id === detail.id);
-      if (lane) describe(detail.body, lane, lanes);
+      if (lane && detail.tab === 'taskPanel') detail.body.updateFlow?.(lane);
+      else if (lane && detail.toggle) describe(detail.body, lane, lanes);
     }
     const state = scroll.get(path) || {};
     scroll.set(path, state);
@@ -797,23 +811,39 @@ window.freehandWorkflow = (() => {
     body.replaceChildren(el('h2', 'raw', f.title), details);
     if (!detail.toggle.disabled) detail.toggle.setAttribute('aria-checked', String(f.aiWorktree === true));
   }
-  async function info(project, id, all) {
-    // Board updates replace only the summary, not an active memory editor.
-    const body = el('div'), panel = el('div', 'workbench project-panel wf-info');
-    const section = el('section', 'bot-panel wf-auto-worktree'), head = el('div', 'project-heading');
-    const title = tr('AI development in a separate worktree');
-    const toggle = freehandBotPanel.modeSwitch(title, false, false);
-    head.append(el('h3', '', title), toggle);
-    section.append(head, el('div', 'bot-hint',
-      tr('During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.')));
-    panel.append(body);
-    detail = {path: project, id, body, toggle};
-    openDrawer('flowInfo', tr('Flow info'), [], [panel]);
+  function showLane(flow, tab) {
+    return freehandTaskPanel.leave(() => {
+      select(flow.id);
+      paint(true);
+      return info(path, flow.id, lanes, tab);
+    });
+  }
+  function showTab(tab) {
+    const {path: project, id} = detail;
+    if (tab === detail.tab) return;
+    return freehandTaskPanel.leave(() => info(project, id, path === project ? lanes : null, tab));
+  }
+  async function info(project, id, all, tab = 'flowInfo') {
+    const tasks = tab === 'taskPanel';
+    const panel = el('div', tasks ? 'workbench' : 'workbench project-panel wf-info');
+    const body = tasks ? panel : el('div');
+    if (tasks) body.dataset.section = 'taskPanel';
+    else panel.append(body);
+    detail = {path: project, id, body, tab};
+    openDrawer('flowInfo', tasks ? tr('Task panel') : tr('Flow info'), [], [panel]);
     try {
       const data = all || (await api(url + query(project))).flows;
       if (detail.body !== body || !body.isConnected) return;
       const f = data.find(lane => lane.id === id);
       if (!f) return;
+      if (tasks) return await freehandTaskPanel.open(body, null, {project, flow: f});
+      // Board updates replace only the summary, not an active memory editor.
+      const section = el('section', 'bot-panel wf-auto-worktree'), head = el('div', 'project-heading');
+      const title = tr('AI development in a separate worktree');
+      const toggle = detail.toggle = freehandBotPanel.modeSwitch(title, false, false);
+      head.append(el('h3', '', title), toggle);
+      section.append(head, el('div', 'bot-hint',
+        tr('During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.')));
       describe(body, f, data);
       toggle.onclick = guard(async () => {
         const enabled = toggle.getAttribute('aria-checked') !== 'true';
@@ -833,5 +863,6 @@ window.freehandWorkflow = (() => {
       if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged, panelTasksChanged};
+  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged, panelTasksChanged,
+    selectedTab: () => detail.tab, showTab, fillTaskDraft};
 })();

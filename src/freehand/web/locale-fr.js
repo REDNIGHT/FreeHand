@@ -2521,6 +2521,8 @@ export default {
   "Synchronized $1 changesets": "Jeux de modifications synchronisés : $1",
   "Task data": "Données des tâches",
   "Task panel: $1 unfinished": "Panneau des tâches : $1 à terminer",
+  "Arrange": "Planifier",
+  "Right-click to open the task panel": "Clic droit pour ouvrir le panneau des tâches",
   "No tasks to start.": "Aucune tâche à démarrer.",
   "Add to the draft in “$1”": "Ajouter au brouillon de « $1 »",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

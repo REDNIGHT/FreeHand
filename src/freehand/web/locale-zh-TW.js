@@ -2178,6 +2178,8 @@ export default {
   "Synchronized $1 changesets": "已同步 $1 個變更集",
   "Task data": "任務資料",
   "Task panel: $1 unfinished": "任務面板：$1 項未完成",
+  "Arrange": "安排",
+  "Right-click to open the task panel": "按右鍵開啟任務面板",
   "No tasks to start.": "目前沒有待開始的任務。",
   "Add to the draft in “$1”": "加入「$1」的草稿",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

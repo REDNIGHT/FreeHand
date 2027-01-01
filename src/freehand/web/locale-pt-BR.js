@@ -2463,6 +2463,8 @@ export default {
   "Synchronized $1 changesets": "Conjuntos de alterações sincronizados: $1",
   "Task data": "Dados das tarefas",
   "Task panel: $1 unfinished": "Painel de tarefas: $1 por concluir",
+  "Arrange": "Agendar tarefa",
+  "Right-click to open the task panel": "Clique com o botão direito para abrir o painel de tarefas",
   "No tasks to start.": "Não há tarefas para iniciar.",
   "Add to the draft in “$1”": "Adicionar ao rascunho em “$1”",
   ["Please arrange this task:\n\nTitle: $1\nPriority: $2\nTask ID: $3\nTask file: $4\n\nRead the task details "

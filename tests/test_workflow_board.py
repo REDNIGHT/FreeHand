@@ -4,12 +4,14 @@ from urllib.parse import urlencode
 
 import pytest
 
+from fakes import say
 from freehand import session, workflow
 from repl_driver import wait_until
 from test_server import Client
-from test_workflow import board as fixture, delayed_idle as idle_fixture
+from test_workflow import board as fixture, delayed_idle as idle_fixture, hg_repo as hg_fixture
 
 board = fixture
+hg_repo = hg_fixture
 delayed_idle = idle_fixture
 
 
@@ -65,6 +67,101 @@ def test_next_todo_is_stable_until_started_and_uses_the_stored_filename(board):
         task_panel.update_task(root, item['id'], {'status': 'in_progress'}, expected=task_panel.digest(item))
     assert summary() == {'count': 5, 'todo': None}
     assert not board.fake.requests
+
+
+def flow_panel(board, action, status=200, **data):
+    request = dict(path=board.path, flow=board.flow, action=action) | data
+    code, result = board.client.request(board.url + '/task-panel', request)
+    assert code == status, result
+    return result
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_flow_task_panel_owns_its_folders_even_before_the_first_conversation(board):
+    from freehand import task_panel
+    from test_task_panel import endpoint
+    import test_workbench as wb
+
+    def panel(action, status=200, **data):
+        return flow_panel(board, action, status, **data)
+
+    normal = endpoint(board.client, wb.create(board.client))
+    normal('bind', directory='ordinary', **normal('binding'))
+    root = Path(board.path) / '.tasks'
+    initial = panel('binding')
+    assert initial['directories'] == [] and initial['cwd'] == board.path
+    assert not root.exists() and not board.state()['rows']
+    bound = panel('bind', cwd=board.path, directories=[], directory='todo；design')
+    assert bound['directories'] == ['todo', 'design']
+    assert normal('binding')['directories'] == ['ordinary']
+    first = endpoint(board.client, board.create())
+    second = endpoint(board.client, board.create())
+    assert first('binding') == second('binding') == bound
+    panel('bind', 409, cwd=board.path, directories=[], directory='stale')
+    panel('bind', 409, **bound, directory='../outside')
+    first('bind', **bound, directory='sources')
+    assert panel('binding')['directories'] == second('binding')['directories'] == ['sources']
+    task = task_panel.Board(root).add([dict(title='查找日志')])[0]
+    listed = panel('binding')['board']
+    assert listed['tasks'] == [task]
+    target = dict(id=task['id'], version=listed['versions'][task['id']], filename=listed['filenames'][task['id']])
+    panel('edit', 409, cwd='/wrong', **target, item={'status': 'cancelled'})
+    panel('edit', cwd=board.path, **target, item={'status': 'completed'})
+    assert panel('binding')['board']['count'] == 0  # Opening the panel does not archive files.
+    assert second('refresh', cwd=board.path)['count'] == 1
+    archive = panel('completed', cwd=board.path)
+    panel('reopen', cwd=board.path, **dict(target, version=archive['versions'][task['id']]))
+    assert first('refresh', cwd=board.path)['tasks'][0]['status'] == 'todo'
+    assert not board.fake.requests
+
+
+def test_flow_panel_files_do_not_load_the_whole_conversation_tree(board, monkeypatch):
+    from freehand import task_panel
+
+    manager = board.create()
+    board.post('pin', id=manager)
+    task = task_panel.Board(Path(board.path) / '.tasks').add([dict(title='检查库存')])[0]
+    monkeypatch.setattr(board.client.hub.workflow, 'layout', lambda: pytest.fail('unexpected full layout'))
+    listing = flow_panel(board, 'binding', manager=manager)['board']
+    flow_panel(board, 'edit', manager=manager, cwd=board.path, id=task['id'],
+               version=listing['versions'][task['id']], item={'status': 'completed'})
+    refreshed = flow_panel(board, 'refresh', manager=manager, cwd=board.path)
+    assert refreshed['count'] == 1 and refreshed['tasks'] == []
+
+
+def test_flow_task_panel_uses_only_the_current_manager_for_discovery_and_drafting(board):
+    from freehand import task_panel
+    from test_task_panel import endpoint
+
+    outside = board.create()
+    board.post('pin', id=outside)
+    other = board.flow
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    cwd = Path(board.flows()[1]['worktree'])
+    (cwd / 'plan').mkdir()
+    binding = flow_panel(board, 'bind', directories=[], directory='plan', cwd=str(cwd))
+    assert endpoint(board.client, outside)('binding')['directories'] == []
+    old, manager = board.create(), board.create()
+    for sid in (old, manager):
+        board.post('pin', id=sid)
+    task = task_panel.Board(cwd / '.tasks').add([dict(title='商品高亮', priority='P1')])[0]
+    target = dict(id=task['id'], version=task_panel.digest(task), filename=task_panel.task_name(task))
+    for sid in (outside, old, None):
+        flow_panel(board, 'discover', 409, manager=sid, **binding)
+    flow_panel(board, 'execute', 409, manager=manager, **target, **binding)
+    flow_panel(board, 'arrange', 409, manager=old, **target, **binding)
+    flow_panel(board, 'edit', 409, flow=other, **target, **binding, item={'title': 'wrong'})
+    selected = flow_panel(board, 'arrange', manager=manager, **target, **binding)
+    assert selected == dict(id=task['id'], title=task['title'], priority='P1', filename=target['filename'])
+    assert not board.fake.requests
+    board.fake.script[0] = [say('{"tasks":[{"title":"补充排序"}]}')]
+    sent = flow_panel(board, 'discover', manager=manager, **binding)
+    assert sent['session'] == manager
+    wait_until(lambda: not board.client.hub.controller(manager).busy)
+    assert len(board.fake.requests) == 1
+    assert task_panel.Board(cwd / '.tasks').titles() == {'商品高亮', '补充排序'}
+    assert not (Path(board.path) / '.tasks').exists()
+    assert not board.state()['active']
 
 
 def test_last_saved_run_wins_between_manager_and_board(board):
