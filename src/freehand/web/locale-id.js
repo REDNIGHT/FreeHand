@@ -2651,8 +2651,7 @@ export default {
   "Collapse versions": "Ciutkan versi",
   "Expand versions": "Perluas versi",
   "Add first flow": "Tambah alur pertama",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Semua percakapan turunan, termasuk yang diarsipkan, akan dipindahkan. File tetap di tempatnya.",
+  "Workflows cannot switch worktrees or branches.": "Alur kerja tidak dapat beralih pohon kerja atau cabang.",
   "Execution message": "Pesan eksekusi",
   "Stage": "Tahap",
   "Reason": "Alasan",

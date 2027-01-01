@@ -2423,8 +2423,7 @@ export default {
   "Collapse versions": "버전 접기",
   "Expand versions": "버전 펼치기",
   "Add first flow": "첫 플로 추가",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "보관된 대화를 포함한 모든 하위 대화가 함께 이동합니다. 파일은 그대로 유지됩니다.",
+  "Workflows cannot switch worktrees or branches.": "워크플로에서는 작업 트리나 브랜치를 전환할 수 없습니다.",
   "Execution message": "실행 메시지",
   "Stage": "단계",
   "Reason": "사유",

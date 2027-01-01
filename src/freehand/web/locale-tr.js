@@ -2626,8 +2626,7 @@ export default {
   "Collapse versions": "Sürümleri daralt",
   "Expand versions": "Sürümleri genişlet",
   "Add first flow": "İlk akışı ekle",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Arşivlenenler dahil tüm alt sohbetler taşınacak. Dosyalar yerinde kalacak.",
+  "Workflows cannot switch worktrees or branches.": "İş akışlarında çalışma ağacı veya dal değiştirilemez.",
   "Execution message": "Çalıştırma mesajı",
   "Stage": "Aşama",
   "Reason": "Neden",

@@ -2332,8 +2332,7 @@
     "Collapse versions": "收起版本",
     "Expand versions": "展开版本",
     "Add first flow": "添加第一条流",
-    "All descendant conversations, including archived ones, will move. Files stay in place.":
-      "所有下级对话（含归档）将一起切换，原工作树和文件保留。",
+    "Workflows cannot switch worktrees or branches.": "工作流不能切换工作树或分支。",
     "Execution message": "执行消息",
     "Stage": "当前阶段",
     "Reason": "原因",

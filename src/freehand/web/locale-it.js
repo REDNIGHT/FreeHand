@@ -2692,9 +2692,7 @@ export default {
   "Collapse versions": "Comprimi versioni",
   "Expand versions": "Espandi versioni",
   "Add first flow": "Aggiungi il primo flusso",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Verranno spostate tutte le conversazioni discendenti, anche quelle archiviate. I file resteranno al "
-      + "loro posto.",
+  "Workflows cannot switch worktrees or branches.": "I flussi di lavoro non possono cambiare albero di lavoro o ramo.",
   "Execution message": "Messaggio di esecuzione",
   "Stage": "Fase",
   "Reason": "Motivo",

@@ -9,7 +9,7 @@ from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_git, read_json, require
 
 FILE = 'worktree.json'
-FLOW_CHECKOUT = 'Switch the entire flow from Flow info. 流内对话请在「流信息」中整体切换工作树。'
+FLOW_CHECKOUT = 'Workflows cannot switch worktrees or branches.'
 
 
 def current(cwd: Path) -> str | None:

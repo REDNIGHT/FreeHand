@@ -330,15 +330,21 @@ class Workflow:
                     # snapshot() reports the bad task on this lane until the user repairs it.
                     continue
 
-    def recover_running(self, tree, fid):
+    def recover_running(self, tree, fid, *, claimed=False):
         rows = self.rows(tree, fid)
         for row in rows:
             if row['stage'] != 'running':
                 continue
             c = self.hub.controller(row['id'])
-            with c.lock:
-                if not waiting_for_idle(c):
+            with c.lock, ExitStack() as locks:
+                if waiting_for_idle(c):
+                    continue
+                # Start already owns the flow. A refresh or restart can race the previous owner's idle callback.
+                if not claimed and not locks.enter_context(reservation(fid)):
+                    continue
+                if load_task(c.dir) == task_state(row):
                     self.finish(tree, fid, rows, row, recorded_stop(c, row), pause=True)
+        return rows
 
     def rows(self, tree, fid, *, include_archived=()):
         flow = tree.empty_nodes[fid]['flow']
@@ -582,8 +588,12 @@ class Workflow:
         elif STAGES[row['stage']] != STAGES[stage] or tree.nodes[sid].get('archived'):
             pos = sum(STAGES[r['stage']] <= STAGES[stage] for r in rows)
         rows.insert(pos, dict(row, stage=stage))
+        self.publish(tree, fid, row, stage, held=held, stop=stop, order=ordered_ids(tree, fid, rows))
+
+    def publish(self, tree, fid, row, stage, *, held, stop, order=None):
+        sid = row['id']
         node = tree.empty_nodes[fid]
-        changes = dict(held=held, order=ordered_ids(tree, fid, rows))
+        changes = dict(held=held, order=order)
         if row['stage'] == stage:
             node['flow'] = self.update_flow(node['project'], fid, **changes)
             return
@@ -617,7 +627,9 @@ class Workflow:
                     self.fail(node['project'], fid, exc)
                     raise
                 raise
-            self.notify_stage(c)
+            # update_flow already notified open completed tasks of the final, unlocked state on pause.
+            if stage != 'done' or not held:
+                self.notify_stage(c)
 
     def move(self, tree, fid, rows, row, stage, *, anchor=None, after=False):
         self.change(tree, fid, rows, row, stage, anchor=anchor, after=after)
@@ -743,13 +755,9 @@ class Workflow:
         held = bool(stop) or (pause and queued)
         if row['stage'] == 'running':
             stage = 'stopped' if stop else 'done'
-            if fid not in self.active:
-                # Recovery may race the owner's idle callback, even after the session lock was released.
-                with reservation(fid) as acquired:
-                    if acquired and load_task(tree.nodes[row['id']]['path']) == task_state(row):
-                        self.change(tree, fid, rows, row, stage, held=held, stop=stop)
-                return
             self.change(tree, fid, rows, row, stage, held=held, stop=stop)
+            if fid not in self.active:
+                return
         elif held:
             self.update_flow(tree.empty_nodes[fid]['project'], fid, held=True)
         if held or not queued:
@@ -769,14 +777,37 @@ class Workflow:
             interrupt = pause and c.busy and not result
             if interrupt:
                 c.interrupt()
-        rows = self.rows(tree, fid)
-        row = task_row(rows, sid)
+
+        try:
+            rows = self.rows(tree, fid)
+        except WorkbenchError:
+            # snapshot() reports the damaged file until repaired. Never publish a partial order.
+            self.active[fid].sid = None
+            rows = None
+            try:
+                state = load_task(c.dir)
+            except WorkbenchError:
+                state = None
+            row = dict(id=sid, **state) if state else None
+        else:
+            row = task_row(rows, sid)
+
         if interrupt:
             stop = {'reason': 'paused'}
         elif result:
             stop = stop_reason(result.get('status'), result.get('summary', ''))
         else:
-            stop = recorded_stop(c, row)
+            stop = recorded_stop(c, row) if row else None
+        if rows is None:
+            # Settle a readable current task even when the next one is broken.
+            path = tree.empty_nodes[fid]['project']
+            if row and row['stage'] == 'running':
+                self.publish(tree, fid, row, 'stopped' if stop else 'done', held=True, stop=stop)
+            else:
+                self.update_flow(path, fid, held=True)
+            self.release(fid)
+            self.notify_watchers(path)
+            return None
         self.finish(tree, fid, rows, row, stop, pause=pause)
         return rows
 
@@ -891,8 +922,6 @@ class Workflow:
             require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                     'Invalid stage. 不能移到执行中。')
             self.move(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
-        else:
-            raise WorkbenchError('Unknown workflow action.')
 
     def delete_flow(self, tree, fid, path, flow, confirmation):
         require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
@@ -930,9 +959,10 @@ class Workflow:
         # Hold both claims through handoff and waiting, not just while a single session is busy.
         checkout = Path(flow['worktree'])
         require(locks.enter_context(reservation(checkout)), 'The worktree is busy. Please try again shortly.', 409)
+        rows = self.recover_running(tree, fid, claimed=True)
         self.active[fid] = ActiveFlow(checkout, locks=locks.pop_all())
         try:
-            self.advance(tree, fid, self.rows(tree, fid), start=True)
+            self.advance(tree, fid, rows, start=True)
         except Exception:
             if fid in self.active:
                 self.release(fid)
@@ -979,23 +1009,14 @@ class Workflow:
             result = {'ok': True}
             if action == 'create':
                 result = self.create(path, fid, flow, data)
-            elif action in ('switch-options', 'switch'):
-                require(fid not in self.active, workflow_checkout.BUSY, 409)
-                with self.hub.workbench.lock:
-                    choices = options(root)
-                    if action == 'switch-options':
-                        return {'worktrees': workflow_checkout.available(tree, fid, choices)}
-                    workflow_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
-                    problem = self.problems.get(fid)
-                    if problem and problem.source in ('checkout', 'conflict'):
-                        del self.problems[fid]
-                        result['cleared_checkout_problem'] = True
             elif action == 'delete':
                 self.delete_flow(tree, fid, path, flow, data.get('confirmation'))
             elif action in ('start', 'pause'):
                 self.control(tree, fid, action, locks, data.get('client'))
-            else:
+            elif action in ('pin', 'unpin', 'edit', 'move'):
                 self.task_action(tree, fid, action, data)
+            else:
+                raise WorkbenchError('Unknown workflow action.')
             if action == 'edit':
                 self.notify_watchers(path)
             else:

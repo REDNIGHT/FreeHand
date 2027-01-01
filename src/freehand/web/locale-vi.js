@@ -2634,9 +2634,8 @@ export default {
   "Collapse versions": "Thu gọn phiên bản",
   "Expand versions": "Mở rộng phiên bản",
   "Add first flow": "Thêm luồng đầu tiên",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Mọi cuộc trò chuyện cấp dưới, kể cả các cuộc trò chuyện đã lưu trữ, sẽ được chuyển. Các tệp vẫn giữ "
-      + "nguyên vị trí.",
+  "Workflows cannot switch worktrees or branches.":
+    "Không thể chuyển cây làm việc hoặc nhánh trong quy trình làm việc.",
   "Execution message": "Tin nhắn thực thi",
   "Stage": "Giai đoạn",
   "Reason": "Lý do",

@@ -2641,8 +2641,7 @@ export default {
   "Collapse versions": "Свернуть версии",
   "Expand versions": "Развернуть версии",
   "Add first flow": "Добавить первый поток",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Все вложенные беседы, включая архивные, будут перемещены. Файлы останутся на месте.",
+  "Workflows cannot switch worktrees or branches.": "В рабочем процессе нельзя переключать рабочие деревья и ветки.",
   "Execution message": "Сообщение для выполнения",
   "Stage": "Этап",
   "Reason": "Причина",

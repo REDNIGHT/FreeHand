@@ -1013,7 +1013,7 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         if action in ("restore", "flow"):
-            # Like a flow checkout switch, take the scheduler lock before the workbench lock.
+            # Match the scheduler’s lock order when restoring or managing tasks.
             with self.hub.workflow.lock, self.lock:
                 return self._post(action, data)
         with self.lock, self._checkout_writes:

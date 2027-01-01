@@ -2701,9 +2701,7 @@ export default {
   "Collapse versions": "Versionen einklappen",
   "Expand versions": "Versionen ausklappen",
   "Add first flow": "Ersten Ablauf hinzufügen",
-  "All descendant conversations, including archived ones, will move. Files stay in place.":
-    "Alle untergeordneten Unterhaltungen einschließlich der archivierten wechseln mit. Die Dateien "
-      + "bleiben an ihrem Ort.",
+  "Workflows cannot switch worktrees or branches.": "Workflows können weder den Arbeitsbaum noch den Branch wechseln.",
   "Execution message": "Ausführungsnachricht",
   "Stage": "Phase",
   "Reason": "Grund",

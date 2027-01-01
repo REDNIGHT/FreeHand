@@ -413,6 +413,18 @@ function notice(text, { copyDiag = false, key } = {}) {
   box.hidden = false;
 }
 
+// A successful retry only dismisses the notice for this operation on this object.
+async function apiWithNotice(path, body, key) {
+  try {
+    const result = await api(path, body);
+    if ($("notice").noticeKey === key) notice("");
+    return result;
+  } catch (err) {
+    err.noticeKey = key;
+    throw err;
+  }
+}
+
 const guard = (fn, scoped = false) => async (...args) => {
   const load = sessionLoad;
   try {
@@ -5244,7 +5256,8 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
 }
 
 const flagSession = guard(async (id, name, on, undone = false) => {
-  const data = await api(`/api/sessions/${id}/flag`, { name, on, client: freehandWorkflow.client });
+  const path = `/api/sessions/${id}/flag`, body = { name, on, client: freehandWorkflow.client };
+  const data = name === "archived" ? await apiWithNotice(path, body, `archive:${id}:${on}`) : await api(path, body);
   if (id === view.session) setState(data.state);
   await loadOverview();
   if (name === "archived" && data.state.workflow_stage) await window.freehandWorkflow.tasksChanged(data.state);
