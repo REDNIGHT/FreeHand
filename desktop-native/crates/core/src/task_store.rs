@@ -3,7 +3,8 @@
 
 use crate::task_actions::{build_task_snapshot, listing_message, listing_reply};
 use crate::task_board::{
-    RefreshDecision, archive_short_ids, issue_entry, refresh_decision, snapshot_duplicates,
+    BoardAddContext, RefreshDecision, TaskAddError, archive_short_ids, commit_board_add,
+    issue_entry, prepare_board_add, refresh_decision, snapshot_duplicates, TASK_ROWS_REQUIRED,
 };
 use crate::task_casefold::casefold;
 use crate::task_ops::{
@@ -16,10 +17,12 @@ use crate::task_records::{
 use crate::task_values::{digest, task_file_text, task_name, title_hint, title_key};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use sha2::{Digest as _, Sha256};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ROOT_UNAVAILABLE: &str = "任务目录不可用";
 
@@ -39,6 +42,25 @@ fn clean_absolute(root: &Path) -> bool {
         && !root.components().any(|component| {
             matches!(component, Component::ParentDir | Component::CurDir)
         })
+}
+
+/// `safepath.check_within(root, root/'.state'/filename)`: the root must be a real directory and
+/// `.state` may not be a link or a non-directory when it already exists.
+pub fn checked_state_path(root: &Path, filename: &str) -> Result<PathBuf, String> {
+    let real = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    if !real.is_dir() {
+        return Err(format!("{} is not a directory", real.display()));
+    }
+    let state = real.join(".state");
+    match fs::symlink_metadata(&state) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(format!("{} is a link or not a directory", state.display()));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    Ok(state.join(filename))
 }
 
 /// `task_panel.ensure_root`: the root must be a canonical path (and a directory when present),
@@ -222,6 +244,44 @@ impl Board {
         })
     }
 
+    /// `Board.add`: validate rows against active and matching archive titles, assign ids, then
+    /// publish each task through the hard-link create path. Earlier files stay visible when a
+    /// later discovery publication fails; ordinary adds abort without partial bookkeeping.
+    pub fn add(
+        &mut self,
+        rows: &Value,
+        discover: bool,
+        now: &str,
+        next_id: &mut dyn FnMut() -> String,
+    ) -> Result<Vec<Value>, TaskAddError> {
+        let Some(list) = rows.as_array() else {
+            return Err(TaskAddError::Message(TASK_ROWS_REQUIRED.to_string()));
+        };
+        let existing_ids: BTreeSet<String> = self.active.iter().map(|(key, _)| key.clone()).collect();
+        let mut existing_titles = self.titles();
+        existing_titles.extend(self.matching_archive_titles(list));
+        let context = BoardAddContext {
+            discover,
+            existing_titles: &existing_titles,
+            existing_ids: &existing_ids,
+            now,
+        };
+        let pending =
+            prepare_board_add(rows, &context, &|title| title_key(title), next_id)?;
+        let root = self.root.clone();
+        commit_board_add(
+            &pending,
+            discover,
+            |item| create_task_file(&root, item, None).map(|_| ()),
+            |item| {
+                let key = item.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                self.active.push((key.clone(), item.clone()));
+                self.names.insert(key, task_name(item));
+            },
+        )?;
+        Ok(pending)
+    }
+
     pub fn items(&self) -> Vec<Value> {
         self.active.iter().map(|(_, item)| item.clone()).collect()
     }
@@ -385,6 +445,50 @@ impl Board {
 
 pub fn active_filenames(root: &Path) -> Vec<String> {
     json_files_in(&root.join("active"))
+}
+
+/// `task_panel.load_active`: ensure the root, resolve one active filename for the id, parse it
+/// and require the caller's version digest before returning `(path, item)`.
+pub fn load_active_file(
+    root: &Path,
+    key: &str,
+    expected: Option<&str>,
+    filename: Option<&Value>,
+) -> Result<(PathBuf, Value), String> {
+    ensure_root(root)?;
+    let filenames = active_filenames(root);
+    let selected = active_path_name(key, filename, &filenames)?;
+    let path = root.join("active").join(selected);
+    let item = load_task_at(&path, Some(key), false)?;
+    if expected != Some(digest(&item).as_str()) {
+        return Err(crate::task_ops::TASK_VERSION_CONFLICT.to_string());
+    }
+    Ok((path, item))
+}
+
+/// `uuid.uuid4().hex[:12]` shaped task id: six random bytes from `/dev/urandom`, with a hashed
+/// time/pid/counter fallback for environments without that device.
+pub fn new_task_id() -> String {
+    static FALLBACK_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let mut bytes = [0u8; 6];
+    let mut filled = false;
+    if let Ok(mut random) = fs::File::open("/dev/urandom") {
+        filled = random.read_exact(&mut bytes).is_ok();
+    }
+    if !filled {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let sequence = FALLBACK_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut hasher = Sha256::new();
+        hasher.update(std::process::id().to_le_bytes());
+        hasher.update(nanos.to_le_bytes());
+        hasher.update(sequence.to_le_bytes());
+        bytes.copy_from_slice(&hasher.finalize()[..6]);
+    }
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("T-{hex}")
 }
 
 pub fn create_task_file(root: &Path, item: &Value, filename: Option<&str>) -> Result<String, String> {
@@ -564,7 +668,7 @@ pub fn list_archived_dir(root: &Path) -> Result<Value, String> {
 }
 
 fn read_state_file(folder: &Path) -> Result<Value, String> {
-    let path = folder.join(".state").join("task-panel.json");
+    let path = checked_state_path(folder, "task-panel.json")?;
     if is_link(&path) {
         return Err("不支持符号链接：task-panel.json".to_string());
     }
@@ -603,6 +707,106 @@ mod tests {
 
     fn root_path() -> PathBuf {
         tempfile::tempdir().unwrap().keep()
+    }
+
+    #[test]
+    fn board_add_publishes_and_reports_partial_discovery_writes() {
+        let root = root_path();
+        let mut board = Board::load(&root).unwrap();
+        let now = "2026-01-02T00:00:00+00:00";
+        let mut ids = [
+            "T-111111111111".to_string(),
+            "T-222222222222".to_string(),
+            "T-333333333333".to_string(),
+            "T-444444444444".to_string(),
+        ]
+        .into_iter();
+        let added = board
+            .add(
+                &json!([{"title": "First", "priority": "P1"}, {"title": "Second"}]),
+                false,
+                now,
+                &mut || ids.next().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(added.len(), 2);
+        assert_eq!(added[0]["id"], "T-111111111111");
+        assert_eq!(added[0]["status"], "todo");
+        assert_eq!(added[0]["created_at"], now);
+        assert_eq!(added[1]["updated_at"], now);
+        assert_eq!(board.names["T-111111111111"], "First-11111111.json");
+        assert!(root.join("active").join("First-11111111.json").is_file());
+        assert_eq!(board.items().len(), 2);
+
+        let duplicate = board.add(
+            &json!([{"title": " FIRST "}]),
+            false,
+            now,
+            &mut || ids.next().unwrap(),
+        );
+        assert_eq!(duplicate.unwrap_err().message(), "同名任务已存在");
+        let discovered = board
+            .add(
+                &json!([{"title": "first"}, {"id": "T-ignored", "title": "Skip"},
+                    {"title": "Third", "user_note": "hidden"}]),
+                true,
+                now,
+                &mut || ids.next().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(discovered.len(), 1);
+        assert_eq!(discovered[0]["title"], "Third");
+        assert_eq!(discovered[0].get("user_note"), None);
+        assert_eq!(board.items().len(), 3);
+
+        let done = json!({"id": "T-aaaaaaaaaaaa", "title": "Finished", "status": "completed"});
+        create_task_file(&root, &done, None).unwrap();
+        let mut board = Board::load(&root).unwrap();
+        board.refresh();
+        let next = "T-bbbbbbbbbbbb".to_string();
+        let skipped = board
+            .add(&json!([{"title": "Finished"}, {"title": "Fresh"}]), true, now, &mut || {
+                next.clone()
+            })
+            .unwrap();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0]["title"], "Fresh");
+
+        let root2 = root_path();
+        fs::create_dir_all(root2.join("active")).unwrap();
+        let mut board = Board::load(&root2).unwrap();
+        fs::write(root2.join("active").join("Second-22222222.json"), "keep").unwrap();
+        let mut seq = ["T-111111111111", "T-222222222222"].into_iter();
+        let error = board
+            .add(
+                &json!([{"title": "First"}, {"title": "Second"}]),
+                true,
+                now,
+                &mut || seq.next().unwrap().to_string(),
+            )
+            .unwrap_err();
+        let message = error.message();
+        assert!(message.contains("上次整理新增 1 项，写入失败 1 项，未处理 0 项"));
+        assert!(message.contains("失败任务「Second」：active/Second-22222222.json 已存在，未覆盖"));
+        assert!(root2.join("active").join("First-11111111.json").is_file());
+        assert!(board.get("T-111111111111").is_some());
+        assert!(board.get("T-222222222222").is_none());
+        assert_eq!(
+            fs::read_to_string(root2.join("active").join("Second-22222222.json")).unwrap(),
+            "keep"
+        );
+
+        let board = Board::load(&root).unwrap();
+        let item = board.get("T-111111111111").unwrap().clone();
+        drop(board);
+        let (path, loaded) =
+            load_active_file(&root, "T-111111111111", Some(&digest(&item)), None).unwrap();
+        assert_eq!(path, root.join("active").join("First-11111111.json"));
+        assert_eq!(loaded, item);
+        assert_eq!(
+            load_active_file(&root, "T-111111111111", Some("stale"), None),
+            Err("任务与其他修改冲突，未覆盖现有内容，请保留输入并刷新后重试".into())
+        );
     }
 
     #[test]
@@ -785,6 +989,21 @@ mod tests {
         let archive = list_archived_dir(&root).unwrap();
         assert_eq!(archive["count"], 0);
         assert_eq!(archive["tasks"], json!([]));
+    }
+
+    #[test]
+    fn listing_rejects_linked_state_directory() {
+        let root = root_path();
+        let item = json!({"id": "T-abcdef012345", "title": "Task", "status": "todo"});
+        create_task_file(&root, &item, None).unwrap();
+        let folder = root_path();
+        let outside = root_path();
+        symlink(&outside, folder.join(".state")).unwrap();
+        assert!(
+            listing_dir(&root, Some(&folder), false)
+                .unwrap_err()
+                .contains("is a link or not a directory")
+        );
     }
 
     #[test]

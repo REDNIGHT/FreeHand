@@ -1,8 +1,12 @@
 //! Task source-folder configuration and path validation from `task_panel.py`.
-//! Filesystem resolution (symlink containment and directory existence) stays with the caller;
-//! this module owns the pure relative-path, settings and discovery decisions.
+//! Pure relative-path/settings decisions live here alongside the filesystem-backed `folder`
+//! resolver that canonicalises the worktree and rejects links or non-directories on the way.
 
+use crate::task_casefold::casefold;
 use serde_json::{Value, json};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 pub const TASK_FOLDER_REQUIRED: &str = "请输入工作树内的相对路径";
 pub const TASK_FOLDER_INSIDE: &str = "请选择当前工作树内的目录";
@@ -60,6 +64,131 @@ pub fn resolve_task_folder(
         return normalized_relative_path(relative);
     }
     normalized_relative_path(raw)
+}
+
+fn relative_slash(path: &Path) -> String {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::ParentDir => parts.push("..".to_string()),
+            Component::RootDir | Component::Prefix(_) => parts.push(String::new()),
+            Component::CurDir => {}
+        }
+    }
+    parts.join("/")
+}
+
+fn canonical_worktree(cwd: &Path) -> Result<PathBuf, String> {
+    let base = fs::canonicalize(cwd).map_err(|error| error.to_string())?;
+    if !base.is_dir() {
+        return Err(format!("{} is not a directory", base.display()));
+    }
+    Ok(base)
+}
+
+/// Filesystem-backed `task_panel.folder`: resolve `cwd` strictly, accept a native-picker
+/// absolute path only when it stays inside that worktree, validate plain relative components
+/// and reject any existing symlink or non-directory component on the way.
+pub fn resolve_folder_path(cwd: &Path, raw: &str, picker: bool) -> Result<PathBuf, String> {
+    let base = canonical_worktree(cwd)?;
+    let raw_path = Path::new(raw);
+    let relative = if raw_path.is_absolute() {
+        if !picker {
+            return Err(TASK_FOLDER_INSIDE.to_string());
+        }
+        let stripped = raw_path
+            .strip_prefix(&base)
+            .map_err(|_| TASK_FOLDER_INSIDE.to_string())?;
+        let relative_text = relative_slash(stripped);
+        resolve_task_folder(raw, true, Some(&relative_text)).map_err(str::to_string)?
+    } else {
+        resolve_task_folder(raw, false, None).map_err(str::to_string)?
+    };
+    let mut current = base.clone();
+    for part in relative.split('/') {
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(format!("{} is a link or not a directory", current.display()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => break,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(base.join(relative))
+}
+
+/// Filesystem-backed `task_panel.source_directory`: the canonical path must remain inside the
+/// worktree, be a valid plain folder and not the `.tasks` data root.
+pub fn resolve_source_directory(cwd: &Path, raw: &str, picker: bool) -> Result<String, String> {
+    let base = canonical_worktree(cwd)?;
+    let folder = resolve_folder_path(cwd, raw, picker)?;
+    let relative = folder
+        .strip_prefix(&base)
+        .map_err(|_| TASK_FOLDER_INSIDE.to_string())?;
+    let relative = relative_slash(relative);
+    let first = relative.split('/').next().unwrap_or("");
+    if casefold(first) == ".tasks" {
+        return Err(TASK_SOURCE_TASKS.to_string());
+    }
+    Ok(relative)
+}
+
+fn value_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// Filesystem-backed `task_panel.source_directories`: resolve every textual entry and optional
+/// picker path against the real worktree, rejecting links and `.tasks` before de-duplicating.
+pub fn source_directories_fs(
+    cwd: &Path,
+    text: Option<&str>,
+    picked: Option<&Value>,
+) -> Result<Vec<String>, String> {
+    let text = text.ok_or_else(|| TASK_SOURCE_TEXT.to_string())?;
+    let mut paths = Vec::new();
+    for part in text.split([';', '；']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        paths.push(resolve_source_directory(cwd, part, false)?);
+    }
+    if let Some(picked) = picked.filter(|value| value_truthy(value)) {
+        let picked = match picked {
+            Value::String(text) => text.as_str(),
+            _ => return Err(TASK_SOURCE_SEMICOLON.to_string()),
+        };
+        if picked.contains(';') || picked.contains('；') {
+            return Err(TASK_SOURCE_SEMICOLON.to_string());
+        }
+        paths.push(resolve_source_directory(cwd, picked, true)?);
+    }
+    let mut unique = Vec::new();
+    for path in paths {
+        if !unique.contains(&path) {
+            unique.push(path);
+        }
+    }
+    Ok(unique)
+}
+
+/// `discover` validity for one configured source: normalized path must equal the stored text and
+/// the real directory must exist.
+pub fn usable_source_directory(cwd: &Path, path: &str) -> bool {
+    match resolve_source_directory(cwd, path, false) {
+        Ok(normalized) if normalized == path => cwd.join(path).is_dir(),
+        _ => false,
+    }
 }
 
 /// `task_panel.source_directory`: a valid ordinary folder that is not the `.tasks` data root.

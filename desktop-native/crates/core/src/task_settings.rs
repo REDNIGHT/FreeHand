@@ -2,7 +2,8 @@
 //! `project_settings` hashes the project identifier with Python's sorted JSON digest.
 
 use crate::task_folders::{
-    location_reply, update_location_sources, validate_location_sources,
+    TASK_LOCATION_CHANGED, location_reply, source_directories_fs, update_location_sources,
+    validate_location_sources,
 };
 use crate::task_store::{atomic_write_json, is_link};
 use crate::task_values::digest;
@@ -76,6 +77,28 @@ pub fn location_file(
         atomic_write_json(settings, &json!(sources))?;
     }
     Ok(location_reply(&sources, cwd))
+}
+
+/// Filesystem-backed `task_panel.location`: validate stored paths, resolve and verify the update
+/// against the real worktree and persist the replacement list atomically.
+pub fn location_file_in(
+    cwd: &Path,
+    cwd_text: &str,
+    settings: &Path,
+    update: Option<&Value>,
+) -> Result<Value, String> {
+    let stored = read_settings(settings)?;
+    let mut sources = validate_location_sources(&stored).map_err(str::to_string)?;
+    if let Some(update) = update {
+        let current = json!(sources);
+        if update.get("directories") != Some(&current) {
+            return Err(TASK_LOCATION_CHANGED.to_string());
+        }
+        let text = update.get("directory").and_then(Value::as_str);
+        sources = source_directories_fs(cwd, text, update.get("picked"))?;
+        atomic_write_json(settings, &json!(sources))?;
+    }
+    Ok(location_reply(&sources, cwd_text))
 }
 
 /// Return the validated settings list without an update, for callers that only need directories.

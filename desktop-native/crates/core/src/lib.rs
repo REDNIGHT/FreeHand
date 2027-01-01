@@ -38,6 +38,7 @@ pub mod task_board;
 pub mod task_execution;
 pub mod task_folders;
 pub mod task_ops;
+pub mod task_panel_io;
 pub mod task_records;
 pub mod task_settings;
 pub mod task_store;

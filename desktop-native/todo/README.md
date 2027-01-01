@@ -655,6 +655,25 @@
 
 说明：执行态 OS 文件锁与状态文件读写、`task_panel.files`/`discover` 完整 IO 路由接线仍待后续批次。
 
+## 2027-01-02 05:32 拉取批次差异复刻记录（执行态文件锁与任务面板文件路由）
+
+- [x] **G1** 对齐 `task_panel.py` 执行态文件与锁：`task_execution.rs` 新增 `.state` 路径 safepath 校验、
+  `read_turn_state`/`write_turn_state` 真实 JSON 读写、锁文件符号链接拒绝、`begin_execution` 非阻塞排他锁
+  与退出清理守卫、`executing` 共享锁探测、`lock_task_panel` 阻塞 `task-panel.lock` 锁；
+  `update_execution_cli_file` 完整落地 `update_execution_cli` 的 root/id/执行锁/版本校验与状态版本回写。
+- [x] **G2** 对齐 `task_panel.Board.add` 与 CLI create：`task_store.rs` 新增真实文件发布的 `Board::add`
+  （标题/编号冲突、归档标题预筛、硬链接创建、发现模式部分写入错误与成功项入板）、`load_active_file`
+  版本加载守卫和 `new_task_id`（`/dev/urandom` 优先的 12 位十六进制编号）；`task_panel_io.rs` 补
+  `create_task_cli` 的加锁建任务路径。
+- [x] **G3** 对齐任务面板目录与 `files`/`discover`/`api` 端到端 IO：`task_folders.rs` 新增真实工作树
+  canonical 解析、绝对 picker 路径约束、符号链接/非目录拦截与真实 `source_directories`/可用目录判定；
+  `task_settings.rs` 新增 `location_file_in`；新增 `task_panel_io.rs`，落地 `binding`/`bind`/`open`/
+  `refresh`/`completed`/`edit`/`reopen`/`draft`、`discover` 根目录与可用/缺失分类、`api` 工作流拒绝与
+  `task-panel.lock` 加锁路由，以及平台文件夹打开辅助。
+
+说明：`task_panel.files` 与 `discover` 的上述路径现已由核心层直接执行真实文件系统读写；`task_turn.start`
+（AI 发现轮次启动）与 `TaskPanelContext` 的会话/cwd 来源接线仍由调用方提供。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
