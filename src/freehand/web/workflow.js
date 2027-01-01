@@ -810,7 +810,7 @@ window.freehandWorkflow = (() => {
       edit.saved = run;
       edit.dirty = edit.value.trim() !== run;
       if (edit.dirty) return save();
-      report(tr('Saved'));
+      report('');
     }
     text.oninput = () => {
       edit.value = text.value;
