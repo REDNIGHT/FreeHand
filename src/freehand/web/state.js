@@ -79,31 +79,35 @@
   async function flush(leaving = false) {
     clearTimeout(timer);
     if (flight && leaving !== true) { const ok = await flight; return ok ? flush() : false; }
-    if (unreadable.size) {
-      if (leaving === true) return false;
-      // Retry the read before saving the live edits. Never treat a missing damaged copy as repaired.
+    if (unreadable.size && leaving !== true) {
+      // A missing damaged copy is not evidence of repair.
       const state = await api("/api/workbench/state").catch(() => null);
-      if (!state) return false;
       for (const key of unreadable) {
-        if ((key in values && !(key in state)) || !draftMap(key, state[key])) return false;
+        if (!state || (key in values && !(key in state)) || !draftMap(key, state[key])) break;
         if (key in state) values[key] = state[key];
         unreadable.delete(key);
       }
-      window.saveDrafts();
-      report();
+      if (!unreadable.size) { window.saveDrafts(); report(); }
     }
     // Unloading cannot wait for an older request. Its higher revision covers that request too, in case it dies.
     if (flight && leaving === true) pending = merge(sending, pending);
-    if (!Object.keys(pending).length && !returns.size) return !storageError();
+    // Draft text, attachments and return receipts belong together. Other preferences can still sync.
     const changes = pending;
-    sending = changes;
     pending = {};
+    if (unreadable.size) {
+      for (const key of draftKeys) if (key in changes) {
+        pending[key] = changes[key];
+        delete changes[key];
+      }
+    }
+    const receipts = !unreadable.size && returns.size ? Object.fromEntries(returns) : undefined;
+    if (!Object.keys(changes).length && !receipts) return !storageError();
+    sending = changes;
     const sent = ++seq;
     const request = (async () => {
       const abort = new AbortController();
       const timeout = setTimeout(() => abort.abort(), 15000);
       try {
-        const receipts = returns.size ? Object.fromEntries(returns) : undefined;
         const body = JSON.stringify({ changes, client, seq: sent, returns: receipts });
         const response = await fetch("/api/workbench/state", { method: "POST",
           headers: { "Content-Type": "application/json", ...window.freehandAuthHeaders() }, body,
@@ -127,7 +131,7 @@
         }
       } finally { clearTimeout(timeout); }
       if (sent === seq) report();
-      return !storageError();
+      return !lastError;  // A successful preferences write can be followed by another even with a draft warning.
     })();
     flight = request;
     await request;

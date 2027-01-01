@@ -379,7 +379,12 @@ class Controller:
             info = session.info(self.dir)
             workflow.sync_archive(self, info)
             dispatches = self.dispatch_state()
-            waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
+            # The formatted text already contains the file contents. Only withdrawal needs the recovery copy.
+            waiting = []
+            for entry in self.waiting:
+                shown = {**entry, **_shown(entry["text"])}
+                shown.pop("draft_files", None)
+                waiting.append(shown)
             if self.wait_message:
                 waiting.append(self.wait_message.entry)
             queued = [e["text"] for e in waiting]
@@ -1829,6 +1834,15 @@ class Controller:
         except (WorkbenchError, ValueError, OSError) as exc:
             raise ControlError(str(exc)) from None
         self.mine()                                  # the move is journaled
+
+    def edit_compaction(self, changes: Any, threshold_model: str | None) -> None:
+        # Another window can edit the same budget while a model switch waits for the next turn.
+        with self.lock:
+            try:
+                value = compaction_settings.edit(self.agent.cfg, self.pending, changes, threshold_model)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
+            self.configure("session_compaction", value)
 
     def configure(self, key: str, value: Any, connection: Any = None, *,
                   between_turns: bool = False, session_only: bool = False) -> None:

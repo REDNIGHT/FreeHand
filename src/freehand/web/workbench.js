@@ -809,7 +809,7 @@
     const hint = text("", "sub");
     const panel = body.checkout = {
       tab,
-      workflowCheckout(path, running) {
+      workflowCheckout(path, running, conflict) {
         if (!sid || root !== path) return;
         if (panel.locked !== running && body.contains(view.menuFrom)) closeMenus();
         panel.locked = running;
@@ -821,6 +821,7 @@
           if (running || node.classList.contains("workflow-locked")) node.disabled = running;
           node.classList.toggle("workflow-locked", running);
         }
+        if (conflict && panel.tab === "Changes") void freehandPanels.refresh({ pr: false });
       },
       select(name) {
         panel.tab = name;
@@ -2190,7 +2191,7 @@
         forget.title = tr("Delete permanently");
         body.append(card(s.title || s.id, s.cwd ? short(s.cwd) : tr("No project"),
           button(tr("Restore"), async () => {
-            const done = await post("restore", { id: s.id });
+            const done = await post("restore", { id: s.id, client: freehandWorkflow.client });
             await loadOverview();
             await openSession(done.id);
             if (view.state?.workflow_stage) await window.freehandWorkflow.tasksChanged(view.state);

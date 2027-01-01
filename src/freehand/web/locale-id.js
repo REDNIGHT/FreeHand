@@ -1750,6 +1750,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "Uji penerimaan",
   "Architecture": "Arsitektur",
+  "Build and versioning": "Build dan pengelolaan versi",
   "Cleanup": "Pembersihan",
   "Debugging": "Penelusuran bug",
   "Task dispatch": "Pembagian tugas",

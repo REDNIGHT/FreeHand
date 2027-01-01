@@ -15,7 +15,7 @@ def test_browser_pr_links_encode_both_refs(tmp_path, monkeypatch, branch):
         "branch": branch, "default": base, "upstream": "origin/" + branch, "ahead": 0,
         "gh": False, "web": "https://github.com/example/project",
     })
-    result = gitflow.create_pr(tmp_path)
+    result = gitflow.create_pr(tmp_path, review={"expected_branch": branch})
     parsed = urlsplit(result["url"])
     assert not result["created"]
     assert parsed.fragment == ""

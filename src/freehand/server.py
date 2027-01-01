@@ -46,7 +46,6 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
 from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, workflow
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import wait
-from freehand.extensions import compaction_settings
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -589,12 +588,12 @@ class Hub:
                 "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
 
-    def flag(self, sid: str, name: str, on: bool) -> None:
+    def flag(self, sid: str, name: str, on: bool, client: str | None = None) -> None:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
         its session.json, as its title is."""
         c = self.controller(sid)
         if name == "archived" and c.workflow_stage:
-            self.workflow.archive(c, on)
+            self.workflow.archive(c, on, client)
         else:
             if name == "archived" and on:
                 self.scheduler.revoke(sid)
@@ -1160,42 +1159,6 @@ def unexpected(exc: Exception) -> dict[str, Any]:
     return {"error": "Something went wrong in Freehand's local service. Try again; if it happens again, Service "
                      "health in Settings has diagnostics to copy.",
             "detail": f"{exc.__class__.__name__}: {exc}"[:2000], "code": "error"}
-
-
-def _edit_compaction(c: Controller, changes: Any, threshold_model: str | None) -> None:
-    """Apply only the edited budgets to this session, including changes waiting for the next turn."""
-    try:
-        changes = compaction_settings.validate(changes)
-    except ValueError as exc:
-        raise ControlError(str(exc)) from None
-    with c.lock:
-        cfg = c.agent.cfg
-        saved = c.pending.get("session_compaction", c.pending.get("compaction", cfg.get("compaction"))) or {}
-        value = {**saved, **changes}
-        overrides = {model: dict(fields) for model, fields in saved.get("model_overrides", {}).items()}
-        for model, fields in changes.get("model_overrides", {}).items():
-            overrides.setdefault(model, {}).update(fields)
-        if "threshold_percent" in changes:
-            value.pop("threshold_tokens", None)
-        elif "threshold_tokens" in changes:
-            value.pop("threshold_percent", None)
-        # The model picker sets a conversation-wide threshold, unlike the drawer's scoped edit.
-        if isinstance(threshold_model, str) and ("threshold_percent" in changes or "threshold_tokens" in changes):
-            overrides.get(threshold_model, {}).pop("threshold_tokens", None)
-        if overrides:
-            value["model_overrides"] = overrides
-        # Enabling seeds only a missing threshold, never another tab's fixed value.
-        if changes.get("enabled"):
-            model = f"{cfg.get('provider') or 'openai-responses'}/{cfg['model']}"
-            local = overrides.get(model, {})
-            target = local if "threshold_tokens" in local else value
-            if target.get("threshold_tokens") is None and "threshold_percent" not in target:
-                defaults = compaction_settings.defaults(session.read_settings())
-                native = compaction_settings.for_window(defaults, cfg.get("context_window"))
-                initial = compaction.settings({**cfg, "compaction": native})["threshold_tokens"]
-                if initial is not None:
-                    target["threshold_tokens"] = initial
-        c.configure("session_compaction", value)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1851,8 +1814,15 @@ class Handler(BaseHTTPRequestHandler):
                     return bot_panel.operate(c, data, hub)
                 except (ValueError, OSError) as exc:
                     raise ApiError(409, str(exc)) from None
-            if action == "tree-delete":
-                tree_delete.remove(hub, c, data.get("confirmation"))
+            if action in ("delete", "tree-delete"):
+                project = session.project_path(session._header(c.dir)) if c.workflow_stage else None
+                if action == "tree-delete":
+                    tree_delete.remove(hub, c, data.get("confirmation"))
+                else:
+                    hub.remove(parts[2])
+                if project:
+                    hub.workflow.notify(project, client=data.get("client"))
+                    return {"ok": True, "flow_project": project}
                 return {"ok": True}
             if action == "file-action":
                 action = str(data.get("action", ""))
@@ -1935,7 +1905,6 @@ class Handler(BaseHTTPRequestHandler):
                     result = hub.waits.submit(c, data.get("references"), text, images, display)
                 else:
                     with c.lock:
-                        c.check_input()
                         if invocation and workflow.is_unpinned_task(c.dir):
                             kinds = invocation.get("kinds") or {invocation["name"]: invocation["kind"]}
                             for name, kind in kinds.items():
@@ -1982,13 +1951,10 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(data.get("name"))
                 if name not in ("pinned", "archived"):
                     raise ApiError(400, "A session is pinned or archived.")
-                hub.flag(parts[2], name, bool(data.get("on")))
+                hub.flag(parts[2], name, bool(data.get("on")), data.get("client"))
                 return {"state": c.state()}
             if action == "branch":
                 return {"id": c.branch(int(data.get("n", -1))).name}
-            if action == "delete":
-                hub.remove(parts[2])
-                return {"ok": True}
             if action == "interrupt":
                 c.interrupt()
                 return {"ok": True}
@@ -2020,7 +1986,7 @@ class Handler(BaseHTTPRequestHandler):
                 if key in ("read_only", "input_locked") and c.workflow_stage:
                     raise ControlError("The flow controls the input mode. 流内对话的输入模式由流管理。")
                 if key == "session_compaction":
-                    _edit_compaction(c, data.get("value"), data.get("threshold_model"))
+                    c.edit_compaction(data.get("value"), data.get("threshold_model"))
                 else:
                     c.configure(key, data.get("value"), data.get("connection"))
                 if key in session.CONVERSATION_DEFAULTS:
@@ -2028,8 +1994,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {"state": c.state()}
             if action == "title":
                 session.set_title(c.dir, _session_title(data.get("title")))
-                c.emit({"type": "title", "title": c.state().get("title") or ""})   # the other tabs
-                return {"state": c.state()}
+                state = c.state()
+                c.emit({"type": "title", "title": state.get("title") or ""})   # the other tabs
+                if c.workflow_stage:
+                    hub.workflow.notify(state["project"], client=data.get("client"))
+                return {"state": state}
         raise ApiError(404, "Not found.")
 
 

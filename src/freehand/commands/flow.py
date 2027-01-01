@@ -120,9 +120,9 @@ def operate(hub, parent, data):
             session.set_title(session.sessions_dir() / task, ' '.join(title.split()))
         else:
             task = data.get('target')
-            rows = board.rows(tree, fid, archived=True)
+            rows = board.rows(tree, fid)
             row = next((r for r in rows if r['id'] == task), None)
-            require(row and not tree.nodes[task].get('archived') and not workflow.pin_time(tree, row),
+            require(row and not workflow.pin_time(tree, row),
                     'Choose an unpinned, non-archived task in your flow.', 409)
             if op in ('send', 'config'):
                 child = hub.controller(task)

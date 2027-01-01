@@ -38,7 +38,11 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
                 'remote': data['plan']['pullRemote' if pull else 'remote']}
     if status == 'ok':
         transfer['total'] = result['total']
-    merge_target.record_receipt(c, 'remote_result', transfer=transfer)
+        details = {'branch': state['branch'], 'bookmark': state.get('bookmark'),
+                   'remote': transfer['remote'], 'total': transfer['total']}
+        merge_target.record_success(c, 'remote_result', '拉取' if pull else '推送', details, transfer=transfer)
+    else:
+        merge_target.record_receipt(c, 'remote_result', transfer=transfer)
     return result
 
 

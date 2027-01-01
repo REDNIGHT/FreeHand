@@ -8,7 +8,7 @@ import pytest
 
 from fakes import FakeAuth, FakeResponses, call, developer_texts, say, load_runtime, make_session, send_json, transcript
 from freehand import session, ui
-from freehand.extensions import context_limits
+from freehand.extensions import compaction_settings, context_limits
 from test_runtime import serve
 
 
@@ -133,6 +133,19 @@ def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     from freehand.runtime import agent
     missing = [m for m in session.CONTEXT_WINDOWS if m.startswith(("claude-", "gpt-")) and m not in agent.PRICING]
     assert not missing, missing
+
+
+def test_picker_edits_only_its_own_override_and_leaves_pending_settings_intact():
+    model = "openai-responses/example"
+    saved = {"threshold_tokens": 75000, "model_overrides": {
+        model: {"threshold_tokens": 52000, "reserve_tokens": 5000}, "other/model": {"threshold_tokens": 82000}}}
+    pending = {"session_compaction": saved}
+    result = compaction_settings.edit({}, pending, {"threshold_percent": 70}, model)
+    assert result == {"threshold_percent": 70, "model_overrides": {
+        model: {"reserve_tokens": 5000}, "other/model": {"threshold_tokens": 82000}}}
+    with pytest.raises(ValueError):
+        compaction_settings.edit({}, pending, {"threshold_tokens": 2, "threshold_percent": 40}, model)
+    assert saved["threshold_tokens"] == 75000 and saved["model_overrides"][model]["threshold_tokens"] == 52000
 
 
 def test_global_percent_is_resolved_once_in_session_file(tmp_path):

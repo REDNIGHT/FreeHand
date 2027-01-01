@@ -315,19 +315,14 @@ def push_url(root: Path, remote: str) -> str:
     return urls[0] if len(urls) == 1 else ''
 
 
-def push_destination(root: Path, upstream=None, expect=None, *, review=None) -> tuple[str, str, str, bool, str]:
+def push_destination(root: Path, *, review: dict, upstream: Any = None) -> tuple[str, str, str, bool, str]:
     branch, remote, into, track = push_plan(root, upstream)
-    if expect is not None:
-        require(isinstance(expect, str) and expect == f"{remote}/{into}",
-                f"The push target changed to {remote}/{into} after you confirmed. Nothing was pushed; "
-                "check the branch and remote, then push again.", 409)
     require(_valid_branch(root, into), "Invalid remote branch name.")
     url = push_url(root, remote)
     require(url, 'Choose a single push destination. 请配置唯一推送地址。', 409)
-    if review is not None:
-        require(review.get('expected_branch') == branch and review.get('expect') == f'{remote}/{into}'
-                and review.get('endpoint') == endpoint(url),
-                'Remote target changed. Review it again. 远端目标已改变，请重新确认。', 409)
+    require(review.get('expected_branch') == branch and review.get('expect') == f'{remote}/{into}'
+            and review.get('endpoint') == endpoint(url),
+            'Remote target changed. Review it again. 远端目标已改变，请重新确认。', 409)
     return branch, remote, into, track, url
 
 
@@ -347,9 +342,9 @@ def send_push(root: Path, url: str, node: str, remote: str, ref: str) -> str:
         raise WorkbenchError('Push failed. Check remote access. 推送失败，请检查远端权限。', 409) from None
 
 
-def push(root: Path, upstream: Any = None, expect: Any = None, *, review: dict | None = None) -> str:
-    branch, remote, into, track, url = push_destination(root, upstream, expect, review=review)
-    node = checked_head(root, review) if review is not None else read_git(root, 'rev-parse', 'HEAD', names=[]).strip()
+def push(root: Path, *, review: dict, upstream: Any = None) -> str:
+    branch, remote, into, track, url = push_destination(root, upstream=upstream, review=review)
+    node = checked_head(root, review)
     out = send_push(root, url, node, remote, f'refs/heads/{into}')
     if track and push_url(root, remote) == url:
         git(root, 'config', '--local', f'branch.{branch}.remote', remote)
@@ -357,14 +352,14 @@ def push(root: Path, upstream: Any = None, expect: Any = None, *, review: dict |
     return out
 
 
-def create_pr(root: Path, title: str = "", body: str = "", expect: Any = None, *, review=None) -> dict[str, Any]:
+def create_pr(root: Path, title: str = "", body: str = "", *, review: dict) -> dict[str, Any]:
     """A pull request of the current branch into the default one: with the GitHub CLI when there is one, else the
     compare page in the browser, where the person writes it."""
     s = summary(root, pr=False)
     require(s["branch"] and s["branch"] != s["default"],
             f"Create a branch for this work first: pull requests go into {s['default'] or 'the default branch'}.")
     if not s["upstream"] or s["ahead"]:
-        push(root, expect=expect, review=review)
+        push(root, review=review)
     forget_pull_request(root, s["branch"])
     if s["gh"]:
         args = ["gh", "pr", "create", "--head", s["branch"]]

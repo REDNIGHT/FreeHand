@@ -45,8 +45,12 @@ def git_review(client, sid, tab='Changes'):
     cwd = client.hub.controller(sid).cwd
     code, view = get(client, 'git-summary', sid, tab=tab, cwd=cwd, pr='0')
     assert code == 200, view
-    return dict(expected_cwd=str(cwd), expected_root=view['root'], expected_branch=view['branch'],
-                expected_node=view['node'], expect=view.get('push_to'), endpoint=view.get('push_endpoint'),
+    return dict(expected_cwd=str(cwd), **checkout_review(view))
+
+
+def checkout_review(view):
+    return dict(expected_root=view['root'], expected_branch=view['branch'], expected_node=view['node'],
+                expect=view.get('push_to'), endpoint=view.get('push_endpoint'),
                 main_checkout=view.get('main_checkout'), pull_source=view.get('pull_source'), confirm=True)
 
 

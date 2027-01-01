@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from freehand import session
+from freehand import session, workbench
 from test_gitflow import client as git_client, linked, repo, switch
 from test_mainline_push import operation
 from test_merge_target import commit, status
@@ -91,6 +91,50 @@ def test_git_writes_reject_another_services_rebinding(client):
         assert session.info(client.hub.controller(sid).dir)['cwd'] == str(tree)
     finally:
         peer.close()
+
+
+def test_checkout_checks_skip_idle_metadata_but_find_busy_workdir_overrides(client, tmp_path, monkeypatch):
+    root = client.hub.cwd
+    sub = root / 'sub'
+    sub.mkdir()
+    other = tmp_path / 'separate'
+    other.mkdir()
+    folder = session.create(other, interactive=False)
+    config = folder / 'config.json'
+    session._atomic_write_json(config, dict(workbench.read_json(config), workdir=str(sub)))
+    reads = []
+    read = session.osutil.read_text
+
+    def record(path):
+        if folder in path.parents:
+            reads.append(path.name)
+        return read(path)
+
+    bench = client.hub.workbench
+    monkeypatch.setattr(session.osutil, 'read_text', record)
+    bench.idle_folder(root, tree_action='merge')
+    assert not reads
+    with session.locked(folder), pytest.raises(workbench.WorkbenchError, match='working in this folder'):
+        bench.idle_folder(root, tree_action='merge')
+    assert set(reads) == {'session.json', 'config.json'}
+    with pytest.raises(workbench.WorkbenchError, match='Trash'):
+        bench.idle_folder(root, tree_action='remove')
+
+
+def test_remote_settings_do_not_require_idle_subfolders_but_commits_do(client):
+    root = client.hub.cwd
+    repo(root)
+    sub = root / 'sub'
+    sub.mkdir()
+    owner = client.hub.create(sub)
+    sid = create(client)
+    with owner.session_lock():
+        code, _ = post(client, 'git', folder=str(root), expected_cwd=str(root), action='remote-add',
+                       name='other', url='https://example.invalid/bare.git', confirm=True)
+        assert code == 200 and git(root, 'remote').strip() == 'other'
+        (root / 'a.txt').write_text('work')
+        assert post(client, 'git', sid, action='commit-all', message='blocked', **git_review(client, sid))[0] == 409
+    assert git(root, 'status', '--porcelain') == ' M a.txt\n'
 
 
 def test_root_occupation_blocks_subfolder_writes(client):

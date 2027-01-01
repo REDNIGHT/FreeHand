@@ -159,6 +159,16 @@ def task_flow(sid: str) -> dict:
     raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新工作流。')
 
 
+def registered_archive(info: dict) -> bool:
+    # A missing waterfall.json must not turn an archived task into an ordinary conversation.
+    parent = info.get('tree_parent')
+    if not info.get('archived') or not isinstance(parent, str) or not parent.startswith('empty-'):
+        return False
+    data = _load(auth.home() / 'conversation-tree.json')
+    node = (data or {}).get('empty_nodes', {}).get(parent, {})
+    return info.get('id') in node.get('flow', {}).get('order', ())
+
+
 def flow_for_restore(info: dict) -> dict | None:
     # A task's parent ID is stable across checkout switches, unlike its original working folder.
     data = _load(auth.home() / 'conversation-tree.json')

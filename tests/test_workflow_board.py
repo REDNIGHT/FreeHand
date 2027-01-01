@@ -32,7 +32,7 @@ def test_run_edit_rejects_an_older_view_after_a_manager_change(board):
     assert board.fake.requests[0]['input'][-1]['content'][-1]['text'].endswith('review only')
 
 
-@pytest.mark.parametrize('kind', ['empty', 'answered', 'queued', 'running', 'archived'])
+@pytest.mark.parametrize('kind', ['empty', 'answered', 'queued', 'running', 'done'])
 def test_unreadable_task_blocks_only_its_flow_across_restart(board, tmp_path, kind):
     hub = board.client.hub
     sid, tail = board.create(), board.create()
@@ -43,8 +43,8 @@ def test_unreadable_task_blocks_only_its_flow_across_restart(board, tmp_path, ki
         assert not conversation.busy
     elif kind in ('queued', 'running'):
         board.queue(sid)
-    elif kind == 'archived':
-        hub.flag(sid, 'archived', True)
+    elif kind == 'done':
+        board.post('move', id=sid, stage='done')
     board.queue(tail)
     if kind == 'running':
         tree = hub.workflow.layout()
@@ -94,6 +94,88 @@ def test_unreadable_task_blocks_only_its_flow_across_restart(board, tmp_path, ki
         restarted.close()
 
 
+def damage_task(sid, damage):
+    task = session.sessions_dir() / sid / workflow.FILE
+    if damage == 'missing':
+        task.unlink()
+    else:
+        task.write_bytes(b'{')
+    return task
+
+
+@pytest.mark.parametrize('damage', ['truncated', 'missing'])
+def test_damaged_archive_does_not_block_live_tasks_or_other_archives(board, damage):
+    hub = board.client.hub
+    broken, healthy = board.create(), board.create()
+    for sid in (broken, healthy):
+        hub.flag(sid, 'archived', True)
+    task = damage_task(broken, damage)
+    queued = board.create()
+
+    snapshot = board.post('refresh', session=broken)['flows'][0]
+    assert not snapshot['problem'] and [r['id'] for r in snapshot['rows']] == [queued]
+    assert {r['id'] for r in snapshot['archived']} == {broken, healthy}
+    board.post('edit', id=healthy, run='保留执行消息')
+    hub.flag(healthy, 'archived', False)
+    assert board.task(healthy)['run'] == '保留执行消息'
+    board.queue(queued)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(queued)['stage'] == 'done' and len(board.fake.requests) == 1
+    assert broken in board.state()['order']
+
+    url = f'/api/sessions/{broken}'
+    for endpoint, body in [(url, None), (url + '/flow', None), (url + '/flag', dict(name='archived', on=False))]:
+        status, error = board.client.request(endpoint, body)
+        assert status == 409 and workflow.FILE in error['error']
+    board.post('move', id=broken, stage='prep', status=409)
+    assert session.info(task.parent)['archived'] and board.config(broken)['input_locked']
+    if damage == 'missing':
+        assert not task.exists()
+    else:
+        assert task.read_bytes() == b'{'
+
+
+@pytest.mark.parametrize('damage', ['truncated', 'missing'])
+def test_archive_damaged_during_execution_does_not_interrupt_handoff(board, delayed_idle, damage):
+    archived, first, second = board.create(), board.create(), board.create()
+    board.client.hub.flag(archived, 'archived', True)
+    messages = ['检查排序', '检查高亮']
+    for sid, run in zip((first, second), messages):
+        board.post('edit', id=sid, run=run)
+        board.queue(sid)
+    board.post('start')
+    board.client.hub.controller(first).worker.join(10)
+    damage_task(archived, damage)
+    delayed_idle()
+    assert board.task(first)['stage'] == 'done' and board.task(second)['stage'] == 'running'
+    board.client.hub.controller(second).worker.join(10)
+    delayed_idle()
+    state = board.state()
+    assert not state['held'] and not state['problem'] and not state['active']
+    assert [r['stage'] for r in state['rows']] == ['done', 'done']
+    assert len(board.fake.requests) == 2
+    for request, run in zip(board.fake.requests, messages):
+        assert request['input'][-1]['content'][-1]['text'].endswith(run)
+
+
+def test_restart_recovers_running_task_beside_a_damaged_archive(board):
+    archived, running = board.create(), board.create()
+    board.client.hub.flag(archived, 'archived', True)
+    board.queue(running)
+    board.client.close()
+    state = dict(board.task(running), stage='running')
+    session._atomic_write_json(session.sessions_dir() / running / workflow.FILE, state)
+    damage_task(archived, 'missing')
+    restarted = Client(Path(board.path))
+    try:
+        assert board.task(running)['stop'] == {'reason': 'restart'}
+        assert restarted.request(f'/api/sessions/{archived}')[0] == 409
+        assert not board.fake.requests
+    finally:
+        restarted.close()
+
+
 def test_corrupt_layout_is_not_replaced_by_an_empty_board(board, isolated_home):
     sid = board.create()
     board.queue(sid)
@@ -130,11 +212,7 @@ def test_handoff_never_passes_a_damaged_queue_head(board, delayed_idle, damage):
         board.queue(sid)
     board.post('start')
     board.client.hub.controller(running).worker.join(10)
-    task = session.sessions_dir() / head / workflow.FILE
-    if damage == 'missing':
-        task.unlink()
-    else:
-        task.write_bytes(b'{')
+    damage_task(head, damage)
     delayed_idle()
     state = board.state()
     assert state['held'] and not state['active'] and head in state['problem']

@@ -1735,6 +1735,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "Kabul testi",
   "Architecture": "Mimari",
+  "Build and versioning": "Derleme ve sürüm yönetimi",
   "Cleanup": "Temizlik",
   "Debugging": "Hata ayıklama",
   "Task dispatch": "Görev dağıtımı",

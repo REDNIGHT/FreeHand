@@ -1752,6 +1752,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "Testy akceptacyjne",
   "Architecture": "Architektura",
+  "Build and versioning": "Kompilacja i wersjonowanie",
   "Cleanup": "Porządkowanie",
   "Debugging": "Debugowanie",
   "Task dispatch": "Przydział zadań",

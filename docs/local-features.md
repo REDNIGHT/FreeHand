@@ -188,7 +188,7 @@
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏开关即时保存，数值回车或失焦仅保存到当前对话；设置页可改全局默认值 |
 | F062 滑块 | `web/session-info.*`、`web/app.js`、`server.py` | 模型面板按百分比设阈值；窗口未知时填固定 Token 数，支持新对话预设 |
 | F062 窗口 | `extensions/context_limits.py`、`web/session-info.*` | 按会话、连接和模型保存手填窗口；清空恢复自动识别，重开只在内存补缺 |
-| F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 全局默认 80%，对话只保存 Token 阈值；百分比按当前窗口显示 |
+| F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 默认 80%；按字段合并，保存 Token 阈值，百分比按当前窗口显示 |
 | F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py` | 每库独立缓存，按需补全；项目与 Bot 记忆只解析显式引用 |
 | F064 | `server.py`、`session.py`、`session_search.py`、`workflow.py` | 按项目过滤摘要和搜索预热，保留排序 |
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/workflow.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
@@ -250,7 +250,8 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 空闲面板复用同项目对话的变更通知同步其他窗口和置顶命令的操作，切回窗口时刷新当前可见的流面板。
 F041 未置顶的准备任务在首条消息前可在输入框下编辑执行消息，与右栏自动同步；发送后只保留右栏入口。
 两处共用同一任务的未保存文本和写入顺序。编辑须匹配上次读取的执行消息，冲突时拒绝覆盖。
-任务文件损坏只阻断所属流，不越过缺失的队首；有任务文件时不以空布局覆盖不可读的工作流布局。
+未归档任务文件损坏只阻断所属流，不越过缺失的队首；已归档任务文件损坏不影响调度，打开或恢复该任务时提示。
+有任务文件时不以空布局覆盖不可读的工作流布局。
 F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、阶段、停止原因、排队位置与时间、执行消息。
 流内忙碌时不接受插话或下一回合追加，允许输入的阶段仍可编辑草稿。非置顶任务禁用内置 `/wait`、`/dispatch`、
 `/worktree` 和定时唤醒。取消置顶前需撤回等待消息或等其发出；取消置顶会暂停定时计划，重新置顶不自动恢复。
@@ -314,8 +315,8 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 
 F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/logic-review`、`/simplify`、
 `/refactor`、`/optimize`、`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、
-`/regression`、`/release-check`、`/test-review`、`/tdd`、`/cleanup`、`/docs`、`/investigate`、`/architecture`、`/skill-create`
-作为内置消息命令，不自动列入新对话的技能列表。
+`/regression`、`/release-check`、`/test-review`、`/tdd`、`/cleanup`、`/docs`、`/investigate`、`/architecture`、`/skill-create`、
+`/build` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；对话引用随正文排布，文件附件仍属于整条消息。
@@ -347,6 +348,8 @@ F063 同库同名技能按包目录区分，同一库更新串行发布；配置
 基准不足时不推断归属；不自动修复或切换用户工作区。
 `/acceptance` 以最终确认的需求为准，区分必需、可选、撤销和禁止事项。逐项核对实际交付证据，只补验收缺口。
 检查遗漏、偏差和额外改动，说明部分完成和待用户判断的内容。测试通过不等于验收通过。
+`/build` 复用项目构建入口，默认构建本地目标并核验本批次产物，区分软件版本号、构建号和渠道。仅查询或建议版本时只读，仅改版本时不构建。
+普通构建不授权修改软件版本号、安装、提交、打标签、推送或发布。构建号沿用项目规则，重试前复核已占用的编号。
 `/release-check` 默认只读核对候选版本、实际交付内容和目标渠道，按发布阶段区分阻塞问题、必需但未验证的事项和非阻塞建议。
 不自动重跑整套测试、构建、安装或发布，检查通过不代表获得发布授权。
 `/qa` 从用户入口在隔离环境中做探索性测试，默认针对本次改动及直接关联操作。根据观察调整测试，按需对照不同入口、操作顺序和状态变化，
@@ -512,7 +515,9 @@ Hg 对话和底栏优先使用当前可信 Share 自己的 `[paths]`，没有独
 Hg 优先推至 default-push、从 default 拉取，限指定版本或当前命名分支及必要祖先，不发布其他分支头或移动远端书签。
 主线菜单的拉取仅快进干净工作目录，保留分支和活动书签；原 Hg 远端面板拉取仍只下载，不更新工作目录。
 确认推拉后切换对话不中断执行，原对话底栏显示进度并防止重复操作，完成后全局提示分支、远端和结果。
-推拉成功、确认后失败或交接 AI 时，发起对话时间线按手动合并样式保留一条回执，重开可见；不追加模型上下文。
+推拉成功、确认后失败或交接 AI 时，发起对话时间线按手动合并样式保留一条回执，重开可见。
+仅实际推拉成功时向原对话模型历史追加一次工作区事件，包含操作、分支、书签、远端名称和提交数，不含地址。
+事件随下次请求发送，不启动回合，不计为用户提问。
 普通预览、取消确认或已同步不记录。回归：`test_web_merge_target.py`、`test_web_hg_merge_target.py`。
 推送遇到远端待整合提交、确认拉取遇到分叉或 Hg 多头时交给发起操作的对话。权限、网络、占用、未提交修改等不交接。
 不自动提交、强推或交给 AI 重试推送，整合完仍需用户重新确认。测试见 `test_mainline_push.py`。
@@ -792,7 +797,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F061 动图 | `test_web_animation.py` |
 | F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py`、`test_session_search.py` |
 | F062 窗口 | `test_context_window.py`、`test_session_connection_move.py`、`test_web_session_info.py` |
-| F062 压缩 | `test_web_workbench.py`、`test_workbench.py`、`test_web_session_info.py` |
+| F062 压缩 | `test_web_workbench.py`、`test_workbench.py`、`test_web_session_info.py`、`test_context_window.py` |
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |
 | F064 | `test_server.py`、`test_web_project_panel.py`、`test_workflow.py` |
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |

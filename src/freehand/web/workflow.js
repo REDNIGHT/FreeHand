@@ -33,7 +33,19 @@ window.freehandWorkflow = (() => {
   refresh.onclick = guard(() => load(path, true));
   $('workflow').querySelector('.side-tools').append(refresh);
   const client = crypto.randomUUID();  // Local actions already refresh the board after the response.
-  const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, client, ...data});
+  async function act(action, data, project = path) {
+    // Retrying this task must not dismiss another lane's error or an unrelated conversation notice.
+    const key = op => `workflow:${data.flow || project}:${data.id || ''}:${op}`;
+    try {
+      const result = await api(`${url}/${action}`, {path: project, client, ...data});
+      const shown = $('notice').noticeKey;
+      if (shown === key(action) || (result.cleared_checkout_problem && shown === key('start'))) notice('');
+      return result;
+    } catch (err) {
+      err.noticeKey = key(action);
+      throw err;
+    }
+  }
   const select = id => {
     selected = {path, id};
     keep('freehand.waterfallSelected', selected);
@@ -113,18 +125,22 @@ window.freehandWorkflow = (() => {
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
   function applyUpdates(flows) {
-    const updates = new Map(flows.map(f => [f.id, f]));
-    const finished = [];
-    for (const lane of lanes) {
-      const next = updates.get(lane.id);
-      if (!next) continue;
+    // A peer may add, remove or rebind a lane while another one is executing.
+    const previous = new Map(lanes.map(f => [f.id, f]));
+    const versionChanges = [];
+    lanes = flows.map(next => {
+      const lane = previous.get(next.id);
+      if (!lane || lane.worktree !== next.worktree) {
+        versionChanges.push(next);
+        return next;
+      }
       if (next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
       const running = lane.rows.find(r => r.stage === 'running');
-      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(lane);
-      Object.assign(lane, next);
-    }
+      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) versionChanges.push(lane);
+      return Object.assign(lane, next);
+    });
     paint();
-    return finished;
+    return versionChanges;
   }
   async function watch(signal) {
     try {
@@ -136,8 +152,8 @@ window.freehandWorkflow = (() => {
         const lines = (buffer + chunk).split('\n');
         buffer = lines.pop();
         for (const line of lines) if (line) {
-          const finished = applyUpdates(JSON.parse(line).flows);
-          if (expanded === 'versions' && finished.length) await refreshVersions(finished);
+          const versionChanges = applyUpdates(JSON.parse(line).flows);
+          if (expanded === 'versions' && versionChanges.length) await refreshVersions(versionChanges);
         }
       }
     } catch (err) { if (!signal.aborted) throw err; }
@@ -258,9 +274,8 @@ window.freehandWorkflow = (() => {
         [tr('Move down'), shift(i + 1)], [bottom, shift(list.length - 1)]);
     }
     if (stage !== 'running') items.push('-', [tr('Archive'), () => flagSession(id, 'archived', true)]);
-    const thenUpdate = fn => guard(async () => { await fn(id, row.title); await load(path); });
-    items.push([tr('Rename'), thenUpdate(renameSession)],
-      [tr('Delete'), thenUpdate(deleteSession), 'danger']);
+    items.push([tr('Rename'), () => renameSession(id, row.title)],
+      [tr('Delete'), () => deleteSession(id, row.title), 'danger']);
     return items;
   }
   function drag(b, row, flow) {
@@ -762,5 +777,5 @@ window.freehandWorkflow = (() => {
       if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {sync, info, remove, taskPanel, refreshTask, tasksChanged};
+  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged};
 })();

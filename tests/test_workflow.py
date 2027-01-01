@@ -1950,6 +1950,30 @@ def switch_target(board, target):
     return dict(source=board.path, target=str(target), identity=row['identity'], node=row['node'], branch=row['branch'])
 
 
+def test_switch_clears_only_the_previous_checkout_problem(board, tmp_path):
+    from test_vcs_review import git_conflict
+
+    sid = board.create()
+    board.queue(sid)
+    target = switch_target(board, tmp_path / 'clean')
+    git_conflict(board.client.hub.cwd)
+    board.post('start', status=409)
+    assert '合并冲突' in board.state()['problem']
+    board.post('switch', status=409, **dict(target, identity='stale'))
+    assert '合并冲突' in board.state()['problem']
+    board.post('switch', **target)
+    state = board.state()
+    assert not state['problem'] and state['held'] and not state['active']
+    assert board.task(sid)['stage'] == 'queued' and not board.fake.requests
+
+
+def test_switch_keeps_unrelated_dispatch_failure(board, tmp_path):
+    target = switch_target(board, tmp_path / 'clean')
+    board.client.hub.workflow.fail(board.path, board.flow, OSError('cannot save result'))
+    board.post('switch', **target)
+    assert board.state()['problem'] == 'cannot save result'
+
+
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_flow_switch_requires_withdrawing_wait_message(board, tmp_path):
     other, sid = board.create(), board.create()

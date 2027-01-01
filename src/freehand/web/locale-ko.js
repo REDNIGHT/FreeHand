@@ -1581,6 +1581,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "인수 테스트",
   "Architecture": "아키텍처",
+  "Build and versioning": "빌드 및 버전 관리",
   "Cleanup": "정리",
   "Debugging": "디버깅",
   "Task dispatch": "작업 배정",

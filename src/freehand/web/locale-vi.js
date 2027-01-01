@@ -1731,6 +1731,7 @@ export default {
   "MCP": "MCP",
   "Acceptance testing": "Kiểm thử chấp nhận",
   "Architecture": "Kiến trúc",
+  "Build and versioning": "Biên dịch và quản lý phiên bản",
   "Cleanup": "Dọn dẹp",
   "Debugging": "Gỡ lỗi",
   "Task dispatch": "Phân công nhiệm vụ",
