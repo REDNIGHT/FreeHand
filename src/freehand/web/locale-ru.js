@@ -1744,6 +1744,7 @@ export default {
   "Code review": "Проверка кода",
   "Simple design": "Простое проектирование",
   "Code simplification": "Упрощение кода",
+  "Skill creation": "Создание навыка",
   "Test-driven development": "Разработка через тестирование",
   "Testing": "Тестирование",
   "Test review": "Ревью тестов",

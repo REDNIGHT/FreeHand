@@ -25,7 +25,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "simple-design", "plan", "dispatch",
                           "architecture", "worktree", "logic-review", "simplify", "refactor", "optimize", "ui-polish",
                           "verify", "acceptance", "qa", "debug", "test", "test-review", "tdd", "impact", "commit",
-                          "handoff", "cleanup", "docs", "investigate", "regression", "release-check"}
+                          "handoff", "cleanup", "docs", "investigate", "regression", "release-check", "skill-create"}
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -64,6 +64,9 @@ def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path,
 def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_path, isolated_home):
     duties = {
         "init": ("保留人工", "模块", "工作目录", "不编造", "临时任务", "凭据"),
+        "skill-create": ("创建或改进", "当前对话", "草稿", "不写文件", "不覆盖同名技能", "SKILL.md",
+                         "`name`", "`description`", "disable-model-invocation: true", "相对路径", "反例",
+                         "不授权执行", "未验证事项"),
         "simple-design": ("只读调查", "不修改文件", "不创建任务", "不派发", "方案确认不代表授权执行",
                           "用户目标", "未经确认的假设", "可验证的验收标准", "可复用能力", "假想需求",
                           "去掉这项设计", "简单方案为什么不可行", "数据完整性", "部分失败", "低成本的验证方式",

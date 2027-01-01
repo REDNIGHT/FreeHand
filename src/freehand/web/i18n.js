@@ -1525,6 +1525,7 @@
     "Code review": "代码审查",
     "Simple design": "简约设计",
     "Code simplification": "代码简化",
+    "Skill creation": "技能创建",
     "Test-driven development": "测试驱动开发",
     "Testing": "测试",
     "Test review": "测试审查",

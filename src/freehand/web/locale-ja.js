@@ -1584,6 +1584,7 @@ export default {
   "Code review": "コードレビュー",
   "Simple design": "シンプルな設計",
   "Code simplification": "コードの簡素化",
+  "Skill creation": "スキル作成",
   "Test-driven development": "テスト駆動開発",
   "Testing": "テスト",
   "Test review": "テストレビュー",

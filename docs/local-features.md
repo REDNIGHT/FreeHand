@@ -301,7 +301,7 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 
 F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/logic-review`、`/simplify`、
 `/refactor`、`/optimize`、`/ui-polish`、`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、
-`/regression`、`/release-check`、`/test-review`、`/tdd`、`/cleanup`、`/docs`、`/investigate`、`/architecture`
+`/regression`、`/release-check`、`/test-review`、`/tdd`、`/cleanup`、`/docs`、`/investigate`、`/architecture`、`/skill-create`
 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
@@ -345,6 +345,7 @@ F016 已移除。F018 将 `/init`、`/simple-design`、`/plan`、`/dispatch`、`
 `/handoff` 只整理可独立使用的交接说明，不默认创建对话、工作树或派发任务。实际交接使用 `/worktree`。
 `/cleanup` 默认只清理本次任务确认无用的遗留项，不重写仍在使用的代码。只要求检查时不改文件。
 `/docs` 按读者和实际实现同步相关文档，核对示例、引用、生成源和对应语言版本。只要求检查时不改文件。
+`/skill-create` 创建或改进技能，也可从对话提炼工作流程；核对作用范围和同名来源，区分静态检查与实际效果验证。
 `/investigate` 只读探索项目、对比方案或版本、调查技术问题。原 `/explore`、`/compare` 已并入，不保留别名。
 无指定问题或范围时概述项目架构和关键流程。只了解当前项目时不主动查外部资料；对比时不切换分支或改动工作区。
 按需查阅一手资料，区分文档声明、源码、实测和推断，说明来源和限制；仅在授权范围内做隔离实验，不自动安装工具、执行第三方脚本或开发。
