@@ -134,6 +134,29 @@ function quoteImagePath(img) {
   return joinPath(view.state.workdir, path);
 }
 
+// Reuse sent references, not their shortened labels. Range reads the original line breaks between inline chips.
+function selectedMessage(range, paths) {
+  const root = range.commonAncestorContainer;
+  const element = root.nodeType === Node.TEXT_NODE ? root.parentElement : root;
+  const body = element.closest(".you")?.querySelector(":scope > .text");
+  if (!body) return "";
+  const rest = range.cloneRange();
+  if (!body.contains(rest.startContainer)) rest.setStart(body, 0);
+  if (!body.contains(rest.endContainer)) rest.setEnd(body, body.childNodes.length);
+  let text = "";
+  for (const chip of body.querySelectorAll(".quote-chip, [data-conversation]")) {
+    if (!range.intersectsNode(chip)) continue;
+    const before = rest.cloneRange();
+    before.setEndBefore(chip);
+    const id = chip.dataset.conversation;
+    text += before.toString() + rememberQuote(id ? chip.textContent : chip.title, id);
+    rest.setStartAfter(chip);
+  }
+  if (!text) return "";
+  // Attached pictures precede the caption. Neither timestamps nor message actions belong to the draft.
+  return [...paths.map(path => rememberQuote(path)), text + rest.toString()].join(" ");
+}
+
 function selectedQuotes(sel, images, paths) {
   if (!images.length) return rememberQuote(sel.toString());
   const parts = [], rest = sel.getRangeAt(0).cloneRange();
@@ -155,11 +178,11 @@ function selectedQuotes(sel, images, paths) {
   return parts.join(" ");
 }
 
-function insertQuote(label) {
+function insertQuote(label, pad = true) {
   const at = input.selectionEnd;
   const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
   input.focus({ preventScroll: true });
-  replaceInputRange(at, at, prefix + label + " ");
+  replaceInputRange(at, at, prefix + label + (pad ? " " : ""));
   revealLastLine();
 }
 
@@ -197,9 +220,10 @@ function initTextQuotes() {
   });
   document.addEventListener("keyup", e => { if (e.key === " ") held = false; }, true);
   const insert = (picked, paths) => {
-    const label = selectedQuotes(picked.sel, picked.images, paths);
+    const message = selectedMessage(picked.range, paths);
+    const label = message || selectedQuotes(picked.sel, picked.images, paths);
     picked.sel.removeAllRanges();
-    insertQuote(label);
+    insertQuote(label, !message);
   };
   const quoteReplies = guard(async picked => {
     const load = sessionLoad, draft = input.value;

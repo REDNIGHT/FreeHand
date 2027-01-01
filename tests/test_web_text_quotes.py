@@ -4,6 +4,7 @@ import json
 
 from browser_ui import click, key, review_screenshots
 from fakes import FakeResponses, say
+from test_conversation_tree import saved
 import test_web_e2e_more as e2e
 import test_web_timeline as timeline
 
@@ -75,6 +76,80 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         assert not page.exceptions
     finally:
         e2e.stop(httpd)
+
+
+def test_space_reuses_sent_references_in_place_after_reload(page, tmp_path):
+    title = '同名对话'
+    a, b = [saved(tmp_path, title, n) for n in (1, 2)]
+    raw = '引用的原文比摘要长得多。\n保留 <标记> & /review'
+    region = '/project/test.gif\n480 × 240 px\nRegion (px, top-left origin): x=1, y=2, width=80, height=60'
+    region += '\n@ 0:01.250 · Frame 3/12'
+    srv = FakeResponses([[say('已收到')], [say('已复用')]])
+    httpd, _ = e2e.serve(tmp_path, srv.url, page)
+    try:
+        original = page.eval(f'''(() => {{
+          const text = '比较🔍' + conversationTag('{b.name}', '{title}') + '和' + conversationTag('{a.name}', '{title}')
+            + '，参考' + quoteValue({json.dumps(raw)}) + '\\n以及' + quoteValue({json.dumps(region)}) + '再检查。';
+          setInput(text); grow(); return draftText();
+        }})()''')
+        key(page, 'Enter')
+        page.wait_for("!view.state?.busy && log.innerText.includes('已收到')")
+        page.call('Page.reload')
+        page.wait_for("document.querySelectorAll('.you .text [data-conversation]').length === 2")
+        page.eval("setInput('前后', 1); grow()")
+        select(page, '.you .text')
+        key(page, ' ')
+        assert page.eval('draftText()') == '前' + original + '后'
+        assert page.eval('draftQuotes(input.value).map(q => q.conversation || q.raw)') == [b.name, a.name, raw, region]
+        assert page.eval('document.activeElement === input && input.selectionEnd === input.value.length - 1')
+        page.eval("document.execCommand('undo')")
+        assert page.eval('draftText()') == '前后'
+        page.eval("document.execCommand('redo')")
+        e2e._type(page, '补充')
+        key(page, 'Enter')
+        page.wait_for("!view.state?.busy && log.innerText.includes('已复用')")
+        sent = srv.requests[-1]['input'][-1]['content'][0]['text']
+        assert sent.startswith('前比较🔍') and sent.endswith('再检查。补充后')
+        assert sent.index(b.name) < sent.index(a.name) and sent.count('<q>') == 2
+        assert '保留 &lt;标记&gt; &amp; /review' in sent and region in sent
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_drag_one_sent_conversation_or_reuse_a_partial_message_from_menu(page, tmp_path):
+    target = saved(tmp_path, '对话引用测试', 1)
+    srv = FakeResponses([[say('已收到')]])
+    httpd, _ = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval(f"setInput('开头' + conversationTag('{target.name}', '对话引用测试') + '中间' "
+                  "+ quoteValue('这是一段很长的文字，需要保留完整原文') + '结尾'); grow()")
+        key(page, 'Enter')
+        page.wait_for("!view.state?.busy && log.innerText.includes('已收到')")
+        sid = page.eval('view.session')
+        assert select(page, '.you .reference .raw', drag=True) == '对话引用测试'
+        key(page, ' ')
+        assert page.eval('view.session') == sid
+        assert page.eval('draftQuotes(input.value).map(q => q.conversation)') == [target.name]
+        page.eval("setInput(''); grow(); input.blur(); window.msg=log.querySelector('.you .text'); "
+                  "getSelection().setBaseAndExtent(msg.firstChild, 1, msg.lastChild, 1)")
+        click(page, '.you .quote-chip', button='right')
+        click(page, '.quote-menu .add-quote')
+        assert page.eval('draftQuotes(input.value).map(q => q.raw)') == ['对话引用测试', '这是一段很长的文字，需要保留完整原文']
+        assert page.eval("input.value.startsWith('头') && input.value.endsWith('结')")
+        page.eval("setInput(''); grow()")
+        select(page, '.you .quote-chip', drag=True)
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == '<q>这是一段很长的文字，需要保留完整原文</q>'
+        page.eval("setInput(''); grow(); input.blur(); getSelection().setBaseAndExtent(msg.firstChild, 0, "
+                  "msg.firstChild, 2)")
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == '<q>开头</q>'
+        click(page, '.you .reference')
+        page.wait_for(f"view.session === '{target.name}'")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
 
 
 def test_click_draft_quotes_for_details_without_changing_commands_or_draft(page, tmp_path):
@@ -273,11 +348,16 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
         page.eval(f"freehandLanguage('zh'); attach([new File([Uint8Array.from(atob('{data}'), c => c.charCodeAt(0))], "
                   "'shot.png', {type: 'image/png'})])")
         page.wait_for('view.images.length === 1')
-        e2e.send(page, '请给出设计稿')
+        page.eval("setInput('请参考' + quoteValue('完整保留这一段很长的设计要求')); grow()")
+        key(page, 'Enter')
         page.wait_for("view.state && !view.state.busy && log.querySelectorAll('.say img.md-img').length === 2 "
                       "&& [...log.querySelectorAll('.say img.md-img')].every(img => img.naturalWidth)")
         stored = hub.controller(page.eval('view.session')).dir / 'images' / '0001.png'
         assert stored.exists()
+        select(page, '.you')
+        key(page, ' ')
+        assert page.eval('draftText()') == f'<q>{stored}</q> 请参考<q>完整保留这一段很长的设计要求</q>'
+        page.eval("setInput(''); grow()")
         click(page, '.you .pics img')
         page.wait_for("picture.open && !picture.querySelector('.picture-copy').disabled")
         key(page, ' ')
