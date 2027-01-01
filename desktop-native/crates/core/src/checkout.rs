@@ -507,6 +507,10 @@ pub fn checkout_plan(
     }
 }
 
+/// Preview icons in `worktree-form.js` refresh(): worktree (formerly folder), gitbranch, bookmark.
+pub const WORKTREE_FORM_ICONS: [(&str, &str); 3] =
+    [("worktree", "worktree"), ("gitbranch", "gitbranch"), ("bookmark", "bookmark")];
+
 /// Form suffix for a new worktree name (`worktree-form.js`): base prefix, next `-NN` suffix.
 pub fn next_worktree_name(source_path: &str, reserved: &[String]) -> String {
     let prefix: String = base_name(source_path)
@@ -1425,5 +1429,10 @@ mod tests {
         assert_eq!(pasted_branch_parts("/login", Some("/login")), None);
         assert_eq!(pasted_branch_parts("login/", Some("login/")), None);
         assert_eq!(pasted_branch_parts("login", Some("login")), None);
+    }
+
+    #[test]
+    fn worktree_form_preview_icons_use_worktree_glyph() {
+        assert_eq!(WORKTREE_FORM_ICONS[0], ("worktree", "worktree"));
     }
 }

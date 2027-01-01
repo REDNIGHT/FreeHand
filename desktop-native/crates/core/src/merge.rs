@@ -1,7 +1,7 @@
 //! Merge target selection and merge action rules — pure port of `web/merge-target.js`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1166,6 +1166,208 @@ pub fn entries_for(
     entries
 }
 
+
+pub const MAINLINE_CONFIRM: &str = "Confirm the remote operation.";
+pub const MAINLINE_STALE: &str = "Merge branches changed. Reopen the menu. 分支已变化，请重新打开菜单。";
+pub const MAINLINE_HG_NO_ANCESTOR: &str = "No common ancestor. 没有共同祖先。";
+pub const MAINLINE_HG_FORK_HANDOFF: &str = "已拉取，存在分叉或多个分支头";
+pub const MAINLINE_HG_INCOMING_HANDOFF: &str = "远端有未整合提交";
+
+fn mainline_error(message: &'static str, status: u16) -> MainlinePlanError {
+    MainlinePlanError { message, status }
+}
+
+/// `mainline_push.operate` top-level consistency guard. `assigned` is
+/// `conversation_branch.assigned(c.dir, cwd)`. Returns the exact error message and HTTP status
+/// (`STALE` 409 for changed branch/source/destination; confirmation 400).
+pub fn mainline_operate_guard(
+    state: &Value,
+    data: &Value,
+    assigned: Option<&str>,
+) -> Result<(), MainlinePlanError> {
+    let branch = state.get("branch").and_then(Value::as_str).unwrap_or("");
+    let node = state.get("sourceId").and_then(Value::as_str).unwrap_or("");
+    let data_branch = data.get("branch").and_then(Value::as_str);
+    let data_source = data.get("sourceId").and_then(Value::as_str);
+    let data_dest = data.get("destination");
+    let state_dest = state.get("destination");
+    let data_no_mainline = data.get("noMainline").and_then(Value::as_bool).unwrap_or(false);
+    let no_mainline_matches = state.get("noMainline") == Some(&Value::Bool(data_no_mainline));
+    let base_ok = !branch.is_empty()
+        && data_branch == Some(branch)
+        && assigned == Some(branch)
+        && !node.is_empty()
+        && data_source == Some(node)
+        && state_dest == data_dest
+        && no_mainline_matches;
+    if !base_ok {
+        return Err(MainlinePlanError {
+            message: MAINLINE_STALE,
+            status: 409,
+        });
+    }
+    if !data_no_mainline {
+        let target = state.get("target").and_then(Value::as_str).unwrap_or("");
+        let target_id = state.get("targetId").and_then(Value::as_str).unwrap_or("");
+        if branch != target || node != target_id {
+            return Err(MainlinePlanError {
+                message: MAINLINE_STALE,
+                status: 409,
+            });
+        }
+    }
+    if state.get("vcs").and_then(Value::as_str) == Some("hg") {
+        let dest_truthy = crate::checkout::js_truthy(state_dest);
+        if dest_truthy {
+            let dest = state_dest.unwrap_or(&Value::Null);
+            let path_ok = dest.get("path").and_then(Value::as_str)
+                == state.get("root").and_then(Value::as_str);
+            let bookmark_ok = dest.get("bookmark").and_then(Value::as_str)
+                == state.get("bookmark").and_then(Value::as_str);
+            if !path_ok || !bookmark_ok {
+                return Err(MainlinePlanError {
+                    message: MAINLINE_STALE,
+                    status: 409,
+                });
+            }
+        } else if state.get("bookmark") != data.get("bookmark") {
+            return Err(MainlinePlanError {
+                message: MAINLINE_STALE,
+                status: 409,
+            });
+        }
+    }
+    let action = data.get("action").and_then(Value::as_str).unwrap_or("");
+    if action != "push-info" && data.get("confirm") != Some(&Value::Bool(true)) {
+        return Err(mainline_error(MAINLINE_CONFIRM, 400));
+    }
+    Ok(())
+}
+
+/// `_hg_checkout`: after an Hg integration the checkout must still be the exact source revision.
+pub fn mainline_hg_checkout_guard(state: &Value, here: &Value) -> Result<(), MainlinePlanError> {
+    let node = state.get("sourceId").and_then(Value::as_str);
+    let branch = state.get("branch").and_then(Value::as_str);
+    let bookmark = state.get("bookmark").and_then(Value::as_str);
+    let ok = here.get("node").and_then(Value::as_str) == node
+        && here.get("branch").and_then(Value::as_str) == branch
+        && here.get("bookmark").and_then(Value::as_str) == bookmark;
+    if ok {
+        Ok(())
+    } else {
+        Err(MainlinePlanError {
+            message: MAINLINE_STALE,
+            status: 409,
+        })
+    }
+}
+
+/// Hg pull outcome after incoming was fetched: one fast-forwardable head updates the checkout;
+/// a fork/multiple heads or a diverged single head needs the handoff; no common ancestor refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HgPullDecision {
+    FastForward { tip: String, bookmark: Option<String> },
+    Handoff { heads: Vec<String> },
+    Blocked(&'static str),
+}
+
+pub fn mainline_hg_pull_decision(
+    source_id: &str,
+    here_bookmark: Option<&str>,
+    heads: &[String],
+    ancestor: Option<&str>,
+) -> HgPullDecision {
+    if heads.len() == 1 {
+        let tip = &heads[0];
+        let ancestor = ancestor.unwrap_or("");
+        if ancestor.is_empty() || ancestor.chars().all(|c| c == '0') {
+            return HgPullDecision::Blocked(MAINLINE_HG_NO_ANCESTOR);
+        }
+        if ancestor == source_id {
+            return HgPullDecision::FastForward {
+                tip: tip.clone(),
+                bookmark: here_bookmark.filter(|b| !b.is_empty()).map(str::to_string),
+            };
+        }
+    }
+    HgPullDecision::Handoff { heads: heads.iter().take(10).cloned().collect() }
+}
+
+/// Hg push outcome: incoming changes on the remote block the transfer and need a handoff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HgPushDecision {
+    Integrate { incoming: u64, remote: String },
+    Transfer,
+}
+
+pub fn mainline_hg_push_decision(incoming: u64, remote: &str) -> HgPushDecision {
+    if incoming > 0 {
+        HgPushDecision::Integrate { incoming, remote: remote.to_string() }
+    } else {
+        HgPushDecision::Transfer
+    }
+}
+
+/// Transfer receipt fields recorded in the conversation journal (`remote_result`).
+pub fn mainline_error_transfer(action: &str, confirm: bool, message: &str) -> Option<Value> {
+    if !matches!(action, "push" | "pull") || !confirm {
+        return None;
+    }
+    let status = if message == MAINLINE_CHANGED || message == MAINLINE_STALE {
+        "changed"
+    } else {
+        "failed"
+    };
+    Some(json!({"action": action, "status": status}))
+}
+
+/// Successful/handoff transfer receipt from `operate`'s result. `None` means the response is not a
+/// push/pull result worth recording (e.g. `push-info`, preview, or a push with zero total).
+pub fn mainline_transfer_receipt(
+    action: &str,
+    state: &Value,
+    data: &Value,
+    result: &Value,
+) -> Option<Value> {
+    let status = if result.get("handoff").is_some() || result.get("deliveryError").is_some() {
+        if result.get("handoff").is_some_and(|value| crate::checkout::js_truthy(Some(value))) {
+            "handoff"
+        } else {
+            "deliveryError"
+        }
+    } else if matches!(action, "push" | "pull")
+        && result.get("total").is_some_and(|value| crate::checkout::js_truthy(Some(value)))
+    {
+        "ok"
+    } else {
+        return None;
+    };
+    let pull = action.starts_with("pull");
+    let local = state
+        .get("bookmark")
+        .filter(|value| crate::checkout::js_truthy(Some(value)))
+        .and_then(Value::as_str)
+        .or_else(|| state.get("branch").and_then(Value::as_str))
+        .unwrap_or("");
+    let remote_key = if pull { "pullRemote" } else { "remote" };
+    let remote = data
+        .get("plan")
+        .and_then(|plan| plan.get(remote_key))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mut transfer = Map::new();
+    transfer.insert("action".into(), json!(if pull { "pull" } else { "push" }));
+    transfer.insert("status".into(), json!(status));
+    transfer.insert("local".into(), json!(local));
+    transfer.insert("remote".into(), json!(remote));
+    if status == "ok" {
+        if let Some(total) = result.get("total") {
+            transfer.insert("total".into(), total.clone());
+        }
+    }
+    Some(Value::Object(transfer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1782,5 +1984,143 @@ mod tests {
             merge_actions_busy(false, false, true),
             MergeBusyFlags { anchor_disabled: false, panel_button_disabled: false, quick_disabled: false }
         );
+    }
+
+    #[test]
+    fn mainline_operate_guard_checks_branch_node_destination_and_confirm() {
+        let state = json!({
+            "vcs": "git", "branch": "feat", "sourceId": "n1", "target": "feat",
+            "targetId": "n1", "noMainline": false, "root": "/w", "bookmark": "",
+            "destination": null
+        });
+        let mut data = json!({"action": "push", "branch": "feat", "sourceId": "n1", "destination": null});
+        assert_eq!(
+            mainline_operate_guard(&state, &data, Some("feat")).unwrap_err(),
+            MainlinePlanError { message: MAINLINE_CONFIRM, status: 400 }
+        );
+        data["confirm"] = json!(true);
+        assert_eq!(mainline_operate_guard(&state, &data, Some("feat")), Ok(()));
+        assert_eq!(
+            mainline_operate_guard(
+                &state,
+                &json!({"action": "push-info", "branch": "feat", "sourceId": "n1", "destination": null}),
+                Some("feat")
+            ),
+            Ok(())
+        );
+        let mut wrong = data.clone();
+        wrong["branch"] = json!("other");
+        assert_eq!(mainline_operate_guard(&state, &wrong, Some("feat")).unwrap_err().status, 409);
+        assert_eq!(mainline_operate_guard(&state, &data, Some("other")).unwrap_err().status, 409);
+        let mut no_main = state.clone();
+        no_main["noMainline"] = json!(true);
+        no_main["target"] = json!("other");
+        no_main["targetId"] = json!("n9");
+        let mut no_main_data = data.clone();
+        no_main_data["noMainline"] = json!(true);
+        assert_eq!(mainline_operate_guard(&no_main, &no_main_data, Some("feat")), Ok(()));
+        assert_eq!(mainline_operate_guard(&no_main, &data, Some("feat")).unwrap_err().status, 409);
+        let hg_state = json!({
+            "vcs": "hg", "branch": "feat", "sourceId": "n1", "target": "feat", "targetId": "n1",
+            "noMainline": false, "root": "/w", "bookmark": "bm",
+            "destination": {"path": "/w", "bookmark": "bm"}
+        });
+        let mut hg_data = data.clone();
+        hg_data["destination"] = json!({"path": "/w", "bookmark": "bm"});
+        hg_data["bookmark"] = json!("bm");
+        hg_data["action"] = json!("push-info");
+        assert_eq!(mainline_operate_guard(&hg_state, &hg_data, Some("feat")), Ok(()));
+        let mut bad_dest = hg_data.clone();
+        bad_dest["destination"] = json!({"path": "/w", "bookmark": "other"});
+        assert_eq!(mainline_operate_guard(&hg_state, &bad_dest, Some("feat")).unwrap_err().status, 409);
+        let no_dest = json!({
+            "vcs": "hg", "branch": "feat", "sourceId": "n1", "target": "feat", "targetId": "n1",
+            "noMainline": false, "root": "/w", "bookmark": "bm", "destination": null
+        });
+        let no_dest_data = json!({"action": "push-info", "branch": "feat", "sourceId": "n1",
+            "destination": null, "bookmark": "wrong"});
+        assert_eq!(mainline_operate_guard(&no_dest, &no_dest_data, Some("feat")).unwrap_err().status, 409);
+        let mut ok_no_dest = no_dest_data.clone();
+        ok_no_dest["bookmark"] = json!("bm");
+        assert_eq!(mainline_operate_guard(&no_dest, &ok_no_dest, Some("feat")), Ok(()));
+        assert_eq!(
+            mainline_hg_checkout_guard(
+                &no_dest,
+                &json!({"node": "n1", "branch": "feat", "bookmark": "bm"})
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            mainline_hg_checkout_guard(&no_dest, &json!({"node": "n2", "branch": "feat", "bookmark": "bm"}))
+                .unwrap_err().status,
+            409
+        );
+    }
+
+    #[test]
+    fn mainline_hg_pull_push_decisions_and_receipts() {
+        let heads = vec!["tip".to_string()];
+        assert_eq!(
+            mainline_hg_pull_decision("n1", Some("bm"), &heads, Some("n1")),
+            HgPullDecision::FastForward { tip: "tip".into(), bookmark: Some("bm".into()) }
+        );
+        assert_eq!(
+            mainline_hg_pull_decision("n1", None, &heads, Some("n1")),
+            HgPullDecision::FastForward { tip: "tip".into(), bookmark: None }
+        );
+        assert_eq!(
+            mainline_hg_pull_decision("n1", None, &heads, None),
+            HgPullDecision::Blocked(MAINLINE_HG_NO_ANCESTOR)
+        );
+        assert_eq!(
+            mainline_hg_pull_decision("n1", None, &["0000".into()], Some("0000")),
+            HgPullDecision::Blocked(MAINLINE_HG_NO_ANCESTOR)
+        );
+        assert_eq!(
+            mainline_hg_pull_decision("n1", None, &heads, Some("old")),
+            HgPullDecision::Handoff { heads: heads.clone() }
+        );
+        let many: Vec<String> = (0..12).map(|i| format!("h{i}")).collect();
+        let HgPullDecision::Handoff { heads } = mainline_hg_pull_decision("n1", None, &many, None) else {
+            panic!("handoff")
+        };
+        assert_eq!(heads.len(), 10);
+        assert_eq!(
+            mainline_hg_push_decision(2, "origin"),
+            HgPushDecision::Integrate { incoming: 2, remote: "origin".into() }
+        );
+        assert_eq!(mainline_hg_push_decision(0, "origin"), HgPushDecision::Transfer);
+
+        assert_eq!(
+            mainline_error_transfer("push", true, MAINLINE_CHANGED),
+            Some(json!({"action": "push", "status": "changed"}))
+        );
+        assert_eq!(
+            mainline_error_transfer("pull", true, MAINLINE_STALE),
+            Some(json!({"action": "pull", "status": "changed"}))
+        );
+        assert_eq!(mainline_error_transfer("pull", true, "boom"), Some(json!({"action": "pull", "status": "failed"})));
+        assert_eq!(mainline_error_transfer("push", false, MAINLINE_CHANGED), None);
+        assert_eq!(mainline_error_transfer("push-info", true, MAINLINE_CHANGED), None);
+
+        let state = json!({"branch": "feat", "bookmark": ""});
+        let data = json!({"plan": {"remote": "origin/main", "pullRemote": "upstream/main"}});
+        assert_eq!(
+            mainline_transfer_receipt("push", &state, &data, &json!({"total": 2})),
+            Some(json!({"action": "push", "status": "ok", "local": "feat", "remote": "origin/main", "total": 2}))
+        );
+        let state_bm = json!({"branch": "feat", "bookmark": "bm"});
+        assert_eq!(
+            mainline_transfer_receipt("pull", &state_bm, &data, &json!({"handoff": "x"})),
+            Some(json!({"action": "pull", "status": "handoff", "local": "bm", "remote": "upstream/main"}))
+        );
+        assert_eq!(
+            mainline_transfer_receipt("pull", &state_bm, &data, &json!({"handoff": false, "deliveryError": "e"}))
+                .unwrap()["status"],
+            "deliveryError"
+        );
+        assert_eq!(mainline_transfer_receipt("push", &state, &data, &json!({"total": 0})), None);
+        assert_eq!(mainline_transfer_receipt("push-info", &state, &data, &json!({"total": 1})), None);
+        assert_eq!(mainline_transfer_receipt("push", &state, &data, &json!({"preview": {}})), None);
     }
 }

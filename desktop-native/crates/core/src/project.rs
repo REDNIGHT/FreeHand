@@ -569,6 +569,189 @@ pub fn additional_directories_payload(path: &str, remove: bool) -> Value {
     json!({"path": path, "remove": remove})
 }
 
+
+/// Where `project-panel.js::open(key)` goes before sending its workbench request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectPanelStart {
+    Discard,
+    WorkflowInfo,
+    EmptyNode,
+    /// `kind === "project"` first flushes project bot messages, then rechecks `current()`.
+    FlushBotThenRequest { kind: &'static str, action: &'static str },
+    Request { kind: &'static str, action: &'static str },
+}
+
+/// `open(key)` selection: queue nodes have no tabs; a non-VCS project falls back to `project`.
+/// `node_has_flow` means the queue node in the overview has a workflow to open instead.
+pub fn project_panel_start(
+    has_node: bool,
+    node_has_flow: bool,
+    requested_key: &str,
+    vcs: Option<&str>,
+) -> ProjectPanelStart {
+    if has_node {
+        return if node_has_flow {
+            ProjectPanelStart::WorkflowInfo
+        } else {
+            ProjectPanelStart::EmptyNode
+        };
+    }
+    let tabs = project_tabs(false, vcs);
+    let kind = tabs
+        .iter()
+        .find(|(id, _)| *id == requested_key)
+        .map(|(id, _)| *id)
+        .unwrap_or(tabs[0].0);
+    let action = project_tab_action(kind).unwrap_or("project-info");
+    if kind == "project" {
+        ProjectPanelStart::FlushBotThenRequest { kind, action }
+    } else if kind == "projectTrees" {
+        ProjectPanelStart::Request { kind, action }
+    } else if kind == "projectRemotes" {
+        ProjectPanelStart::Request { kind, action }
+    } else if kind == "projectBranches" {
+        ProjectPanelStart::Request { kind, action }
+    } else {
+        ProjectPanelStart::Request { kind, action }
+    }
+}
+
+/// After `freehandBotPanel.flush(project.path)` returns, `if (!current()) return;` keeps the old
+/// panel closed; otherwise the `project-info` request is sent.
+pub fn project_panel_after_flush(
+    current: bool,
+    kind: &'static str,
+    action: &'static str,
+) -> ProjectPanelStart {
+    if current {
+        ProjectPanelStart::Request { kind, action }
+    } else {
+        ProjectPanelStart::Discard
+    }
+}
+
+/// Placeholder and empty-state text for the project Branches tab.
+pub fn project_branch_search_placeholder(has_refs: bool) -> &'static str {
+    if has_refs {
+        "Search branches and bookmarks"
+    } else {
+        "Search branches"
+    }
+}
+
+pub const PROJECT_NO_BRANCHES: &str = "No branches found";
+
+/// One branch/bookmark row rendered through `freehandCheckoutActivity.ref(name, stamp, bookmark)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectRefRow {
+    pub name: String,
+    pub stamp: Option<f64>,
+    pub bookmark: bool,
+    pub entry: crate::checkout_activity::RefEntry,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectRefGroup {
+    /// Empty for Git (`data.refs` absent) so the group has no heading.
+    pub title: Option<String>,
+    pub rows: Vec<ProjectRefRow>,
+}
+
+fn ref_stamp(item: &Value) -> Option<f64> {
+    let date = item.get("date")?.as_array()?;
+    date.first()?.as_f64()
+}
+
+fn project_ref_row(name: &str, stamp: Option<f64>, bookmark: bool) -> ProjectRefRow {
+    ProjectRefRow {
+        name: name.to_string(),
+        stamp,
+        bookmark,
+        entry: crate::checkout_activity::ref_entry(name, stamp, bookmark, false),
+    }
+}
+
+/// `project-panel.js::branches()` groups after filtering `item[key].toLowerCase().includes(query)`.
+/// Git uses `data.branches` + `data.branch_dates[branch]` with no heading; Hg uses
+/// `data.refs.branches` ("Named branches") and `data.refs.bookmarks` ("Bookmarks · root").
+pub fn project_branch_groups(data: &Value, query: &str) -> Vec<ProjectRefGroup> {
+    let query = query.trim().to_lowercase();
+    let mut groups = Vec::new();
+    if let Some(refs) = data.get("refs") {
+        let mut branch_rows = Vec::new();
+        if let Some(items) = refs.get("branches").and_then(Value::as_array) {
+            for item in items {
+                let name = item.get("branch").and_then(Value::as_str).unwrap_or("");
+                if name.to_lowercase().contains(&query) {
+                    branch_rows.push(project_ref_row(name, ref_stamp(item), false));
+                }
+            }
+        }
+        if !branch_rows.is_empty() {
+            groups.push(ProjectRefGroup { title: Some("Named branches".into()), rows: branch_rows });
+        }
+        let mut bookmark_rows = Vec::new();
+        if let Some(items) = refs.get("bookmarks").and_then(Value::as_array) {
+            for item in items {
+                let name = item.get("bookmark").and_then(Value::as_str).unwrap_or("");
+                if name.to_lowercase().contains(&query) {
+                    bookmark_rows.push(project_ref_row(name, ref_stamp(item), true));
+                }
+            }
+        }
+        if !bookmark_rows.is_empty() {
+            let root = data.get("root").and_then(Value::as_str).unwrap_or("");
+            groups.push(ProjectRefGroup {
+                title: Some(format!("Bookmarks · {root}")),
+                rows: bookmark_rows,
+            });
+        }
+    } else {
+        let mut rows = Vec::new();
+        if let Some(items) = data.get("branches").and_then(Value::as_array) {
+            for item in items {
+                let name = item.as_str().unwrap_or("");
+                if !name.to_lowercase().contains(&query) {
+                    continue;
+                }
+                let stamp = data
+                    .get("branch_dates")
+                    .and_then(|dates| dates.get(name))
+                    .and_then(Value::as_f64);
+                rows.push(project_ref_row(name, stamp, false));
+            }
+        }
+        if !rows.is_empty() {
+            groups.push(ProjectRefGroup { title: None, rows });
+        }
+    }
+    groups
+}
+
+/// After a project panel request resolves: `projectTrees` without `data.repo` reopens `project`;
+/// a stale drawer discards the response; otherwise render the selected kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectPanelResponse {
+    Render,
+    ReopenProject,
+    Discard,
+}
+
+pub fn project_panel_response(kind: &str, has_repo: bool, current: bool) -> ProjectPanelResponse {
+    if !current {
+        return ProjectPanelResponse::Discard;
+    }
+    if kind == "projectTrees" && !has_repo {
+        return ProjectPanelResponse::ReopenProject;
+    }
+    ProjectPanelResponse::Render
+}
+
+/// `catch (err) { if (current()) body.replaceChildren(error); }`
+pub fn project_panel_error_visible(current: bool) -> bool {
+    current
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,5 +875,70 @@ mod tests {
         form.branch = "  ".into();
         assert_eq!(form.payload("/w"), Err("branch"));
         assert_eq!(additional_directories_payload("/x", true)["remove"], true);
+    }
+
+    #[test]
+    fn project_panel_dispatch_and_ref_rows_follow_project_panel_js() {
+        assert_eq!(
+            project_panel_start(true, true, "project", Some("git")),
+            ProjectPanelStart::WorkflowInfo
+        );
+        assert_eq!(project_panel_start(true, false, "project", Some("git")), ProjectPanelStart::EmptyNode);
+        assert_eq!(
+            project_panel_start(false, false, "projectRemotes", Some("hg")),
+            ProjectPanelStart::Request { kind: "projectRemotes", action: "project-remotes" }
+        );
+        assert_eq!(
+            project_panel_start(false, false, "project", Some("git")),
+            ProjectPanelStart::FlushBotThenRequest { kind: "project", action: "project-info" }
+        );
+        assert_eq!(
+            project_panel_start(false, false, "missing", None),
+            ProjectPanelStart::FlushBotThenRequest { kind: "project", action: "project-info" }
+        );
+        assert_eq!(
+            project_panel_after_flush(false, "project", "project-info"),
+            ProjectPanelStart::Discard
+        );
+        assert_eq!(project_panel_response("projectTrees", false, true), ProjectPanelResponse::ReopenProject);
+        assert_eq!(project_panel_response("projectTrees", true, true), ProjectPanelResponse::Render);
+        assert_eq!(project_panel_response("projectRemotes", true, false), ProjectPanelResponse::Discard);
+        assert!(project_panel_error_visible(true));
+        assert_eq!(project_branch_search_placeholder(true), "Search branches and bookmarks");
+        assert_eq!(project_branch_search_placeholder(false), "Search branches");
+
+        let git_data = json!({
+            "branches": ["main", "Feature/X"],
+            "branch_dates": {"main": 100.0, "Feature/X": 200.0}
+        });
+        let groups = project_branch_groups(&git_data, "  feat ");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].title, None);
+        assert_eq!(groups[0].rows.len(), 1);
+        assert_eq!(groups[0].rows[0].name, "Feature/X");
+        assert_eq!(groups[0].rows[0].stamp, Some(200.0));
+        assert!(!groups[0].rows[0].bookmark);
+        assert_eq!(groups[0].rows[0].entry.class, "vcs-entry checkout-ref");
+        assert!(project_branch_groups(&git_data, "none").is_empty());
+
+        let hg_data = json!({
+            "root": "/repo",
+            "refs": {
+                "branches": [{"branch": "default", "date": [10, 0]}],
+                "bookmarks": [{"bookmark": "default", "date": [20, 0]}, {"bookmark": "topic", "date": null}]
+            }
+        });
+        let groups = project_branch_groups(&hg_data, "");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].title.as_deref(), Some("Named branches"));
+        assert!(groups[0].rows.iter().all(|row| !row.bookmark));
+        assert_eq!(groups[1].title.as_deref(), Some("Bookmarks · /repo"));
+        assert!(groups[1].rows.iter().all(|row| row.bookmark));
+        assert_eq!(groups[1].rows[0].stamp, Some(20.0));
+        assert_eq!(groups[1].rows[1].stamp, None);
+        assert_eq!(project_branch_groups(&hg_data, "TOP")[0].title.as_deref(), Some("Bookmarks · /repo"));
+        let git_no_match: Vec<_> = project_branch_groups(&git_data, "zzz").into_iter().collect();
+        assert!(git_no_match.is_empty());
+        assert_eq!(PROJECT_NO_BRANCHES, "No branches found");
     }
 }

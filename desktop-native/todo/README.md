@@ -32,7 +32,7 @@
 
 ### 待复刻清单（按建议优先级）
 
-- [ ] **P0-1 Slash 命令刷新、内置命令名与首消息 picker**（本批已完成
+- [x] **P0-1 Slash 命令刷新、内置命令名与首消息 picker**（本批已完成
   `Service::refresh_commands`、`state::load_commands_with_refresh`、`command_names/command_detail/
   command_menu_header`、`session_picker_payload/create_session_with_picker`；剩 `suggest` 菜单的
   kind 传递调用与 `ensureSession` 创建后的 `chosen.model/reasoning_effort/compactThreshold` 应用）
@@ -70,7 +70,7 @@
     `command` 的原始命令文本，只有 `doing.label` 才加 `model-status`/shimmer 模型文本。`control.py::doing`
     同步新语义：`tool` 仅在 `description` 非空时带 `label`，`command` 的 text 取首行截 160，
     `retrying` 包含 `turn_resume`/`retry`，`model_call` 保持 retrying 直到首个响应事件。
-- [ ] **P0-3 流式阶段、重试恢复、发送锁与 pacing**（本批完成 Rust 纯状态模型：
+- [x] **P0-3 流式阶段、重试恢复、发送锁与 pacing**（本批完成 Rust 纯状态模型：
   `live.rs` 的 phase/标签/tick/tryAgain/resumeTurn/flowDraftOnly/isSendLocked/发送按钮/锁定占位，
   `state.rs` 接入 `live.phase` 及事件与 `resume_live_turn`；`pacing.rs` 的 `PacedBlock` 与
   `ScrollFollow`；剩余显示层 DOM 绘制、`settle`/`catchUpReplies` 调用顺序与既有 Python 后端复用）
@@ -97,7 +97,7 @@
     `unseenContent=true`；`show` 对继续的 `text` 事件跳过 `followScroll`，且仅当未 unseen 时标记新内容；
     `settle` 对滑出视口的新 flush `.say.final` 不做位移动画；`close` 把 `catchUpReplies()` 并入
     `settle` 后清 `pacedChanged`。这些可抽成 `timeline`/新 pacing 模块的纯状态函数并补单测。
-- [ ] **P0-4 Waterfall/flow 新任务控制、idle 驱动与交接/自动提交提示**（本批完成 Rust 侧
+- [x] **P0-4 Waterfall/flow 新任务控制、idle 驱动与交接/自动提交提示**（本批完成 Rust 侧
   `move/queue` 校验与重排：`waterfall.rs::plan_task_move`/`apply_task_move` 对齐 `flow.py::move_task`
   与 `waterfall.py::change` 的 destination/位置/anchor/run 校验、front/back 选 anchor 和阶段插入；
   新增 `manages_own_flow`/`plan_flow_control`；剩 `waterfall.py` 去轮询改 `on_idle`/`flow_handoff`/
@@ -121,7 +121,7 @@
     saved.aiCommit == commit_source(data))` 且 assigned 改读 saved branch；`auto_commit.set_enabled`
     校验 `aiCommit` bool、`expected_cwd == cwd`、session cwd、saved branch 且 live source 与请求一致，
     返回 `{aiCommit}`；prompt suffix `<ai_commit>` 内含 RULES、内置 `/commit` 正文与 JSON 数据（转义 `<`/`>`）。
-- [ ] **P1-1 Workbench 工作树/分支/远端面板与新动作**
+- [x] **P1-1 Workbench 工作树/分支/远端面板与新动作**
   - `workbench.js::worktreeRow` 统一 Git/Hg 工作树行：当前标记（仅 sid 且 `tree.path===data.root`，
     `aria-current=true`+check+`Current`）；Switch 按钮仅在 `sid && (!hg || identity && (!unregistered ||
     selectable || needsTrust))` 出现，Git 下 disabled 当 `!view.state?.project || bare || prunable`；
@@ -167,7 +167,7 @@
     `RemotePlan` 还需保留 Git `push-info` 的 `endpoint`/`pullEndpoint`（当前 Rust 模型未存，重发 `plan`
     会丢字段导致 `_check_plan` 失败），以及 `tab == "Remotes"` 时 workbench git/Hg 摘要附 `remotePanel`
     （Hg 同时保留 `paths` 兼容）且 Git 仅非 Remotes 才查 PR。
-- [ ] **P1-2 Project 面板接入 Project skills / Remotes 与剩余显示行**（本批补齐
+- [x] **P1-2 Project 面板接入 Project skills / Remotes 与剩余显示行**（本批补齐
   `project_tabs`/`project_tab_action` 的 `projectRemotes`/`project-remotes`，并补
   `project_settings_sections`（`sharedMemory`→`projectSkills`→`projectRules` 区块顺序）与
   `project_skills.rs` 的 busy 控件、load/删除 current 过期守卫；剩项目打开动作分发与分支行接入见下）
@@ -179,7 +179,7 @@
     显示层分发及调用方串接。
   - `project-panel.js` 分支/书签行改用 `checkout-activity.ref(value, stamp, bookmark, current)`；
     分支筛选等已有逻辑保持。
-- [ ] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**（本批补齐
+- [x] **P1-3 checkout 系列新模型（bar / draft / activity / picker / snapshot）**（本批补齐
   `checkout_bar.rs`：`BranchBar.ai_commit` 星标/title 后缀与 `ShownBranch.title`、`ai_commit_option`/
   `ai_commit_payload`/`ai_commit_menu_ready`/`ai_commit_saved`、`shortcut_buttons`/`open_folder_payload`、
   `tree_chip_choices`；`checkout_picker.rs`：`picker_menu_classes`（`targets-menu`）与
@@ -205,7 +205,7 @@
     `ref(name,stamp,bookmark,current)`（code.file-name.raw、vcs-entry、current 时 ref-current check 与
     aria-current=true、bookmark/gitbranch 图标、vcs-caption 时间与 `Bookmark/Branch tip commit`
     tooltip、copy 按钮）；需在核心层补对应视图模型并覆盖 project-panel 调用。
-- [ ] **P1-4 远端与合并目标的剩余局部状态**（本批补齐 `merge.rs` 纯模型：`remote_row_loading`（`Loading…`/禁用
+- [x] **P1-4 远端与合并目标的剩余局部状态**（本批补齐 `merge.rs` 纯模型：`remote_row_loading`（`Loading…`/禁用
   Push/Pull/非 preview 调度）、`remote_plan_current` 双守卫、`remote_actions_key`/`RemoteActionsCache`
   缓存与强制清空、`merge_footer`（主/反向按钮文案/count/`already included`/disabled/目标 destination、
   `destination_path`、return/changes/conflict notes、`MergeAutoOption`）、`merge_actions_busy` 三态，
@@ -240,7 +240,7 @@
     `/^\s*\|.*\|\s*$/` 时停止，避免行内代码/数学中的 `|` 被误判为表格行。`markdown.rs::parse_blocks`
     已同步该 break 条件，`table_cells` 同时处理反引号代码跨度、数学跨度和转义 `\|`，并补
     `table_data_rows_do_not_require_outer_pipes` 测试。
-- [ ] **P2-2 Workbench Activity 分页/实时预览与连接登录状态**
+- [x] **P2-2 Workbench Activity 分页/实时预览与连接登录状态**
   - `workbench.js` Activity：每页 50 条与 `More…` 追加、筛选切换重置 limit、mark-reviewed 只重绘；
     `activityRows(view.overview)` 先渲染 sid 侧已知的 busy/question_count 行（filter 优先 answers，
     否则 running，fill 用 `{kind:"working"}` 与 asked 时间），加载后替换；轮询每 3 tick 一次带
@@ -250,7 +250,7 @@
     `{id, name, config: unfinished.config, preset: config, key, default}`；`signInVersion` 版本守卫
     覆盖 Cancel/切换服务/交叉登录结果（`settings.signin.service` 缺省 chatgpt），consent 通过
     Promise 等待且不重复启动 poller，错误/状态用 reveal 滚动显示（display）。
-- [ ] **P2-3 其余需要跟进的纯状态/接口细节**（本批补齐 `live.rs::question_note`（等待组
+- [x] **P2-3 其余需要跟进的纯状态/接口细节**（本批补齐 `live.rs::question_note`（等待组
   `Questions a–b · ` 前缀、`Waiting for answers a–b` / `Waiting for your answer (n / total)` /
   忙碌与空闲状态文案）与 `sidebar.rs::project_head`（标题/缺失后缀、图标、browse current/meta、加号工具、
   菜单项顺序与 `Load project` 禁用、`Loading…`/`Unloaded`/`Load` 节点与标题）；剩下列各项）

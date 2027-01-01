@@ -1161,7 +1161,53 @@ impl AppState {
         .map_err(LogicError::Message)?;
         let id = service.create_session(body)?;
         self.open_session(service, &id, now)?;
+        self.apply_next_selection(service)?;
         Ok(id)
+    }
+
+    /// `app.js::ensureSession` applies the picker's deferred selection after the new conversation
+    /// opens: model (only with the same models scope), reasoning effort, draft budget, threshold.
+    pub fn apply_next_selection(&mut self, service: &Service) -> LogicResult<bool> {
+        let chosen = std::mem::take(&mut self.next);
+        let Some(state) = self.state.as_ref() else {
+            return Ok(false);
+        };
+        let steps = models::selection_steps(&chosen, state);
+        if steps.is_empty() {
+            return Ok(false);
+        }
+        let cwd = state.cwd.clone();
+        let location = if cwd.is_empty() { Location::Default } else { Location::Cwd(&cwd) };
+        let mut applied = false;
+        for step in steps {
+            match step {
+                models::SelectionStep::Config { key, value } => {
+                    self.set_config(service, key, value)?;
+                    applied = true;
+                }
+                models::SelectionStep::ApplyDraftBudget { model } => {
+                    let data = service.compaction(location, Some(&model))?;
+                    let Some(compaction) = data.get("compaction").cloned() else { continue };
+                    let state_value = serde_json::to_value(self.state.as_ref())
+                        .map_err(|err| LogicError::Message(err.to_string()))?;
+                    let current = models::compaction_for(&state_value).current;
+                    let draft_t = compaction.get("threshold_tokens").cloned().unwrap_or(Value::Null);
+                    let current_t = current.get("threshold_tokens").cloned().unwrap_or(Value::Null);
+                    if draft_t != current_t {
+                        self.set_config(service, "session_compaction", compaction)?;
+                        applied = true;
+                    }
+                }
+                models::SelectionStep::SetThreshold { threshold } => {
+                    let state_value = serde_json::to_value(self.state.as_ref())
+                        .map_err(|err| LogicError::Message(err.to_string()))?;
+                    let value = models::change_threshold(&state_value, &threshold);
+                    self.set_config(service, "session_compaction", value)?;
+                    applied = true;
+                }
+            }
+        }
+        Ok(applied)
     }
 
     /// First-message picker selection for the current draft, if the overview has a connection.
@@ -1681,5 +1727,72 @@ mod tests {
         assert_eq!(app.live.phase, crate::live::RETRYING);
         app.apply_event(json!({"type": "deleted"}));
         assert_eq!(app.live.phase, crate::live::THINKING);
+    }
+
+    #[test]
+    fn apply_next_selection_posts_model_effort_and_draft_threshold() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&requests);
+        let current = Arc::new(Mutex::new(json!({
+            "id": "s1", "title": "First", "cwd": "/p", "busy": false,
+            "model": "gpt-5", "reasoning_effort": "high", "models_scope": "shown",
+            "connection": "current", "read_only": false, "input_locked": false,
+            "queued": [], "queued_messages": [], "compaction": {"threshold_tokens": 100000}
+        })));
+        let shared = Arc::clone(&current);
+        let server = ScriptedServer::start(move |method, target, body| {
+            log.lock().unwrap().push((method.to_string(), target.to_string(), body.to_string()));
+            if target.starts_with("/api/compaction") {
+                return json_response(200, &json!({"compaction": {"threshold_tokens": 80000}}));
+            }
+            if target.starts_with("/api/sessions/s1/config") {
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let key = parsed.get("key").and_then(Value::as_str).unwrap_or("");
+                let value = parsed.get("value").cloned().unwrap_or(Value::Null);
+                let mut state = shared.lock().unwrap();
+                if key == "model" {
+                    state["model"] = value;
+                } else if key == "reasoning_effort" {
+                    state["reasoning_effort"] = value;
+                } else if key == "session_compaction" {
+                    state["compaction"] = value;
+                }
+                return json_response(200, &json!({"state": state.clone()}));
+            }
+            if target.starts_with("/api/sessions/s1?page=recent") {
+                let state = shared.lock().unwrap().clone();
+                return json_response(
+                    200,
+                    &json!({"history": [], "before": null, "total": 0, "state": state}),
+                );
+            }
+            json_response(404, &json!({"error": "not found"}))
+        });
+        let service = Service::from_url(&server.url()).unwrap();
+        let mut app = AppState::new();
+        app.open_session(&service, "s1", 100).unwrap();
+        app.next = crate::models::NextSelection {
+            model: Some("gpt-6".into()),
+            reasoning_effort: Some("low".into()),
+            models_scope: Some("shown".into()),
+            compact_threshold: None,
+            ..Default::default()
+        };
+        assert!(app.apply_next_selection(&service).unwrap());
+        assert!(app.next.model.is_none());
+        let state = app.state.as_ref().unwrap();
+        assert_eq!(state.model.as_deref(), Some("gpt-6"));
+        assert_eq!(state.reasoning_effort.as_deref(), Some("low"));
+        assert_eq!(state.extra.get("compaction").and_then(|v| v["threshold_tokens"].as_i64()), Some(80000));
+        let log = requests.lock().unwrap();
+        let configs: Vec<Value> = log
+            .iter()
+            .filter(|(_, target, _)| target == "/api/sessions/s1/config")
+            .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(configs[0]["key"], "model");
+        assert_eq!(configs[1]["key"], "session_compaction");
+        assert_eq!(configs[2]["key"], "reasoning_effort");
+        assert!(log.iter().any(|(method, target, _)| method == "GET" && target == "/api/compaction?model=gpt-6&cwd=%2Fp"));
     }
 }

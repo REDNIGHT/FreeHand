@@ -13,6 +13,59 @@ pub struct NextSelection {
     pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub connection: Option<String>,
+    #[serde(default)]
+    pub models_scope: Option<String>,
+    #[serde(default)]
+    pub compact_threshold: Option<Value>,
+}
+
+/// One follow-up after `ensureSession` opened the created conversation (`app.js::ensureSession`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SelectionStep {
+    Config { key: &'static str, value: Value },
+    ApplyDraftBudget { model: String },
+    SetThreshold { threshold: Map<String, Value> },
+}
+
+/// Ordered model/reasoning/threshold application after a new session opens. A model change only
+/// applies when `models_scope` still matches and without an explicit threshold also refreshes the
+/// draft's token budget for that model.
+pub fn selection_steps(chosen: &NextSelection, state: &crate::model::SessionState) -> Vec<SelectionStep> {
+    let mut steps = Vec::new();
+    if let Some(model) = chosen.model.as_ref().filter(|model| !model.is_empty()) {
+        let same_scope = chosen.models_scope.as_deref()
+            == state.extra.get("models_scope").and_then(Value::as_str);
+        if Some(model.as_str()) != state.model.as_deref() && same_scope {
+            steps.push(SelectionStep::Config { key: "model", value: json!(model) });
+            if chosen.compact_threshold.as_ref().map(js_truthy_value).unwrap_or(false) == false {
+                steps.push(SelectionStep::ApplyDraftBudget { model: model.clone() });
+            }
+        }
+    }
+    if let Some(effort) = chosen.reasoning_effort.as_ref().filter(|effort| !effort.is_empty()) {
+        if Some(effort.as_str()) != state.reasoning_effort.as_deref() {
+            steps.push(SelectionStep::Config {
+                key: "reasoning_effort",
+                value: json!(effort),
+            });
+        }
+    }
+    if let Some(threshold) = chosen.compact_threshold.as_ref().filter(|value| js_truthy_value(value)) {
+        steps.push(SelectionStep::SetThreshold {
+            threshold: threshold.as_object().cloned().unwrap_or_default(),
+        });
+    }
+    steps
+}
+
+fn js_truthy_value(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().map(|n| n != 0.0 && !n.is_nan()).unwrap_or(false),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
 }
 
 pub fn effort_name(effort: &str, offered: &[String]) -> String {
@@ -197,6 +250,7 @@ pub fn config_payload(key: &str, value: Value) -> Result<Map<String, Value>, Str
         "request_user_input",
         "next_question",
         "progress_updates",
+        "session_compaction",
     ];
     if !allowed.contains(&key) {
         return Err(format!("{key} cannot be changed for a session."));
@@ -502,6 +556,56 @@ mod tests {
 
         picker.switch_connection("work");
         assert!(picker.model.is_none());
+    }
+
+    #[test]
+    fn selection_steps_follow_ensure_session_rules() {
+        use crate::model::SessionState;
+        let state: SessionState = serde_json::from_value(json!({
+            "model": "gpt-5", "reasoning_effort": "high", "models_scope": "shown"
+        }))
+        .unwrap();
+        let chosen = NextSelection {
+            model: Some("gpt-6".into()),
+            reasoning_effort: Some("low".into()),
+            models_scope: Some("shown".into()),
+            compact_threshold: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            selection_steps(&chosen, &state),
+            vec![
+                SelectionStep::Config { key: "model", value: json!("gpt-6") },
+                SelectionStep::ApplyDraftBudget { model: "gpt-6".into() },
+                SelectionStep::Config { key: "reasoning_effort", value: json!("low") },
+            ]
+        );
+        let wrong_scope = NextSelection { models_scope: Some("hidden".into()), ..chosen.clone() };
+        let steps = selection_steps(&wrong_scope, &state);
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(steps[0], SelectionStep::Config { key: "reasoning_effort", .. }));
+        let same = NextSelection {
+            model: Some("gpt-5".into()),
+            reasoning_effort: Some("high".into()),
+            models_scope: Some("shown".into()),
+            compact_threshold: Some(json!({"threshold_tokens": 120000})),
+            ..Default::default()
+        };
+        let steps = selection_steps(&same, &state);
+        assert_eq!(steps.len(), 1);
+        match &steps[0] {
+            SelectionStep::SetThreshold { threshold } => {
+                assert_eq!(threshold.get("threshold_tokens"), Some(&json!(120000)));
+            }
+            other => panic!("unexpected step {other:?}"),
+        }
+        let with_threshold = NextSelection {
+            compact_threshold: Some(json!({"threshold_percent": 80})),
+            ..chosen
+        };
+        let steps = selection_steps(&with_threshold, &state);
+        assert!(steps.iter().all(|step| !matches!(step, SelectionStep::ApplyDraftBudget { .. })));
+        assert!(matches!(steps.last(), Some(SelectionStep::SetThreshold { .. })));
     }
 
     #[test]

@@ -406,6 +406,11 @@ pub fn ai_commit_saved(response: &Value, place_current: bool) -> Option<AiCommit
     place_current.then(|| AiCommitSaved { ai_commit: response.get("aiCommit").cloned() })
 }
 
+/// Folder/worktree glyph for checkout bar rows (`icon("worktree")`, formerly `folder`).
+pub const FOLDER_ICON: &str = "worktree";
+/// Mainline glyph used when a branch/flow marker refers to the mainline (`switchRef`).
+pub const MAINLINE_ICON: &str = "switchRef";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutButton {
     pub kind: &'static str,
@@ -1038,6 +1043,8 @@ mod tests {
 
     #[test]
     fn shortcuts_open_folder_and_tree_chip_choices_follow_the_tree_menu() {
+        assert_eq!(FOLDER_ICON, "worktree");
+        assert_eq!(MAINLINE_ICON, "switchRef");
         let copy_only = shortcut_buttons(false, None);
         assert_eq!(copy_only.len(), 1);
         assert_eq!(copy_only[0].kind, "copy");

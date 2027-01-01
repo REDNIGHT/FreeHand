@@ -894,6 +894,101 @@ pub fn git_remote_scope_check(
     }
 }
 
+
+/// `remote_choices.display_address`: Git URLs may contain credentials; never send userinfo, query
+/// strings or fragments to the browser. SCP-style `user@host:path` becomes `ssh://host/path`.
+pub fn display_address(url: &str) -> String {
+    if url.starts_with('/') {
+        return url.to_string();
+    }
+    let scp_ok = if let Some((host_part, path)) = url.split_once(':') {
+        !path.starts_with("//")
+            && !path.is_empty()
+            && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
+            && {
+                let host = host_part.rsplit_once('@').map(|(_, host)| host).unwrap_or(host_part);
+                let user_ok = host_part
+                    .rsplit_once('@')
+                    .map(|(user, _)| {
+                        !user.is_empty()
+                            && user.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+                    })
+                    .unwrap_or(true);
+                user_ok
+                    && !host.is_empty()
+                    && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            }
+    } else {
+        false
+    };
+    if scp_ok {
+        let (host_part, path) = url.split_once(':').unwrap_or(("", ""));
+        let host = host_part.rsplit_once('@').map(|(_, host)| host).unwrap_or(host_part);
+        return format!("ssh://{host}/{path}");
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return String::new();
+    };
+    if !matches!(scheme, "https" | "http" | "ssh" | "git") {
+        return String::new();
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let host_port = authority.rsplit_once('@').map(|(_, host)| host).unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        match host_port.strip_prefix('[').and_then(|s| s.split_once(']')) {
+            Some((host, after)) if host.parse::<std::net::Ipv6Addr>().is_ok()
+                && (after.is_empty() || after.starts_with(':')) => host,
+            _ => return String::new(),
+        }
+    } else {
+        let host = host_port.split(':').next().unwrap_or("");
+        if host.is_empty()
+            || host.starts_with('-')
+            || !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return String::new();
+        }
+        host
+    };
+    let _ = host;
+    // Python urlsplit accepts an empty hostname only as failure; port validity is not checked here.
+    if host_port.starts_with(':') || host_port.ends_with(':') {
+        return String::new();
+    }
+    let mut path_and_more = &rest[authority_end..];
+    if let Some(pos) = path_and_more.find(['?', '#']) {
+        path_and_more = &path_and_more[..pos];
+    }
+    if host_port.is_empty() {
+        return String::new();
+    }
+    format!("{scheme}://{host_port}{path_and_more}")
+}
+
+/// `mainline_push._display`: fields attached to the Hg `push-info` response.
+pub fn mainline_display(name: &str, push: &str, pull: &str) -> Value {
+    let address = display_address(push);
+    let repository = if address.starts_with('/') {
+        std::path::Path::new(&address)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .to_string()
+    } else {
+        let rest = address.split_once("://").map(|(_, rest)| rest).unwrap_or("");
+        let path = rest.split_once('/').map(|(_, path)| path).unwrap_or("");
+        path.trim_matches('/').to_string()
+    };
+    let repository = repository.strip_suffix(".git").unwrap_or(&repository).to_string();
+    json!({
+        "remoteName": name,
+        "repository": repository,
+        "pushAddress": address,
+        "pullAddress": display_address(pull),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1574,5 +1669,23 @@ mod tests {
         assert!(git_remote_scope_check("hg", true, true, &hg_edit).is_ok());
         let session_empty = json!({"session": "", "action": "remote-add", "mainPaths": true});
         assert!(git_remote_scope_check("hg", true, true, &session_empty).is_ok());
+    }
+
+    #[test]
+    fn display_address_strips_credentials_and_builds_mainline_display() {
+        assert_eq!(display_address("/srv/repo"), "/srv/repo");
+        assert_eq!(display_address("git@github.com:org/repo.git"), "ssh://github.com/org/repo.git");
+        assert_eq!(
+            display_address("https://user:pass@example.com/org/repo.git?x=1#frag"),
+            "https://example.com/org/repo.git"
+        );
+        assert_eq!(display_address("not a url"), "");
+        assert_eq!(display_address("ftp://example.com/x"), "");
+        assert_eq!(display_address("https://example.com:bad/x"), "https://example.com:bad/x");
+        let shown = mainline_display("origin", "git@github.com:org/repo.git", "https://u:p@example.com/Pull.git?q");
+        assert_eq!(shown["remoteName"], "origin");
+        assert_eq!(shown["repository"], "org/repo");
+        assert_eq!(shown["pushAddress"], "ssh://github.com/org/repo.git");
+        assert_eq!(shown["pullAddress"], "https://example.com/Pull.git");
     }
 }

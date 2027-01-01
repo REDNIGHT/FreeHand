@@ -9,6 +9,9 @@ use crate::checkout::{
     typed_target,
 };
 use crate::merge::{MergeRef, duplicate_hg_bookmarks, hg_target_label, hg_target_title};
+
+/// Directory/worktree chooser glyph (`icon("worktree")`, formerly `folder`).
+pub const DIRECTORY_ICON: &str = "worktree";
 use crate::util::short;
 
 /// Default field values shown by `draw` before any user edit overrides them.
@@ -2094,6 +2097,11 @@ pub fn tree_choices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directory_icon_uses_worktree_glyph() {
+        assert_eq!(DIRECTORY_ICON, "worktree");
+    }
     use crate::checkout::DraftTree;
 
     fn tree(path: &str, branch: &str, identity: Option<&str>) -> DraftTree {

@@ -5,6 +5,7 @@
 //! GPUI, so every module can be tested headlessly.
 
 pub mod api;
+pub mod auto_commit;
 pub mod checkout;
 pub mod checkout_activity;
 pub mod checkout_bar;
@@ -31,6 +32,7 @@ pub mod tasks;
 pub mod waterfall;
 pub mod terminal;
 pub mod scheduler;
+pub mod server_compat;
 pub mod project;
 pub mod markdown_ext;
 pub mod util;

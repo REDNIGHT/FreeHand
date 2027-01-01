@@ -373,6 +373,121 @@ pub fn command_menu_header(prefix: &str, empty: bool) -> Option<&'static str> {
     }
 }
 
+/// Slash token at the caret (`app.js::suggest` regex), including whether this is the first word
+/// and whether it is a `//` network-skill query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlashQuery {
+    pub word: String,
+    pub start: usize,
+    pub first: bool,
+    pub network: bool,
+}
+
+fn slash_name_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+}
+
+fn slash_name(text: &str) -> bool {
+    text.chars().all(slash_name_char)
+}
+
+/// Match `(?<!\S)\/(?:\/(?:[\w-]+\/)?)?[\w-]*$` in the prose part of the text before the caret.
+pub fn slash_query(before: &str) -> Option<SlashQuery> {
+    if before.trim_start().starts_with('!') {
+        return None;
+    }
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map(|(index, ch)| index + ch.len_utf8())
+        .unwrap_or(0);
+    let candidate = &before[start..];
+    if !candidate.starts_with('/') {
+        return None;
+    }
+    let rest = &candidate[1..];
+    let (network, rest) = match rest.strip_prefix('/') {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    if network {
+        if let Some((namespace, name)) = rest.split_once('/') {
+            if namespace.is_empty() || !slash_name(namespace) || !slash_name(name) {
+                return None;
+            }
+        } else if !slash_name(rest) {
+            return None;
+        }
+    } else if !slash_name(rest) {
+        return None;
+    }
+    if !command_prose(before).ends_with(candidate) {
+        return None;
+    }
+    Some(SlashQuery {
+        word: candidate.to_ascii_lowercase(),
+        start,
+        first: start == 0,
+        network,
+    })
+}
+
+/// One slash-command popup entry. `app.js::suggest` carries `kind` through for command detail
+/// rendering (`builtin` commands show their localized name; skills keep their raw description).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandSuggestionItem {
+    pub key: String,
+    pub detail: String,
+    pub kind: String,
+    pub message: bool,
+}
+
+/// Items shown for a slash query: command entries from `view.commands` / `//` network skills,
+/// skipping the builtin `/wait` entry after the first word. Both carry the server `kind`.
+pub fn slash_suggestions(
+    query: &SlashQuery,
+    commands: &[Value],
+    network_commands: &[Value],
+) -> Vec<CommandSuggestionItem> {
+    let source = if query.network { network_commands } else { commands };
+    let mut items = Vec::new();
+    for command in source {
+        let Some(name) = command.get("name").and_then(Value::as_str) else { continue };
+        let kind = command
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or(if query.network { "skill" } else { "" })
+            .to_string();
+        if !query.first && !query.network && name == "wait" && kind == "builtin" {
+            continue;
+        }
+        let key = format!("{}{}", if query.network { "//" } else { "/" }, name);
+        let tail = if query.network {
+            name.split('/').next_back().unwrap_or(name)
+        } else {
+            name
+        };
+        let matches = key.to_ascii_lowercase().starts_with(&query.word)
+            || (query.network && query.word.len() >= 2
+                && tail.to_ascii_lowercase().starts_with(&query.word[2..]));
+        if !matches {
+            continue;
+        }
+        items.push(CommandSuggestionItem {
+            key,
+            detail: command
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            kind,
+            message: true,
+        });
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,6 +507,46 @@ mod tests {
         assert_eq!(command_menu_header("/", true), Some("No matches"));
         assert_eq!(command_menu_header("//", false), Some("Network skills"));
         assert_eq!(command_menu_header("/", false), Some("Commands · Skills"));
+    }
+
+    #[test]
+    fn slash_query_and_suggestions_keep_command_kind() {
+        let query = slash_query("/pl").unwrap();
+        assert_eq!(query.word, "/pl");
+        assert_eq!(query.start, 0);
+        assert!(query.first && !query.network);
+        let commands = vec![
+            json!({"name": "plan", "kind": "builtin", "description": "Make a plan"}),
+            json!({"name": "pdf", "kind": "skill", "description": "Read PDFs"}),
+            json!({"name": "wait", "kind": "builtin", "description": "Wait"}),
+        ];
+        let items = slash_suggestions(&query, &commands, &[]);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, "/plan");
+        assert_eq!(items[0].kind, "builtin");
+        assert!(items[0].message);
+
+        // Builtin wait is only offered as the first word; kind is preserved for skills too.
+        let wait = slash_query("please /w").unwrap();
+        assert!(!wait.first);
+        assert!(slash_suggestions(&wait, &commands, &[]).is_empty());
+        let first_wait = slash_query("/wa").unwrap();
+        assert_eq!(slash_suggestions(&first_wait, &commands, &[])[0].kind, "builtin");
+
+        let network = slash_query("//ns/pdf").unwrap();
+        assert!(network.network);
+        let net_skills = vec![json!({"name": "ns/pdf", "kind": "skill", "description": "PDF tools"})];
+        let items = slash_suggestions(&network, &commands, &net_skills);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].key, "//ns/pdf");
+        assert_eq!(items[0].kind, "skill");
+        let tail = slash_query("//pdf").unwrap();
+        assert_eq!(slash_suggestions(&tail, &commands, &net_skills)[0].key, "//ns/pdf");
+
+        // Inline code, shell prefixes and mid-word slashes are not command queries.
+        assert!(slash_query("run `/pl`").is_none());
+        assert!(slash_query("!ls /p").is_none());
+        assert!(slash_query("x/pl").is_none());
     }
 
     #[test]
