@@ -829,7 +829,7 @@ def test_create_and_execute(board, chrome_page, auto_commit):
         page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
         page.eval("document.querySelector('.wf-message').select()")
         page.call('Input.insertText', {'text': '下次执行时补充搜索示例'})
-        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.wait_for("document.querySelector('.wf-task .wf-save').textContent === ''")
         assert page.eval("$('input').disabled && view.state.workflow_stage === 'running'")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
@@ -990,7 +990,7 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
         page.wait_for("!!document.querySelector('.wf-task dd.stopped')")
         page.eval("document.querySelector('.wf-message').select()")
         page.call('Input.insertText', {'text': '下次执行时补充搜索结果分组测试。'})
-        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.wait_for("document.querySelector('.wf-task .wf-save').textContent === ''")
         page.eval("setInput('改为按相关性排序，继续处理。')")
         click(page, '#send')
         wait_until(lambda: len(board.fake.requests) == 2)
@@ -2161,10 +2161,12 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     assert page.eval(f"document.querySelector('{worktree}').ariaLabel") == 'AI 独立工作树开发'
     assert page.eval(enabled) == 'false'
     assert page.eval("document.querySelector('.wf-task .wf-auto-worktree').title") == '此设置对本流的所有任务生效。'
+    divider = "getComputedStyle(document.querySelector('.wf-task .wf-auto-worktree'))"
+    assert page.eval(f"{divider}.borderBottomWidth") == '1px'
     field = "document.querySelector('.wf-message')"
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
-    page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+    page.wait_for("document.querySelector('.wf-task .wf-save').textContent === ''")
     state = board.task(sid)
     assert state['run'] == '请按已确认的方案执行。\n完成后运行相关测试。' and state['queued_at'] == queued
     assert [r['id'] for r in board.state()['rows']] == [first, sid]
@@ -2367,7 +2369,7 @@ def test_empty_flow_task_edits_execution_message_below_composer(board, chrome_pa
     page.call('Input.insertText', {'text': '按确认的方案实现搜索建议。'})
     key(page, 'Enter')
     page.call('Input.insertText', {'text': '完成后运行相关测试。'})
-    page.wait_for("document.querySelector('.wf-composer .wf-save').textContent === '已保存'")
+    page.wait_for("document.querySelector('.wf-composer .wf-save').textContent === ''")
     assert not board.fake.requests and board.task(sid)['run'] == '按确认的方案实现搜索建议。\n完成后运行相关测试。'
     page.eval("$('input').focus()")
     review_screenshots(page, 'flow-composer')
@@ -2409,12 +2411,14 @@ def test_execution_message_edits_share_pending_writes_and_dispatch_the_latest(bo
         page.call('Input.insertText', {'text': run})
         page.eval('document.activeElement.blur()')
         page.wait_for('!!window.releaseEdit')
+        if run == 'old plan':
+            assert page.eval("[...document.querySelectorAll('.wf-save')].map(s => s.textContent)") == ['保存中…'] * 2
     pending = page.eval(f'[{fields}, writes]')
     # Another window saves while this one still has a newer unsent edit.
     board.post('edit', id=sid, run='other window')
     page.eval('releaseEdit()')
     page.wait_for("writes.length === 2 && [...document.querySelectorAll('.wf-save')]"
-                  ".every(s => s.textContent === '已保存')")
+                  ".every(s => s.textContent === '')")
     assert page.eval(fields) == ['review only'] * 2
     assert pending == [['review only'] * 2, ['old plan']]
     assert board.task(sid)['run'] == 'review only' and board.task(peer)['run'] != 'review only'
