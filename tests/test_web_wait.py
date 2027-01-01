@@ -50,6 +50,7 @@ def test_wait_first_message_survives_navigation_and_can_be_taken_back(tmp_path, 
         assert '1/2' in page.eval("$('outbox').innerText")
         review_screenshots(page, 'wait')
         page.eval(f"$('outbox').querySelector('[data-conversation=\"{target}\"] .reference').click()")
+        page.eval("document.querySelector('.draft-quote-detail button').click()")
         page.wait_for(f"view.state?.id === '{target}'")
         page.eval("""window.messages = [];
             const request = api;

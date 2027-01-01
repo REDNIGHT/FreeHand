@@ -2296,6 +2296,8 @@ export default {
   "Queued for AI in the original conversation.": "已在原對話中排隊等待 AI 處理。",
   "Sent to AI in the original conversation.": "已交給原對話的 AI 處理。",
   "AI handoff failed: ": "無法交給 AI 處理： ",
+  "Nothing to push: ": "無需推送： ",
+  "Nothing to pull: ": "無需拉取： ",
   "Push successful: ": "推送成功： ",
   "Pull successful: ": "拉取成功： ",
   "Push failed: ": "推送失敗： ",

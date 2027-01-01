@@ -1953,6 +1953,8 @@
     "Merge in progress. Wait for it to finish before sending.": "正在合并，请等待合并完成后再发送。",
     "Merge into current branch?": "合并到当前分支？",
     "Merge successful: ": "合并成功： ",
+    "Nothing to push: ": "无需推送： ",
+    "Nothing to pull: ": "无需拉取： ",
     "Push successful: ": "推送成功： ",
     "Pull successful: ": "拉取成功： ",
     "Push failed: ": "推送失败： ",

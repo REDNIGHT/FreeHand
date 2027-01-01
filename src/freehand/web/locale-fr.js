@@ -2661,6 +2661,8 @@ export default {
   "Queued for AI in the original conversation.": "En attente de traitement par l’IA dans la conversation d’origine.",
   "Sent to AI in the original conversation.": "Transmis à l’IA dans la conversation d’origine.",
   "AI handoff failed: ": "Échec du transfert à l’IA : ",
+  "Nothing to push: ": "Rien à envoyer : ",
+  "Nothing to pull: ": "Rien à récupérer : ",
   "Push successful: ": "Envoi réussi : ",
   "Pull successful: ": "Récupération réussie : ",
   "Push failed: ": "Échec de l’envoi : ",

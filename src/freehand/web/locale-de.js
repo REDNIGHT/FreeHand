@@ -2645,6 +2645,8 @@ export default {
   "Queued for AI in the original conversation.": "In der ursprünglichen Unterhaltung für die KI eingereiht.",
   "Sent to AI in the original conversation.": "In der ursprünglichen Unterhaltung an die KI gesendet.",
   "AI handoff failed: ": "Übergabe an die KI fehlgeschlagen: ",
+  "Nothing to push: ": "Nichts zu pushen: ",
+  "Nothing to pull: ": "Nichts abzurufen: ",
   "Push successful: ": "Push erfolgreich: ",
   "Pull successful: ": "Pull erfolgreich: ",
   "Push failed: ": "Push fehlgeschlagen: ",

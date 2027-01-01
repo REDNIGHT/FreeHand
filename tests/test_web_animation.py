@@ -110,6 +110,11 @@ def test_timed_preview_and_region_quote(page, tmp_path, fmt):
         assert f'<q>{saved}\n@ 00:00.625 · 第2/3帧（从1开始）</q>' in text
         assert f'{area}</q>' in text and f'{area}\n@ 00:01.500 · 第3/3帧（从1开始）</q>' in text
         assert text.count(str(saved)) == 4 and text.count('\n@ ') == 2
+        click(page, '.you .quote-chip:last-child')
+        page.wait_for("document.querySelector('.quote-picture img')?.naturalWidth === 480")
+        assert page.eval("!!document.querySelector('.quote-picture .picture-region')")
+        assert page.eval("document.querySelector('.draft-quote-detail .raw').textContent").endswith(
+            f'{area}\n@ 00:01.500 · 第3/3帧（从1开始）')
         assert not page.exceptions
     finally:
         e2e.stop(httpd, srv)

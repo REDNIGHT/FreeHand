@@ -2596,6 +2596,8 @@ export default {
   "Queued for AI in the original conversation.": "Masuk antrean AI di percakapan asal.",
   "Sent to AI in the original conversation.": "Dikirim ke AI di percakapan asal.",
   "AI handoff failed: ": "Gagal meneruskan ke AI: ",
+  "Nothing to push: ": "Tidak ada yang perlu dikirim: ",
+  "Nothing to pull: ": "Tidak ada yang perlu ditarik: ",
   "Push successful: ": "Push berhasil: ",
   "Pull successful: ": "Pull berhasil: ",
   "Push failed: ": "Push gagal: ",

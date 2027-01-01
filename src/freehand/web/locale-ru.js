@@ -2586,6 +2586,8 @@ export default {
   "Queued for AI in the original conversation.": "В очереди на обработку ИИ в исходной беседе.",
   "Sent to AI in the original conversation.": "Отправлено ИИ в исходной беседе.",
   "AI handoff failed: ": "Не удалось передать ИИ: ",
+  "Nothing to push: ": "Нет изменений для отправки: ",
+  "Nothing to pull: ": "Нет изменений для получения: ",
   "Push successful: ": "Изменения отправлены: ",
   "Pull successful: ": "Изменения получены: ",
   "Push failed: ": "Ошибка отправки изменений: ",
