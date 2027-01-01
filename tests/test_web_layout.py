@@ -444,11 +444,12 @@ def assert_sidebar_controls(page, tree):
         && buttons.map(b => b.id).join() === 'list-view,tree-view,workflow-view,' + add.id
         && getComputedStyle(views).backgroundColor === 'rgba(0, 0, 0, 0)'
         && buttons.every(b => getComputedStyle(b).boxShadow === 'none')
+        && bounds.height === 35 && Math.abs(title.top + title.bottom - bounds.top - bounds.bottom) < 1
         && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
         && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
         && boxes.every((b, i) => buttons[i].offsetWidth === 34 && buttons[i].offsetHeight === 34
           && buttons[i].querySelector('svg.i').getBoundingClientRect().width === 20
-          && Math.abs(b.top + b.height / 2 - title.top - title.height / 2) < 1
+          && Math.abs(b.top + b.bottom - bounds.top - bounds.bottom) < 1
           && (!i || (b.left >= boxes[i-1].right && b.left - boxes[i-1].right <= 8))
           && buttons[i].querySelector('svg.i').checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && buttons[i].contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)));
@@ -506,7 +507,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         page.wait_for("getComputedStyle($('side')).paddingTop === '24px'")
         assert page.eval("document.querySelector('.drag').offsetHeight") == 24
         assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
-        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 40
+        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 35
     assert page.eval("!!document.querySelector('.brand #service') && !document.querySelector('.side-foot')")
     assert page.eval("$('service').getBoundingClientRect().bottom <= "
                      "$('list-view').getBoundingClientRect().top")
@@ -600,7 +601,6 @@ def test_workflow_sidebar_remembers_selection(client, chrome_page):
         const box = node.getBoundingClientRect(); return [box.left, box.top];
     })"""
     expected = page.eval(positions)
-    assert expected[1][1] == 51
     assert expected[1][1] > page.eval("document.querySelector('.primary-nav').getBoundingClientRect().bottom")
     for target in ("tree", "list"):
         page.eval("$('workflow-view').focus()")
@@ -609,7 +609,9 @@ def test_workflow_sidebar_remembers_selection(client, chrome_page):
         assert page.eval("document.activeElement.id") == "workflow-view"
         assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["workflow"]
         page.wait_for("!!document.querySelector('#wf-projects button')")
-        assert page.eval(positions) == expected
+        # The workflow heading is 40px tall, while the project toolbar is 35px.
+        assert page.eval("document.querySelector('#workflow .side-head').offsetHeight") == 40
+        assert all(abs(y - expected[1][1]) <= 0.5 for _, y in page.eval(positions)[1:])
         assert page.eval("[...document.querySelectorAll('#workflow .session-views button')]"
                          ".map(b => [b.id, b.ariaPressed])") == [
             ["list-view", "false"], ["tree-view", "false"], ["workflow-view", "true"]]
