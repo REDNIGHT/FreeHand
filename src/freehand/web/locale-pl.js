@@ -1973,8 +1973,10 @@ export default {
     "Po odpowiedzi pojawia się propozycja wiadomości. Tab lub → ją akceptuje. Bez automatycznej wysyłki. "
       + "Domyślnie wyłączone.",
   "AI Cleanup": "Czyszczenie z AI",
-  "Only during automatic execution. Turns off when the task ends.":
-    "Włącza się tylko na czas automatycznego wykonywania zadania i wyłącza się po jego zakończeniu.",
+  "Enable AI auto-commit in the branch menu first.":
+    "Najpierw włącz automatyczne zatwierdzanie przez AI w menu gałęzi.",
+  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
+    "Tylko dla zadań z automatycznym zatwierdzaniem przez AI. Wyłącza się po zakończeniu zadania.",
   "AI development in a separate worktree": "Rozwój z AI w osobnym drzewie roboczym",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Poproś AI o pracę w tymczasowym drzewie, sprawdzenie zmian, scalenie ich z bieżącym drzewem i "

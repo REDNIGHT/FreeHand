@@ -2020,8 +2020,10 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Suggestion après une réponse. Tab ou → pour l’accepter. Aucun envoi automatique. Désactivé par défaut.",
   "AI Cleanup": "Nettoyage par IA",
-  "Only during automatic execution. Turns off when the task ends.":
-    "Activé uniquement pendant l’exécution automatique. Désactivé à la fin de la tâche.",
+  "Enable AI auto-commit in the branch menu first.":
+    "Activez d’abord les commits automatiques par IA dans le menu des branches.",
+  "Only for tasks with AI auto-commit enabled. Turns off when execution ends.":
+    "Uniquement pour les tâches avec commits automatiques par IA. Désactivé à la fin de l’exécution.",
   "AI development in a separate worktree": "Développement IA dans un arbre de travail distinct",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Demander à l’IA de travailler dans une copie temporaire, de vérifier les modifications, de les "

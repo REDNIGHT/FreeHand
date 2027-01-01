@@ -747,7 +747,8 @@ window.freehandWorkflow = (() => {
     const title = tr('AI development in a separate worktree');
     const toggle = freehandBotPanel.modeSwitch(title, false, false);
     head.append(el('h3', '', title), toggle);
-    section.append(head, el('div', 'bot-hint', tr('Only during automatic execution. Turns off when the task ends.')));
+    section.append(head, el('div', 'bot-hint',
+      tr('Only for tasks with AI auto-commit enabled. Turns off when execution ends.')));
     panel.append(body);
     detail = {path: project, id, body, toggle};
     openDrawer('flowInfo', tr('Flow info'), [], [panel]);

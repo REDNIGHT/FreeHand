@@ -136,7 +136,8 @@ def checkout_permissions(c, saved: dict, source: list) -> tuple[bool, bool]:
     if c.workflow_stage == 'running' and c.flow_handoff is not None:
         commit = c.flow_auto_commit and root == str(c.cwd) and not c.agent.cfg.get('read_only')
         return commit, commit and c.flow_handoff.get('aiWorktree') is True
-    return source == saved.get('aiCommit'), not c.workflow_stage and source == saved.get('aiWorktree')
+    commit = source == saved.get('aiCommit')
+    return commit, commit and not c.workflow_stage and source == saved.get('aiWorktree')
 
 
 def describe(c, cwd: Path, data: dict) -> dict:

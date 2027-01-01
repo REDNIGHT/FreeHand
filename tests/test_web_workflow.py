@@ -638,6 +638,7 @@ def test_create_and_execute(board, chrome_page):
     page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'false'")
     page.wait_for("!!document.querySelector('.wf-info .flow-memory')")
     assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 独立工作树开发'
+    assert page.eval("document.querySelector('.wf-auto-worktree .bot-hint').textContent.includes('AI 自动提交')")
     click(page, switch)
     page.wait_for(f"document.querySelector('{switch}').ariaChecked === 'true'")
     assert board.state()['aiWorktree'] is True

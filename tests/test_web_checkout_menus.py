@@ -339,6 +339,17 @@ def test_auto_worktree_option_is_local_to_the_current_conversation(client, chrom
     tree = '.chip.worktree'
     check = '.worktrees-menu .ai-worktree-option input'
     star = '.chip.worktree .ai-worktree-mark'
+    commit = '.branches-menu .ai-commit-option input'
+    click(page, tree)
+    page.wait_for(f"!!document.querySelector('{check}:disabled')")
+    assert page.eval(f"document.querySelector('{check}').parentElement.title") == '请先在分支菜单中开启「AI 自动提交」。'
+    review_screenshots(page, 'worktree-needs-commit')
+    key(page, 'Escape')
+    click(page, '.chip.branch')
+    page.wait_for(f"!!document.querySelector('{commit}:enabled')")
+    click(page, commit)
+    page.wait_for("!!document.querySelector('.chip.branch .ai-commit-mark')")
+    key(page, 'Escape')
     click(page, tree)
     page.wait_for(f"!!document.querySelector('{check}:enabled')")
     assert page.eval(f"document.querySelector('{check}').getAttribute('aria-label')") == 'AI 独立工作树开发'
@@ -356,7 +367,13 @@ def test_auto_worktree_option_is_local_to_the_current_conversation(client, chrom
     click(page, tree)
     page.wait_for(f"document.querySelector('{check}')?.checked")
     assert page.eval(f"document.querySelector('{check}').getBoundingClientRect().bottom <= innerHeight")
-    click(page, check)
-    page.wait_for(f"!document.querySelector('{star}')")
+    key(page, 'Escape')
+    click(page, '.chip.branch')
+    page.wait_for(f"document.querySelector('{commit}')?.checked")
+    click(page, commit)
+    page.wait_for(f"!document.querySelector('{star}, .ai-commit-mark')")
+    key(page, 'Escape')
+    click(page, tree)
+    page.wait_for(f"!!document.querySelector('{check}:disabled:not(:checked)')")
     assert 'aiWorktree' not in conversation_branch.read(c.dir)
     assert c.agent.meta['model_calls'] == 0 and not page.exceptions
