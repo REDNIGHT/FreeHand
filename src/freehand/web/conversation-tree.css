@@ -41,7 +41,7 @@
   --title-start: 22px;
   --line-half: calc((100% - var(--title-start) - 2px) / 2);
   --click-width: calc(var(--line-half) * var(--tree-click, 0));
-  align-items: center; padding: 3px 5px 3px var(--title-start); min-height: 30px; gap: 3px;
+  padding-inline: var(--title-start) 5px; gap: 3px;
 }
 /* Leave space for all five status icons on narrow folded projects. */
 #tree-groups { container-type: inline-size; }
@@ -68,9 +68,11 @@
   width: calc(var(--line-half) * var(--tree-time, 0)); background: var(--ok);
 }
 #sessions .tree-empty:focus { background: var(--press); }
-#sessions .tree-kind { color: var(--muted); }
+#sessions .tree-kind {
+  display: inline-flex; align-items: center; height: 1lh; vertical-align: top; color: var(--muted);
+}
 #sessions .current .tree-kind { color: var(--ink); }
-#sessions .row .name .tree-kind .i { width: 14px; height: 14px; vertical-align: -2px; color: inherit; }
+#sessions .row .name .tree-kind .i { width: 14px; height: 14px; color: inherit; }
 .tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
 .tree-fold .i { width: 15px; height: 15px; }
 .tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }
