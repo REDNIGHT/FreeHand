@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P5
 - 参考源码：`src/freehand/web/md.js`（1081 行）
-- 目标模块：`crates/logic/src/markdown.rs`
+- 目标模块：`crates/core/src/markdown.rs`
 
 ## 现状
 

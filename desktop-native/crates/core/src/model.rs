@@ -1,4 +1,4 @@
-//! Wire models shared by the local Freehand service (`freehand web`) and the Rust logic layer.
+//! Wire models shared by the local Freehand service (`freehand web`) and the Rust core layer.
 //! Unknown fields are kept in `extra` so a newer service never breaks the client.
 
 use serde::{Deserialize, Serialize};
@@ -208,9 +208,11 @@ pub struct SessionState {
     #[serde(default)]
     pub questions: Value,
     #[serde(default)]
-    pub waterfall_stage: Option<String>,
+    pub workflow_stage: Option<String>,
     #[serde(default)]
-    pub waterfall_locked: bool,
+    pub workflow_locked: bool,
+    #[serde(default)]
+    pub workflow_pinned: bool,
     #[serde(default)]
     pub context_tokens: u64,
     #[serde(default)]

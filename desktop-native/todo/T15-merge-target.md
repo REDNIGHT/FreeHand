@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P4
 - 参考源码：`src/freehand/web/merge-target.js`（448 行）
-- 目标模块：`crates/logic/src/workbench.rs`（或新模块 `merge.rs`）、`state.rs`
+- 目标模块：`crates/core/src/workbench.rs`（或新模块 `merge.rs`）、`state.rs`
 
 ## 现状
 

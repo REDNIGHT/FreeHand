@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P0
 - 参考源码：`src/freehand/web/history-update.js`（139 行）、`src/freehand/web/history-window.js`（除已移植的 `recentPage` 外）
-- 目标模块：`crates/logic/src/history.rs`、`state.rs`
+- 目标模块：`crates/core/src/history.rs`、`state.rs`
 
 ## 现状
 

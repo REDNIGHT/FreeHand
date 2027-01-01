@@ -11,7 +11,7 @@
 //! - `/api/additional-directories` -> `additional_directories`
 //! - `/api/mcp/{name}/tools` -> `mcp_tools`
 //! - `/api/ticket` -> `ticket`
-//! - `/api/waterfall/flows`, `/api/waterfall/flows/events` -> `waterfall_flows` / `subscribe_events`
+//! - `/api/workflow/flows`, `/api/workflow/flows/events` -> `workflow_flows` / `subscribe_events`
 //! - `/api/workbench/bootstrap.js` -> `workbench_bootstrap`
 //! - `/api/workbench/worktree-snapshot` -> `worktree_snapshot`
 //! - `/api/sessions/{id}` (+ history/timeline/tool-output) -> `session`, `session_query`, `history_before`,
@@ -27,7 +27,7 @@
 //!   `/api/projects`, `/api/projects/load`, `/api/projects/rename`, `/api/net-skills`,
 //!   `/api/additional-directories` -> same-named methods
 //! - `/api/scheduler/{action}` -> `scheduler_action`
-//! - `/api/waterfall/flows/{action}` -> `waterfall_action`
+//! - `/api/workflow/flows/{action}` -> `workflow_action`
 //! - `/api/sessions`, `/api/tree/node`, `/api/tree/move` -> `create_session`, `tree_node`, `tree_move`
 //! - `/api/workbench/{name}` -> `workbench_post` (`limits`, `connections`, `connection`, `restore`,
 //!   `terminal`, `git`, `project-agents`, `project-sources`, `project-init`, ...)
@@ -700,10 +700,6 @@ impl Service {
         self.post(&format!("/api/sessions/{id}/{action}"), body)
     }
 
-    pub fn trim(&self, id: &str, body: Value) -> Result<Value> {
-        self.session_action(id, "trim", body)
-    }
-
     pub fn create_session(&self, body: Value) -> Result<String> {
         let reply = self.post("/api/sessions", body)?;
         reply
@@ -759,7 +755,7 @@ impl Service {
         self.post("/api/workbench/state", body)
     }
 
-    pub fn waterfall_flows(&self, path: Option<&str>, current: Option<&str>) -> Result<Value> {
+    pub fn workflow_flows(&self, path: Option<&str>, current: Option<&str>) -> Result<Value> {
         let mut query = String::new();
         if let Some(path) = path {
             query.push_str(&format!("path={}", encode_component(path)));
@@ -770,12 +766,12 @@ impl Service {
             }
             query.push_str(&format!("session={}", encode_component(current)));
         }
-        self.get(&append_query("/api/waterfall/flows", &query))
+        self.get(&append_query("/api/workflow/flows", &query))
     }
 
-    pub fn waterfall_action(&self, action: &str, body: Value) -> Result<Value> {
+    pub fn workflow_action(&self, action: &str, body: Value) -> Result<Value> {
         self.post(
-            &format!("/api/waterfall/flows/{}", encode_component(action)),
+            &format!("/api/workflow/flows/{}", encode_component(action)),
             body,
         )
     }

@@ -262,6 +262,96 @@ impl ScrollFollow {
     }
 }
 
+/// Geometry input for `app.js::settle`: the element's old/new top position after a fold/flush.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettleItem {
+    pub is_turn: bool,
+    pub is_final_say: bool,
+    pub old_top: f64,
+    pub new_top: f64,
+    pub height: f64,
+    pub viewport_bottom: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettleAnimation {
+    Fade,
+    Translate(f64),
+}
+
+/// Direct changes skip animation while replaying, away from the bottom, hidden, or with reduced motion.
+/// A freshly flushed final answer sliding down past the viewport is left alone to avoid scrollable
+/// overflow; the turn line fades in place while surviving elements slide from old to new top.
+pub fn settle_animation(
+    item: &SettleItem,
+    replaying: bool,
+    near_bottom: bool,
+    hidden: bool,
+    calm: bool,
+) -> Option<SettleAnimation> {
+    if replaying || !near_bottom || hidden || calm {
+        return None;
+    }
+    let dy = item.old_top - item.new_top;
+    if dy.abs() < 1.0 {
+        return None;
+    }
+    if dy > 0.0 && item.old_top + item.height > item.viewport_bottom && item.is_final_say {
+        return None;
+    }
+    Some(if item.is_turn { SettleAnimation::Fade } else { SettleAnimation::Translate(dy) })
+}
+
+/// A batch of paced replies: `close` folds `catchUpReplies()` and then clears `pacedChanged`.
+#[derive(Debug, Clone, Default)]
+pub struct PacedReplies {
+    pub blocks: Vec<PacedBlock>,
+    pub paced_changed: bool,
+}
+
+impl PacedReplies {
+    pub fn push(&mut self) -> usize {
+        self.blocks.push(PacedBlock::default());
+        self.blocks.len() - 1
+    }
+
+    /// `finishPaced`: drop the block and mark `pacedChanged` when a frame needs to redraw layout.
+    pub fn finish(&mut self, index: usize) -> Option<bool> {
+        if index >= self.blocks.len() {
+            return None;
+        }
+        let needs_render = self.blocks.remove(index).finish();
+        self.paced_changed = true;
+        Some(needs_render)
+    }
+
+    /// `catchUpReplies`: finish closed blocks, jump open ones to the full text and clear their due slot.
+    pub fn catch_up_replies(&mut self) -> Vec<bool> {
+        let mut finished = Vec::new();
+        let mut remaining = Vec::with_capacity(self.blocks.len());
+        for mut block in std::mem::take(&mut self.blocks) {
+            if block.closed {
+                if let Some(needs_render) = block.catch_up() {
+                    finished.push(needs_render);
+                    self.paced_changed = true;
+                }
+            } else {
+                block.catch_up();
+                remaining.push(block);
+            }
+        }
+        self.blocks = remaining;
+        finished
+    }
+
+    /// `settle(close)` order: catch up closed replies first, then clear the pending paced-changed flag.
+    pub fn close_and_settle(&mut self) -> Vec<bool> {
+        let finished = self.catch_up_replies();
+        self.paced_changed = false;
+        finished
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +485,45 @@ mod tests {
         assert!(ScrollFollow::should_follow_scroll(false, false));
         assert!(!ScrollFollow::should_follow_scroll(false, true));
         assert!(!ScrollFollow::should_follow_scroll(true, false));
+    }
+
+    #[test]
+    fn settle_animation_and_close_settle_order() {
+        let item = SettleItem {
+            is_turn: false,
+            is_final_say: true,
+            old_top: 200.0,
+            new_top: 150.0,
+            height: 80.0,
+            viewport_bottom: 300.0,
+        };
+        assert_eq!(settle_animation(&item, false, true, false, false), Some(SettleAnimation::Translate(50.0)));
+        // A newly flushed final answer sliding down past the viewport is not animated.
+        let flush = SettleItem { old_top: 260.0, new_top: 230.0, ..item.clone() };
+        assert_eq!(settle_animation(&flush, false, true, false, false), None);
+        assert_eq!(settle_animation(&item, true, true, false, false), None);
+        assert_eq!(settle_animation(&item, false, false, false, false), None);
+        assert_eq!(settle_animation(&item, false, true, true, false), None);
+        assert_eq!(settle_animation(&item, false, true, false, true), None);
+        let turn = SettleItem { is_turn: true, ..item.clone() };
+        assert_eq!(settle_animation(&turn, false, true, false, false), Some(SettleAnimation::Fade));
+        let still = SettleItem { new_top: 199.5, ..item };
+        assert_eq!(settle_animation(&still, false, true, false, false), None);
+
+        let mut replies = PacedReplies::default();
+        let closed = replies.push();
+        replies.blocks[closed].feed("abcdef", false, false);
+        replies.blocks[closed].close(false);
+        let open = replies.push();
+        replies.blocks[open].feed("hello", false, false);
+        replies.paced_changed = true;
+        let finished = replies.close_and_settle();
+        assert_eq!(finished, vec![true]);
+        assert!(replies.blocks.len() == 1);
+        assert_eq!(replies.blocks[0].shown(), 5);
+        assert_eq!(replies.blocks[0].due(), 0.0);
+        assert!(!replies.paced_changed);
+        assert_eq!(replies.finish(0), Some(true));
+        assert!(replies.blocks.is_empty() && replies.paced_changed);
     }
 }

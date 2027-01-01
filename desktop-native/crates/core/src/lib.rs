@@ -1,10 +1,12 @@
-//! Pure Rust logic layer for the Freehand desktop client.
+//! Pure Rust core layer for the Freehand desktop client.
 //!
 //! Layering: the display layer (GPUI views in `crates/app`) talks only to this crate; this crate talks
 //! to the existing Python service (`freehand web`) over loopback HTTP + SSE. Nothing here depends on
 //! GPUI, so every module can be tested headlessly.
 
+pub mod agent_transcript;
 pub mod api;
+pub mod auto_commit;
 pub mod checkout;
 pub mod checkout_activity;
 pub mod checkout_bar;
@@ -12,6 +14,7 @@ pub mod checkout_draft;
 pub mod checkout_picker;
 pub mod checkout_reopen;
 pub mod command;
+pub mod context_limits;
 pub mod drafts;
 pub mod gitops;
 pub mod history;
@@ -28,9 +31,10 @@ pub mod sidebar;
 pub mod timeline;
 pub mod state;
 pub mod tasks;
-pub mod waterfall;
+pub mod workflow;
 pub mod terminal;
 pub mod scheduler;
+pub mod server_compat;
 pub mod project;
 pub mod markdown_ext;
 pub mod util;

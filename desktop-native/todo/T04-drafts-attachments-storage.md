@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P1
 - 参考源码：`app.js` 的 localStorage 键与发送前图片处理（`readImage`、`imageBudget`、`attachmentReads`）、`state.js`（`importedReturn`、`ackReturns`、`flush`）
-- 目标模块：`crates/logic/src/drafts.rs`、`state.rs`、`api.rs`
+- 目标模块：`crates/core/src/drafts.rs`、`state.rs`、`api.rs`
 
 ## 现状
 

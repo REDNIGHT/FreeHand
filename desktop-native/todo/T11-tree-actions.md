@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P2
 - 参考源码：`src/freehand/web/conversation-tree.js`（592 行）、`app.js` 中 `openFolder` / 项目视图
-- 目标模块：`crates/logic/src/tree.rs`、`state.rs`、`api.rs`
+- 目标模块：`crates/core/src/tree.rs`、`state.rs`、`api.rs`
 
 ## 现状
 

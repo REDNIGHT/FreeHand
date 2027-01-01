@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P0
 - 参考源码：`app.js` 的 `showEvent`（约 2309–2630，全部 `case` 分支）、`src/freehand/extensions/history.py`
-- 目标模块：`crates/logic/src/transcript.rs`、`state.rs`、`model.rs`
+- 目标模块：`crates/core/src/transcript.rs`、`state.rs`、`model.rs`
 
 ## 现状
 

@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P4
 - 参考源码：`checkout-draft.js`（598 行）、`checkout-bar.js`（425 行）、`worktree-form.js`（152 行）、`hg-draft.js`（208 行）、`branch-prefix.js`（29 行）、`reopen-checkout.js`（34 行）、`checkout-activity.js`（77 行）、`worktree-snapshot.js`（137 行）
-- 目标模块：`crates/logic/src/workbench.rs`（或新模块 `checkout.rs`）、`state.rs`、`api.rs`
+- 目标模块：`crates/core/src/workbench.rs`（或新模块 `checkout.rs`）、`state.rs`、`api.rs`
 
 ## 现状
 

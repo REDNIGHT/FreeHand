@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P3
 - 参考源码：`src/freehand/web/session-info.js`（306 行）、`app.js` 的 `fetchConnectionModels`（约 248 起）、`models` 相关弹层逻辑
-- 目标模块：`crates/logic/src/models.rs`、`state.rs`、`api.rs`
+- 目标模块：`crates/core/src/models.rs`、`state.rs`、`api.rs`
 
 ## 现状
 

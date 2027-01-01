@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P5
 - 参考源码：`app.js` 顶部工具函数（约 132–470、5880 起）
-- 目标模块：新模块 `crates/logic/src/util.rs`（或分散到 `models.rs`/`sidebar.rs`）
+- 目标模块：新模块 `crates/core/src/util.rs`（或分散到 `models.rs`/`sidebar.rs`）
 
 ## 现状
 

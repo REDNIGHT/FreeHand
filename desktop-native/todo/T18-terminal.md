@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P4
 - 参考源码：`src/freehand/web/terminal.js`（383 行）
-- 目标模块：新模块 `crates/logic/src/terminal.rs`、`workbench.rs`、`api.rs`
+- 目标模块：新模块 `crates/core/src/terminal.rs`、`workbench.rs`、`api.rs`
 
 ## 现状
 

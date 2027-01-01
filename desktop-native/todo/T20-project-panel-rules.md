@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P2
 - 参考源码：`src/freehand/web/project-panel.js`（188 行）、`project-rules.js`（201 行）、`project-init.js`（130 行）、`app.js` 中 `/api/projects/*`、`/api/additional-directories`、`/api/net-skills`、`/api/mcp`、`/api/settings/open`
-- 目标模块：新模块 `crates/logic/src/project.rs`（或 `workbench.rs`）、`state.rs`、`api.rs`
+- 目标模块：新模块 `crates/core/src/project.rs`（或 `workbench.rs`）、`state.rs`、`api.rs`
 
 ## 现状
 

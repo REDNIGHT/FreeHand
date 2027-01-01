@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P1
 - 参考源码：`src/freehand/web/text-quotes.js`（309 行）、`app.js` 中 `conversationRefs` / `referencePayload` 调用
-- 目标模块：新模块 `crates/logic/src/quotes.rs`、`drafts.rs`、`state.rs`
+- 目标模块：新模块 `crates/core/src/quotes.rs`、`drafts.rs`、`state.rs`
 
 ## 现状
 

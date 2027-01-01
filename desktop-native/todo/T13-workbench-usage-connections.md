@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P4
 - 参考源码：`workbench.js` 的 `usageBuckets`、`planLimits`、`usageChart`、`modelRing`；`app.js` 中 `/api/workbench/limits`、`/api/workbench/connections`、`/api/workbench/connection`、`/api/workbench/restore`、`/api/warm-snapshot`
-- 目标模块：`crates/logic/src/workbench.rs`、`models.rs`、`api.rs`、`state.rs`
+- 目标模块：`crates/core/src/workbench.rs`、`models.rs`、`api.rs`、`state.rs`
 
 ## 现状
 

@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P4
 - 参考源码：`src/freehand/web/panels.js`（791 行：`refresh`、`runGit`、`commitMessage`、`editScripts`、`runScript`、`switchBranch`、`switchWorktree`、`trustShare`）、`workbench.js` 的 git/hg 面板逻辑（`gitCleanupDraft`、`hgCleanupDraft`、`checkoutPanel`、`hgPanel` 等）
-- 目标模块：`crates/logic/src/workbench.rs`、`state.rs`、`api.rs`
+- 目标模块：`crates/core/src/workbench.rs`、`state.rs`、`api.rs`
 
 ## 现状
 

@@ -405,7 +405,7 @@ pub struct BrowserDrafts {
 }
 
 impl BrowserDrafts {
-    /// Project the logic-layer store into the browser's localStorage JSON shape.
+    /// Project the core-layer store into the browser's localStorage JSON shape.
     pub fn from_store(store: &DraftStore) -> Self {
         let mut out = Self::default();
         for (key, draft) in &store.drafts {
@@ -436,7 +436,7 @@ impl BrowserDrafts {
         out
     }
 
-    /// Rebuild the logic-layer store from browser-storage values. Empty texts are dropped.
+    /// Rebuild the core-layer store from browser-storage values. Empty texts are dropped.
     pub fn to_store(&self) -> DraftStore {
         let mut store = DraftStore::default();
         for (key, text) in &self.drafts {

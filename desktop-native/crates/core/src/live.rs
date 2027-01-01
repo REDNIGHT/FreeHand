@@ -4,7 +4,9 @@
 //! `suggestions.js`; DOM drawing stays in the display layer.
 
 use crate::model::SessionState;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub const THINKING: &str = "Thinking";
 pub const RETRYING: &str = "Retrying…";
@@ -217,34 +219,69 @@ impl TryAgainButton {
 
 fn has_stage(state: Option<&SessionState>) -> bool {
     state
-        .and_then(|state| state.waterfall_stage.as_deref())
+        .and_then(|state| state.workflow_stage.as_deref())
         .map(|stage| !stage.is_empty())
         .unwrap_or(false)
 }
 
-/// `isSendLocked`: manual input lock or an executed/archived waterfall lock.
+/// `isSendLocked`: manual input lock or an executed/archived workflow lock.
 pub fn is_send_locked(state: Option<&SessionState>) -> bool {
     state
-        .map(|state| state.input_locked || state.waterfall_locked)
+        .map(|state| state.input_locked || state.workflow_locked)
         .unwrap_or(false)
 }
 
-/// `draftLocked`: only a send lock inside a waterfall stage disables drafting.
+/// `draftLocked`: only a send lock inside a workflow stage disables drafting.
 pub fn draft_locked(state: Option<&SessionState>) -> bool {
     is_send_locked(state) && has_stage(state)
 }
 
-/// `flowDraftOnly`: a busy waterfall stage reserves the send button for `/wait`, `!!` and known commands.
-pub fn flow_draft_only(state: Option<&SessionState>, text: &str, known_commands: &[String]) -> bool {
+/// The client-side `COMMANDS` table in `app.js`: exact, case-sensitive slash commands.
+pub const CLIENT_COMMANDS: [&str; 19] = [
+    "/new",
+    "/model",
+    "/effort",
+    "/diff",
+    "/undo",
+    "/rewind",
+    "/context",
+    "/rename",
+    "/export",
+    "/copy",
+    "/pin",
+    "/archive",
+    "/mcp",
+    "/skills",
+    "/add-dir",
+    "/remove-dir",
+    "/login",
+    "/settings",
+    "/help",
+];
+
+fn first_whitespace_token(text: &str) -> &str {
+    if text.starts_with(char::is_whitespace) {
+        return "";
+    }
+    text.split(|ch: char| ch.is_whitespace()).next().unwrap_or("")
+}
+
+/// `flowDraftOnly`: a busy workflow stage reserves the send button except for `/wait` when the
+/// advertised commands include the builtin wait entry, `!!` shell commands, and client commands.
+pub fn flow_draft_only(state: Option<&SessionState>, text: &str, commands: &[Value]) -> bool {
     let Some(state) = state else { return false };
     if !has_stage(Some(state)) || !state.busy {
         return false;
     }
-    let command = text.split(|ch: char| ch.is_whitespace()).next().unwrap_or("");
-    if command.eq_ignore_ascii_case("/wait") || command.starts_with("!!") {
+    let command = first_whitespace_token(text);
+    let wait_available = commands.iter().any(|entry| {
+        entry.get("name").and_then(Value::as_str) == Some("wait")
+            && entry.get("kind").and_then(Value::as_str) == Some("builtin")
+    });
+    if command.eq_ignore_ascii_case("/wait") && wait_available {
         return false;
     }
-    !known_commands.iter().any(|name| name == command)
+    !command.starts_with("!!") && !CLIENT_COMMANDS.iter().any(|name| *name == command)
 }
 
 /// `suggestions.js::hide` locked placeholder; `None` when sending is not locked.
@@ -279,12 +316,12 @@ pub fn send_button(
     merging: bool,
     saving_mode: bool,
     mod_key: &str,
-    known_commands: &[String],
+    commands: &[Value],
 ) -> SendButton {
     let busy = state.map(|state| state.busy).unwrap_or(false);
     let stopping = busy && state.map(|state| state.stopping).unwrap_or(false);
     let send_locked = is_send_locked(state);
-    let flow_only = flow_draft_only(state, text, known_commands);
+    let flow_only = flow_draft_only(state, text, commands);
     let stop = busy && (!typed || send_locked || flow_only);
     let merging_here = !stop && merging;
     let disabled = if stop {
@@ -340,6 +377,135 @@ pub fn send_button(
 pub struct QuestionGroup {
     pub wait: bool,
     pub pages: usize,
+    /// A late answer is locked while a workflow turn is working or sending is locked.
+    pub locked: bool,
+}
+
+/// The exact saved snapshot of one unmounted question page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionPageDraft {
+    /// Selected radio index, or `-1` when the custom answer is used / nothing is selected.
+    #[serde(default)]
+    pub choice: i64,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// One page of a question form backed by either a precise saved snapshot or a persisted draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionPageState {
+    pub options: Vec<String>,
+    pub checked: Option<usize>,
+    pub custom: String,
+}
+
+impl QuestionPageState {
+    /// `questionPage(q, index, draft, saved)`: a saved snapshot restores the exact choice index;
+    /// otherwise a draft matches an option value exactly, falling back to the custom text field.
+    pub fn restore(options: &[String], draft: Option<&str>, saved: Option<&QuestionPageDraft>) -> Self {
+        if let Some(saved) = saved {
+            if saved.choice >= 0 && (saved.choice as usize) < options.len() {
+                return Self {
+                    options: options.to_vec(),
+                    checked: Some(saved.choice as usize),
+                    custom: String::new(),
+                };
+            }
+            return Self {
+                options: options.to_vec(),
+                checked: None,
+                custom: saved.text.clone(),
+            };
+        }
+        if let Some(draft) = draft {
+            if let Some(index) = options.iter().position(|option| option == draft) {
+                return Self {
+                    options: options.to_vec(),
+                    checked: Some(index),
+                    custom: String::new(),
+                };
+            }
+            return Self {
+                options: options.to_vec(),
+                checked: None,
+                custom: draft.to_string(),
+            };
+        }
+        Self {
+            options: options.to_vec(),
+            checked: None,
+            custom: String::new(),
+        }
+    }
+
+    pub fn choose(&mut self, index: Option<usize>) {
+        self.checked = index;
+        if index.is_some() {
+            self.custom.clear();
+        }
+    }
+
+    pub fn edit_custom(&mut self, text: &str) {
+        self.custom = text.to_string();
+        self.checked = None;
+    }
+
+    pub fn read(&self) -> String {
+        if let Some(index) = self.checked {
+            return self.options.get(index).cloned().unwrap_or_default();
+        }
+        self.custom.trim().to_string()
+    }
+
+    pub fn snapshot(&self) -> QuestionPageDraft {
+        QuestionPageDraft {
+            choice: self.checked.map(|index| index as i64).unwrap_or(-1),
+            text: self.custom.clone(),
+        }
+    }
+}
+
+/// Tab-level storage for unmounted question drafts, keyed by session then request id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionDraftStore {
+    sessions: BTreeMap<String, BTreeMap<String, Vec<QuestionPageDraft>>>,
+}
+
+impl QuestionDraftStore {
+    /// `form.keepDrafts()`: only groups edited in this tab are stored; an empty result does not
+    /// clear a previous saved map for the session.
+    pub fn keep_drafts(
+        &mut self,
+        session: &str,
+        groups: &[(String, bool, Vec<QuestionPageDraft>)],
+    ) {
+        let mut drafts = BTreeMap::new();
+        for (id, edited, pages) in groups {
+            if *edited {
+                drafts.insert(id.clone(), pages.clone());
+            }
+        }
+        if !drafts.is_empty() {
+            self.sessions.insert(session.to_string(), drafts);
+        }
+    }
+
+    /// `questionDrafts.get(state.id); questionDrafts.delete(state.id)`.
+    pub fn take(&mut self, session: &str) -> Option<BTreeMap<String, Vec<QuestionPageDraft>>> {
+        self.sessions.remove(session)
+    }
+
+    pub fn peek(&self, session: &str) -> Option<&BTreeMap<String, Vec<QuestionPageDraft>>> {
+        self.sessions.get(session)
+    }
+}
+
+/// `const locked = !group.wait && state.workflow_stage && (atWork || isSendLocked())`.
+pub fn question_group_locked(wait: bool, state: Option<&SessionState>) -> bool {
+    !wait
+        && state
+            .map(|state| has_stage(Some(state)) && (state.at_work() || is_send_locked(Some(state))))
+            .unwrap_or(false)
 }
 
 /// `questionForm.update` note: optional `Questions a–b · ` prefix plus the waiting/status text.
@@ -369,7 +535,13 @@ fn question_range(groups: &[QuestionGroup], index: usize) -> String {
 }
 
 /// Waiting-group note from `questionForm.update`. `None` when `current_group` is invalid or empty.
-pub fn question_note(groups: &[QuestionGroup], current_group: usize, busy: bool) -> Option<QuestionNote> {
+/// `locked` comes from the current non-wait group; `send_locked` chooses the late-answer message.
+pub fn question_note(
+    groups: &[QuestionGroup],
+    current_group: usize,
+    busy: bool,
+    send_locked: bool,
+) -> Option<QuestionNote> {
     let current = groups.get(current_group)?;
     if current.pages == 0 {
         return None;
@@ -387,7 +559,13 @@ pub fn question_note(groups: &[QuestionGroup], current_group: usize, busy: bool)
     }
     let prefix = (separate && many).then(|| format!("Questions {} · ", question_range(groups, current_group)));
     let waiting = groups.iter().position(|group| group.wait && group.pages > 0);
+    let locked = current.locked;
     let text = match waiting {
+        None if locked => if send_locked {
+            "Sending disabled. You can still edit your draft.".to_string()
+        } else {
+            "You can edit your draft. Send it after this turn finishes or stops.".to_string()
+        },
         None => {
             if busy {
                 "Still working. Answer when you can.".to_string()
@@ -538,26 +716,38 @@ mod tests {
 
     #[test]
     fn send_lock_flow_draft_and_button_state() {
-        let commands = vec!["/new".to_string(), "/model".to_string()];
+        let commands = vec![
+            json!({"name": "new", "kind": "builtin"}),
+            json!({"name": "model", "kind": "builtin"}),
+        ];
+        let wait_commands = vec![
+            json!({"name": "new", "kind": "builtin"}),
+            json!({"name": "wait", "kind": "builtin"}),
+        ];
         let mut state = SessionState {
             busy: true,
-            waterfall_stage: Some("running".into()),
+            workflow_stage: Some("running".into()),
             ..Default::default()
         };
         assert!(flow_draft_only(Some(&state), "draft text", &commands));
-        assert!(!flow_draft_only(Some(&state), "/wait now", &commands));
-        assert!(!flow_draft_only(Some(&state), "/WAIT", &commands));
+        // /wait is exempt only when the service actually advertises the builtin wait command.
+        assert!(flow_draft_only(Some(&state), "/wait now", &commands));
+        assert!(flow_draft_only(Some(&state), "/wait now", &[json!({"name": "wait", "kind": "skill"})]));
+        assert!(!flow_draft_only(Some(&state), "/wait now", &wait_commands));
+        assert!(!flow_draft_only(Some(&state), "/WAIT", &wait_commands));
         assert!(!flow_draft_only(Some(&state), "!!ls", &commands));
         assert!(!flow_draft_only(Some(&state), "/new topic", &commands));
-        // Exact case-sensitive known command match, and a leading space leaves an empty first token.
+        // Exact case-sensitive client command match, and a leading space leaves an empty first token.
         assert!(flow_draft_only(Some(&state), "/New", &commands));
         assert!(flow_draft_only(Some(&state), " /new", &commands));
+        // /trim is no longer a client command.
+        assert!(flow_draft_only(Some(&state), "/trim", &[json!({"name": "trim", "kind": "builtin"})]));
         state.busy = false;
         assert!(!flow_draft_only(Some(&state), "draft", &commands));
         state.busy = true;
-        state.waterfall_stage = None;
+        state.workflow_stage = None;
         assert!(!flow_draft_only(Some(&state), "draft", &commands));
-        state.waterfall_stage = Some("running".into());
+        state.workflow_stage = Some("running".into());
         state.input_locked = true;
         assert!(is_send_locked(Some(&state)));
         assert!(draft_locked(Some(&state)));
@@ -565,7 +755,7 @@ mod tests {
             locked_placeholder(Some(&state)),
             Some(ARCHIVED_PLACEHOLDER)
         );
-        state.waterfall_stage = None;
+        state.workflow_stage = None;
         assert!(!draft_locked(Some(&state)));
         assert_eq!(
             locked_placeholder(Some(&state)),
@@ -575,7 +765,7 @@ mod tests {
         // With text in a busy flow, the button stays Stop rather than sending.
         let busy_flow = SessionState {
             busy: true,
-            waterfall_stage: Some("running".into()),
+            workflow_stage: Some("running".into()),
             ..Default::default()
         };
         let button = send_button(
@@ -645,69 +835,138 @@ mod tests {
 
     #[test]
     fn question_note_matches_waiting_group_ranges_prefix_and_status() {
-        let single_wait = [QuestionGroup { wait: true, pages: 1 }];
+        let single_wait = [QuestionGroup { wait: true, pages: 1, locked: false }];
         assert_eq!(
-            question_note(&single_wait, 0, false).unwrap().plain_text(),
+            question_note(&single_wait, 0, false, false).unwrap().plain_text(),
             "Waiting for your answer."
         );
-        let two = [QuestionGroup { wait: true, pages: 2 }];
+        let two = [QuestionGroup { wait: true, pages: 2, locked: false }];
         assert_eq!(
-            question_note(&two, 0, false).unwrap().plain_text(),
+            question_note(&two, 0, false, false).unwrap().plain_text(),
             "Waiting for your answer."
         );
         let separate_wait_many = [
-            QuestionGroup { wait: true, pages: 2 },
-            QuestionGroup { wait: false, pages: 1 },
+            QuestionGroup { wait: true, pages: 2, locked: false },
+            QuestionGroup { wait: false, pages: 1, locked: false },
         ];
         assert_eq!(
-            question_note(&separate_wait_many, 0, false).unwrap().plain_text(),
+            question_note(&separate_wait_many, 0, false, false).unwrap().plain_text(),
             "Waiting for answers 1–2"
         );
         let separate_single = [
-            QuestionGroup { wait: true, pages: 1 },
-            QuestionGroup { wait: false, pages: 1 },
+            QuestionGroup { wait: true, pages: 1, locked: false },
+            QuestionGroup { wait: false, pages: 1, locked: false },
         ];
-        let note = question_note(&separate_single, 0, false).unwrap();
+        let note = question_note(&separate_single, 0, false, false).unwrap();
         assert_eq!(note.prefix, None);
         assert_eq!(note.text, "Waiting for your answer.");
 
-        let single = [QuestionGroup { wait: false, pages: 1 }];
+        let single = [QuestionGroup { wait: false, pages: 1, locked: false }];
         assert_eq!(
-            question_note(&single, 0, false).unwrap().plain_text(),
+            question_note(&single, 0, false, false).unwrap().plain_text(),
             "Answer to continue from here."
         );
         assert_eq!(
-            question_note(&single, 0, true).unwrap().plain_text(),
+            question_note(&single, 0, true, false).unwrap().plain_text(),
             "Still working. Answer when you can."
         );
 
         let waiting_many = [
-            QuestionGroup { wait: true, pages: 2 },
-            QuestionGroup { wait: false, pages: 2 },
+            QuestionGroup { wait: true, pages: 2, locked: false },
+            QuestionGroup { wait: false, pages: 2, locked: false },
         ];
-        let note = question_note(&waiting_many, 1, false).unwrap();
+        let note = question_note(&waiting_many, 1, false, false).unwrap();
         assert_eq!(note.prefix.as_deref(), Some("Questions 3–4 · "));
         assert_eq!(note.text, "Waiting for answers 1–2");
         assert_eq!(note.plain_text(), "Questions 3–4 · Waiting for answers 1–2");
 
         let waiting_single = [
-            QuestionGroup { wait: true, pages: 1 },
-            QuestionGroup { wait: false, pages: 1 },
-            QuestionGroup { wait: false, pages: 2 },
+            QuestionGroup { wait: true, pages: 1, locked: false },
+            QuestionGroup { wait: false, pages: 1, locked: false },
+            QuestionGroup { wait: false, pages: 2, locked: false },
         ];
-        let note = question_note(&waiting_single, 2, false).unwrap();
+        let note = question_note(&waiting_single, 2, false, false).unwrap();
         assert_eq!(note.prefix.as_deref(), Some("Questions 3–4 · "));
         assert_eq!(note.text, "Waiting for your answer (1 / 4)");
 
         let many_groups_single_current = [
-            QuestionGroup { wait: true, pages: 1 },
-            QuestionGroup { wait: false, pages: 1 },
+            QuestionGroup { wait: true, pages: 1, locked: false },
+            QuestionGroup { wait: false, pages: 1, locked: false },
         ];
-        let note = question_note(&many_groups_single_current, 1, true).unwrap();
+        let note = question_note(&many_groups_single_current, 1, true, false).unwrap();
         assert_eq!(note.prefix, None);
         assert_eq!(note.text, "Waiting for your answer (1 / 2)");
 
-        assert_eq!(question_note(&[QuestionGroup { wait: false, pages: 0 }], 0, false), None);
-        assert_eq!(question_note(&single, 1, false), None);
+        assert_eq!(question_note(&[QuestionGroup { wait: false, pages: 0, locked: false }], 0, false, false), None);
+        assert_eq!(question_note(&single, 1, false, false), None);
+    }
+
+    #[test]
+    fn late_answer_lock_and_question_draft_roundtrip() {
+        let working = SessionState {
+            busy: true,
+            workflow_stage: Some("running".into()),
+            ..Default::default()
+        };
+        assert!(question_group_locked(false, Some(&working)));
+        assert!(!question_group_locked(true, Some(&working)));
+        assert!(!question_group_locked(false, None));
+        let groups = [QuestionGroup { wait: false, pages: 1, locked: true }];
+        assert_eq!(
+            question_note(&groups, 0, false, true).unwrap().plain_text(),
+            "Sending disabled. You can still edit your draft."
+        );
+        assert_eq!(
+            question_note(&groups, 0, false, false).unwrap().plain_text(),
+            "You can edit your draft. Send it after this turn finishes or stops."
+        );
+        // A waiting group still takes precedence over the locked note.
+        let both = [
+            QuestionGroup { wait: true, pages: 1, locked: false },
+            QuestionGroup { wait: false, pages: 1, locked: true },
+        ];
+        assert_eq!(
+            question_note(&both, 1, false, true).unwrap().plain_text(),
+            "Waiting for your answer (1 / 2)"
+        );
+
+        let options = vec!["A".to_string(), "B".to_string()];
+        // A saved snapshot restores the exact index even when the text matches another option.
+        let saved = QuestionPageDraft { choice: 1, text: String::new() };
+        let page = QuestionPageState::restore(&options, Some("A"), Some(&saved));
+        assert_eq!(page.checked, Some(1));
+        assert_eq!(page.read(), "B");
+        assert_eq!(page.snapshot(), saved);
+        // A draft matches by exact value; otherwise it fills the custom answer.
+        let page = QuestionPageState::restore(&options, Some("B"), None);
+        assert_eq!(page.checked, Some(1));
+        let page = QuestionPageState::restore(&options, Some("other"), None);
+        assert_eq!(page.checked, None);
+        assert_eq!(page.custom, "other");
+        assert_eq!(page.read(), "other");
+        let mut page = page;
+        page.choose(Some(0));
+        assert_eq!(page.custom, "");
+        page.edit_custom("typed ");
+        assert_eq!(page.checked, None);
+        assert_eq!(page.read(), "typed");
+        assert_eq!(page.snapshot(), QuestionPageDraft { choice: -1, text: "typed ".into() });
+
+        let mut store = QuestionDraftStore::default();
+        store.keep_drafts(
+            "s1",
+            &[
+                ("q1".into(), false, vec![QuestionPageDraft { choice: 0, text: String::new() }]),
+                ("q2".into(), true, vec![QuestionPageDraft { choice: -1, text: "note".into() }]),
+            ],
+        );
+        let drafts = store.take("s1").unwrap();
+        assert!(!drafts.contains_key("q1"));
+        assert_eq!(drafts["q2"][0].text, "note");
+        assert!(store.take("s1").is_none());
+        // An unedited form does not clear previously stored drafts.
+        store.keep_drafts("s1", &[("q2".into(), true, vec![QuestionPageDraft::default()])]);
+        store.keep_drafts("s1", &[("q2".into(), false, vec![])]);
+        assert!(store.peek("s1").is_some());
     }
 }

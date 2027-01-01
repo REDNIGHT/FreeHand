@@ -362,6 +362,162 @@ pub fn selected_quotes(selection: &str, image_labels: &[String]) -> String {
     out
 }
 
+/// A clickable quote/reference chip in the draft marks layer. The chip itself no longer carries
+/// the full raw text as its `title`; clicking opens the draft-quote detail popover instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftQuoteChip {
+    pub start: usize,
+    pub end: usize,
+    pub raw: String,
+    pub conversation: Option<String>,
+    pub label: String,
+    pub tab_index: i32,
+    pub role: &'static str,
+    pub aria_expanded: bool,
+    pub has_title: bool,
+}
+
+/// `drawCommandMarks` quote chip: `span[role=button][aria-expanded=false]`, no title.
+pub fn draft_quote_chip(start: usize, end: usize, saved: &SavedQuote, label: &str) -> DraftQuoteChip {
+    DraftQuoteChip {
+        start,
+        end,
+        raw: saved.raw.clone(),
+        conversation: saved.conversation.clone(),
+        label: label.to_string(),
+        tab_index: 0,
+        role: "button",
+        aria_expanded: false,
+        has_title: false,
+    }
+}
+
+/// `QuoteBook::draft_quote_chips`: the interactive view of `draft_quotes`.
+pub fn book_draft_quote_chips(book: &QuoteBook, text: &str) -> Vec<DraftQuoteChip> {
+    book.draft_quotes(text)
+        .into_iter()
+        .map(|(start, end, saved)| {
+            let label = text[start..end].to_string();
+            draft_quote_chip(start, end, &saved, &label)
+        })
+        .collect()
+}
+
+/// The open draft-quote detail card (`showDraftQuote` creates `.pop.draft-quote-detail.raw`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftQuoteDetail {
+    pub raw: String,
+    pub anchor_start: usize,
+    pub anchor_end: usize,
+    pub class: &'static str,
+    pub aria_expanded: bool,
+    /// The textarea caret is moved to `token.end` before showing the card.
+    pub cursor_after_token: usize,
+}
+
+impl DraftQuoteDetail {
+    pub fn anchor_matches(&self, chip: &DraftQuoteChip) -> bool {
+        self.anchor_start == chip.start && self.anchor_end == chip.end
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftQuoteClick {
+    /// `toggleMenuClosed(anchor)` closed an already-open detail; no card is shown.
+    ToggledClosed,
+    /// Closed other menus and opened this chip's detail card with the caret after the token.
+    Opened(DraftQuoteDetail),
+}
+
+/// Composer-level popover/menu exclusivity state (`view.menuFrom`, `closeMenus`, `showDraftQuote`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftQuotePopover {
+    pub detail: Option<DraftQuoteDetail>,
+    /// `view.menuFrom`: either the quote chip anchor or another menu anchor.
+    pub menu_from_quote: Option<(usize, usize)>,
+    pub menu_open: bool,
+    pub cursor: Option<usize>,
+}
+
+impl DraftQuotePopover {
+    /// Click a quote chip: toggle closed if it is the current menu anchor, otherwise close all
+    /// menus and open the detail card for the full raw value.
+    pub fn click(&mut self, chip: &DraftQuoteChip) -> DraftQuoteClick {
+        if let Some(detail) = &self.detail {
+            if detail.anchor_matches(chip) {
+                self.close();
+                return DraftQuoteClick::ToggledClosed;
+            }
+        }
+        self.close();
+        let detail = DraftQuoteDetail {
+            raw: chip.raw.clone(),
+            anchor_start: chip.start,
+            anchor_end: chip.end,
+            class: "pop draft-quote-detail raw",
+            aria_expanded: true,
+            cursor_after_token: chip.end,
+        };
+        self.detail = Some(detail.clone());
+        self.menu_from_quote = Some((chip.start, chip.end));
+        self.menu_open = true;
+        self.cursor = Some(chip.end);
+        DraftQuoteClick::Opened(detail)
+    }
+
+    /// `closeMenus`: clears the detail card, `menuFrom` and aria state.
+    pub fn close(&mut self) -> bool {
+        let was_open = self.menu_open || self.detail.is_some() || self.menu_from_quote.is_some();
+        self.detail = None;
+        self.menu_from_quote = None;
+        self.menu_open = false;
+        was_open
+    }
+
+    /// `leaveMenu`: when the menu came from the command marks layer, closing only refocuses the
+    /// input (the quote detail had already moved the caret after the token).
+    pub fn leave_menu(&mut self, from_in_command_marks: bool) -> MenuLeaveOutcome {
+        let had_menu = self.close();
+        if from_in_command_marks {
+            MenuLeaveOutcome::FocusInput
+        } else if had_menu {
+            MenuLeaveOutcome::RestoreAnchorFocus
+        } else {
+            MenuLeaveOutcome::None
+        }
+    }
+
+    /// `drawCommandMarks`: if the marks layer contains the current menu anchor, close menus.
+    pub fn redraw_marks(&mut self, menu_from_in_marks: bool) -> bool {
+        if menu_from_in_marks {
+            self.close()
+        } else {
+            false
+        }
+    }
+
+    /// `input.scroll`: scrolling the marks layer closes a menu anchored there.
+    pub fn scroll_marks(&mut self, menu_from_in_marks: bool) -> bool {
+        if menu_from_in_marks {
+            self.close()
+        } else {
+            false
+        }
+    }
+
+    /// Whether the open detail belongs to `chip`.
+    pub fn aria_expanded(&self, chip: &DraftQuoteChip) -> bool {
+        self.detail.as_ref().is_some_and(|detail| detail.anchor_matches(chip))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuLeaveOutcome {
+    None,
+    FocusInput,
+    RestoreAnchorFocus,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,5 +586,59 @@ mod tests {
         assert_eq!(base_name("/tmp/with space/a.txt"), "a.txt");
         assert_eq!(selected_quotes("text", &[]), "<q>text</q>");
         assert!(selected_quotes("text", &["img".into()]).starts_with("<q>img</q>"));
+    }
+    #[test]
+    fn draft_quote_chip_click_opens_detail_and_is_exclusive_with_menus() {
+        let mut book = QuoteBook::default();
+        let label = book.remember("raw quote\nsecond line", None);
+        let chat = book.remember("Title", Some("sid-1"));
+        let draft = format!("a {label} b {chat}");
+        let chips = book_draft_quote_chips(&book, &draft);
+        assert_eq!(chips.len(), 2);
+        assert_eq!(chips[0].raw, "raw quote\nsecond line");
+        assert_eq!(chips[0].conversation, None);
+        assert_eq!(chips[1].conversation.as_deref(), Some("sid-1"));
+        assert!(!chips[0].has_title);
+        assert_eq!(chips[0].role, "button");
+        assert!(!chips[0].aria_expanded);
+        assert_eq!(chips[0].tab_index, 0);
+        assert_eq!(&draft[chips[0].start..chips[0].end], chips[0].label);
+
+        let mut popover = DraftQuotePopover::default();
+        let opened = popover.click(&chips[0]);
+        let DraftQuoteClick::Opened(detail) = opened else { panic!("expected open") };
+        assert_eq!(detail.class, "pop draft-quote-detail raw");
+        assert_eq!(detail.raw, "raw quote\nsecond line");
+        assert!(detail.aria_expanded);
+        assert_eq!(detail.cursor_after_token, chips[0].end);
+        assert_eq!(popover.cursor, Some(chips[0].end));
+        assert!(popover.aria_expanded(&chips[0]));
+        assert!(!popover.aria_expanded(&chips[1]));
+        // Clicking the same anchor toggles it closed (menuFrom stays that anchor).
+        assert_eq!(popover.click(&chips[0]), DraftQuoteClick::ToggledClosed);
+        assert!(popover.detail.is_none() && !popover.menu_open && popover.menu_from_quote.is_none());
+        // Opening another chip closes the previous detail.
+        popover.click(&chips[0]);
+        let opened = popover.click(&chips[1]);
+        assert!(matches!(opened, DraftQuoteClick::Opened(_)));
+        assert_eq!(popover.detail.as_ref().unwrap().raw, "Title");
+        // A regular menu open is closed when the quote click arrives.
+        popover.close();
+        popover.menu_open = true;
+        let opened = popover.click(&chips[0]);
+        assert!(matches!(opened, DraftQuoteClick::Opened(_)));
+        assert_eq!(popover.menu_from_quote, Some((chips[0].start, chips[0].end)));
+        // Menu rules: command-marks menu closing only returns focus to the input.
+        assert_eq!(popover.leave_menu(true), MenuLeaveOutcome::FocusInput);
+        assert!(!popover.menu_open);
+        assert_eq!(popover.leave_menu(false), MenuLeaveOutcome::None);
+        popover.click(&chips[0]);
+        assert!(popover.redraw_marks(true));
+        assert!(popover.detail.is_none());
+        popover.click(&chips[0]);
+        assert!(popover.scroll_marks(true));
+        assert!(!popover.redraw_marks(false));
+        popover.click(&chips[0]);
+        assert_eq!(popover.leave_menu(false), MenuLeaveOutcome::RestoreAnchorFocus);
     }
 }
