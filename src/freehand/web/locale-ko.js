@@ -2248,6 +2248,7 @@ export default {
   "Switching files will discard your edits.": "파일을 변경하면 편집이 삭제됩니다.",
   "Synchronized $1 changesets": "동기화된 변경 세트: $1",
   "Task data": "작업 데이터",
+  "Task panel: $1 unfinished": "작업 패널: 미완료 $1개",
   "Task panel": "작업",
   "Task saved": "작업 저장",
   "Task source folders": "작업 소스 폴더",

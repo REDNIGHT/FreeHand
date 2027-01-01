@@ -2504,6 +2504,7 @@ export default {
   "Switching files will discard your edits.": "Wenn Sie Dateien wechseln, werden Ihre Bearbeitungen verworfen.",
   "Synchronized $1 changesets": "Synchronisierte Changesets: $1",
   "Task data": "Aufgabendaten",
+  "Task panel: $1 unfinished": "Aufgabenbereich: $1 offen",
   "Task panel": "Aufgaben",
   "Task saved": "Aufgabe gespeichert",
   "Task source folders": "Taskschlüsselordner",

@@ -2440,6 +2440,7 @@ export default {
   "Switching files will discard your edits.": "Dosyaları değiştirmek düzenlemelerinizi atmak anlamına gelir.",
   "Synchronized $1 changesets": "Eşitlenen değişiklik kümeleri: $1",
   "Task data": "Görev verileri",
+  "Task panel: $1 unfinished": "Görev paneli: $1 tamamlanmamış görev",
   "Task panel": "Görevler",
   "Task saved": "Görev kaydedildi",
   "Task source folders": "Görev kaynağı klasörleri",

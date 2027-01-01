@@ -998,6 +998,12 @@ class Workflow:
             return self.snapshot(path, refresh=True, current=data.get('session'))
         if action == 'options':
             return options(root)
+        if action == 'task-counts':
+            from freehand import task_panel
+            ids = data.get('flows')
+            require(isinstance(ids, list), STALE)
+            bindings = conversation_tree.flow_worktrees(path)
+            return {fid: task_panel.unfinished_count(Path(cwd)) for fid, cwd in bindings.items() if fid in ids}
         if action == 'versions':
             heads = data.get('heads')
             require(isinstance(heads, dict), STALE)

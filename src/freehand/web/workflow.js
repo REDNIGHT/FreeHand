@@ -99,10 +99,10 @@ window.freehandWorkflow = (() => {
       setState(data.state);
       refreshTask();
     }
-    lanes = data.flows;
-    if (lanes.length) refresh.before(addFlow);
+    if (data.flows.length) refresh.before(addFlow);
     else addFlow.remove();
-    paint();
+    const changed = applyUpdates(data.flows);
+    refreshCounts(manual ? lanes : changed);
     if (expanded === 'versions') await refreshVersions(lanes);
     if (ticket === request && lanes.some(f => f.watching)) {
       stream = new AbortController();
@@ -115,23 +115,49 @@ window.freehandWorkflow = (() => {
     for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
-  function applyUpdates(flows) {
+  function taskBadge(flow, count = flow.todoCount) {
+    flow.todoCount = count;
+    const badge = flow.badge ??= el('span', 'wf-todos');
+    badge.hidden = !count;
+    badge.textContent = count > 99 ? '99+' : String(count || '');
+    badge.title = count ? tr('Task panel: $1 unfinished', count) : '';
+    return badge;
+  }
+  const refreshCounts = guard(async flows => {
+    if (!flows.length) return;
+    const pending = act('task-counts', {flows: flows.map(f => f.id)});
+    for (const f of flows) f.countRequest = pending;
+    const counts = await pending;
+    for (const f of flows) {
+      if (f.countRequest !== pending) continue;
+      f.countRequest = null;
+      taskBadge(f, counts[f.id] ?? 0);
+    }
+  });
+  function panelTasksChanged(cwd, count) {
+    const flow = path && lanes.find(f => f.worktree === cwd);
+    if (!flow) return;
+    if (count === undefined) return refreshCounts([flow]);
+    flow.countRequest = null;
+    taskBadge(flow, count);
+  }
+  function applyUpdates(flows, live = false) {
     // A peer may add or remove a lane while another one is executing.
     const previous = new Map(lanes.map(f => [f.id, f]));
-    const versionChanges = [];
+    const changed = [];
     lanes = flows.map(next => {
       const lane = previous.get(next.id);
       if (!lane) {
-        versionChanges.push(next);
+        changed.push(next);
         return next;
       }
-      if (next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
+      if (live && next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
       const running = lane.rows.find(r => r.stage === 'running');
-      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) versionChanges.push(lane);
+      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) changed.push(lane);
       return Object.assign(lane, next);
     });
     paint();
-    return versionChanges;
+    return changed;
   }
   async function watch(signal) {
     try {
@@ -143,8 +169,9 @@ window.freehandWorkflow = (() => {
         const lines = (buffer + chunk).split('\n');
         buffer = lines.pop();
         for (const line of lines) if (line) {
-          const versionChanges = applyUpdates(JSON.parse(line).flows);
-          if (expanded === 'versions' && versionChanges.length) await refreshVersions(versionChanges);
+          const changed = applyUpdates(JSON.parse(line).flows, true);
+          refreshCounts(changed);
+          if (expanded === 'versions' && changed.length) await refreshVersions(changed);
         }
       }
     } catch (err) { if (!signal.aborted) throw err; }
@@ -550,8 +577,9 @@ window.freehandWorkflow = (() => {
     const top = el('div', 'wf-grid wf-top');
     top.append(el('span'));
     for (const lane of views) {
-      const header = el('div', 'wf-top-cell');
-      header.append(plus(lane.flow));
+      const header = el('div', lane.wide ? 'wf-top-cell wf-wide' : 'wf-top-cell');
+      const f = lane.flow;
+      header.append(plus(f), taskBadge(f));
       top.append(header);
     }
     track.append(top);
@@ -776,5 +804,5 @@ window.freehandWorkflow = (() => {
       if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged};
+  return {client, sync, info, remove, taskPanel, refreshTask, tasksChanged, panelTasksChanged};
 })();

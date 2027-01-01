@@ -2174,6 +2174,7 @@
     "Switching files will discard your edits.": "切换文件后将丢失本次编辑。",
     "Synchronized $1 changesets": "已同步 $1 个变更集",
     "Task data": "任务数据",
+    "Task panel: $1 unfinished": "任务面板：$1 项未完成",
     "Task panel": "任务面板",
     "Task saved": "任务已保存",
     "Task source folders": "任务资料目录",
