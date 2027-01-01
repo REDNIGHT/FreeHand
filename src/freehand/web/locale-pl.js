@@ -1973,7 +1973,7 @@ export default {
     "Po odpowiedzi pojawia się propozycja wiadomości. Tab lub → ją akceptuje. Bez automatycznej wysyłki. "
       + "Domyślnie wyłączone.",
   "AI Cleanup": "Czyszczenie z AI",
-  "AI auto-worktree": "Automatyczne drzewo robocze AI",
+  "AI development in a separate worktree": "Rozwój z AI w osobnym drzewie roboczym",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Poproś AI o pracę w tymczasowym drzewie, sprawdzenie zmian, scalenie ich z bieżącym drzewem i "
       + "usunięcie kopii.",

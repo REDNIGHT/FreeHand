@@ -1964,7 +1964,7 @@ export default {
     "Після відповіді пропонує наступне повідомлення. Tab або → приймає пропозицію. Без автоматичного "
       + "надсилання. Типово вимкнено.",
   "AI Cleanup": "Очищення з ШІ",
-  "AI auto-worktree": "Автоматичне робоче дерево ШІ",
+  "AI development in a separate worktree": "Розробка з ШІ в окремому робочому дереві",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Попросити ШІ працювати в тимчасовому дереві, перевірити зміни, злити їх із поточним деревом і "
       + "видалити тимчасове.",

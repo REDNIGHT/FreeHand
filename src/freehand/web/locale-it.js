@@ -2006,7 +2006,7 @@ export default {
     "Suggerisce il messaggio successivo. Tab o → per accettare. Nessun invio automatico. Disattivato per "
       + "default.",
   "AI Cleanup": "Pulizia con IA",
-  "AI auto-worktree": "Albero di lavoro automatico IA",
+  "AI development in a separate worktree": "Sviluppo IA in un albero di lavoro separato",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Chiedi all’IA di lavorare in una copia temporanea, verificare le modifiche, integrarle qui ed "
       + "eliminare la copia.",
