@@ -91,7 +91,7 @@ function commandTokens(text, kinds) {
 }
 
 function draftCommands(text) {
-  if (!text.includes("/") || text.trimStart().startsWith("!")) return [];
+  if (!text.includes("/") || text.trimStart().startsWith("!") || /^\s+\//.test(text)) return [];
   const kinds = new Map(view.commands.map(c => [c.name, c.kind]));
   if (text.includes("//")) {
     for (const c of window.freehandNetSkills.commands || []) kinds.set("/" + c.name.toLowerCase(), "skill");

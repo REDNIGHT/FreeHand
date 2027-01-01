@@ -6636,7 +6636,8 @@ async function send(mode = "steer") {
   if (!text && !view.images.length && !view.files.length) return;
   if (flowDraftOnly()) return;
   // Other surrounding space would list the message twice: the session keeps it trimmed.
-  if (text) rememberSent(/^\s+\//.test(typed) ? typed.trimEnd() : text);
+  const literal = /^\s+\//.test(typed);
+  if (text) rememberSent(literal ? typed.trimEnd() : text);
   backlog.at = -1;
   notice("");
   hidePopup();
@@ -6700,6 +6701,7 @@ async function send(mode = "steer") {
   const message = withFiles(text, files);
   // Only the draft contains active references. Attached files can include literal reference markup.
   const payload = referencePayload(message, conversationRefs(text));
+  if (literal) payload.literal = true;
   const pics = images.length ? images.map(i => i.url) : null;
   // The service's echo owns the turn number and rewind action. Keep the draft's labels until then.
   let first, delay;

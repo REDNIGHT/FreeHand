@@ -1854,12 +1854,14 @@ class Handler(BaseHTTPRequestHandler):
                     original = conversation_tree.insert_references(
                         original, data.get("references"), data.get("reference_offsets"), project)
                 invocation: dict[str, Any] = {}
-                waiting = (re.match(r"^/wait(?:\s|$)", original, re.I)
+                # The composer trims text for offsets; a leading space still escapes the entire command line.
+                literal = data.get("literal") is True or bool(re.match(r"^\s+/", original))
+                waiting = (not literal and re.match(r"^/wait(?:\s|$)", original, re.I)
                            and wait.COMMAND in hub.commands(c.cwd, c, for_send=True))
                 body = original[5:].strip() if waiting else original
                 if waiting and not attachments.REFERENCE.sub("", body).strip():
                     raise ControlError("请在 /wait 后填写要执行的内容。")
-                text = hub.expand(c, body, invocation)
+                text = body if literal else hub.expand(c, body, invocation)
                 if waiting:
                     kinds = invocation.get("kinds", {})
                     if "name" in invocation:

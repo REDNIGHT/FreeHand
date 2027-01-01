@@ -1264,3 +1264,27 @@ def test_inline_commands_complete_at_caret_and_send_one_ordered_message(tmp_path
         page.call("Page.navigate", {"url": "about:blank"})
     finally:
         stop(httpd, srv)
+
+
+def test_escaped_slash_message_preserves_inline_examples_and_wait(tmp_path, isolated_home, page):
+    mine = isolated_home / 'commands'
+    mine.mkdir(parents=True)
+    (mine / 'demo.md').write_text('Expanded: $ARGUMENTS')
+    srv = FakeResponses([[say('literal accepted')], [say('wait example')], [say('command accepted')]])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        page.wait_for("view.commands.some(c => c.name === 'demo')")
+        send(page, ' /typo /demo EXAMPLE')
+        page.wait_for("log.innerText.includes('literal accepted') && !view.state.busy")
+        assert '/typo /demo EXAMPLE' in str(srv.requests[0]['input'])
+        assert 'Expanded: EXAMPLE' not in str(srv.requests[0]['input'])
+        send(page, ' /wait /demo example')
+        page.wait_for("log.innerText.includes('wait example') && !view.state.busy")
+        assert '/wait /demo example' in str(srv.requests[1]['input'][-1])
+        assert not page.eval("log.querySelector('.you .command-chip') !== null")
+        send(page, 'ordinary /demo apply')
+        page.wait_for("log.innerText.includes('command accepted') && !view.state.busy")
+        assert 'Expanded: apply' in str(srv.requests[2]['input'][-1])
+        review_screenshots(page, 'escaped-commands')
+    finally:
+        stop(httpd, srv)
