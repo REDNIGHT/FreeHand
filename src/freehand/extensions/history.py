@@ -350,6 +350,14 @@ def history_index(d: Path) -> HistoryIndex:
         return index
 
 
+def store_turn_images(d: Path, images: list[bytes]) -> list[str]:
+    # The journal, not the last surviving file, owns the image numbers (including holes and rewinds).
+    if not images:
+        return []
+    start = history_index(d).image_count - len(images) + 1
+    return [export.store_image(d, data, number=i).name for i, data in enumerate(images, start)]
+
+
 def event_key(segment: int, i: int, event: dict[str, Any]) -> str:
     digest = hashlib.sha256(json.dumps(event, ensure_ascii=False).encode()).hexdigest()[:20]
     return f"{segment}-{i}-{digest}"

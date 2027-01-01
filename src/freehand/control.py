@@ -28,7 +28,7 @@ from freehand.commands import wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import compaction_settings, context_limits, read_only, reopen_checkout, turn_prompt
-from freehand.extensions.context import interactive_context
+from freehand.extensions.context import InteractiveAgent, interactive_context
 from freehand.runtime import compaction, imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -143,7 +143,7 @@ def _shown(text: str) -> dict[str, Any]:
     return text.display if isinstance(text, _CommandText) else {"text": text}
 
 
-class _WebAgent(Agent):
+class _WebAgent(InteractiveAgent):
     def load_prompt(self) -> None:
         super().load_prompt()
         if self.cfg.get("read_only"):
@@ -633,8 +633,8 @@ class Controller:
             text = data.get("text", "")
             with self.lock:
                 entry = self.forget_waiting(text, "steer")
-                pictures = [export.store_image(self.dir, base64.b64decode(p["image_url"].split(",", 1)[1])).name
-                            for p in data.get("images", [])]
+                pictures = replay.store_turn_images(self.dir, [base64.b64decode(p["image_url"].split(",", 1)[1])
+                                                               for p in data.get("images", [])])
             self.emit({"type": "user", **_shown(text), "queued": True,
                        "queue_id": entry.get("id") if entry else None, "images": len(pictures), "pictures": pictures})
         elif kind == "retry":
@@ -1093,7 +1093,12 @@ class Controller:
         # Extensions can fail to read user data. Do not publish a phantom turn or consume first-turn
         # context when even preparing the request failed.
         try:
-            suffix = turn_prompt.suffix(self, command=_shown(asked).get("command", {}))
+            if resuming:
+                index = history_index(self.dir)
+                command = index.question(self.dir, len(index.turns) - 1).get("command", {})
+            else:
+                command = _shown(asked).get("command", {})
+            suffix = turn_prompt.suffix(self, command=command)
         except (OSError, ValueError, ControlError) as exc:
             self.flow_handoff = None
             self.emit({"type": "turn_end", "status": "error", "summary": str(exc)})
@@ -1138,19 +1143,21 @@ class Controller:
             if commit:
                 self.snaps.finish(commit, commit)
 
-        # Consecutive replies may finish before their checkpoints. Keep the records in message order without
-        # delaying the next model call; commands still wait for their own checkpoint.
-        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
-        parts, pictures = [], []
-        for _, data in images:
-            pictures.append(export.store_image(self.dir, data).name)
-            parts.append(image_part(data))
-        if pictures:
-            # The live user bubble was shown before these files had names.
-            self.emit({"type": "stored_images", "n": self.asked_count(), "pictures": pictures})
-        prefix = ""
+        ready = None
+        parts = [image_part(data) for _, data in images]
+
+        def recorded() -> None:
+            nonlocal ready
+            # Replies can finish before their checkpoints. Commands still wait for their own checkpoint.
+            ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
+            self._last_snap = self.agent.tools_gate = ready
+            if not resuming:
+                self.fresh = False
+                self.mcp_refresh = None
+            if images:
+                pictures = replay.store_turn_images(self.dir, [data for (_, data), part in zip(images, parts) if part])
+                self.emit({"type": "stored_images", "n": self.asked_count() - 1, "pictures": pictures})
+
         if isinstance(text, str):
             trusted = self.agent.cfg.get("project_instructions", True) is not False
             if not self.fresh and self.mcp_refresh is not None:
@@ -1160,8 +1167,6 @@ class Controller:
             text = prefix + text
             if isinstance(asked, _CommandText):
                 text = _CommandText(text, asked.display)
-            self.fresh = False
-            self.mcp_refresh = None
         t0 = time.time()
         kept: dict[str, Any] | None = None
 
@@ -1184,6 +1189,7 @@ class Controller:
         base_prompt = self.agent.prompt
         status = ""
         try:
+            self.agent.turn_recorded = recorded
             self.agent.prompt = base_prompt + suffix
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -1197,17 +1203,17 @@ class Controller:
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
                                for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
-            if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
-                self.report_changes(snap.get("commit"))
-            else:
-                finish_text()
+            if ready is not None:
+                if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
+                    self.report_changes(snap.get("commit"))
+                else:
+                    finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
                                        "not_sent": dropped, "give_back": give_back,
                                        "returned_images": returned_images, "kept": bool(kept)}
             return False
         except SessionBusy:
-            ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
             unsent = [] if resuming else [_shown(asked)["text"]]
@@ -1216,11 +1222,13 @@ class Controller:
                                   "your message was not sent."})
             return False
         except Exception as exc:  # noqa: BLE001
-            ready.wait()
-            self.report_changes(snap.get("commit"))
+            if ready is not None:
+                ready.wait()
+                self.report_changes(snap.get("commit"))
             self.emit({"type": "turn_end", "status": "error", "summary": repr(exc)})
             return False
         finally:
+            self.agent.turn_recorded = None
             self.agent.prompt = base_prompt
             self.flow_handoff = None
             self.agent.tools_gate = None

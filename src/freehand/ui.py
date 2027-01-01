@@ -47,7 +47,7 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, questions, session, style, tui, updates, usercommands)
 from freehand.extensions import context_limits
-from freehand.extensions.context import interactive_context
+from freehand.extensions.context import InteractiveAgent, interactive_context
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
                                     image_part, plan_signs)
@@ -1506,7 +1506,7 @@ class Interactive:
         if cwd is not None:
             self.cwd = cwd
         self.dir = session_dir
-        self.agent = Agent(session_dir)
+        self.agent = InteractiveAgent(session_dir)
         if session_dir not in self.question_boxes:
             self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
         self.questions = self.question_boxes[session_dir]
@@ -2272,17 +2272,21 @@ class Interactive:
             with self.snap_lock:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
-        # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                            lock=self.snap_lock)
-        self._last_snap = ready
-        self.agent.tools_gate = ready
-        parts = []
-        for _, data in images or []:
-            export.store_image(self.dir, data)
-            parts.append(image_part(data))
+
+        ready = None
+        parts = [image_part(data) for _, data in images or []]
+
+        def recorded() -> None:
+            nonlocal ready
+            self.fresh = False
+            ready = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
+                                                lock=self.snap_lock)
+            self._last_snap = self.agent.tools_gate = ready
+            if images:
+                from freehand.extensions.history import store_turn_images
+                store_turn_images(self.dir, [data for (_, data), part in zip(images, parts) if part])
+
         text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted()) + text
-        self.fresh = False
         t0 = time.time()
         self.renderer.waited = 0.0
 
@@ -2302,6 +2306,7 @@ class Interactive:
 
         status = ""
         try:
+            self.agent.turn_recorded = recorded
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
@@ -2311,20 +2316,21 @@ class Interactive:
             self.return_pending()
             return False
         except SessionBusy as exc:
-            ready.wait()
             self.agent.tools_gate = None
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(str(exc), style="err"))
             return False
         except Exception as exc:  # noqa: BLE001
-            ready.wait()
+            if ready is not None:
+                ready.wait()
             self.agent.tools_gate = None
             self.wait_stage(cut=True)
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
         finally:
+            self.agent.turn_recorded = None
             self.questions.finish_turn(status in ("replied", "done"))
         ready.wait()
         self.agent.tools_gate = None
