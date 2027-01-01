@@ -297,3 +297,38 @@ def test_session_window_scoped_to_connection_and_model(tmp_path, services, monke
         assert c.state()['context_window'] == 800000 and c.state()['compaction_status']['limit'] == 800000 - 16384
     finally:
         c.closed = True
+
+
+@pytest.mark.parametrize('cross_format', [True, False])
+def test_failed_route_save_keeps_the_next_request_on_the_original_service(
+        tmp_path, services, monkeypatch, cross_format):
+    source, work, cid = services
+    other = FakeResponses([[say('must not receive')]])
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+    try:
+        if not cross_format:
+            cfg = dict(provider='openai-responses', model='work-model', api_base=other.url, auth='none')
+            cid = connections.mutate({'name': 'Secondary', 'config': cfg})['id']
+        run(c, 'first')
+        c._wait_snapshot()
+        config, transcript = c.dir / 'config.json', c.dir / 'transcript.json'
+        before = config.read_bytes(), transcript.read_bytes()
+        write = session._atomic_write_json
+
+        def fail(path, data):
+            if path == config:
+                raise PermissionError('test configuration not writable')
+            write(path, data)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(session, '_atomic_write_json', fail)
+            with pytest.raises(control.ControlError, match='not writable'):
+                c.configure('model', 'work-model', cid)
+        assert (config.read_bytes(), transcript.read_bytes()) == before
+        assert c.state()['connection'] == 'current'
+        run(c, 'second')
+        assert len(source.requests) == 2 and not work.requests and not other.requests
+        assert 'first' in sent_text(source.requests[-1])
+    finally:
+        c.closed = True
+        other.close()

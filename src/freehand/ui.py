@@ -3460,8 +3460,7 @@ class Interactive:
             changes, removed = connections.session_route(cid, model, self.cwd, effort)
             with self.agent._session_lock():
                 converted = connections.move_session(self.agent, changes, removed)
-                connections.write_session_route(self.dir / "config.json", changes, removed)
-        except (SessionBusy, ValueError) as exc:
+        except (SessionBusy, ValueError, OSError) as exc:
             self.say(str(exc), "err")
             return
         self.model_cache.clear()

@@ -762,15 +762,14 @@ class Controller:
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
+            # A failed journal read must leave this controller idle and the workflow queue untouched.
+            if isinstance(text, str):
+                number = self.asked_count()
             workflow.sync_read_only(self)
             if self.workflow_stage == "queued":
                 workflow.queue_reply(self, pending=True)
             self.invalidate_suggestion()
-            # Automated turns reuse the desktop controller but have no one waiting to answer.
-            handler = self.questions if self.interactive_questions and not unattended else None
-            if self.agent.user_input is not handler:
-                self.agent.user_input = handler
-                self.agent.load_prompt()
+            self._set_interactive(not unattended)
             self.agent.reset_cancel()
             self.stopping = False
             self.flow_handoff = flow_handoff
@@ -778,7 +777,7 @@ class Controller:
             self.busy = True
             self.asked_at = time.time()
         if isinstance(text, str):
-            event = {"type": "user", **_shown(text), "images": len(images or []), "n": self.asked_count()}
+            event = {"type": "user", **_shown(text), "images": len(images or []), "n": number}
             if queue_id:
                 event["queue_id"] = queue_id
                 event["pics"] = [p["image_url"] for _, data in images or [] if (p := image_part(data))]
@@ -786,6 +785,12 @@ class Controller:
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
+
+    def _set_interactive(self, interactive: bool) -> None:
+        handler = self.questions if self.interactive_questions and interactive else None
+        if self.agent.user_input is not handler:
+            self.agent.user_input = handler
+            self.agent.load_prompt()
 
     def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
         """Delivery and withdrawal must not consume an identical message queued in the other mode."""
@@ -914,6 +919,8 @@ class Controller:
                                         break
                             branch_problem = str(exc)
                             break
+                        # A manually queued follow-up does not inherit an automatic task's unattended mode.
+                        self._set_interactive(True)
                         entry = self.forget_waiting(message, mode)
                         effort = entry.get("reasoning_effort") if entry else None
                         if changed:
@@ -964,6 +971,9 @@ class Controller:
         if (model, connection) == (cfg.get("model"), here):
             return None
         try:
+            # Commit a window edit against the displayed model before borrowing a queued route.
+            if "session_window" in self.pending:
+                self.configure("session_window", self.pending.pop("session_window"), between_turns=True)
             self.configure("model", model, connection, between_turns=True, session_only=True)
         except ControlError as exc:
             self.apply_pending()                         # the message comes back; the chat keeps its own choice
@@ -1080,6 +1090,14 @@ class Controller:
         session.apply_conversation_settings(self.agent)
         resuming = isinstance(text, Resume)
         asked = text if isinstance(text, str) else "Try again"
+        # Extensions can fail to read user data. Do not publish a phantom turn or consume first-turn
+        # context when even preparing the request failed.
+        try:
+            suffix = turn_prompt.suffix(self, command=_shown(asked).get("command", {}))
+        except (OSError, ValueError, ControlError) as exc:
+            self.flow_handoff = None
+            self.emit({"type": "turn_end", "status": "error", "summary": str(exc)})
+            return False
         at, sent = len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
@@ -1166,8 +1184,7 @@ class Controller:
         base_prompt = self.agent.prompt
         status = ""
         try:
-            command = _shown(asked).get("command", {})
-            self.agent.prompt = base_prompt + turn_prompt.suffix(self, command=command)
+            self.agent.prompt = base_prompt + suffix
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
@@ -1760,10 +1777,10 @@ class Controller:
             changes, removed = connections.session_route(
                 connection, model, Path(self.agent.cfg.get("workdir") or self.cwd),
                 self.agent.cfg.get("reasoning_effort"))
-            connections.move_session(self.agent, changes, removed)
-        except (WorkbenchError, ValueError) as exc:
+            with self.lock, self.session_lock():
+                connections.move_session(self.agent, changes, removed)
+        except (WorkbenchError, ValueError, OSError) as exc:
             raise ControlError(str(exc)) from None
-        connections.write_session_route(self.dir / "config.json", changes, removed)
         self.mine()                                  # the move is journaled
 
     def configure(self, key: str, value: Any, connection: Any = None, *,
