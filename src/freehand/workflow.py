@@ -248,6 +248,12 @@ def reservation(key, *, shared=False):
 
 
 @dataclass
+class FlowProblem:
+    message: str
+    source: str
+
+
+@dataclass
 class ActiveFlow:
     worktree: Path
     sid: str | None = None  # The worktree stays in use while waiting for the queue head.
@@ -260,7 +266,8 @@ class Workflow:
         self.lock = threading.RLock()
         self.active: dict[str, ActiveFlow] = {}
         self.pending = set()
-        self.problems = {}  # A scheduling error must remain visible even if writing the tree failed.
+        # A scheduling error must remain visible even if writing the tree failed.
+        self.problems: dict[str, FlowProblem] = {}
         self.listeners = set()
 
     @contextmanager
@@ -377,8 +384,9 @@ class Workflow:
                 if node['project'] != path or 'flow' not in node:
                     continue
                 active = fid in self.active or self.uses_worktree(Path(node['flow']['worktree']))
+                problem = self.problems.get(fid)
                 flow = dict(id=fid, title=node['title'], **node['flow'], active=active,
-                            problem=self.problems.get(fid), archived=[])
+                            problem=problem.message if problem else None, archived=[])
                 flow.pop('last_execution', None)
                 try:
                     rows = self.rows(tree, fid)
@@ -434,14 +442,20 @@ class Workflow:
             with self.lock:
                 self.listeners.discard(inbox)
 
+    def notify_watchers(self, path):
+        with self.lock:
+            for inbox in self.listeners:
+                inbox.put(path)
+
     def notify(self, path, tree=None, client=None):
-        for inbox in self.listeners:
-            inbox.put(path)
-        # Idle boards have no flow stream. Relay explicit changes over open project conversations instead.
-        if tree is not None:
-            for sid, c in list(self.hub.controllers.items()):
-                if c.listeners and session.project_path(tree.nodes.get(sid, {})) == path:
-                    c.emit({'type': 'workflow_changed', 'project': path, 'client': client})
+        self.notify_watchers(path)
+        # Idle boards use open conversations. Unsent drafts are not necessarily in the tree.
+        for sid, c in list(self.hub.controllers.items()):
+            if not c.listeners:
+                continue
+            info = (tree and tree.nodes.get(sid)) or workbench.read_json(c.dir / 'session.json')
+            if session.project_path(info) == path:
+                c.emit({'type': 'workflow_changed', 'project': path, 'client': client})
 
     def write_task(self, c, state):
         # A manual turn must not delay persisting a queue entry or edit.
@@ -458,7 +472,7 @@ class Workflow:
             self.write_task(c, state)
             self.notify_stage(c)
 
-    def restore(self, source, target, state):
+    def restore(self, source, target, state, client=None):
         metadata, config = source / 'session.json', source / 'config.json'
         info, cfg = workbench.read_json(metadata), workbench.read_json(config)
         require(info.get('cwd') and info['cwd'] == cfg.get('workdir'), checkout_draft.STALE, 409)
@@ -484,9 +498,9 @@ class Workflow:
             session._atomic_write_json(metadata, info)
             shutil.move(str(source), str(target))
             undo.pop_all()
-        self.notify(session.project_path(info))
+        self.notify(session.project_path(info), client=client)
 
-    def archive(self, c, on):
+    def archive(self, c, on, client=None):
         def save_task(state):
             # Locking input also pauses any scheduled wake, so reject busy turns before changing the mode.
             if on:
@@ -494,10 +508,11 @@ class Workflow:
             c.configure('input_locked' if on else 'read_only', True)
             self.save(c, state)
 
-        with self.lock, self.modifying(conversation_tree.task_flow(c.dir.name)['id']), c.lock:
-            info = session.info(c.dir, with_title=False)
-            set_archived(info, on, save_task=save_task)
-            self.notify(session.project_path(info))
+        with self.lock, self.modifying(conversation_tree.task_flow(c.dir.name)['id']):
+            with c.lock:
+                info = session.info(c.dir, with_title=False)
+                set_archived(info, on, save_task=save_task)
+            self.notify(session.project_path(info), client=client)
 
     def sync_mode(self, c):
         self.pending.discard(c)
@@ -522,10 +537,12 @@ class Workflow:
     def notify_inputs(self, fid, children, flow):
         held = flow['held']
         running = not held and fid in self.active
+        problem = self.problems.get(fid)
+        conflict = bool(held and fid in self.active and problem and problem.source == 'conflict')
         # Ordinary conversations in this checkout can have the same Git panel open.
         for c in list(self.hub.controllers.values()):
             if c.listeners and Path(c.agent.cfg.get('workdir') or c.cwd).is_relative_to(flow['worktree']):
-                c.emit({'type': 'workflow_checkout', 'root': flow['worktree'], 'active': running})
+                c.emit(dict(type='workflow_checkout', root=flow['worktree'], active=running, conflict=conflict))
         for sid in children:
             c = self.hub.controllers.get(sid)
             if not c or not c.listeners:
@@ -676,13 +693,14 @@ class Workflow:
                     f"{row['title'] or sid}", 409)
             return
         # The checkout is reserved across both checks. Do not hold the controller during repository queries.
+        unresolved = False
         try:
             conversation_branch.check_send(c, flow=flow)
             unresolved = hgflow.unresolved(c.cwd) if flow['vcs'] == 'hg' else conflicts.unresolved(c.cwd)
             require(not unresolved,
                     'Unresolved merge conflicts. 请先解决当前工作树中的合并冲突，再继续工作流。', 409)
         except Exception as exc:
-            self.fail(path, fid, exc)
+            self.fail(path, fid, exc, source='conflict' if unresolved else 'checkout')
             raise
         with c.lock:
             require(not c.stopping, 'Wait for the turn to stop. 请等待当前回合停止后再继续。', 409)
@@ -751,7 +769,7 @@ class Workflow:
         fid = tree.parents.get(sid)
         require(fid in self.active and self.active[fid].sid == sid, STALE, 409)
         self.settle(tree, fid, sid)
-        self.notify(tree.empty_nodes[fid]['project'])
+        self.notify_watchers(tree.empty_nodes[fid]['project'])
 
     def on_idle(self, c, info):
         """Recheck the current task and head, not the queue as it was when the turn started."""
@@ -777,7 +795,7 @@ class Workflow:
                     c.emit({'type': 'workflow_queue', 'locked': input_locked(c)})
                     changed = True
                 if changed:
-                    self.notify(path)
+                    self.notify_watchers(path)
             except Exception as exc:
                 if fid in self.active:
                     self.fail(path, fid, exc)
@@ -796,29 +814,30 @@ class Workflow:
             if run.sid and tree.empty_nodes.get(fid, {}).get('project') == path:
                 try:
                     if self.settle(tree, fid, run.sid) is not None:
-                        self.notify(path)
+                        self.notify_watchers(path)
                 except Exception as exc:
                     self.fail(path, fid, exc)
 
-    def fail(self, path, fid, exc, *, order=None):
+    def fail(self, path, fid, exc, *, order=None, source='dispatch'):
         run = self.active.get(fid)
-        self.problems[fid] = str(exc) or type(exc).__name__
+        problem = FlowProblem(str(exc) or type(exc).__name__, source)
+        self.problems[fid] = problem
         try:
             self.update_flow(path, fid, held=True, order=order)
         except Exception as error:
-            self.problems[fid] += f'\n{error}'
+            problem.message += f'\n{error}'
         if run and run.sid:
             try:
                 c = self.hub.controller(run.sid)
                 state = load_task(c.dir)
                 if state and state['stage'] == 'running':
                     state.pop('started_at', None)
-                    state.update(stage='stopped', stop=dict(reason='failed', detail=self.problems[fid]))
+                    state.update(stage='stopped', stop=dict(reason='failed', detail=problem.message))
                     self.save(c, state)
             except Exception as error:
-                self.problems[fid] += f'\n{error}'
+                problem.message += f'\n{error}'
         self.release(fid)
-        self.notify(path)
+        self.notify_watchers(path)
 
     def task_action(self, tree, fid, action, data):
         sid = data.get('id')
@@ -929,7 +948,9 @@ class Workflow:
         if action == 'add':
             require(session.trust(root) is True, 'Trust this project first. 请先信任该项目。', 409)
             with self.hub.workbench.lock:
-                return add(root, data)
+                result = add(root, data)
+            self.notify(path, client=data.get('client'))
+            return result
         fid = data.get('flow')
         with self.lock, self.modifying(None if action in ('memory', 'preview') else fid) as locks:
             tree = self.layout()
@@ -948,11 +969,18 @@ class Workflow:
                     if action == 'switch-options':
                         return {'worktrees': workflow_checkout.available(tree, fid, choices)}
                     workflow_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
+                    problem = self.problems.get(fid)
+                    if problem and problem.source in ('checkout', 'conflict'):
+                        del self.problems[fid]
+                        result['cleared_checkout_problem'] = True
             elif action == 'delete':
                 self.delete_flow(tree, fid, path, flow, data.get('confirmation'))
             elif action in ('start', 'pause'):
                 self.control(tree, fid, action, locks, data.get('client'))
             else:
                 self.task_action(tree, fid, action, data)
-            self.notify(path, tree if action != 'edit' else None, data.get('client'))
+            if action == 'edit':
+                self.notify_watchers(path)
+            else:
+                self.notify(path, tree, data.get('client'))
             return result

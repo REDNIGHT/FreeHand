@@ -383,8 +383,9 @@ function recordDiag(where, detail) {
   if (view.diag.length > 30) view.diag.shift();
 }
 
-function notice(text, { copyDiag = false } = {}) {
+function notice(text, { copyDiag = false, key } = {}) {
   const box = $("notice");
+  box.noticeKey = key;
   box.replaceChildren();
   if (!text) { box.hidden = true; return; }
   // Project pages have no visible composer to host the notice.
@@ -419,7 +420,7 @@ const guard = (fn, scoped = false) => async (...args) => {
   } catch (err) {
     recordDiag("ui", err?.stack || err?.message || err);
     if (!scoped || load === sessionLoad) {
-      notice(err?.message || "Something went wrong.", { copyDiag: !(err && err.code) });
+      notice(err?.message || "Something went wrong.", { copyDiag: !(err && err.code), key: err?.noticeKey });
     }
     return undefined;
   }
@@ -2420,6 +2421,7 @@ function showEvent(ev) {
     case "deleted":                                   // in another tab or window
       if (deleting.has(view.session)) break;
       toast("this session was deleted (moved to Freehand's trash folder)");
+      if (view.state?.workflow_stage) guard(freehandWorkflow.tasksChanged)({ project: view.state.project });
       clearSession();
       pollOverview(true);
       break;
@@ -2506,7 +2508,7 @@ function showEvent(ev) {
       }
       break;
     case "workflow_checkout":
-      window.freehandPanels.workflowCheckout(ev.root, ev.active);
+      window.freehandPanels.workflowCheckout(ev.root, ev.active, ev.conflict && !view.replaying);
       break;
     case "workflow_changed":
       if (!view.replaying) guard(window.freehandWorkflow.tasksChanged)(ev);
@@ -5242,7 +5244,7 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
 }
 
 const flagSession = guard(async (id, name, on, undone = false) => {
-  const data = await api(`/api/sessions/${id}/flag`, { name, on });
+  const data = await api(`/api/sessions/${id}/flag`, { name, on, client: freehandWorkflow.client });
   if (id === view.session) setState(data.state);
   await loadOverview();
   if (name === "archived" && data.state.workflow_stage) await window.freehandWorkflow.tasksChanged(data.state);
@@ -5254,8 +5256,9 @@ const flagSession = guard(async (id, name, on, undone = false) => {
 });
 
 async function saveSessionTitle(id, title) {
-  const { state } = await api(`/api/sessions/${id}/title`, { title });
+  const { state } = await api(`/api/sessions/${id}/title`, { title, client: freehandWorkflow.client });
   if (id === view.session) setState(state);
+  if (state.workflow_stage) await freehandWorkflow.tasksChanged(state);
   // A body match may stay in the list. A second edit must not offer the old name while search refreshes.
   const hit = view.found?.hits.find(s => s.id === id);
   if (hit) Object.assign(hit, { title: state.title, quoted_title: false });
@@ -5275,18 +5278,21 @@ const deleteSession = guard(async (id, title) => {
       + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
   if (!choice) return;
   deleting.add(id);                                  // Only this removal is our own, not another after Undo.
+  const client = freehandWorkflow.client;
+  let removed;
   try {
-    if (choice.confirmation) {
-      await api(`/api/sessions/${id}/tree-delete`, { confirmation: choice.confirmation });
-    } else await api(`/api/sessions/${id}/delete`, {});
+    const action = choice.confirmation ? "tree-delete" : "delete";
+    removed = await api(`/api/sessions/${id}/${action}`, { confirmation: choice.confirmation, client });
   } finally { deleting.delete(id); }
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
   await loadOverview();
+  if (removed.flow_project) await freehandWorkflow.tasksChanged({ project: removed.flow_project });
   if (choice.confirmation) return toast("conversation moved to trash and worktree removed");
   toast("moved to the trash", ["Undo", guard(async () => {
-    const back = await api("/api/workbench/restore", { session: null, id });
+    const back = await api("/api/workbench/restore", { session: null, id, client });
     await loadOverview();
+    if (removed.flow_project) await freehandWorkflow.tasksChanged({ project: removed.flow_project });
     if (wasOpen && !view.session) await openSession(back.id);
     toast("restored");
   })]);

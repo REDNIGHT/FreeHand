@@ -7,12 +7,13 @@ import pytest
 from browser_ui import click, key, review_screenshots
 from fakes import say
 from freehand import session
-from test_workflow import board as fixture, delayed_idle as delay_fixture
+from test_workflow import board as fixture, delayed_idle as delay_fixture, hg_repo as hg_fixture
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
 from test_workbench import create
 
 board = fixture
+hg_repo = hg_fixture
 delayed_idle = delay_fixture
 chrome_page = browser
 
@@ -703,6 +704,33 @@ def test_pause_before_idle_notification_continues_with_next_task(board, chrome_p
     assert not flow['active'] and not flow['held'] and not page.exceptions
 
 
+def test_workflow_retry_clears_only_its_own_notice(board, chrome_page):
+    page = chrome_page
+    sid = board.create()
+    board.queue(sid)
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    show(board, page)
+    busy = board.client.hub.controller(sid)
+    busy.busy = True
+    try:
+        click(page, '.wf-control')
+        page.wait_for("$('notice').textContent.includes('正忙')")
+    finally:
+        busy.busy = False
+    assert not board.fake.requests
+    click(page, f'.wf-controls:has([data-flow="{other}"]) .wf-control')
+    page.wait_for("document.querySelectorAll('.wf-control:enabled').length === 2")
+    assert page.eval("$('notice').textContent.includes('正忙')")
+    click(page, '.wf-control')
+    page.wait_for("!!document.querySelector('.wf-dot.done')")
+    assert page.eval("$('notice').hidden")
+    page.eval("notice('其他操作的提示')")
+    click(page, '.wf-control')
+    page.wait_for("!document.querySelector('.wf-control').disabled")
+    assert page.eval("$('notice').textContent === '其他操作的提示'")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
 def test_busy_flow_task_keeps_draft_instead_of_steering_or_queuing(board, chrome_page):
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -1114,6 +1142,57 @@ def test_idle_board_follows_another_window_and_background_manager(board, chrome_
     page.wait_for(f'document.querySelector(`.wf-dot.queued[data-id="{task}"]`)?.title === "调整高亮颜色"')
     assert page.eval(f"view.session === '{sid}' && input.value === '保留此草稿'")
     assert not board.fake.requests and not page.exceptions
+
+
+def test_other_window_archives_and_restores_without_losing_draft(board, chrome_page):
+    page = chrome_page
+    sid = board.create()
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{sid}' && !!view.state?.workflow_stage")
+    page.eval("setInput('保留未发送的草稿')")
+    board.client.hub.flag(sid, 'archived', True)
+    page.wait_for("view.state.archived && document.querySelector('.wf-archive').title.endsWith('1')", timeout=4)
+    assert page.eval("!document.querySelector('.wf-dot.prep') && input.disabled")
+    click(page, '.wf-archive')
+    page.wait_for("!!document.querySelector('.wf-dot.archive')")
+    board.client.hub.flag(sid, 'archived', False)
+    page.wait_for("!view.state.archived && !document.querySelector('.wf-dot.archive')", timeout=4)
+    click(page, '.wf-archive')
+    page.wait_for(f"document.querySelector('.wf-dot.prep')?.dataset.id === '{sid}'")
+    assert page.eval("!input.disabled && input.value === '保留未发送的草稿'")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_idle_board_follows_peer_rename_delete_and_trash_restore(board, chrome_page):
+    page = chrome_page
+    sid = board.create()
+    current = show(board, page)
+    task = f'document.querySelector(`.wf-dot[data-id="{sid}"]`)'
+    assert board.client.request(f'/api/sessions/{sid}/title', {'title': '确认新标题'})[0] == 200
+    page.wait_for(f"{task}?.title === '确认新标题'", timeout=4)
+    assert board.client.request(f'/api/sessions/{sid}/delete', {})[0] == 200
+    page.wait_for(f'!{task}', timeout=4)
+    assert board.client.request('/api/workbench/restore', {'id': sid})[0] == 200
+    page.wait_for(f"{task}?.classList.contains('prep')", timeout=4)
+    assert page.eval(f"view.session === '{current}'") and not page.exceptions
+
+
+@pytest.mark.parametrize('running', [False, True])
+def test_other_window_adds_and_removes_flow(board, chrome_page, delayed_idle, running):
+    page = chrome_page
+    if running:
+        board.queue(board.create())
+        board.post('start')
+    show(board, page)
+    other = board.post('add', directory='extra', branch='extra', **board.source)['id']
+    lane = f'document.querySelector(`.wf-lane[data-flow="{other}"]`)'
+    page.wait_for(f'!!{lane}', timeout=4)
+    board.post('delete', flow=other)
+    page.wait_for(f'!{lane}', timeout=4)
+    if running:
+        delayed_idle()
+    assert not page.exceptions
 
 
 def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, chrome_page):
@@ -1744,6 +1823,40 @@ def test_flow_git_panel_locks_only_checkout_writes(board, chrome_page, delayed_i
     delayed_idle()
     page.wait_for("!!document.querySelector('.ref-merge:enabled')", timeout=4)
     assert not page.exceptions
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_conflict_stop_refreshes_open_checkout_without_losing_draft(board, chrome_page, delayed_idle):
+    from repl_driver import wait_until
+    from test_vcs_review import git_conflict, hg_conflict
+
+    page = chrome_page
+    a, b, other = (board.create() for _ in range(3))
+    board.queue(a)
+    board.queue(b)
+    root = board.client.hub.cwd
+    is_git = board.state()['vcs'] == 'git'
+    (root / 'note.md').write_text('local')
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{other}"]')
+    page.wait_for(f"view.session === '{other}'")
+    page.eval('freehandWorkbench.open("git")')
+    page.wait_for("document.querySelector('.git-files')?.innerText.includes('note.md')")
+    if is_git:
+        click(page, '.git-files input')
+    page.eval("document.querySelector('.git-content input:not([type=checkbox])').value = '保留提交说明'")
+    board.post('start')
+    wait_until(lambda: not board.client.hub.controller(a).busy)
+    page.wait_for("!!document.querySelector('.workflow-locked')")
+    (git_conflict if is_git else hg_conflict)(root)
+    delayed_idle()
+    page.wait_for("!!document.querySelector('.wf-control.held') && !document.querySelector('.workflow-locked')")
+    marker = 'UU' if is_git else 'code'
+    page.wait_for(f"document.querySelector('.git-files')?.innerText.includes('{marker}')", timeout=6)
+    assert page.eval("document.querySelector('.git-content input:not([type=checkbox])').value === '保留提交说明'")
+    if is_git:
+        assert page.eval("document.querySelector('.git-files input:checked')?.ariaLabel === 'Select note.md'")
+    assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1 and not page.exceptions
 
 
 def test_git_merge_confirmation_rechecks_active_flow(board, chrome_page, delayed_idle):

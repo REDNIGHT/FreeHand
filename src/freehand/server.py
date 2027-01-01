@@ -589,12 +589,12 @@ class Hub:
                 "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
 
-    def flag(self, sid: str, name: str, on: bool) -> None:
+    def flag(self, sid: str, name: str, on: bool, client: str | None = None) -> None:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
         its session.json, as its title is."""
         c = self.controller(sid)
         if name == "archived" and c.workflow_stage:
-            self.workflow.archive(c, on)
+            self.workflow.archive(c, on, client)
         else:
             if name == "archived" and on:
                 self.scheduler.revoke(sid)
@@ -1851,8 +1851,15 @@ class Handler(BaseHTTPRequestHandler):
                     return bot_panel.operate(c, data, hub)
                 except (ValueError, OSError) as exc:
                     raise ApiError(409, str(exc)) from None
-            if action == "tree-delete":
-                tree_delete.remove(hub, c, data.get("confirmation"))
+            if action in ("delete", "tree-delete"):
+                project = session.project_path(session._header(c.dir)) if c.workflow_stage else None
+                if action == "tree-delete":
+                    tree_delete.remove(hub, c, data.get("confirmation"))
+                else:
+                    hub.remove(parts[2])
+                if project:
+                    hub.workflow.notify(project, client=data.get("client"))
+                    return {"ok": True, "flow_project": project}
                 return {"ok": True}
             if action == "file-action":
                 action = str(data.get("action", ""))
@@ -1982,13 +1989,10 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(data.get("name"))
                 if name not in ("pinned", "archived"):
                     raise ApiError(400, "A session is pinned or archived.")
-                hub.flag(parts[2], name, bool(data.get("on")))
+                hub.flag(parts[2], name, bool(data.get("on")), data.get("client"))
                 return {"state": c.state()}
             if action == "branch":
                 return {"id": c.branch(int(data.get("n", -1))).name}
-            if action == "delete":
-                hub.remove(parts[2])
-                return {"ok": True}
             if action == "interrupt":
                 c.interrupt()
                 return {"ok": True}
@@ -2028,8 +2032,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {"state": c.state()}
             if action == "title":
                 session.set_title(c.dir, _session_title(data.get("title")))
-                c.emit({"type": "title", "title": c.state().get("title") or ""})   # the other tabs
-                return {"state": c.state()}
+                state = c.state()
+                c.emit({"type": "title", "title": state.get("title") or ""})   # the other tabs
+                if c.workflow_stage:
+                    hub.workflow.notify(state["project"], client=data.get("client"))
+                return {"state": state}
         raise ApiError(404, "Not found.")
 
 

@@ -1052,7 +1052,7 @@ class Workbench:
             from freehand import workflow
             task = workflow.load_task(source)
             if task:
-                self.hub.workflow.restore(source, target, task)
+                self.hub.workflow.restore(source, target, task, data.get("client"))
             else:
                 cwd = Path(read_json(source / "config.json").get("workdir") or source)
                 with checkout_guard.binding(cwd, restore=True):
