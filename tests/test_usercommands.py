@@ -66,7 +66,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "init": ("保留人工", "模块", "工作目录", "不编造", "临时任务", "凭据"),
         "skill-create": ("创建或改进", "当前对话", "草稿", "不写文件", "不覆盖同名技能", "SKILL.md",
                          "`name`", "`description`", "disable-model-invocation: true", "相对路径", "反例",
-                         "不授权执行", "未验证事项"),
+                         "不授权执行", "未验证事项", "已有技能", "失败教训", "判断依据", "一次性授权",
+                         "AGENTS.md", "40 个字符", ".agents/skills/", ".freehand/skills/", "个人技能",
+                         "自定义命令", "手动调用", "不代替授权", "只需 `SKILL.md`", f"{session.own_command()} skills",
+                         "实际指向", "模型可见性", "无技能", "旧版"),
         "simple-design": ("只读调查", "不修改文件", "不创建任务", "不派发", "方案确认不代表授权执行",
                           "用户目标", "未经确认的假设", "可验证的验收标准", "可复用能力", "假想需求",
                           "去掉这项设计", "简单方案为什么不可行", "数据完整性", "部分失败", "低成本的验证方式",
@@ -160,6 +163,20 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         assert "description:" not in body and "$ARGUMENTS" not in body
         assert usercommands.expand(tmp_path, f"/{name}") == body
         assert usercommands.expand(tmp_path, f"/{name} 只看导出功能") == f"{body}\n\n只看导出功能"
+
+
+def test_local_skill_discovery_does_not_guarantee_a_slash_command(tmp_path, isolated_home):
+    limit = "a" * 40
+    longer = limit + "b"
+    root = tmp_path / ".agents" / "skills"
+    for name in (limit, longer):
+        (root / name).mkdir(parents=True)
+        (root / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: example\n---\nCheck the report.")
+
+    assert {s["name"] for s in session.skills(tmp_path)} == {limit, longer}
+    expanded = usercommands.expand_message(tmp_path, f"/{limit} draft", True, (), None)
+    assert str(root / limit / "SKILL.md") in expanded and expanded.endswith("draft")
+    assert usercommands.expand_message(tmp_path, f"/{longer} draft", True, (), None) == f"/{longer} draft"
 
 
 def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):
