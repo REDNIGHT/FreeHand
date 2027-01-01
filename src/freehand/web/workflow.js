@@ -683,6 +683,31 @@ window.freehandWorkflow = (() => {
     guard(taskPanel)(body, sid, true);
   }
   addEventListener('freehand-state', syncComposer);
+  // A task owns auto-commit; the same flow switch can appear in either drawer.
+  const optionWrites = new Map();
+  let optionRevision = 0;
+  function showOption(owner, target) {
+    const {control, data, key} = target;
+    const pending = optionWrites.get(owner);
+    // Refreshes and drawer switches can replace both the control and the displayed snapshot.
+    if (pending) pending.target = target;
+    control.setAttribute('aria-checked', String(pending?.enabled ?? (data[key] === true)));
+    control.disabled = !!pending || data.stage === 'running';
+  }
+  async function saveOption(owner, target, enabled, write) {
+    const pending = {enabled, target};
+    optionWrites.set(owner, pending);
+    showOption(owner, target);
+    try {
+      await write(enabled);
+      const {data, key} = pending.target;
+      data[key] = enabled;
+      optionRevision++;
+    } finally {
+      optionWrites.delete(owner);
+      showOption(owner, pending.target);
+    }
+  }
   async function setFlowWorktree(project, flow, enabled) {
     await act('ai-worktree', {flow, enabled}, project);
     const lane = path === project && lanes.find(item => item.id === flow);
@@ -711,9 +736,11 @@ window.freehandWorkflow = (() => {
     }
     const field = (key, value, cls = '') => fields.append(el('dt', '', key), el('dd', 'raw ' + cls, value));
     async function update() {
-      const ticket = ++seq, version = edit.version;
+      const ticket = ++seq, version = edit.version, revision = optionRevision;
       const next = await api(`/api/sessions/${sid}/flow`);
       if (ticket !== seq || !body.isConnected || view.session !== sid) return;
+      // A response started before the save can still carry a new stage or queue position.
+      if (!inline && revision !== optionRevision) return update();
       data = next;
       text.readOnly = data.stage === 'pinned';
       if (!edit.dirty && !edit.saving && edit.version === version && edit.saved !== data.run) {
@@ -740,25 +767,17 @@ window.freehandWorkflow = (() => {
       body.toggleAttribute('data-pinned', text.readOnly);
       if (text.readOnly) field(tr('Purpose'), tr('Manual chat only; not queued.'));
       else {
-        option(commit, 'auto_commit', tr('AI auto-commit'), enabled =>
+        option(commit, sid, 'auto_commit', tr('AI auto-commit'), enabled =>
           act('edit', {id: sid, flow: data.flow, auto_commit: enabled}, project));
-        option(worktree, 'aiWorktree', tr('AI development in a separate worktree'), enabled =>
+        option(worktree, data.flow, 'aiWorktree', tr('AI development in a separate worktree'), enabled =>
           setFlowWorktree(project, data.flow, enabled));
         worktree.title = tr('Applies to all tasks in this flow.');
       }
     }
-    function option(row, key, name, saveValue) {
-      const control = toggle(data[key], guard(async enabled => {
-        control.disabled = true;
-        try {
-          await saveValue(enabled);
-          data[key] = enabled;
-        } finally {
-          control.setAttribute('aria-checked', String(data[key]));
-          control.disabled = data.stage === 'running';
-        }
-      }), name);
-      control.disabled = data.stage === 'running';
+    function option(row, owner, key, name, saveValue) {
+      const control = toggle(data[key], guard(enabled => saveOption(owner, target, enabled, saveValue)), name);
+      const target = {control, data, key};
+      showOption(owner, target);
       row.replaceChildren(el('span', '', name), control);
     }
     async function save() {
@@ -810,7 +829,8 @@ window.freehandWorkflow = (() => {
     field(tr('Mainline'), main?.branch);
     if (f.problem) field(tr('Flow stopped'), f.problem);
     body.replaceChildren(el('h2', 'raw', f.title), details);
-    if (!detail.toggle.disabled) detail.toggle.setAttribute('aria-checked', String(f.aiWorktree === true));
+    detail.option = {control: detail.toggle, data: f, key: 'aiWorktree'};
+    showOption(f.id, detail.option);
   }
   async function info(project, id, all) {
     // Board updates replace only the summary, not an active memory editor.
@@ -832,11 +852,7 @@ window.freehandWorkflow = (() => {
       describe(body, f, data);
       toggle.onclick = guard(async () => {
         const enabled = toggle.getAttribute('aria-checked') !== 'true';
-        toggle.disabled = true;
-        try {
-          await setFlowWorktree(project, id, enabled);
-          toggle.setAttribute('aria-checked', String(enabled));
-        } finally { toggle.disabled = false; }
+        await saveOption(id, detail.option, enabled, value => setFlowWorktree(project, id, value));
       });
       panel.append(section);
       await freehandBotPanel.flush(id);
