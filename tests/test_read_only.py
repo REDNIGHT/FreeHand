@@ -100,6 +100,25 @@ def test_busy_turn_rejects_a_switch_and_existing_hooks_still_apply(client, monke
     assert c.agent.pre_bash_hook('rm file') == read_only.BLOCKED
 
 
+def test_web_queue_checks_the_input_lock_once_at_delivery(client, monkeypatch):
+    c = client.hub.controller(wb.create(client))
+    monkeypatch.setattr(c, 'busy', True)
+    checked = []
+    check = c.check_input
+
+    def count():
+        checked.append(True)
+        check()
+
+    monkeypatch.setattr(c, 'check_input', count)
+    at = f'/api/sessions/{c.dir.name}/message'
+    assert client.request(at, {'text': 'one', 'mode': 'queue'})[0] == 200
+    assert len(checked) == 1
+    c.agent.cfg['input_locked'] = True
+    assert client.request(at, {'text': 'two', 'mode': 'queue'})[0] == 409
+    assert c.state()['queued'] == ['one']
+
+
 def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     sid = wb.create(client)
     at = f'/api/sessions/{sid}'

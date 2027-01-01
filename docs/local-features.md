@@ -188,7 +188,7 @@
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏开关即时保存，数值回车或失焦仅保存到当前对话；设置页可改全局默认值 |
 | F062 滑块 | `web/session-info.*`、`web/app.js`、`server.py` | 模型面板按百分比设阈值；窗口未知时填固定 Token 数，支持新对话预设 |
 | F062 窗口 | `extensions/context_limits.py`、`web/session-info.*` | 按会话、连接和模型保存手填窗口；清空恢复自动识别，重开只在内存补缺 |
-| F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 全局默认 80%，对话只保存 Token 阈值；百分比按当前窗口显示 |
+| F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 默认 80%；按字段合并，保存 Token 阈值，百分比按当前窗口显示 |
 | F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py` | 每库独立缓存，按需补全；项目与 Bot 记忆只解析显式引用 |
 | F064 | `server.py`、`session.py`、`session_search.py`、`workflow.py` | 按项目过滤摘要和搜索预热，保留排序 |
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/workflow.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
@@ -796,7 +796,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F061 动图 | `test_web_animation.py` |
 | F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py`、`test_session_search.py` |
 | F062 窗口 | `test_context_window.py`、`test_session_connection_move.py`、`test_web_session_info.py` |
-| F062 压缩 | `test_web_workbench.py`、`test_workbench.py`、`test_web_session_info.py` |
+| F062 压缩 | `test_web_workbench.py`、`test_workbench.py`、`test_web_session_info.py`、`test_context_window.py` |
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |
 | F064 | `test_server.py`、`test_web_project_panel.py`、`test_workflow.py` |
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |

@@ -1835,6 +1835,15 @@ class Controller:
             raise ControlError(str(exc)) from None
         self.mine()                                  # the move is journaled
 
+    def edit_compaction(self, changes: Any, threshold_model: str | None) -> None:
+        # Another window can edit the same budget while a model switch waits for the next turn.
+        with self.lock:
+            try:
+                value = compaction_settings.edit(self.agent.cfg, self.pending, changes, threshold_model)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
+            self.configure("session_compaction", value)
+
     def configure(self, key: str, value: Any, connection: Any = None, *,
                   between_turns: bool = False, session_only: bool = False) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
