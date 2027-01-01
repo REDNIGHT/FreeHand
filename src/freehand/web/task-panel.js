@@ -369,7 +369,8 @@
       location.title = `${tr("Checkout")} · ${baseName(cwd)}\n${joinPath(cwd, ".tasks/")}`;
       const storage = row(el("span", "", tr("Task data")), location,
         button("folderOpen", tr("Open"), () => request("open")));
-      const folder = field(tr("Sources"), directories.join(";"));
+      const folderLabel = tr("Task folders");
+      const folder = field(folderLabel, directories.join(";"));
       folder.placeholder = tr("Relative paths separated by ;");
       const discover = button("skill", tr("Organize with AI"), () => send(), "tp-send ink");
       const sync = () => {
@@ -408,7 +409,7 @@
       });
       const top = el("div", "tp-folders");
       const reload = button("refresh", tr("Refresh"), refresh, "tp-refresh");
-      top.append(storage, row(el("span", "", tr("Sources")), folder, choose, discover, reload));
+      top.append(storage, row(el("span", "", folderLabel), folder, choose, discover, reload));
       body.replaceChildren(top);
       sync();
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));

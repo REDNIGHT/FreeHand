@@ -2400,7 +2400,7 @@ export default {
   "Skip if the conversation is busy": "Bỏ qua nếu cuộc trò chuyện đang bận",
   "Skip once, then pause.": "Bỏ qua một lần, rồi dừng lại.",
   "Sort": "Sắp xếp",
-  "Sources": "Nguồn",
+  "Task folders": "Thư mục tác vụ",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Bắt đầu một cuộc trò chuyện trước, sau đó bật chế độ Bot cho nó ở đây.",
   "Start a conversation to schedule a wake.": "Bắt đầu một cuộc trò chuyện để lên lịch một tin nhắn được lên lịch.",

@@ -2204,7 +2204,7 @@ export default {
   "Skip if the conversation is busy": "会話が処理中ならスキップ",
   "Skip once, then pause.": "一度スキップしてから一時停止します。",
   "Sort": "並べ替え",
-  "Sources": "参照元",
+  "Task folders": "タスクフォルダー",
   "Start a conversation first, then turn on Bot mode for it here.": "会話を開始してから、ここでボットモードを有効にしてください。",
   "Start a conversation to schedule a wake.": "スケジュールを設定するには会話を開始してください。",
   "Start a conversation to use tasks.": "課題を使って会話を始めます",

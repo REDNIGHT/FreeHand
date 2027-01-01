@@ -54,6 +54,9 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         update = update_command(key, status='in_progress', progress=60)
         open_task_panel(p, sid, client)
         assert p.eval("qp('.tp-location').textContent") == '.tasks/'
+        assert p.eval("qp('.tp-folders input').previousElementSibling.textContent") == '任务目录'
+        assert p.eval("qp('.tp-folders input').getAttribute('aria-label')") == '任务目录'
+        assert '请先选择任务目录' in p.eval("qp('.tp-send').title")
         assert p.eval("qp('input').value") == '' and p.eval("qp('.tp-send').disabled")
         (client.hub.cwd / 'plan').mkdir()
         p.eval("qp('input').value='plan';qp('.tp-folders .tp-row:last-child button').click()")

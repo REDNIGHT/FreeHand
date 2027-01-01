@@ -2210,7 +2210,7 @@ export default {
   "Skip if the conversation is busy": "대화가 진행 중이면 건너뛰기",
   "Skip once, then pause.": "한 번 건너뛰고 잠시 멈추세요.",
   "Sort": "정렬",
-  "Sources": "자료 폴더",
+  "Task folders": "작업 폴더",
   "Start a conversation first, then turn on Bot mode for it here.": "먼저 대화를 시작해서 여기서 보트 모드를 켜세요.",
   "Start a conversation to schedule a wake.": "대화 시작해서 예정된 메시지를 예약하세요.",
   "Start a conversation to use tasks.": "과제를 사용해서 대화를 시작하세요.",

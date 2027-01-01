@@ -2395,7 +2395,7 @@ export default {
   "Skip if the conversation is busy": "Sohbet meşgulse atla",
   "Skip once, then pause.": "Bir kez atlayın, sonra duraklatın.",
   "Sort": "Sırala",
-  "Sources": "Kaynaklar",
+  "Task folders": "Görev klasörleri",
   "Start a conversation first, then turn on Bot mode for it here.": "Önce bir sohbet başlat, sonra da bot modunu aç.",
   "Start a conversation to schedule a wake.": "Planlı bir mesajı planlamak için bir sohbet başlatın.",
   "Start a conversation to use tasks.": "Görevleri kullanmak için sohbet başlatın.",
