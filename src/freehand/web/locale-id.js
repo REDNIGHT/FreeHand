@@ -1754,6 +1754,7 @@ export default {
   "Code review": "Tinjauan kode",
   "Simple design": "Desain sederhana",
   "Code simplification": "Sederhanakan kode",
+  "Skill creation": "Buat keahlian",
   "Test-driven development": "Pengembangan berbasis pengujian",
   "Testing": "Pengujian",
   "Test review": "Tinjauan pengujian",

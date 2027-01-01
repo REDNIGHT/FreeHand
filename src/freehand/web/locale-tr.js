@@ -1740,6 +1740,7 @@ export default {
   "Code review": "Kod incelemesi",
   "Simple design": "Basit tasarım",
   "Code simplification": "Kodu sadeleştir",
+  "Skill creation": "Beceri oluşturma",
   "Test-driven development": "Test odaklı geliştirme",
   "Testing": "Test",
   "Test review": "Test incelemesi",
