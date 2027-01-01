@@ -2973,10 +2973,14 @@ function loadHistoryEdge(page, edge, searching = false) {
     }
     return { ...data, history: chunks.reverse().flat() };
   }
-  edge.pending = read().then((data) => {
-    if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
+  const current = () => !signal.aborted && edge.isConnected && page === log.timelinePage;
+  edge.pending = read().then(async (data) => {
+    if (!current()) return;
     if (!forward) data = recentPage(data, firstVisibleTurn(page.total));
     if (!data.history.length || (forward ? data.after : data.before) === boundary.cursor) throw new Error();
+    // A find can span most of the window. Finish its detached rendering before measuring the live anchor.
+    const found = searching ? await earlierNodes(data, view, false, !!boundary.question, current) : null;
+    if (!current()) return;
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
     followScroll();
     if (fromTail && (panelReading?.element !== target || fromBottom() >= 2)) {
@@ -2992,7 +2996,7 @@ function loadHistoryEdge(page, edge, searching = false) {
       : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
     const offset = log.scrollTop, top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
-    const nodes = earlierNodes(data, fromTail ? view : page.range || view, forward, !!boundary.question);
+    const nodes = found || earlierNodes(data, fromTail ? view : page.range || view, forward, !!boundary.question);
     if (forward) {
       appendHistory(page, nodes, data.after);
     } else {
@@ -3043,27 +3047,37 @@ function loadHistoryEdge(page, edge, searching = false) {
   return edge.pending;
 }
 
-// Replay this slice synchronously off-screen. Never rebuild the live tail: it owns streams, selections,
-// open disclosures and in-flight output requests.
-function earlierNodes(page, target, forward = false, continues = false) {
-  const live = view, current = log;
-  try {
-    log = el("div");
-    view = { ...live, replaying: true, phase: "Thinking", text: null, tool: null, group: null, working: null,
-      editing: null,
-      retry: null, state: null, clock: 0, asked: null, waiting: [], sent: [], sentPics: null, callNodes: new Set(),
-      userMessages: new Set(), paced: new Set() };
-    for (const event of page.history) show(event);
-    closeBlocks();
-    endGroup();
-    if (!continues) foldTurn();
-    log.querySelectorAll(".again").forEach((b) => b.remove());
-    log.beforeEdge = startHistory(page);
-    if (forward) target.sent.push(...view.sent);
-    else target.sent.unshift(...view.sent);
-    for (const key of view.userMessages) target.userMessages.add(key);
-    return log;
-  } finally { view = live; log = current; }
+// Between slices the stream and input must always see the live view, never the detached transcript.
+function earlierNodes(page, target, forward = false, continues = false, current = null) {
+  const detached = el("div");
+  const replay = { ...view, replaying: true, phase: "Thinking", text: null, tool: null, group: null, working: null,
+    editing: null, retry: null, state: null, clock: 0, asked: null, waiting: [], sent: [], sentPics: null,
+    callNodes: new Set(), userMessages: new Set(), paced: new Set() };
+  let i = 0;
+  function render() {
+    if (current && !current()) return;
+    const live = view, visible = log, start = performance.now();
+    try {
+      log = detached;
+      view = replay;
+      while (i < page.history.length) {
+        show(page.history[i++]);
+        if (current && i < page.history.length && performance.now() - start >= 12) {
+          return new Promise(resolve => setTimeout(resolve, 0)).then(render);
+        }
+      }
+      closeBlocks();
+      endGroup();
+      if (!continues) foldTurn();
+      log.querySelectorAll(".again").forEach((b) => b.remove());
+      log.beforeEdge = startHistory(page);
+      if (forward) target.sent.push(...view.sent);
+      else target.sent.unshift(...view.sent);
+      for (const key of view.userMessages) target.userMessages.add(key);
+      return log;
+    } finally { view = live; log = visible; }
+  }
+  return render();
 }
 
 function replayTail(history, busy, page) {

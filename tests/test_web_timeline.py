@@ -996,3 +996,32 @@ def test_latest_dot_pending_fill_yields_to_reader(page, tmp_path, interrupt):
     next_paint(page)
     assert page.eval('!view.stuck && document.activeElement === held && log.scrollTop === readAt')
     assert page.eval("!log.querySelector('.you[data-n=\"24\"]') && !log.querySelector('.history-edge button')")
+
+
+def test_a_slow_find_replay_can_be_cancelled_before_it_touches_the_live_tail(page):
+    watch_pages(page)
+    # Make the first detached render consume a frame, then cancel as a new navigation would.
+    page.eval('''(() => {
+      const live = view, visible = log, draw = show, now = performance.now.bind(performance);
+      const tail = log.querySelector('.you:last-of-type') || log.querySelector('.you');
+      show = event => {
+        draw(event);
+        if (log === visible) return;
+        show = draw;
+        window.rendered = visible.timelinePage.before.pending;
+        performance.now = () => now() + 100;
+        setTimeout(() => {
+          delete performance.now;
+          closeFind();
+          visible.timelinePage.cancel();
+          window.atCancel = [view === live, log === visible, visible.contains(tail), live.sent.length];
+        }, 0);
+      };
+      openFind(); $('findtext').value = 'Question'; findMatches();
+    })()''')
+    page.wait_for('!!window.atCancel')
+    assert page.eval('rendered.then(() => atCancel)') == [True, True, True, 3]
+    assert page.eval('log.querySelectorAll(".you").length') == 3
+    page.eval("openFind(); $('findtext').value = 'Question'; findMatches()")
+    page.wait_for("$('findcount').textContent === '1 of 64'", timeout=20)
+    assert page.eval('view.sent.length') == 64
