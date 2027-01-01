@@ -2020,6 +2020,8 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Suggestion après une réponse. Tab ou → pour l’accepter. Aucun envoi automatique. Désactivé par défaut.",
   "AI Cleanup": "Nettoyage par IA",
+  "Only during automatic execution. Turns off when the task ends.":
+    "Activé uniquement pendant l’exécution automatique. Désactivé à la fin de la tâche.",
   "AI development in a separate worktree": "Développement IA dans un arbre de travail distinct",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Demander à l’IA de travailler dans une copie temporaire, de vérifier les modifications, de les "

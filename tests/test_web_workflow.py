@@ -632,6 +632,16 @@ def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
 def test_create_and_execute(board, chrome_page):
     page = chrome_page
     show(board, page)
+    lane = f'.wf-lane[data-flow="{board.flow}"]'
+    switch = '.wf-info .wf-auto-worktree .bot-switch'
+    click(page, lane)
+    page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'false'")
+    page.wait_for("!!document.querySelector('.wf-info .flow-memory')")
+    assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 独立工作树开发'
+    click(page, switch)
+    page.wait_for(f"document.querySelector('{switch}').ariaChecked === 'true'")
+    assert board.state()['aiWorktree'] is True
+    review_screenshots(page, 'workflow-auto-worktree')
     click(page, '.wf-plus')
     page.wait_for("view.state?.workflow_stage === 'prep' && !!document.querySelector('.wf-dot')")
     click(page, '.wf-dot', button='right')
@@ -641,7 +651,8 @@ def test_create_and_execute(board, chrome_page):
     page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
     assert not board.fake.requests
     mark = "document.querySelector('#checkout-bar .branch .ai-commit-mark')"
-    assert not page.eval(f'!!{mark}')
+    tree_mark = "document.querySelector('#checkout-bar .worktree .ai-worktree-mark')"
+    assert not page.eval(f'!!{mark} || !!{tree_mark}')
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
     try:
@@ -658,7 +669,7 @@ def test_create_and_execute(board, chrome_page):
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
             .every(el => getComputedStyle(el).transform === 'none')""")
         assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
-        page.wait_for(f'!!{mark}?.checkVisibility()')
+        page.wait_for(f'!!{mark}?.checkVisibility() && !!{tree_mark}?.checkVisibility()')
         review_screenshots(page, 'workflow-running')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
@@ -667,11 +678,16 @@ def test_create_and_execute(board, chrome_page):
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
-    page.wait_for(f'!{mark}')
+    page.wait_for(f'!{mark} && !{tree_mark}')
     review_screenshots(page, 'workflow-finished')
     assert page.eval("document.querySelector('.wf-message').value === '下次执行时补充搜索示例'")
     assert board.state()['rows'][0]['run'] == '下次执行时补充搜索示例'
     assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
+    click(page, lane)
+    page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'true'")
+    click(page, switch)
+    page.wait_for(f"document.querySelector('{switch}').ariaChecked === 'false'")
+    assert not board.state()['aiWorktree'] and not page.exceptions
 
 
 def test_pause_before_idle_notification_continues_with_next_task(board, chrome_page, delayed_idle):

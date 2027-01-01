@@ -187,3 +187,34 @@ def test_workflow_auto_commit_is_scoped_to_dispatch(board, manual):
     c.send('manual follow-up')
     wait_until(lambda: not c.busy)
     assert ('<ai_commit>' in board.fake.requests[1]['instructions']) is manual
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_workflow_worktree_permission_is_fixed_for_one_dispatch(board):
+    first, second = board.create(), board.create()
+    c = board.client.hub.controller(first)
+    original = conversation_branch.read(c.dir)
+    board.post('ai-worktree', enabled=True)
+    board.queue(first)
+    board.queue(second)
+    assert not choices(board.client, c)['aiWorktree']
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(30) and [say('done')]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        prompt = board.fake.requests[0]['instructions']
+        assert prompt.count('<ai_worktree>') == 1 and '<ai_commit>' not in prompt
+        assert prompt.count(usercommands.builtin('commit')) == 1 and 'aiWorktree' not in prompt
+        assert str(c.cwd) in prompt and '续跑' in prompt
+        board.post('ai-worktree', enabled=False)
+        state = choices(board.client, c)
+        assert state['aiWorktree'] and state['aiCommit']
+        assert conversation_branch.read(c.dir) == original
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'], timeout=30)
+    assert not choices(board.client, c)['aiWorktree'] and c.flow_handoff is None
+    assert conversation_branch.read(c.dir) == original
+    prompt = board.fake.requests[1]['instructions']
+    assert '<ai_worktree>' not in prompt and '<ai_commit>' in prompt

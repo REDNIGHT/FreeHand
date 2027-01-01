@@ -82,7 +82,7 @@
 | F066 | 对话内静态大图缩略图缓存，点开查看原图 | `long-chat-dev` | 应用层 | 无 |
 | F067 | 项目右侧提交统计：今日、本周、本月及日、周趋势 | `FreeHand-项目unload` | 应用层 | 无 |
 | F068 | 对话分支菜单按检出授权 AI 自动提交 | `local-dev-分支` | 适配 | 无 |
-| F069 | 工作树菜单按检出授权 AI 独立工作树开发 | `FreeHand-Waterfall-01` | 适配 | 无 |
+| F069 | 工作树菜单及流信息页授权 AI 独立工作树开发 | `FreeHand-Waterfall-01` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -540,7 +540,10 @@ AI 只提交本轮开发的改动，不推送、不自动合并。与自动合�
 F069 工作树菜单的「AI 独立工作树开发」默认关闭，开启后工作树按钮显示星标。仅用每轮指令让 AI 为已授权的开发任务
 创建临时 Git 工作树或独立 Hg 本地克隆，在其中验证并提交，合回原工作树后仅清理本轮临时副本与已合入的临时分支。
 不改变对话绑定；失败保留现场。与 F068 共用一次提交指令；另有 F028 授权时合回原工作树后再从原处交付主线。
-只读、工作流及显式 `/worktree`、`/commit`、`/merge` 不追加临时工作树指令。不在后台创建、合并或删除。
+只读及显式 `/worktree`、`/commit`、`/merge` 不追加临时工作树指令。不在后台创建、合并或删除。
+「流信息」页的同名开关按流保存到 `conversation-tree.json` 的 `flow.aiWorktree`，默认关闭。仅在自动执行或续跑
+新发起的可写回合临时生效并显示工作树星标；结束、中断或暂停后失效，流开关本身不变。不继承或更改对话授权。
+执行期间更改开关从下次派发生效。置顶、手动聊天和接续已有手动回合不生效。
 
 F028 Git 提交复核会话绑定、仓库根、分支和提交；推送同时复核目标地址，不能跟随同名远端改址。
 删除已选远端后 `branch.<name>.freehandRemote=none` 表示待重新选择；不自动改投其他远端。
@@ -819,7 +822,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 | F067 | `test_commit_stats.py`、`test_web_project_panel.py` |
 | F068 | `test_ai_commit.py`、`test_web_checkout_menus.py`、`test_workflow.py`、`test_web_workflow.py` |
-| F069 | `test_ai_commit.py`、`test_web_checkout_menus.py` |
+| F069 | `test_ai_commit.py`、`test_web_checkout_menus.py`、`test_workflow.py`、`test_web_workflow.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

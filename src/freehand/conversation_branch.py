@@ -127,20 +127,19 @@ def check_flow(flow: dict, cwd: Path, name: str | None) -> None:
         raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。请恢复流绑定的分支。')
 
 
-def worktree_enabled(c, saved: dict, source: list) -> bool:
-    _, branch, _ = source
-    return bool(not c.workflow_stage and branch and branch == saved.get('branch') and source == saved.get('aiWorktree'))
-
-
-def commit_enabled(c, saved: dict, source: list) -> bool:
+def checkout_permissions(c, saved: dict, source: list) -> tuple[bool, bool]:
+    """Return the same commit and worktree permissions for the composer and this turn's instructions."""
     root, branch, _ = source
     if not branch or branch != saved.get('branch'):
-        return False
-    if source == saved.get('aiCommit'):
-        return True
+        return False, False
+    commit = source == saved.get('aiCommit')
+    if not c.workflow_stage:
+        return commit, source == saved.get('aiWorktree')
     # Continuing a flow may adopt a manual turn. Only a new dispatch has a handoff.
-    return (c.workflow_stage == 'running' and c.flow_handoff is not None
-            and root == str(c.cwd) and not c.agent.cfg.get('read_only'))
+    handoff = c.flow_handoff
+    dispatched = (c.workflow_stage == 'running' and handoff is not None
+                  and root == str(c.cwd) and not c.agent.cfg.get('read_only'))
+    return commit or dispatched, dispatched and handoff.get('aiWorktree') is True
 
 
 def describe(c, cwd: Path, data: dict) -> dict:
@@ -161,10 +160,9 @@ def describe(c, cwd: Path, data: dict) -> dict:
         data['assigned_branch'] = name
         if c.workflow_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
-        source = commit_source(data)
-        data['aiCommit'] = commit_enabled(c, saved, source)
+        data['aiCommit'], temporary = checkout_permissions(c, saved, commit_source(data))
         if data.get('root'):
-            data['aiWorktree'] = worktree_enabled(c, saved, source)
+            data['aiWorktree'] = temporary
     except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data

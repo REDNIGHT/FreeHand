@@ -723,12 +723,18 @@ window.freehandWorkflow = (() => {
     field(tr('Mainline'), main?.branch);
     if (f.problem) field(tr('Flow stopped'), f.problem);
     body.replaceChildren(el('h2', 'raw', f.title), details);
+    if (!detail.toggle.disabled) detail.toggle.setAttribute('aria-checked', String(f.aiWorktree === true));
   }
   async function info(project, id, all) {
     // Board updates replace only the summary, not an active memory editor.
     const body = el('div'), panel = el('div', 'workbench project-panel wf-info');
+    const section = el('section', 'bot-panel wf-auto-worktree'), head = el('div', 'project-heading');
+    const title = tr('AI development in a separate worktree');
+    const toggle = freehandBotPanel.modeSwitch(title, false, false);
+    head.append(el('h3', '', title), toggle);
+    section.append(head, el('div', 'bot-hint', tr('Only during automatic execution. Turns off when the task ends.')));
     panel.append(body);
-    detail = {path: project, id, body};
+    detail = {path: project, id, body, toggle};
     openDrawer('flowInfo', tr('Flow info'), [], [panel]);
     try {
       const data = all || (await api(url + query(project))).flows;
@@ -736,6 +742,19 @@ window.freehandWorkflow = (() => {
       const f = data.find(lane => lane.id === id);
       if (!f) return;
       describe(body, f, data);
+      toggle.onclick = guard(async () => {
+        const enabled = toggle.getAttribute('aria-checked') !== 'true';
+        toggle.disabled = true;
+        try {
+          await act('ai-worktree', {flow: id, enabled}, project);
+          toggle.setAttribute('aria-checked', String(enabled));
+          if (path === project) {
+            const lane = lanes.find(item => item.id === id);
+            if (lane) lane.aiWorktree = enabled;
+          }
+        } finally { toggle.disabled = false; }
+      });
+      panel.append(section);
       await freehandBotPanel.flush(id);
       const memory = await act('memory', {flow: id, action: 'get'}, project);
       if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);

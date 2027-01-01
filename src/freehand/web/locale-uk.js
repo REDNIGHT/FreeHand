@@ -1964,6 +1964,8 @@ export default {
     "Після відповіді пропонує наступне повідомлення. Tab або → приймає пропозицію. Без автоматичного "
       + "надсилання. Типово вимкнено.",
   "AI Cleanup": "Очищення з ШІ",
+  "Only during automatic execution. Turns off when the task ends.":
+    "Вмикається лише під час автоматичного виконання завдання й вимикається після його завершення.",
   "AI development in a separate worktree": "Розробка з ШІ в окремому робочому дереві",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Попросити ШІ працювати в тимчасовому дереві, перевірити зміни, злити їх із поточним деревом і "

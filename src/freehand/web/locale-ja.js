@@ -1776,6 +1776,7 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "返信後に次の質問を提案します。Tab または → で採用。自動送信はしません。既定ではオフです。",
   "AI Cleanup": "AI クリーンアップ",
+  "Only during automatic execution. Turns off when the task ends.": "自動実行中のみ有効になり、タスク終了時に無効になります。",
   "AI development in a separate worktree": "独立したワークツリーで AI 開発",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "AI に一時ワークツリーで作業させ、検証後に現在のワークツリーへマージし、一時ワークツリーを削除させます。",
