@@ -528,7 +528,8 @@ def test_explicit_save_in_about_reports_the_actual_draft_status(client, chrome_p
     page.wait_for('!!saveButton()')
     page.eval('''window.saveFetch = window.fetch;
         window.fetch = (url, options) => url === '/api/workbench/state' && options?.method === 'POST'
-          ? Promise.resolve(new Response('{"error":"Draft storage unavailable"}', {status: 503})) : saveFetch(url, options);
+          ? Promise.resolve(new Response('{"error":"Draft storage unavailable"}', {status: 503}))
+          : saveFetch(url, options);
         setInput('remain in the draft'); keepDraft(); saveButton().click();''')
     page.wait_for('!!freehandStorage.error && !saveButton().disabled')
     assert not page.eval('$("toasts").textContent.includes("Drafts saved")')

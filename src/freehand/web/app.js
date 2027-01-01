@@ -2526,13 +2526,11 @@ function showEvent(ev) {
     case "config_changed":
     case "questions_changed":
     case "queue_changed":
+    case "unqueued":
       if (!view.replaying) setState(ev.state);
       break;
     case "message_accepted":
       if (!view.replaying && pendingSendDraft?.id === ev.id) settleSend(ev.result);
-      break;
-    case "unqueued":
-      if (ev.state) setState(ev.state); else removeWaiting(ev);
       break;
     case "shared":
       closeBlocks();
@@ -2742,13 +2740,6 @@ function showEvent(ev) {
       if (view.tool) { endTool(view.tool, { ok: false, status: "stopped", output: view.tool.live }); view.tool = null; }
       endGroup();
       const good = ev.status === "replied" || ev.status === "done";
-      if (!view.replaying && !Array.isArray(view.state?.queued_messages)) {
-        view.waiting = view.waiting.filter((note) => {
-          if (good && note.dataset.mode === "queue") return true;
-          note.remove();
-          return false;
-        });
-      }
       if (!view.replaying) syncOutbox();
       // Measure the old positions before flushing the last text. Folding and the flush then share one layout.
       settle(() => {
@@ -6510,13 +6501,9 @@ function removeWaiting(ev) {
   if (i !== -1) {
     const note = view.waiting.splice(i, 1)[0];
     note.remove();
-    if (view.state) {
-      const queued = [...(view.state.queued || [])], at = queued.indexOf(ev.text);
-      if (at !== -1) queued.splice(at, 1);
-      view.state = { ...view.state, queued };
-      if (view.state.queued_messages) {
-        view.state.queued_messages = view.state.queued_messages.filter((e) => e.id !== note.dataset.id);
-      }
+    if (view.state?.queued_messages) {
+      const remaining = view.state.queued_messages.filter(e => e.id !== note.dataset.id);
+      view.state = { ...view.state, queued_messages: remaining, queued: remaining.map(e => e.text) };
     }
   }
   syncOutbox();
@@ -6667,13 +6654,12 @@ function syncQueueModel(node, entry, before) {
 }
 
 function syncWaiting(state) {
-  if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
-  const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
+  const entries = state?.queued_messages || [];
   const previous = [...view.waiting];
   let model = state?.model;
   let before = state?.turn_effort || state?.reasoning_effort;
   view.waiting = entries.map((entry) => {
-    const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
+    const i = previous.findIndex(n => n.dataset.id === entry.id);
     const node = i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
     node.updateWait?.(entry);
     syncQueueModel(node, entry, model);
@@ -6876,13 +6862,6 @@ async function send(mode = "steer") {
       first?.remove();
       view.sentPics = null;
       if (/^\/wait(?:\s|$)/i.test(text)) loadOverview().catch(() => {});
-      // New services publish the authoritative queue over SSE, including to other tabs. Never add a
-      // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
-      if (!Array.isArray(view.state?.queued_messages)) {
-        const entry = { text: message || IMAGE_ONLY_TEXT, mode, images };
-        view.waiting.push(waitingNode(entry));
-        syncOutbox();
-      }
     } else {
       view.turnStart = Date.now();
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
