@@ -2413,7 +2413,7 @@ export default {
   "Skip if the conversation is busy": "Пропустити, якщо розмова зайнята",
   "Skip once, then pause.": "Однократно перекидай, а потім зупиняйся.",
   "Sort": "Сортування",
-  "Sources": "Джерела",
+  "Task folders": "Папки завдань",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Спочатку розпочнемо розмову, а потім включимо режим бота.",
   "Start a conversation to schedule a wake.": "Почати розмову, щоб запланувати заплановану повідомлення.",

@@ -16,7 +16,6 @@
 .tp-row { display: flex; align-items: center; gap: 7px; }
 .tp-row select { max-width: 32%; }
 .tp-row > input { flex: 1; }
-.tp-refresh { margin-left: auto; }
 .tp-send.ink:disabled:hover { opacity: .45; }
 .tp-list { display: grid; gap: 10px; }
 .tp-card {
@@ -36,11 +35,11 @@
 .tp-time { flex: none; white-space: nowrap; margin-left: auto; }
 .tp-card summary strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tp-card details[open] summary strong { white-space: normal; }
-.tp-folders { display: grid; grid-template-columns: 4.8em minmax(0, 1fr) auto; gap: 6px; }
+.tp-folders { display: grid; grid-template-columns: 4.8em minmax(0, 1fr) repeat(3, auto); gap: 6px; }
 .tp-folders .tp-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; gap: inherit; }
 .tp-folders .btn { min-height: 34px; }
 .tp-folders .tp-row > span:first-child { color: var(--soft); }
-.tp-location { font: 12px var(--mono); color: var(--muted); }
+.tp-location { grid-column: 2 / -2; font: 12px var(--mono); color: var(--muted); }
 .tp-number { width: 35px; text-align: right; }
 .tp-score { margin-right: auto; }
 .tp-state { color: var(--tone); display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }

@@ -2417,7 +2417,7 @@ export default {
   "Skip if the conversation is busy": "Pomiń, jeśli rozmowa jest zajęta",
   "Skip once, then pause.": "Przeskocz raz, a potem zrób przerwę.",
   "Sort": "Sortuj",
-  "Sources": "Źródła",
+  "Task folders": "Foldery zadań",
   "Start a conversation first, then turn on Bot mode for it here.": "Najpierw zacznij rozmowę, a potem włącz tryb Bot.",
   "Start a conversation to schedule a wake.": "Rozpocznij rozmowę, aby zaplanować wiadomość.",
   "Start a conversation to use tasks.": "Zacznij rozmowę o wykonywaniu zadań.",
