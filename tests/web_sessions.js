@@ -18,7 +18,7 @@ function browser(render = false) {
   const node = { focus() {}, classList, querySelectorAll: () => [] };
   const context = vm.createContext({
     view, input, console, setTimeout, clearTimeout, AbortController, changedTimer: 0,
-    window: {freehandAuthHeaders: () => ({})},
+    window: {freehandAuthHeaders: () => ({}), freehandStorage: {readDrafts: () => ({})}},
     authURL: (path) => `${path}?ticket=test-ticket`, scheduleAssetTicket() {},
     localStorage: { getItem() { return null; }, setItem() {} },
     $: (id) => id === "input" ? input : node,
