@@ -9,6 +9,10 @@ export default {
   "Comment on line $1": "Comentar la línea $1",
   "$1 · $2 characters, sent with the message": "$1 · $2 caracteres, enviados con el mensaje",
   "$1 · $2 character, sent with the message": "$1 · $2 carácter, enviado con el mensaje",
+  "Remove the image $1": "Quitar la imagen $1",
+  "Contents · $1": "Contenido · $1",
+  "$1 chars": "$1 caracteres",
+  "Using $1": "En uso: $1",
   "$1 model found.": "Se encontró $1 modelo.",
   "Commit $1 changed file on $2": "Confirmar $1 archivo modificado en $2",
   "Push $1 commit to $2": "Enviar $1 commit a $2",
@@ -2066,7 +2070,7 @@ export default {
   "Choose another project to reorder.": "Elige otro proyecto para reordenar.",
   "Choose different names for the branch and bookmark.": "Escoge nombres diferentes para la rama y el marcador.",
   "Clean working folder": "Limpiar la carpeta de trabajo",
-  "Click decay": "Clica de decadencia",
+  "Click decay": "Clics hasta desaparecer",
   "Close branch": "Cerrar rama",
   "Close branch?": "¿Cerrar rama?",
   "Close integrated terminals in this worktree first.":
@@ -2102,7 +2106,7 @@ export default {
   "Conversation info": "Información de la conversación",
   "Conversation mode": "Modo de conversación",
   "Conversation moved to trash and worktree removed": "Conversación movida a la basura y árbol de trabajo eliminado",
-  "Conversation tree underlines": "Árbol de conversación subraya",
+  "Conversation tree underlines": "Subrayados del árbol de conversaciones",
   "Conversation view": "Vista de conversación",
   "Conversation width": "Ancho de conversación",
   "Copy source": "Copiar código fuente",
@@ -2138,7 +2142,7 @@ export default {
   "Dispatching": "Distribuyendo",
   "Diverged: review and commit the merge.": "Divergente: revisa y comete la fusión.",
   "Duties": "Funciones",
-  "Earlier turns": "Los giros anteriores",
+  "Earlier turns": "Turnos anteriores",
   "Edit library": "Edición de la biblioteca",
   "Effective threshold": "Umbral efectivo",
   "Empty node": "Nodo vacío",
@@ -2148,7 +2152,7 @@ export default {
   "Enter a token count or a percentage.": "Introduzca un número de fichas o un porcentaje.",
   "Expand child conversations": "Ampliar las subconversaciones",
   "External": "Externo",
-  "Fallback threshold": "Número de referencia de la entidad",
+  "Fallback threshold": "Umbral de reserva",
   "Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.":
     "Si es posible, avance rápido en la misma rama. De lo contrario, revise y cometa la fusión usted mismo.",
   "Fast-forwarded": "Envío rápido",
@@ -2211,7 +2215,7 @@ export default {
   "Keep all files on disk. Verify and trust both folders before deleting.":
     "Mantenga todos los archivos en el disco. Verifique y confíe en ambas carpetas antes de borrarlas.",
   "Keep bookmark": "Mantenga el marcador",
-  "Keep recent verbatim": "Mantenga el texto reciente",
+  "Keep recent verbatim": "Conservar los mensajes recientes sin cambios",
   "Last context usage": "Último uso del contexto",
   "Last refresh": "Última actualización",
   "Last refresh: ": "Última actualización: ",
@@ -2247,7 +2251,7 @@ export default {
   "Merging": "Fusionando",
   "Minutes": "Minutos",
   "Missing or invalid decision": "Decisión no aprobada o nula",
-  "Model threshold (tokens)": "El valor de la exposición de la entidad a la exposición del producto",
+  "Model threshold (tokens)": "Umbral del modelo actual (tokens)",
   "Moving an Hg Share to the system Trash requires gio.": "Para mover un Hg Share a la papelera se requiere gio.",
   "Moving an Hg Share to the system Trash requires macOS 15 or later.":
     "Para mover un Hg Share a la papelera se requiere macOS 15+.",
@@ -2310,7 +2314,7 @@ export default {
       + "límite.",
   "On conflict, ask AI in this chat to take over.":
     "En caso de conflicto, pídale a la IA en este chat que se haga cargo.",
-  "On overflow": "En desbordamiento",
+  "On overflow": "Al superar el límite",
   "One loop, one bash tool, and a transcript the model edits itself.":
     "Un bucle, una herramienta Bash, y una transcripción que el modelo edita por sí mismo.",
   "One wake": "Una vez",
@@ -2357,7 +2361,7 @@ export default {
   "Reasoning": "Razonamiento",
   "Recent": "Recientes",
   "Recent activity": "Actividad reciente",
-  "Recent turns": "Giros recientes",
+  "Recent turns": "Turnos recientes",
   "Recently used": "Usados recientemente",
   "References": "Referencias",
   "Refresh branches": "Actualizar ramas",
@@ -2412,7 +2416,8 @@ export default {
     "Se guarda en porcentaje, se recalcula en el cambio de modelo si se conoce la ventana, con límite de "
       + "espacio para la cabeza.",
   "Saved as tokens. Leave blank for the window minus headroom.":
-    "Guardado como fichas. Dejar en blanco para la ventana menos espacio para la cabeza.",
+    "Se guarda como número de tokens. En blanco, se usa el tamaño de la ventana de contexto menos el "
+      + "margen de reserva.",
   "Saved duties, memory and eligible skill references are shared with AI each turn.":
     "Los deberes guardados, la memoria y las referencias de habilidades elegibles se comparten con la IA "
       + "cada turno.",
@@ -2444,7 +2449,7 @@ export default {
     "Compartido por todos los árboles de trabajo de Git.",
   "Show project settings": "Mostrar configuraciones del proyecto",
   "Show the side panel": "Muestra el panel lateral",
-  "Show turns": "Muestra los giros",
+  "Show turns": "Mostrar turnos",
   "Skip if busy": "Omitir si está ocupada",
   "Skip if the conversation is busy": "Omitir si la conversación está ocupada",
   "Skip once, then pause.": "Salta una vez, luego haz una pausa.",
@@ -2516,19 +2521,18 @@ export default {
     "Puede aumentar el coste. Cada sugerencia envía texto reciente al modelo de la conversación en una "
       + "solicitud aparte, fuera del contador de costes. Cancelar no reembolsa los tokens facturados. Las "
       + "sugerencias no se envían solas.",
-  "Threshold (% of context window)": "Ventana de contexto (%)",
+  "Threshold (% of context window)": "Umbral (% de la ventana de contexto)",
   "Temporarily unavailable": "No disponible por ahora",
   "This bookmarked turn has changed.": "El turno marcado ha cambiado.",
-  "Time decay": "El tiempo decay",
+  "Time decay": "Tiempo hasta desaparecer",
   "Title": "Título",
   "To do": "Por hacer",
   "Too large to copy as PNG. Download the SVG instead.":
     "Demasiado grande para copiar como PNG. Descargue el SVG en su lugar.",
-  "Total turns": "Viraciones totales",
+  "Total turns": "Turnos totales",
   "Tree": "Árbol",
   "Trigger": "Activación",
-  "Trigger threshold (tokens)":
-    "El valor de la inversión en el mercado de valores de la entidad en el que se haya establecido el riesgo de",
+  "Trigger threshold (tokens)": "Umbral de activación (tokens)",
   "Trust folder": "Carpeta de confianza",
   "Trust this Hg Share?": "¿Confiar en este Hg Share?",
   "Trust this Share to read its references": "Confía en este Compartir para leer sus referencias",

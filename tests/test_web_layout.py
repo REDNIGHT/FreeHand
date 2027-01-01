@@ -932,3 +932,31 @@ def test_long_names_give_way_and_leave_what_is_beside_them_whole(client, chrome_
       return {cut}(here) && here.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
     }})()""")
     assert not chrome_page.exceptions
+
+
+def test_phone_project_buttons_clear_the_scrollbar_and_work_by_keyboard(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(320, 568)
+    page.eval("freehandLanguage('de')")
+    page.eval("$('menu').click(); $('project-list').style.minHeight = '900px'")
+    page.wait_for("$('side').getBoundingClientRect().left === 0")
+    page.eval("$('sessions').scrollTop = 80")
+    page.wait_for("$('sessions').scrollTop > 0")
+    for name in ('add-project', 'tree-add'):
+        if name == 'tree-add':
+            page.eval("$('tree-view').click()")
+            page.wait_for("!$('conversation-tree').hidden")
+        page.eval("$('workflow-view').focus()")
+        e2e._press(page, 'Tab', 9)
+        assert page.eval('document.activeElement.id') == name
+        assert page.eval("""(() => {
+            const b = document.activeElement, r = b.getBoundingClientRect(), y = r.y + r.height / 2;
+            return r.right <= $('sessions').clientWidth - 14 && r.width === 34 &&
+                [r.left + .5, r.left + 17, r.right - .5].every(x => b.contains(document.elementFromPoint(x, y)));
+        })()""")
+        press_enter(page)
+        page.wait_for("dialog.open && dialog.querySelector('h2').textContent === freehandI18n.tr('Add a project')")
+        click_control(page, 'dialog .btn:not(.ink)')
+        page.wait_for('!dialog.open')
+    assert not page.exceptions

@@ -3482,7 +3482,7 @@ function drawFilePreview() {
       panel.classList.add("pdf-document");
       panel.append(frame);
     } else if (tab.data.kind === "csv") {
-      const table = el("table", "data-table");
+      const table = el("table", "data-table raw");
       for (const [i, row] of tab.data.rows.entries()) {
         const tr = el("tr");
         tr.append(el("th", "", i + 1), ...row.map((cell) => el(i === 0 ? "th" : "td", "", cell)));
@@ -3492,7 +3492,7 @@ function drawFilePreview() {
       if (tab.data.cut) panel.append(el("p", "lede", "More rows available in the downloaded file."));
     } else {
       const md = /\.(md|markdown)$/i.test(tab.data.name);
-      const body = el("div", md && !tab.source ? "say preview-markdown" : "preview-source");
+      const body = el("div", md && !tab.source ? "say preview-markdown raw" : "preview-source");
       if (md && !tab.source) {
         panelMarkdown(body, tab.data.text);
         resolveMarkdownLinks(body, fullPath);
@@ -4415,7 +4415,9 @@ function drawModel() {
   // what was chosen while the model works shows as what the next message gets
   const next = (view.state ? view.state.pending : view.next) || {};
   const model = next.model || from.model || "", effort = effortNow();
-  chip.replaceChildren(modelName(model, modelLabel(model)));
+  const name = modelName(model, modelLabel(model));
+  name.classList.add("raw");
+  chip.replaceChildren(name);
   const source = modelOrigin(model, pickerName(modelConnection()), hasMultipleSources(view.models));
   // with one connection saved, its name tells nothing apart; the tooltip still has it
   const shown = severalConnections() ? source
@@ -4434,9 +4436,11 @@ function drawModel() {
     }
     chip.append(label);
   }
-  chip.title = [model, source, !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
-    : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
-  view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
+  const hint = !(next.model || next.reasoning_effort) ? "Model and reasoning effort"
+    : view.state ? "Set when the model is done, for your next message" : "For the session your message starts";
+  const account = view.state?.account?.replace(/^Using (https?:\/\/\S+)$/,
+    (_, url) => freehandI18n.tr("Using $1", url));
+  chip.title = [model, source, freehandI18n.tr(hint), account].filter(Boolean).join("\n");
   chip.append(icon("down"));
   chip.hidden = !from.model;
 }
@@ -4811,7 +4815,8 @@ function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
   head.tabIndex = 0;
-  head.title = (p.path ? short(p.path) : p.name) + (p.missing ? " (this folder is gone)" : "");
+  const name = p.path ? p.name : freehandI18n.tr("No project");
+  head.title = (p.path ? short(p.path) : name) + (p.missing ? " (this folder is gone)" : "");
   const tools = el("span", "tools");
   const tool = (name, label, action) => {
     const button = el("button", "icon");
@@ -4824,7 +4829,10 @@ function projectHead(p, open, toggle = null, browse = false) {
     return button;
   };
   const loadProject = guard(() => loadProjectFromSidebar(p));
-  if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  if (!p.missing && !p.unloaded) {
+    const label = p.path ? `New conversation in ${name}` : "New conversation without a project";
+    tool("plus", label, () => openFolder(p.path));
+  }
   const more = tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.unloaded ? [["Load project", pendingProjectLoads.has(p.path) ? null : loadProject]] : []),
     ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
@@ -4838,7 +4846,7 @@ function projectHead(p, open, toggle = null, browse = false) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open && !p.unloaded ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name raw", p.name), tools);
+  head.append(mark, el("span", "name raw", name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
@@ -6142,16 +6150,18 @@ function drawThumbs() {
   view.files.forEach((file, i) => {
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
-    chip.dataset.characters = file.text.length;
-    chip.title = fileTip(file.name, file.text.length);
+    const sub = el("small", "sub");
+    chip.describeRead = () => {
+      chip.title = fileTip(file.name, file.text.length);
+      const size = file.size ? fileSize(file.size) : freehandI18n.tr("$1 chars", file.text.length);
+      sub.textContent = freehandI18n.tr("Contents · $1", size);
+    };
     const type = el("span", "attachment-type");
     type.innerHTML = fileIcon(file.name);
-    chip.append(type, el("span", "file-name", file.name),
-                el("small", "sub", `Contents · ${file.size ? fileSize(file.size) : file.text.length + " chars"}`));
+    chip.append(type, el("span", "file-name", file.name), sub);
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = "Remove";
-    remove.setAttribute("aria-label", `Remove ${file.name}`);
     remove.append(icon("close"));
     remove.addEventListener("click", () => { view.files.splice(i, 1); drawThumbs(); input.focus(); });
     chip.append(remove);
@@ -6173,7 +6183,6 @@ function drawThumbs() {
     const remove = el("button", "icon image-remove");
     remove.type = "button";
     remove.title = "Remove";
-    remove.setAttribute("aria-label", `Remove the image ${image.name}`);
     remove.append(icon("close"));
     remove.addEventListener("click", () => {
       const [gone] = view.images.splice(i, 1);
@@ -6187,18 +6196,15 @@ function drawThumbs() {
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
     chip.append(el("span", "file-name", read.name), el("small"));
-    function describeRead() {
+    chip.describeRead = () => {
       const error = read.limit ? freehandI18n.tr("Too large · limit $1", fileSize(read.limit))
         : read.error && freehandI18n.translate(read.error);
       chip.title = read.name + (error ? " · " + error : "");
       chip.querySelector("small").textContent = error || freehandI18n.translate("Reading contents…");
-    }
-    describeRead();
-    chip.describeRead = describeRead;
+    };
     const remove = el("button", "icon");
     remove.type = "button";
     remove.title = "Remove";
-    remove.setAttribute("aria-label", `Remove ${read.name}`);
     remove.append(icon("close"));
     remove.addEventListener("click", () => {
       read.cancelled = true;
@@ -6207,6 +6213,17 @@ function drawThumbs() {
     });
     chip.append(remove);
     box.append(chip);
+  }
+  describeAttachments();
+}
+
+function describeAttachments() {
+  for (const chip of $("thumbs").children) {
+    const image = chip.querySelector(".image-preview img");
+    const label = image ? freehandI18n.tr("Remove the image $1", image.alt)
+      : freehandI18n.tr("Remove $1", chip.querySelector(".file-name").textContent);
+    chip.querySelector("button.icon").setAttribute("aria-label", label);
+    chip.describeRead?.();
   }
 }
 
@@ -6224,10 +6241,8 @@ addEventListener("freehand-language", () => {
     time.textContent = clockTime(date.getTime());
     time.title = date.toLocaleString(freehandI18n.dateLocale());
   }
-  for (const chip of document.querySelectorAll("#thumbs .file")) {
-    if (!chip.hasAttribute("data-characters")) { chip.describeRead?.(); continue; }
-    chip.title = fileTip(chip.querySelector(".file-name").textContent, Number(chip.dataset.characters));
-  }
+  drawModel();
+  describeAttachments();
 });
 
 // Local file cards keep paths out of the editable message. Only the path goes to the model, not the thumbnail;
@@ -6259,7 +6274,6 @@ function localFileCard(file, index) {
   const remove = el("button", "icon file-card-remove");
   remove.type = "button";
   remove.title = "Remove";
-  remove.setAttribute("aria-label", `Remove ${file.name}`);
   remove.append(icon("close"));
   remove.addEventListener("click", () => { view.files.splice(index, 1); drawThumbs(); input.focus(); });
   caption.append(type, info, remove);

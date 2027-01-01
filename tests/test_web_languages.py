@@ -328,3 +328,82 @@ def test_localized_controls_keep_task_and_branch_names(client, chrome_page):
         if lang == 'ja':
             review_screenshots(page, 'localized-tasks')
     assert not page.exceptions
+
+
+def test_file_previews_translate_controls_but_not_markdown_or_csv(client, chrome_page):
+    page = chrome_page
+    text = '# Copy\n\nSettings\n\n[Pending](sample.csv)\n\n```text\nRun\n```\n'
+    (client.hub.cwd / 'notes.md').write_bytes(text.encode())
+    (client.hub.cwd / 'sample.csv').write_bytes(b'Name,Status,Action\r\nSettings,Done,Copy\r\nFiles,Pending,Run\r\n')
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh'); previewFile(view.session, 'sample.csv')")
+    page.wait_for("!!document.querySelector('.data-table')")
+    page.eval("previewFile(view.session, 'notes.md')")
+    page.wait_for("!!document.querySelector('.preview-markdown h1')")
+    for code in ('zh', 'fr', 'de', 'ja', 'en'):
+        page.eval(f"freehandLanguage('{code}')")
+        assert page.eval("[...document.querySelectorAll('.data-table tr')].map(row => "
+                         "[...row.children].slice(1).map(cell => cell.textContent))") == [
+            ['Name', 'Status', 'Action'], ['Settings', 'Done', 'Copy'], ['Files', 'Pending', 'Run']]
+        assert page.eval("[...document.querySelectorAll('.preview-markdown :is(h1,p:first-of-type,.file-open,code)')]"
+                         ".map(n => n.textContent)") == ['Copy', 'Settings', 'Pending', 'Run']
+        assert page.eval("document.querySelector('.preview-mode').title === freehandI18n.tr('Source') && "
+                         "document.querySelector('.preview-markdown [data-copy]').title === "
+                         "freehandI18n.tr('Copy code')")
+    page.eval("freehandLanguage('zh'); document.querySelector('.preview-mode').click()")
+    assert page.eval("document.querySelector('.preview-source code').textContent") == text
+    assert not page.exceptions
+
+
+def test_appearance_opened_in_chinese_keeps_inputs_and_refreshes_labels(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh'); void freehandWorkbench.open('appearance')")
+    page.wait_for("!!dialog.querySelector('[data-section=appearance] input[max=\"4096\"]')")
+    page.eval("""window.form = dialog.querySelector('[data-section=appearance]');
+        window.controls = [...form.querySelectorAll('input,select')];
+        controls[1].value = '736'; controls[2].value = '90'; controls[3].value = '12'""")
+    for code in page.eval('[...freehandI18n.languages.keys()]'):
+        page.eval(f"freehandLanguage('{code}')")
+        assert page.eval("""['Conversation width', 'Custom width (px)', 'Time decay', 'Click decay'].every((key, i) => {
+            const field = controls[i], label = freehandI18n.tr(key);
+            return field.isConnected && field.ariaLabel === label && field.closest('.card').querySelector('b')
+                .textContent === label;
+        })"""), code
+        assert page.eval("controls.slice(1, 4).map(n => n.value)") == ['736', '90', '12']
+        assert page.eval("""controls[0].selectedOptions[0].textContent === '1080 px' + freehandI18n.tr(' (default)')
+            && ['Full width', 'Custom', 'Conversation tree underlines', 'min', 'clicks'].every(
+                key => form.textContent.includes(freehandI18n.tr(key)))"""), code
+    assert not page.exceptions
+
+
+def test_language_refreshes_tooltips_and_attachment_actions_without_translating_names(client, chrome_page):
+    from freehand import session
+    from test_no_project import record
+
+    page = chrome_page
+    record(session.create(None, interactive=True), 'Settings')
+    sid = wb.create(client)
+    client.hub.controller(sid)._save_config({'context_window': 120000, 'model': 'Copy',
+                                             'api_base': 'http://127.0.0.1:1'})
+    start(page, client, sid)
+    page.eval("$('tree-view').click()")
+    page.wait_for("!!document.querySelector('#tree-groups .proj-head')")
+    page.eval("""view.files = [{name:'Settings', text:'Copy'}];
+        view.images = [{name:'Copy $2.png', url:'data:,'}]; drawThumbs()""")
+    for code in ('zh', 'pl', 'ja', 'en'):
+        page.eval(f"freehandLanguage('{code}')")
+        assert page.eval("$('model').querySelector('.name').textContent") == 'Copy'
+        assert page.eval("$('model').title.split('\\n').slice(-2)") == page.eval(
+            "[freehandI18n.tr('Model and reasoning effort'), freehandI18n.tr('Using $1', 'http://127.0.0.1:1')]"), code
+        assert page.eval("$('context-usage').title.startsWith(freehandI18n.tr('Context used'))"), code
+        assert page.eval("""[...document.querySelectorAll('#tree-groups .proj-head')].some(head =>
+            head.querySelector('.name').textContent === freehandI18n.tr('No project') &&
+            head.title === freehandI18n.tr('No project'))"""), code
+        assert page.eval("""$('thumbs').querySelector('.file-name').textContent === 'Settings'
+            && $('thumbs').querySelector('.file .sub').textContent ===
+                freehandI18n.tr('Contents · $1', freehandI18n.tr('$1 chars', 4))
+            && $('thumbs').querySelector('.file .icon').ariaLabel === freehandI18n.tr('Remove $1', 'Settings')
+            && $('thumbs').querySelector('.image-remove').ariaLabel ===
+                freehandI18n.tr('Remove the image $1', 'Copy $2.png')"""), code
+    assert not page.exceptions

@@ -3637,11 +3637,9 @@
           seg([["comfortable", "Comfortable"], ["compact", "Compact"]], prefs.density,
             (v) => { change("density", v); open("appearance"); })),
         ...widthControls(change),
-        el("h3", "", tr("Conversation tree underlines")),
-        decay("treeMinutes", tr("Time decay"),
-          tr("Right line: time since the last reply ended"), tr("min")),
-        decay("treeClicks", tr("Click decay"),
-          tr("Left line: clicks on other conversations"), tr("clicks")),
+        el("h3", "", "Conversation tree underlines"),
+        decay("treeMinutes", "Time decay", "Right line: time since the last reply ended", "min"),
+        decay("treeClicks", "Click decay", "Left line: clicks on other conversations", "clicks"),
         el("h3", "", "Text"),
         card("Font", "Of conversations and the message box", font),
         card("Font size", "", fontSize),
@@ -3771,14 +3769,14 @@
     }
   }, true);
   function widthControls(change) {
-    const title = tr("Conversation width");
+    const title = "Conversation width";
     const current = conversationWidth();
     const custom = el("input");
     custom.type = "number";
     custom.min = "320";
     custom.max = "4096";
     custom.value = String(current === "full" ? defaultWidth : current);
-    const customTitle = tr("Custom width (px)");
+    const customTitle = "Custom width (px)";
     custom.setAttribute("aria-label", customTitle);
     const row = card(customTitle, "320–4096 px", custom);
     const apply = (value) => {
@@ -3794,8 +3792,8 @@
       if (validWidth(custom.valueAsNumber)) apply(custom.valueAsNumber);
     });
     custom.addEventListener("blur", () => { custom.value = String(conversationWidth()); });
-    const choices = widths.map((n) => [String(n), `${n} px` + (n === defaultWidth ? tr(" (default)") : "")]);
-    choices.push(["full", tr("Full width")], ["custom", tr("Custom")]);
+    const choices = widths.map((n) => [String(n), `${n} px`]);
+    choices.push(["full", "Full width"], ["custom", "Custom"]);
     const selected = current === "full" || widths.includes(current) ? String(current) : "custom";
     row.hidden = selected !== "custom";
     const picker = select(choices, selected, (value) => {
@@ -3803,8 +3801,10 @@
       if (row.hidden) apply(value === "full" ? value : Number(value));
       else { apply(custom.valueAsNumber); custom.focus(); custom.select(); }
     });
+    // A separate text node lets the language switch translate just the suffix.
+    picker.querySelector(`option[value="${defaultWidth}"]`).append(" (default)");
     picker.setAttribute("aria-label", title);
-    return [card(title, tr("Maximum width of messages and the message box"), picker), row];
+    return [card(title, "Maximum width of messages and the message box", picker), row];
   }
 
   function applyAppearance() {

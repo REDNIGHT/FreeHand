@@ -251,7 +251,7 @@
     });
     return box;
   };
-  addEventListener("freehand-state", () => {
+  function updateUsage() {
     const bar = $("context-usage"), st = view.state;
     bar.hidden = !st?.context_window;
     if (!bar.hidden) {
@@ -262,6 +262,10 @@
       const share = (bar.position * 100).toFixed(1);
       bar.title = `${label} ${share}% · ${st.context_tokens.toLocaleString()} / ${tokens(bar.max)}`;
     }
+  }
+  addEventListener("freehand-language", updateUsage);
+  addEventListener("freehand-state", () => {
+    updateUsage();
     $("drawer-body").querySelector(".session-info")?.update();
     document.querySelector(".pop.models .compact-slider")?.update();
   });

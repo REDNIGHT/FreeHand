@@ -9,6 +9,10 @@ export default {
   "Comment on line $1": "Skomentuj wiersz $1",
   "$1 · $2 characters, sent with the message": "$1 · Liczba znaków: $2. Wysyłane z wiadomością",
   "$1 · $2 character, sent with the message": "$1 · $2 znak. Wysyłane z wiadomością",
+  "Remove the image $1": "Usuń obraz $1",
+  "Contents · $1": "Zawartość · $1",
+  "$1 chars": "$1 znaków",
+  "Using $1": "Używana usługa: $1",
   "$1 model found.": "Znaleziono $1 model.",
   "Commit $1 changed file on $2": "Zatwierdź $1 zmieniony plik w gałęzi $2",
   "Push $1 commit to $2": "Wyślij $1 commit do $2",
@@ -2054,7 +2058,7 @@ export default {
   "Choose another project to reorder.": "Wybierz inny projekt.",
   "Choose different names for the branch and bookmark.": "Wybierz inne nazwy dla oddziału i zakładki.",
   "Clean working folder": "Wyczyścić folder roboczy",
-  "Click decay": "Kliknij decay",
+  "Click decay": "Liczba kliknięć do zniknięcia",
   "Close branch": "Zamknij gałąź",
   "Close branch?": "Zamknij gałąź?",
   "Close integrated terminals in this worktree first.":
@@ -2090,7 +2094,7 @@ export default {
   "Conversation info": "Informacje o rozmowie",
   "Conversation mode": "Tryb rozmowy",
   "Conversation moved to trash and worktree removed": "Rozmowa przenoszona do kosza i drzewo robocze usunięte",
-  "Conversation tree underlines": "Drzewo rozmowy podkreśla",
+  "Conversation tree underlines": "Podkreślenia w drzewie rozmów",
   "Conversation view": "Widok rozmowy",
   "Conversation width": "Szerokość rozmowy",
   "Copy source": "Kopiuj źródło",
@@ -2112,7 +2116,7 @@ export default {
   "Created": "Utworzono",
   "Creating…": "Stworzenie…",
   "Current worktree": "Bieżące drzewo robocze",
-  "Custom width (px)": "/ / / szerokość / / (px) / /",
+  "Custom width (px)": "Niestandardowa szerokość (px)",
   "Deactivate": "Dezaktywuj",
   "Delete bookmark?": "Usuń: Zakładka?",
   "Delete this node?": "Wymazać ten węzeł?",
@@ -2125,7 +2129,7 @@ export default {
   "Dispatching": "Rozdzielanie",
   "Diverged: review and commit the merge.": "Diverged: przegląd i zaangażowanie w fuzję.",
   "Duties": "Obowiązki",
-  "Earlier turns": "Wcześniejsze zakręty",
+  "Earlier turns": "Wcześniejsze tury",
   "Edit library": "Edycja biblioteki",
   "Effective threshold": "Efektywny próg",
   "Empty node": "Pusty węzeł",
@@ -2136,7 +2140,7 @@ export default {
   "Enter a token count or a percentage.": "Wprowadź liczbę żetonów lub procent.",
   "Expand child conversations": "Rozszerzenie rozmów podkategorycznych",
   "External": "Zewnętrzny",
-  "Fallback threshold": "Próg odroczenia",
+  "Fallback threshold": "Próg awaryjny",
   "Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.":
     "Szybko, gdy to możliwe, na tej samej gałęzi. w przeciwnym razie przeglądaj i podejmuj połączenie "
       + "samodzielnie.",
@@ -2197,7 +2201,7 @@ export default {
   "Keep all files on disk. Verify and trust both folders before deleting.":
     "Zarejestruj i zaufaj obu folderom przed usunięciem.",
   "Keep bookmark": "Zachowaj zakładkę",
-  "Keep recent verbatim": "Utrzymuj ostatnie słowa do słowa",
+  "Keep recent verbatim": "Zachowaj ostatnie wiadomości w oryginale",
   "Last context usage": "Ostatnie użycie kontekstu",
   "Last refresh": "Ostatnie odświeżenie",
   "Last refresh: ": "Ostatnie odświeżenie: ",
@@ -2233,7 +2237,7 @@ export default {
   "Merging": "Scalanie",
   "Minutes": "Minuty",
   "Missing or invalid decision": "Brak lub nieważność decyzji",
-  "Model threshold (tokens)": "Wymogi dotyczące wartości nominalnych",
+  "Model threshold (tokens)": "Próg bieżącego modelu (tokeny)",
   "Moving an Hg Share to the system Trash requires gio.": "Przeniesienie Hg Share do kosza wymaga gio.",
   "Moving an Hg Share to the system Trash requires macOS 15 or later.":
     "Przeniesienie Hg Share do kosza wymaga macOS 15+.",
@@ -2293,7 +2297,7 @@ export default {
   "Off: the fixed threshold is ignored. Compaction may still run near the limit.":
     "Wyłączone: ustalony próg jest ignorowany. Kompresja kontekstu może nadal działać w pobliżu granicy.",
   "On conflict, ask AI in this chat to take over.": "W przypadku konfliktu, poproś AI o przejęcie.",
-  "On overflow": "W przypadku przepływu",
+  "On overflow": "Po przekroczeniu limitu",
   "One loop, one bash tool, and a transcript the model edits itself.":
     "Jedna pętla, jedno narzędzie bash i transkrypt, który model edytuje sam.",
   "One wake": "Jednorazowo",
@@ -2339,7 +2343,7 @@ export default {
   "Reasoning": "Rozumowanie",
   "Recent": "Ostatnie",
   "Recent activity": "Ostatnia aktywność",
-  "Recent turns": "Ostatnie skręty",
+  "Recent turns": "Ostatnie tury",
   "Recently used": "Ostatnio używane",
   "References": "Wskazówki",
   "Refresh branches": "Odśwież gałęzie",
@@ -2392,7 +2396,9 @@ export default {
   "Saved as a percentage. Recalculated on model switch if the window is known, capped by headroom.":
     "Zapewnione jako procent, ponownie obliczone przy przełączaniu modelu, jeśli okno jest znane, "
       + "ograniczone przestrzenią głowy.",
-  "Saved as tokens. Leave blank for the window minus headroom.": "Zostaw pusty dla okna minus przestrzeń głowy.",
+  "Saved as tokens. Leave blank for the window minus headroom.":
+    "Próg jest zapisywany jako liczba tokenów. Puste pole oznacza rozmiar okna kontekstu pomniejszony o "
+      + "rezerwę.",
   "Saved duties, memory and eligible skill references are shared with AI each turn.":
     "Zapisane zadania, pamięć i referencje kwalifikacyjne są udostępniane sztucznej inteligencji w "
       + "każdej turze.",
@@ -2423,7 +2429,7 @@ export default {
   "Shared by all worktrees. Separate relative paths with semicolons.": "Udzielone przez wszystkie drzewa robocze Git.",
   "Show project settings": "Wyświetlanie ustawień projektu",
   "Show the side panel": "Wyświetlić panel boczny",
-  "Show turns": "Pokaż skręty",
+  "Show turns": "Pokaż tury",
   "Skip if busy": "Pomiń, jeśli zajęta",
   "Skip if the conversation is busy": "Pomiń, jeśli rozmowa jest zajęta",
   "Skip once, then pause.": "Przeskocz raz, a potem zrób przerwę.",
@@ -2490,19 +2496,18 @@ export default {
     "Możliwe dodatkowe koszty. Każda propozycja wysyła ostatni tekst do modelu rozmowy w osobnym żądaniu "
       + "poza licznikiem kosztów. Anulowanie nie zwraca opłat za rozliczone tokeny. Propozycje nigdy nie są "
       + "wysyłane automatycznie.",
-  "Threshold (% of context window)": "Okno kontekstu (%)",
+  "Threshold (% of context window)": "Próg (% okna kontekstu)",
   "Temporarily unavailable": "Chwilowo niedostępne",
   "This bookmarked turn has changed.": "Oznaczona tura uległa zmianie.",
-  "Time decay": "Rozpad czasu",
+  "Time decay": "Czas do zniknięcia",
   "Title": "Tytuł",
   "To do": "Do zrobienia",
   "Too large to copy as PNG. Download the SVG instead.":
     "Obraz jest zbyt duży, aby skopiować go jako PNG. Pobierz plik SVG.",
-  "Total turns": "Łączne obroty",
+  "Total turns": "Liczba tur",
   "Tree": "Drzewo",
   "Trigger": "Wyzwalacz",
-  "Trigger threshold (tokens)":
-    "W przypadku gdy jednostka nie jest właściwą instytucją finansową, należy określić jej poziom.",
+  "Trigger threshold (tokens)": "Próg wyzwalania (tokeny)",
   "Trust folder": "Plik zaufania",
   "Trust this Hg Share?": "Zaufać temu Hg Share?",
   "Trust this Share to read its references": "Zaufaj temu udostępnieniu, aby czytać jego referencje",

@@ -2,10 +2,12 @@
 #workflow:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #workflow { height: 100%; font-size: 12px; color: var(--soft); }
 #sessions:has(#workflow:not([hidden]))::after { display: none; }
-/* Keep all five icons reachable while longer translations wrap in a narrow sidebar. */
-#workflow .side-head h2 { flex-shrink: 0; max-width: calc(100% - 120px); white-space: normal;
-  overflow-wrap: anywhere; line-height: 1.15; }
-#workflow :is(.side-tools, .session-views, .side-tools .icon) { min-width: 0; flex-shrink: 1; }
+/* Only the fifth button needs a tighter layout than the list and tree. */
+#workflow .side-head:has(.wf-add) {
+  & h2 { flex-shrink: 0; max-width: calc(100% - 120px); white-space: normal; overflow-wrap: anywhere;
+    line-height: 1.15; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  & :is(.side-tools, .session-views, .side-tools .icon) { min-width: 0; flex-shrink: 1; }
+}
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
   margin-bottom: 11px; padding-block: 2px;
   background: light-dark(#e6e6ea, #242428); border-radius: 9px; }

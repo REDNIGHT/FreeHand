@@ -131,6 +131,11 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     page.wait_for(f"{PANEL}?.textContent.includes('83,616 tokens')")
     assert page.eval(f"{PANEL}.querySelector('.threshold-fields input').value") == '120000'
     assert page.eval(f"{PANEL}.querySelector('.threshold-fields input:last-of-type').value") == '120'
+    for code, label in [('es', 'Umbral del modelo actual (tokens)'), ('pl', 'Próg bieżącego modelu (tokeny)'),
+                        ('pt-BR', 'Limite do modelo atual (tokens)')]:
+        page.eval(f"freehandLanguage('{code}')")
+        assert page.eval("document.querySelector('.threshold-fields input').ariaLabel") == label
+        assert page.eval("document.querySelector('.info-row:has(.threshold-fields) > span').innerText") == label
     click(page, '.threshold-fields input')
     page.eval('document.activeElement.select()')
     page.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Backspace', 'windowsVirtualKeyCode': 8})
@@ -555,3 +560,36 @@ def test_pending_model_budget_edits_keep_the_latest_fields_when_slider_removes_o
     assert c.apply_pending() is None
     assert c.agent.cfg['compaction'] == {'enabled': True, 'threshold_tokens': 68000, 'reserve_tokens': 4000,
                                          'model_overrides': {model: {'keep_recent_tokens': 6000}}}
+
+
+def test_localized_thresholds_fit_and_label_the_saved_token_count(client, chrome_page):
+    page = chrome_page
+    sid = web.create(client)
+    controller = client.hub.controller(sid)
+    controller._save_config({'context_window': 120000, 'compaction': {'enabled': True, 'threshold_tokens': 96000}})
+    web.start(page, client, sid)
+    page.eval("freehandPanels.openPanel('sessionInfo')")
+    page.wait_for("!!document.querySelector('.threshold-fields input')")
+    page.set_viewport(320, 700)
+    labels = {'es': 'Umbral de activación (tokens)', 'pl': 'Próg wyzwalania (tokeny)',
+              'pt-BR': 'Limite de acionamento (tokens)'}
+    for code in page.eval('[...freehandI18n.languages.keys()]'):
+        page.eval(f"freehandLanguage('{code}')")
+        expected = labels.get(code) or page.eval("freehandI18n.tr('Trigger threshold (tokens)')")
+        assert page.eval("""(() => {
+            const input = document.querySelector('.threshold-fields input');
+            return [input.ariaLabel, input.parentElement.previousElementSibling.innerText, input.value];
+        })()""") == [expected, expected, '96000'], code
+        assert page.eval("""(() => {
+            const drawer = $('drawer-body'), toggle = drawer.querySelector('.session-info .switch');
+            return drawer.scrollWidth === drawer.clientWidth && toggle.getBoundingClientRect().right + 14 <=
+                toggle.closest('.info-box').getBoundingClientRect().right;
+        })()"""), code
+    page.eval("freehandLanguage('es')")
+    click(page, '.threshold-fields input + input')
+    page.eval('document.activeElement.select()')
+    page.call('Input.insertText', {'text': '41'})
+    press(page, 'Enter')
+    page.wait_for('view.state.compaction.threshold_tokens === 49200')
+    assert controller.state()['compaction']['threshold_tokens'] == 49200
+    assert not page.exceptions

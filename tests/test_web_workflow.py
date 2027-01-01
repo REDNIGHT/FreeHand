@@ -2213,3 +2213,22 @@ def test_flow_can_page_from_locked_draft_to_blocking_question(board, chrome_page
         release.set()
         if c.busy:
             c.interrupt()
+
+
+def test_phone_workflow_heading_never_covers_project_buttons(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    page.set_viewport(320, 660)
+    page.eval("$('menu').click()")
+    page.wait_for("$('side').getBoundingClientRect().left === 0")
+    for width in (320, 360, 390, 430):
+        page.set_viewport(width, 660)
+        page.eval("freehandLanguage('ru')")
+        assert page.eval("""(() => {
+            const title = document.querySelector('#workflow h2'), r = title.getBoundingClientRect();
+            const project = document.querySelector('.wf-project'), box = project.getBoundingClientRect();
+            return r.bottom <= box.top && r.height <= title.parentElement.clientHeight &&
+                title.title === freehandI18n.tr('Workflow') &&
+                project.contains(document.elementFromPoint(r.left + 3, box.top + box.height / 2));
+        })()"""), width
+    assert not page.exceptions
