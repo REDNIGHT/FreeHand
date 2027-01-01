@@ -136,11 +136,10 @@ def commit_enabled(c, saved: dict, source: list) -> bool:
     root, branch, _ = source
     if not branch or branch != saved.get('branch'):
         return False
-    if source == saved.get('aiCommit'):
-        return True
     # Continuing a flow may adopt a manual turn. Only a new dispatch has a handoff.
-    return (c.workflow_stage == 'running' and c.flow_handoff is not None
-            and root == str(c.cwd) and not c.agent.cfg.get('read_only'))
+    if c.workflow_stage == 'running' and c.flow_handoff is not None:
+        return c.flow_auto_commit and root == str(c.cwd) and not c.agent.cfg.get('read_only')
+    return source == saved.get('aiCommit')
 
 
 def describe(c, cwd: Path, data: dict) -> dict:
