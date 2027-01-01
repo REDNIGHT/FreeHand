@@ -120,7 +120,7 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("FREEHAND_HOME", str(home))
     # Even with an empty environment, urllib can discover a system proxy on macOS.
     monkeypatch.delenv("no_proxy", raising=False)
-    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1")  # HTTPX brackets IPv6 itself.
     monkeypatch.delenv("FREEHAND_AUTH_BASE", raising=False)
     for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FREEHAND_COPILOT_PYTHON"):
         monkeypatch.delenv(key, raising=False)
