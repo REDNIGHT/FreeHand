@@ -577,6 +577,42 @@ def test_switching_views_cancels_search_and_late_same_query_cannot_replace_new_r
     assert page.eval("$('session-search').textContent.includes('Current notes') && !requestsHeld[1].signal.aborted")
 
 
+@pytest.mark.parametrize('mode', ['list', 'tree'])
+def test_click_focuses_the_loaded_draft_and_reselecting_keeps_the_stream(page, tmp_path, mode):
+    from browser_ui import click
+    from test_conversation_tree import saved
+
+    first, other = [saved(tmp_path, title, i).name for i, title in enumerate(['First', 'Other'], 1)]
+    page.eval(f"drafts['{first}'] = '已有草稿'; $('{mode}-view').click(); loadOverview().then(() => true)")
+    page.eval('window.EventSource = class { close() {} }')  # No stream greeting to trigger a later focus.
+    row = '.row:has([data-menu="session:{}"]) .name'
+    page.wait_for(f"!!document.querySelector('{row.format(first)}')")
+    click(page, row.format(first))
+    page.wait_for(f"view.session === '{first}' && !!sessionReady")
+    assert page.eval('document.activeElement === input && input.selectionStart === input.value.length')
+    page.call('Input.imeSetComposition', {'text': 'ji xu', 'selectionStart': 5, 'selectionEnd': 5})
+    assert page.eval('input.value') == '已有草稿ji xu'
+    page.call('Input.insertText', {'text': '继续'})
+    assert page.eval('input.value') == '已有草稿继续'
+    page.eval("window.originalStream = view.stream; input.select()")
+    page.eval(HOLD % "path.includes('?page=recent')")
+    click(page, row.format(other))
+    page.wait_for('held.length === 1')
+    page.eval('window.slowSwitch = pendingSession.promise; void 0')
+    click(page, row.format(first))
+    assert page.eval('!pendingSession && held.length === 1 && document.activeElement === input')
+    page.call('Input.insertText', {'text': '追加'})
+    assert not page.eval('release(); slowSwitch')
+    assert page.eval("view.stream === originalStream && input.value === '已有草稿继续追加'")
+
+    # A control the user chose while the history was loading keeps the focus.
+    click(page, row.format(other))
+    page.wait_for('held.length === 1')
+    page.eval('search(true); release()')
+    page.wait_for(f"view.session === '{other}'")
+    assert page.eval('document.activeElement === find && !input.value')
+
+
 def test_switch_keeps_the_visible_chat_live_and_cancels_superseded_reads(page):
     first, slow, last = [timeline.long_session(1) for _ in range(3)]
     for sid in (first, slow, last):
