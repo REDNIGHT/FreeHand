@@ -1781,7 +1781,7 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "답변 후 다음 메시지를 제안합니다. Tab 또는 →로 수락하며 자동 전송되지 않습니다. 기본값은 꺼짐입니다.",
   "AI Cleanup": "AI 정리",
-  "AI auto-worktree": "AI 자동 작업 트리",
+  "AI development in a separate worktree": "별도 작업 트리에서 AI 개발",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "AI가 임시 작업 트리에서 작업하고 검증한 뒤 현재 작업 트리로 병합하고 임시 작업 트리를 정리하도록 합니다.",
   "AI auto-commit": "AI 자동 커밋",
@@ -2370,6 +2370,8 @@ export default {
   "Queued for AI in the original conversation.": "원래 대화에서 AI 처리 대기열에 추가했습니다.",
   "Sent to AI in the original conversation.": "원래 대화의 AI에 보냈습니다.",
   "AI handoff failed: ": "AI 인계 실패: ",
+  "Nothing to push: ": "푸시할 커밋 없음: ",
+  "Nothing to pull: ": "풀할 커밋 없음: ",
   "Push successful: ": "푸시 성공: ",
   "Pull successful: ": "가져오기 성공: ",
   "Push failed: ": "푸시 실패: ",

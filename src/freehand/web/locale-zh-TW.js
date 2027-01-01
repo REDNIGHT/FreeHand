@@ -1719,7 +1719,7 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "回覆後顯示一條下一問建議。按 Tab、→ 或點選採用，不會自動傳送。預設關閉。",
   "AI Cleanup": "AI 清理",
-  "AI auto-worktree": "AI 自動工作樹",
+  "AI development in a separate worktree": "AI 獨立工作樹開發",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "讓 AI 在暫存工作樹中開發，驗證後合併回目前的工作樹並清理暫存工作樹。",
   "AI auto-commit": "AI 自動提交",
@@ -2296,6 +2296,8 @@ export default {
   "Queued for AI in the original conversation.": "已在原對話中排隊等待 AI 處理。",
   "Sent to AI in the original conversation.": "已交給原對話的 AI 處理。",
   "AI handoff failed: ": "無法交給 AI 處理： ",
+  "Nothing to push: ": "無需推送： ",
+  "Nothing to pull: ": "無需拉取： ",
   "Push successful: ": "推送成功： ",
   "Pull successful: ": "拉取成功： ",
   "Push failed: ": "推送失敗： ",

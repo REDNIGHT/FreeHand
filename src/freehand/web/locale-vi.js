@@ -1948,7 +1948,7 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Gợi ý tin nhắn sau câu trả lời. Nhấn Tab hoặc → để chấp nhận. Không tự gửi. Mặc định tắt.",
   "AI Cleanup": "Dọn dẹp bằng AI",
-  "AI auto-worktree": "Cây làm việc tự động của AI",
+  "AI development in a separate worktree": "Phát triển bằng AI trong cây làm việc riêng",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Yêu cầu AI làm việc trong cây tạm, kiểm tra thay đổi, hợp nhất vào cây hiện tại rồi dọn dẹp cây tạm.",
   "AI auto-commit": "AI tự động tạo commit",
@@ -2578,6 +2578,8 @@ export default {
   "Queued for AI in the original conversation.": "Đã xếp hàng chờ AI xử lý trong cuộc trò chuyện ban đầu.",
   "Sent to AI in the original conversation.": "Đã gửi cho AI trong cuộc trò chuyện ban đầu.",
   "AI handoff failed: ": "Không thể chuyển cho AI: ",
+  "Nothing to push: ": "Không có gì để đẩy lên: ",
+  "Nothing to pull: ": "Không có gì để kéo về: ",
   "Push successful: ": "Đẩy thành công: ",
   "Pull successful: ": "Kéo thành công: ",
   "Push failed: ": "Đẩy thất bại: ",

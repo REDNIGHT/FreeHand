@@ -1704,7 +1704,7 @@
     "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
       "回复后显示一条下一问建议。按 Tab、→ 或点击采用，不会自动发送。默认关闭。",
     "AI Cleanup": "AI清理",
-    "AI auto-worktree": "AI 自动工作树",
+    "AI development in a separate worktree": "AI 独立工作树开发",
     "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
       "让 AI 在临时工作树中开发，验证后合回当前工作树并清理临时工作树。",
     "AI auto-commit": "AI 自动提交",
@@ -1953,6 +1953,8 @@
     "Merge in progress. Wait for it to finish before sending.": "正在合并，请等待合并完成后再发送。",
     "Merge into current branch?": "合并到当前分支？",
     "Merge successful: ": "合并成功： ",
+    "Nothing to push: ": "无需推送： ",
+    "Nothing to pull: ": "无需拉取： ",
     "Push successful: ": "推送成功： ",
     "Pull successful: ": "拉取成功： ",
     "Push failed: ": "推送失败： ",

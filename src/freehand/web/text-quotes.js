@@ -44,6 +44,8 @@ function referencePayload(message, refs) {
   return {text: text + message.slice(start), references, reference_offsets: offsets};
 }
 
+const savedReplyImage = path => pathKey(path).match(/\/image-blobs\/(reply-\d+)-([a-f0-9]{64})$/);
+
 const quoteLabel = (raw, query = "") => {
   const region = !query && raw.match(/^(.+)\n\d+ × \d+ px\n(?:框选区域|Region) \(/);
   const frame = !query && raw.match(/\n@ \d+:\d\d\.\d{3} · (?:第|Frame )(\d+)\/\d+/);
@@ -57,7 +59,7 @@ const quoteLabel = (raw, query = "") => {
   }
   const limit = 10;
   const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
-  const saved = !query && pathKey(text).match(/\/image-blobs\/(reply-\d+)-([a-f0-9]{64})$/);
+  const saved = !query && savedReplyImage(text);
   if (saved) return `❝▧ ${saved[1]}-${saved[2].slice(0, 6)}…❞`;
   if (!query && (text.startsWith("/") || windowsPath(text)) && isImagePath(text) && !raw.includes("\n")) {
     return `❝▧ ${baseName(text)}❞`;
@@ -134,6 +136,32 @@ function quoteImagePath(img) {
   return joinPath(view.state.workdir, path);
 }
 
+function previewQuoteImage(card, raw) {
+  if (!view.session) return;
+  const [path, next] = raw.split("\n", 2);
+  if (!path.startsWith("/") && !windowsPath(path)) return;
+  if (!isImagePath(path) && !savedReplyImage(path)) return;
+  const region = raw.match(/\n(\d+) × (\d+) px\n[^\n]+: x=(\d+), y=(\d+), width=(\d+), height=(\d+)(?:\n|$)/);
+  if (next !== undefined && !region && !next.startsWith("@ ")) return;
+  const preview = el("div", "quote-picture"), img = el("img");
+  img.alt = baseName(path);
+  img.onerror = () => { preview.textContent = freehandI18n.tr("Could not load this image."); };
+  preview.append(img);
+  card.prepend(preview);
+  if (region) {
+    // The preview may be a thumbnail. Scale the selection from the original image dimensions.
+    const [w, h, x, y, width, height] = region.slice(1).map(Number);
+    if (width && height && x + width <= w && y + height <= h) {
+      const frame = el("div", "picture-region");
+      Object.assign(frame.style, { left: `${x / w * 100}%`, top: `${y / h * 100}%`,
+        width: `${width / w * 100}%`, height: `${height / h * 100}%` });
+      preview.append(frame);
+    }
+  }
+  if (isSVG(path)) lazySVG(img, view.session, path);
+  else inlinePicture(img, at(`file?path=${encodeURIComponent(path)}`));
+}
+
 function insertSelection({ sel, range, images }, paths) {
   const root = range.commonAncestorContainer;
   const element = root.nodeType === Node.TEXT_NODE ? root.parentElement : root;
@@ -155,7 +183,7 @@ function insertSelection({ sel, range, images }, paths) {
     let text = "";
     for (const chip of chips) {
       const id = chip.dataset.conversation;
-      text += takeBefore(chip).toString() + rememberQuote(id ? chip.textContent : chip.title, id);
+      text += takeBefore(chip).toString() + rememberQuote(id ? chip.textContent : chip.dataset.quote, id);
     }
     parts.push(text + rest.toString());
   } else if (images.length) {

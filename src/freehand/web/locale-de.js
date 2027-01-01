@@ -2001,7 +2001,7 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Vorschlag nach einer Antwort. Mit Tab oder → übernehmen. Kein automatischer Versand. Standardmäßig aus.",
   "AI Cleanup": "KI-Bereinigung",
-  "AI auto-worktree": "Automatischer KI-Arbeitsbaum",
+  "AI development in a separate worktree": "KI-Entwicklung im separaten Arbeitsbaum",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Die KI soll in einem temporären Arbeitsbaum arbeiten, nach Prüfung hierher zusammenführen und aufräumen.",
   "AI auto-commit": "Automatische Commits mit KI",
@@ -2645,6 +2645,8 @@ export default {
   "Queued for AI in the original conversation.": "In der ursprünglichen Unterhaltung für die KI eingereiht.",
   "Sent to AI in the original conversation.": "In der ursprünglichen Unterhaltung an die KI gesendet.",
   "AI handoff failed: ": "Übergabe an die KI fehlgeschlagen: ",
+  "Nothing to push: ": "Nichts zu pushen: ",
+  "Nothing to pull: ": "Nichts abzurufen: ",
   "Push successful: ": "Push erfolgreich: ",
   "Pull successful: ": "Pull erfolgreich: ",
   "Push failed: ": "Push fehlgeschlagen: ",

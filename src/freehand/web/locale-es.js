@@ -1983,7 +1983,7 @@ export default {
     "Sugiere el siguiente mensaje. Pulsa Tab o → para aceptarlo. No se envía automáticamente. "
       + "Desactivado por defecto.",
   "AI Cleanup": "Limpieza con IA",
-  "AI auto-worktree": "Árbol de trabajo automático con IA",
+  "AI development in a separate worktree": "Desarrollo con IA en un árbol de trabajo independiente",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Pide a la IA que trabaje en un árbol temporal, verifique los cambios, los fusione aquí y elimine el "
       + "árbol temporal.",
@@ -2621,6 +2621,8 @@ export default {
   "Queued for AI in the original conversation.": "En cola para la IA en la conversación original.",
   "Sent to AI in the original conversation.": "Enviado a la IA en la conversación original.",
   "AI handoff failed: ": "Error al transferir a la IA: ",
+  "Nothing to push: ": "Nada que enviar: ",
+  "Nothing to pull: ": "Nada que traer: ",
   "Push successful: ": "Envío correcto: ",
   "Pull successful: ": "Recepción correcta: ",
   "Push failed: ": "Error al enviar: ",

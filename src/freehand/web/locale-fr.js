@@ -2020,7 +2020,7 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Suggestion après une réponse. Tab ou → pour l’accepter. Aucun envoi automatique. Désactivé par défaut.",
   "AI Cleanup": "Nettoyage par IA",
-  "AI auto-worktree": "Arbre de travail automatique par IA",
+  "AI development in a separate worktree": "Développement IA dans un arbre de travail distinct",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Demander à l’IA de travailler dans une copie temporaire, de vérifier les modifications, de les "
       + "fusionner ici et de supprimer la copie.",
@@ -2661,6 +2661,8 @@ export default {
   "Queued for AI in the original conversation.": "En attente de traitement par l’IA dans la conversation d’origine.",
   "Sent to AI in the original conversation.": "Transmis à l’IA dans la conversation d’origine.",
   "AI handoff failed: ": "Échec du transfert à l’IA : ",
+  "Nothing to push: ": "Rien à envoyer : ",
+  "Nothing to pull: ": "Rien à récupérer : ",
   "Push successful: ": "Envoi réussi : ",
   "Pull successful: ": "Récupération réussie : ",
   "Push failed: ": "Échec de l’envoi : ",

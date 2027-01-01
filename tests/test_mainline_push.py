@@ -68,9 +68,10 @@ def test_git_review_is_bound_to_commit_remote_and_branch(project, tmp_path):
     assert (root / 'a.txt').read_text() == 'uncommitted'
     assert operation(project, c, state, 'push-preview', plan=plan, confirm=True)[1]['total'] == 0
     receipts = history(c.dir)
-    assert [e['transfer']['status'] for e in receipts] == ['changed', 'changed', 'changed', 'ok']
-    assert receipts[-1]['transfer'] == {'action': 'push', 'local': 'main', 'remote': 'origin/main',
-                                        'status': 'ok', 'total': 2}
+    assert [e['transfer']['status'] for e in receipts] == ['changed', 'changed', 'changed', 'ok', 'unchanged']
+    pushed = {'action': 'push', 'local': 'main', 'remote': 'origin/main', 'status': 'ok', 'total': 2}
+    assert receipts[-2]['transfer'] == pushed
+    assert receipts[-1]['transfer'] == dict(pushed, status='unchanged', total=0)
     assert str(tmp_path) not in str(receipts) and c.asked_count() == 0
     note, = developer_texts(c.agent.items)
     assert '手动推送成功' in note and str(tmp_path) not in note
@@ -510,7 +511,9 @@ def test_hg_resume_downloaded_pull(client, repo, tmp_path, panel):
     assert state['sourceId'] == tip and state['bookmark'] == 'stable'
     assert (repo / 'settings.local').read_text() == 'shared'
     assert operation(client, c, state, 'pull-preview', plan=plan, confirm=True)[1]['total'] == 0
-    assert [e['transfer']['status'] for e in history(c.dir)] == (['ok'] if panel else ['failed', 'ok'])
+    statuses = [e['transfer']['status'] for e in history(c.dir)]
+    assert statuses == (['ok', 'unchanged'] if panel else ['failed', 'ok', 'unchanged'])
+    assert len(developer_texts(c.agent.items)) == 1
 
 
 def test_hg_confirmed_native_push_failure_only_records_safe_status(client, repo, tmp_path):
