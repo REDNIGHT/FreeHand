@@ -611,3 +611,17 @@ def test_repository_errors_are_not_reported_as_an_empty_folder(client, monkeypat
     for endpoint in ('git', 'git-summary'):
         code, error = get(client, endpoint, sid, cwd=cwd, tab='Changes')
         assert code == 409 and error['error'] and 'repo' not in error
+
+
+@pytest.mark.parametrize("broken", ['{"A":"first"', '[]', 'null', ''])
+def test_draft_patch_rejects_an_unreadable_dictionary_without_acknowledging(client, broken):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    c.emit({"type": "returned", "texts": ["waiting"]})
+    receipt = {next(iter(c.pending_returns)): sid}
+    with workbench_state.connect() as db:
+        db.execute("INSERT INTO ui VALUES ('freehand.drafts', ?)", (broken,))
+    changes = {"freehand.draftImages": {sid: []}, "freehand.drafts": {sid: "waiting"}}
+    assert post(client, "state", changes=changes, returns=receipt)[0] == 400
+    assert workbench_state.read() == {"freehand.drafts": broken}
+    assert c.pending_returns

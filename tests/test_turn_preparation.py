@@ -100,7 +100,10 @@ def test_not_started_turn_does_not_reserve_the_next_image_or_rewind_position(cli
         c.elsewhere = False
     else:
         c.agent.cancel()
-        assert not c.turn('not started', [('old.png', PNG + b'old')])
+        c.busy = True
+        c.work('not started', [('old.png', PNG + b'old')])
+        returned, = c.pending_returns.values()
+        assert returned['texts'] == ['not started'] and returned['images'][0]['name'] == 'old.png'
         c.agent.reset_cancel()
     c._wait_snapshot()
     assert not model.requests and not c.messages() and not c.asked() and not c.snaps.entries()

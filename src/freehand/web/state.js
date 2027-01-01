@@ -3,20 +3,47 @@
   const nativeGet = Storage.prototype.getItem, nativeSet = Storage.prototype.setItem;
   const nativeRemove = Storage.prototype.removeItem;
   const known = (key) => key.startsWith("freehand.") || ["folded", "next", "noside"].includes(key);
-  const dictionary = new Set(["freehand.drafts", "freehand.draftImages", "freehand.draftFiles", "freehand.seen",
-    "freehand.commitDrafts", "freehand.treePendingMerge", "freehand.hgMainlines"]);
+  const draftKeys = new Set(["freehand.drafts", "freehand.draftImages", "freehand.draftFiles"]);
+  const dictionary = new Set([...draftKeys, "freehand.seen", "freehand.commitDrafts", "freehand.treePendingMerge",
+    "freehand.hgMainlines"]);
   const saved = window.freehandSavedState || {};
   const values = { ...saved };
   let pending = {}, timer = 0, flight = null, sending = null, lastError = "", seq = 0;
   const client = crypto.randomUUID();
   const returns = new Map();  // return ID -> session, retained across failed draft saves
   const imported = new Set(), received = new Set();
-  const report = () => window.dispatchEvent(new CustomEvent("freehand-storage", { detail: lastError }));
+  // A failed bootstrap is not an empty database. Do not import a stale browser copy over it.
+  const unreadable = new Set(window.freehandSavedState ? [] : draftKeys);
+  const storageError = () => {
+    if (!unreadable.size) return lastError;
+    const tr = window.freehandI18n?.tr || (text => text);
+    return `${tr("Not saved yet")} · ${tr("Could not read this file")} (${[...unreadable].join(", ")})`;
+  };
+  const report = () => window.dispatchEvent(new CustomEvent("freehand-storage", { detail: storageError() }));
+  addEventListener("freehand-language", () => { if (unreadable.size) report(); });
+  function validDraft(key, value) {
+    if (key === "freehand.drafts") return typeof value === "string";
+    if (!Array.isArray(value)) return false;
+    return value.every(item => typeof item?.name === "string" && (key === "freehand.draftImages"
+      ? typeof item.data === "string" : typeof (item.path || item.text) === "string"));
+  }
+  function draftMap(key, raw) {
+    try {
+      const data = JSON.parse(raw ?? "{}");
+      if (data && typeof data === "object" && !Array.isArray(data)
+        && Object.values(data).every(value => validDraft(key, value))) return data;
+    } catch { /* Keep the unreadable value intact until it can be read again. */ }
+    unreadable.add(key);
+    report();
+    return null;
+  }
   const enqueue = (key, value, old) => {
     if (!known(key) || old === value) return;
     if (dictionary.has(key)) {
       try {
-        const before = JSON.parse(old || "{}"), after = JSON.parse(value || "{}");
+        const decode = raw => draftKeys.has(key) ? draftMap(key, raw) : JSON.parse(raw || "{}");
+        const before = decode(old), after = decode(value);
+        if (!before || !after) return false;
         const delta = pending[key] || {};
         for (const name of new Set([...Object.keys(after), ...Object.keys(before)])) {
           if (JSON.stringify(before[name]) === JSON.stringify(after[name])) continue;
@@ -51,9 +78,22 @@
   async function flush(leaving = false) {
     clearTimeout(timer);
     if (flight && leaving !== true) { const ok = await flight; return ok ? flush() : false; }
+    if (unreadable.size) {
+      if (leaving === true) return false;
+      // Retry the read before saving the live edits. Never treat a missing damaged copy as repaired.
+      const state = await api("/api/workbench/state").catch(() => null);
+      if (!state) return false;
+      for (const key of unreadable) {
+        if ((key in values && !(key in state)) || !draftMap(key, state[key])) return false;
+        if (key in state) values[key] = state[key];
+        unreadable.delete(key);
+      }
+      window.saveDrafts();
+      report();
+    }
     // Unloading cannot wait for an older request. Its higher revision covers that request too, in case it dies.
     if (flight && leaving === true) pending = merge(sending, pending);
-    if (!Object.keys(pending).length && !returns.size) return !lastError;
+    if (!Object.keys(pending).length && !returns.size) return !storageError();
     const changes = pending;
     sending = changes;
     pending = {};
@@ -86,23 +126,23 @@
         }
       } finally { clearTimeout(timeout); }
       if (sent === seq) report();
-      return !lastError;
+      return !storageError();
     })();
     flight = request;
     await request;
     if (flight === request) { flight = null; sending = null; }
-    return !lastError;
+    return !storageError();
   }
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (known(key) && !(key in saved)) {
-        imported.add(key);
+      if (known(key) && !(key in saved) && !unreadable.has(key)) {
         values[key] = nativeGet.call(localStorage, key);
-        enqueue(key, values[key], null);
+        if (enqueue(key, values[key], null) !== false) imported.add(key);
       }
     }
     for (const [key, value] of Object.entries(saved)) {
+      if (draftKeys.has(key) && !draftMap(key, value)) continue;
       try { nativeSet.call(localStorage, key, value); } catch { /* large attachments live on the server */ }
     }
   } catch { /* memory + the server also work when browser storage is disabled */ }
@@ -114,17 +154,21 @@
     key = String(key); value = String(value);
     if (this === localStorage && known(key)) {
       const old = values[key] ?? nativeGet.call(this, key);
+      if (unreadable.has(key) || enqueue(key, value, old) === false) return;
       values[key] = value;
-      enqueue(key, value, old);
       try { nativeSet.call(this, key, value); } catch { /* server remains the durable copy */ }
     } else nativeSet.call(this, key, value);
   };
   Storage.prototype.removeItem = function(key) {
-    if (this === localStorage && known(key)) { enqueue(key, null, values[key]); delete values[key]; }
+    if (this === localStorage && known(key)) {
+      if (unreadable.has(key) || enqueue(key, null, values[key]) === false) return;
+      delete values[key];
+    }
     nativeRemove.call(this, key);
   };
   addEventListener("storage", (event) => {
     if (known(event.key || "")) {
+      if (draftKeys.has(event.key) && !draftMap(event.key, event.newValue)) return;
       imported.delete(event.key);
       if (dictionary.has(event.key)) received.add(event.key);
       if (event.newValue === null) delete values[event.key]; else values[event.key] = event.newValue;
@@ -147,6 +191,8 @@
     } catch { return false; }
   }
   function ackReturns(sid, ids, draft) {
+    for (const id of ids) returns.set(id, sid);
+    if (unreadable.size) return;
     // A storage event can make the restored draft look unchanged while the other tab's save is
     // still in flight. Persist our copy with the receipt even if the other tab never finishes.
     for (const [key, value] of Object.entries(draft)) {
@@ -154,13 +200,15 @@
         enqueue(key, JSON.stringify({ [sid]: value }), null);
       }
     }
-    for (const id of ids) returns.set(id, sid);
     try {
-      const keys = ["freehand.drafts", "freehand.draftImages"].filter((key) =>
+      const keys = Object.keys(draft).filter((key) =>
         values[key] && nativeGet.call(localStorage, key) === values[key]);
       for (const id of ids) localStorage.setItem(`draftReturn:${id}`, JSON.stringify(keys));
     } catch { /* The service still holds the return if browser storage is disabled. */ }
     void flush();
   }
-  window.freehandStorage = { flush, ackReturns, importedReturn, get error() { return lastError; } };
+  window.freehandStorage = { flush, ackReturns, importedReturn,
+    get error() { return storageError(); }, get unreadable() { return unreadable.size > 0; },
+    readDrafts: key => draftMap(key, values[key]),
+  };
 })();

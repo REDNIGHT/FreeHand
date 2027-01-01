@@ -311,11 +311,11 @@ def test_resume_only_accepts_the_current_failure_and_never_queues(project, monke
         wait_until(lambda: not controller.busy, what="the first failure")
         controller.configure("input_locked", True)
         assert project.request(at + "/resume", {"turn": 1})[0] == 409
-        assert not controller.queued and controller.agent.can_resume(1)
+        assert not controller.state()["queued"] and controller.agent.can_resume(1)
         controller.configure("input_locked", False)
         assert project.request(at + "/resume", {"turn": 1}) == (200, {"result": "started"})
         wait_until(lambda: not controller.busy, what="the second failure")
-        assert duplicates == [409] and not controller.queued
+        assert duplicates == [409] and not controller.state()["queued"]
         assert project.request(at + "/resume", {"turn": 1})[0] == 409
         monkeypatch.setattr(controller.agent, "call_model", original)
         assert project.request(at + "/resume", {"turn": 2})[0] == 200
@@ -1886,7 +1886,14 @@ def test_queued_images_can_be_withdrawn_or_returned_on_stop(project, mode):
         data = base64.b64encode(b"\x89PNG\r\n\x1a\nqueued").decode()
         body = {"mode": mode, "text": "look", "images": [{"name": "shot.png", "data": data}]}
         assert project.request(at + "/message", body)[1] == {"result": "queued"}
-        assert project.request(at + "/unqueue", {"text": "look"})[0] == 200
+        status, withdrawal = project.request(at + "/unqueue", {"text": "look"})
+        assert status == 200
+        returned = withdrawal["returned"]
+        assert returned["texts"] == ["look"] and returned["images"][0]["data"] == data
+        assert project.request(at)[1]["returned"] == [returned]
+        receipt = {returned["return_id"]: sid}
+        assert project.request("/api/workbench/state", {"changes": {"freehand.drafts": {sid: "look"}},
+                                                       "returns": receipt})[0] == 200
         assert project.request(at)[1]["state"]["queued"] == []
         assert project.request(at + "/message", body)[1] == {"result": "queued"}
         assert project.request(at + "/interrupt", {})[0] == 200
@@ -2084,9 +2091,12 @@ def test_a_queued_model_that_cannot_be_used_returns_the_message_and_keeps_the_ch
 
 
 @pytest.mark.parametrize("stop", [False, True], ids=["error", "interrupt"])
-def test_queued_effort_ends_even_when_the_turn_fails_or_is_stopped(project, monkeypatch, stop):
+def test_queued_effort_ends_even_when_the_turn_fails_or_is_stopped(project, monkeypatch, stop, request):
     from freehand.runtime.agent import Cancelled, ModelError
 
+    service = FakeResponses([[say("OK")]])
+    request.addfinalizer(service.close)
+    session.save_setting("api_base", service.url)
     session.set_trust(project.hub.cwd, True)
     session.save_setting("reasoning_effort", "medium")
     c = project.hub.create(project.hub.cwd)
@@ -2095,18 +2105,21 @@ def test_queued_effort_ends_even_when_the_turn_fails_or_is_stopped(project, monk
     c.set_queue_effort(c.waiting[0]["id"], "high")
     c.send("not sent", mode="queue")
     levels = []
+    original = c.agent.call_model
 
-    def submit(*args, **kwargs):
+    def call_model():
         levels.append(c.agent.cfg["reasoning_effort"])
         if len(levels) == 1:
-            return "replied", "OK"
+            return original()
         if stop:
             c.interrupt()
             raise Cancelled()
         raise ModelError(400, "invalid request")
 
-    monkeypatch.setattr(c.agent, "submit", submit)
+    # Fail after the queued turn has actually been recorded, not before submit takes its session lock.
+    monkeypatch.setattr(c.agent, "call_model", call_model)
     c.work("first", [])
+    assert [item["text"] for item in c.asked()] == ["first", "override"]
     assert levels == ["medium", "high"]
     assert c.agent.cfg["reasoning_effort"] == c.state()["reasoning_effort"] == "medium"
     assert not c.busy and not c.waiting
@@ -2219,7 +2232,7 @@ def test_a_failed_turn_returns_followups_it_never_started(project, monkeypatch):
     returned = next(e for e in seen if e["type"] == "returned")
     assert returned["texts"] == ["later"]
     assert base64.b64decode(returned["images"][0]["data"]) == b"image"
-    assert not c.queued and not c.deferred
+    assert not c.state()["queued"] and not c.deferred
 
 
 @pytest.mark.parametrize("with_image", [False, True])
@@ -2328,7 +2341,7 @@ def test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue(proj
     assert pending_at_turn_start == [ids, ids[1:], []]
     assert [e["queue_id"] for e in seen if e["type"] == "user"] == ids
     assert c.state()["queued_messages"] == []
-    assert not c.queued and not c.deferred
+    assert not c.state()["queued"] and not c.deferred
 
 
 def test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far(client):

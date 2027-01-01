@@ -627,7 +627,7 @@ def test_busy_flow_task_cannot_accept_a_followup_before_moving(board, mode):
         c.send('write')
         wait_until(lambda: board.fake.requests)
         assert board.client.request(url + '/message', {'text': 'follow up', 'mode': mode})[0] == 409
-        assert not c.queued and not c.waiting and not c.deferred
+        assert not c.state()['queued'] and not c.deferred
         request = with_references('/wait ask later ', board.client.hub.controller(other))
         assert board.client.request(url + '/message', request)[0] == 409
         assert not c.wait_message

@@ -374,14 +374,15 @@ def test_running_member_questions_change_without_leaking_withdrawn_drafts(team):
     first = run('watch', key)['members'][sid]
     assert first == {'state': 'running', 'questions': [request]}
     a.answer(request['id'], ['CSV', 'unpublished.csv'])
-    a.unqueue(a.queued[0])
+    a.unqueue('', a.state()['queued_messages'][0]['id'])
     assert 'draft' in a.questions.snapshot()[0]
     assert run('status', key)['members'][sid] == first
     a.questions({'questions': [{'title': 'New question?'}], 'append': True}, lambda: None)
     second = run('watch', key)['members'][sid]['questions']
     assert second[0] == request and len(second) == 2
     run('answer', key, sid, second[1]['id'], message='["second only"]')
-    assert len(a.queued) == 1 and 'second only' in a.queued[0]
+    queued, = a.state()['queued']
+    assert 'second only' in queued
     assert run('status', key)['members'][sid] == first
 
 

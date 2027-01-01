@@ -195,7 +195,8 @@ def test_queued_file_reference_can_be_taken_back_as_a_card(attachments):
               "queued_messages:[{id:'file-queue',text:body.text,mode:body.mode,images:[]}]}}); "
               "return {result:'queued'}; } "
               "if (path.endsWith('/unqueue')) { unqueuedText = body.text; "
-              "show({type:'unqueued',text:body.text}); return {}; } "
+              "return {state:{...view.state,queued_messages:[]},"
+              "returned:{return_id:body.queue_id,texts:[body.text]}}; } "
               "return originalApi(path, body); }; send()")
     page.wait_for("Boolean(document.querySelector('.note.queued'))")
     assert NAME in page.eval("document.querySelector('.note.queued').textContent")

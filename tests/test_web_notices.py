@@ -6,6 +6,7 @@ import json
 import pytest
 
 from browser_ui import click
+from freehand import workbench_state
 from test_web_daily import hold_requests
 from test_web_workbench import start
 import test_web_e2e as e2e
@@ -153,3 +154,55 @@ def test_failed_connection_probe_does_not_pretend_running_turn_is_idle(stopped):
     stopped.eval("held[0].reject(Object.assign(new Error('Connection interrupted'), {code:'gone'}))")
     stopped.wait_for("!$('notice').hidden")
     assert stopped.eval("view.state.busy && view.state.stopping")
+
+
+@pytest.mark.parametrize("name,broken", [("drafts", '{"older":"saved"'), ("draftImages", '[]'), ("draftFiles", 'null')])
+def test_unreadable_draft_blocks_save_and_return_receipt_until_repaired(client, chrome_page, name, broken):
+    sid, other = wb.create(client), wb.create(client)
+    c = client.hub.controller(sid)
+    c.emit({"type": "returned", "texts": ["Returned"]})
+    key = "freehand." + name
+    workbench_state.patch({"freehand.drafts": {other: "Keep me"}})
+    with workbench_state.connect() as db:
+        db.execute("INSERT OR REPLACE INTO ui VALUES (?, ?)", (key, broken))
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for("input.value === 'Returned'")
+    page.eval("setInput('Returned and edited'); grow(); attach([new File(['contents'], 'one.txt')]); "
+              "document.createElement('canvas').toBlob(b => attach([new File([b], 'pixel.png', {type:'image/png'})]))")
+    page.wait_for("view.images.length === 1 && view.files.length === 1 && !pendingAttachments().length")
+    assert not page.eval("saveDrafts(); freehandStorage.flush()")
+    assert page.eval("freehandStorage.error && !document.querySelector('.draft-storage-status').hidden")
+    assert page.eval("input.value") == "Returned and edited"
+    assert workbench_state.read()[key] == broken
+    assert len(c.pending_returns) == 1
+    repaired = {other: "Keep me"} if name == "drafts" else {}
+    with workbench_state.connect() as db:
+        db.execute("UPDATE ui SET value = ? WHERE key = ?", (json.dumps(repaired), key))
+    assert page.eval("freehandStorage.flush()")
+    assert not c.pending_returns and not page.eval("freehandStorage.error")
+    assert json.loads(workbench_state.read()["freehand.drafts"])[other] == "Keep me"
+    page.navigate(page.eval("location.href"))
+    page.wait_for("typeof view !== 'undefined' && view.stream?.readyState === 1")
+    restored = page.eval("[input.value,view.files[0].text,view.images[0].name]")
+    assert restored == ["Returned and edited", "contents", "pixel.png"]
+    assert not page.exceptions
+
+
+def test_unavailable_draft_store_during_startup_is_not_an_empty_store(client, chrome_page, monkeypatch):
+    sid, other = wb.create(client), wb.create(client)
+    workbench_state.patch({"freehand.drafts": {other: "Older"}})
+
+    def unavailable():
+        raise PermissionError("simulated read failure")
+
+    page = chrome_page
+    with monkeypatch.context() as patch:
+        patch.setattr(workbench_state, "read", unavailable)
+        start(page, client, sid)
+        page.eval("setInput('New'); grow(); saveDrafts()")
+        assert not page.eval("freehandStorage.flush()")
+        assert page.eval("freehandStorage.error && !document.querySelector('.draft-storage-status').hidden")
+    assert page.eval("freehandStorage.flush()")
+    assert json.loads(workbench_state.read()["freehand.drafts"]) == {other: "Older", sid: "New"}
+    assert not page.exceptions

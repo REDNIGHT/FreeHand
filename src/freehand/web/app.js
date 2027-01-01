@@ -2446,7 +2446,6 @@ function showEvent(ev) {
       break;
     }
     case "user":
-      noticeArrival(ev);
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
       if (preview) preview.remove();
@@ -2527,8 +2526,10 @@ function showEvent(ev) {
     case "config_changed":
     case "questions_changed":
     case "queue_changed":
-      noticeArrival(ev);
       if (!view.replaying) setState(ev.state);
+      break;
+    case "message_accepted":
+      if (!view.replaying && pendingSendDraft?.id === ev.id) settleSend(ev.result);
       break;
     case "unqueued":
       if (ev.state) setState(ev.state); else removeWaiting(ev);
@@ -5449,15 +5450,9 @@ function stopListening() {
 
 // What is typed (and the images attached) belongs to the session it was typed in, a new session included: switching
 // keeps it there and brings back the other one's.
-const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
-const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
-// Unpack drafts saved before commands became part of the editable text.
-for (const [key, files] of Object.entries(draftFiles)) {
-  const old = files.find(f => f.command);
-  if (!old) continue;
-  drafts[key] = old.prefix + (drafts[key] || "");
-  draftFiles[key] = files.filter(f => !f.command);
-}
+const drafts = window.freehandStorage.readDrafts("freehand.drafts") || {};
+const draftImages = window.freehandStorage.readDrafts("freehand.draftImages") || {};
+const draftFiles = window.freehandStorage.readDrafts("freehand.draftFiles") || {};
 function restoreImageURLs(images) {
   for (const image of images) {
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
@@ -5483,9 +5478,10 @@ const sameAttachments = (a = [], b = []) => a.length === b.length
 function saveAttachments(name, all, accepted) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
   const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
-  attachmentsSaved[name] = now;
   if (!changed.length) return;
-  const stored = recall(name, {});
+  const stored = window.freehandStorage.readDrafts(name);
+  if (!stored) return;
+  attachmentsSaved[name] = now;
   for (const key of changed) {
     // Do not remove attachments another tab replaced while the send was pending.
     if (key === accepted?.key && !sameAttachments(stored[key], before[key])) continue;
@@ -5495,10 +5491,12 @@ function saveAttachments(name, all, accepted) {
 }
 function saveDrafts({ accepted } = {}) {
   clearTimeout(draftTimer);
+  if (window.freehandStorage.unreadable) return;
   try {
     const pending = pendingSendDraft;
     const edited = pending && draftsTouched.has(pending.key);
-    const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
+    const stored = window.freehandStorage.readDrafts("freehand.drafts");
+    if (!stored) return;
     for (const key of draftsTouched) {
       delete stored[key];  // Reinsert edits at the end: the cap below evicts in key order.
       if (key in drafts) stored[key] = drafts[key];
@@ -5520,9 +5518,10 @@ function saveDrafts({ accepted } = {}) {
   } catch { /* full or private */ }
 }
 // The message has arrived: its recovery copy goes, or a reload would offer it to be sent again.
-function settleSend() {
+function settleSend(result) {
   const accepted = pendingSendDraft;
   if (!accepted) return;
+  accepted.result = result;
   pendingSendDraft = null;
   // Only clear our own recovery text, not a newer draft from another tab.
   if (accepted.savedKey === accepted.key && recall("freehand.drafts", {})[accepted.key] === accepted.savedText) {
@@ -5530,13 +5529,18 @@ function settleSend() {
   }
   saveDrafts({ accepted });
 }
-// The event stream can show the message before the request that sent it is answered.
-function noticeArrival(ev) {
-  const pending = pendingSendDraft;
-  if (!pending || view.replaying || pending.key !== view.session) return;
-  const waiting = (ev.state?.queued_messages || []).filter((entry) => entry.text === pending.echo).length;
-  if (ev.type === "user" ? !ev.queued && !ev.queue_id && ev.text === pending.echo : waiting > pending.waiting) {
-    settleSend();
+// An acknowledged send stays accepted even if its HTTP response is lost or arrives after navigation.
+async function postComposerMessage(sid, body, draft) {
+  const path = `/api/sessions/${sid}/message`;
+  try {
+    return await api(path, { ...body, message_id: draft.id });
+  } catch (error) {
+    if (!draft.result && error.code === "gone") {
+      const receipt = await api(`${path}-status`, { id: draft.id }).catch(() => null);
+      if (receipt?.result) return receipt;
+    }
+    if (draft.result) return { result: draft.result };
+    throw error;
   }
 }
 const attachmentsToRefresh = { "freehand.draftImages": new Set(), "freehand.draftFiles": new Set() };
@@ -5564,6 +5568,7 @@ function syncAttachments(name, before, stored) {
 }
 addEventListener("storage", (event) => {               // edits in another tab: known here, for a switch to it
   if (event.key !== "freehand.drafts" && !Object.hasOwn(attachmentsSaved, event.key)) return;
+  if (window.freehandStorage.unreadable) return;
   try {
     const stored = JSON.parse(event.newValue || "{}");
     if (event.key !== "freehand.drafts") {
@@ -5690,29 +5695,53 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
 
 // A quick reopen can see the same return as the live stream while the draft is still saving.
 const restoredReturns = new Set();
-function restoreFollowups(events, opened = false) {
+function restoreFollowups(events, opened = false, sid = view.session) {
   const unseen = events.filter((ev) => !restoredReturns.has(ev.return_id));
   if (!unseen.length) return;
   // A live return can coincide with identical text in the active composer. Only a newly opened
   // background draft could have picked up another tab's save through a storage event.
-  const source = opened && !draftsTouched.has(view.session) ? view.session : null;
+  const active = sid === view.session;
+  const source = opened && !draftsTouched.has(sid) ? sid : null;
   const imported = (ev, key, value) => window.freehandStorage.importedReturn(ev.return_id, key, source, value);
-  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", draftText())).flatMap((ev) => ev.texts);
-  if (texts.length) restoreUserMessage(texts.join("\n\n"));
+  const texts = [], images = [], files = [];
   for (const ev of unseen) {
-    if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images.map(storedAttachment))) continue;
-    for (const image of ev.images) {
-      view.images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
+    let text = ev.texts.join("\n\n");
+    // Only split off the exact attachment blocks we sent, never a code fence typed by the user.
+    const suffix = ev.files?.length && withFiles("", ev.files);
+    if (suffix && text.endsWith(suffix)) {
+      text = text.slice(0, -suffix.length).trimEnd();
+      if (!imported(ev, "freehand.draftFiles", view.files.map(storedAttachment))) files.push(...ev.files);
+    }
+    if (text && !imported(ev, "freehand.drafts", draftText())) texts.push(text);
+    if (ev.images?.length && !imported(ev, "freehand.draftImages", view.images.map(storedAttachment))) {
+      for (const image of ev.images) {
+        images.push({ ...image, url: image.url || `data:image/png;base64,${image.data}` });
+      }
     }
   }
-  drawThumbs();
+  const text = texts.join("\n\n");
+  if (active) {
+    view.images.unshift(...images);
+    view.files.unshift(...files);
+    if (text) restoreUserMessage(text); else drawThumbs();
+    notice(view.images.length > IMAGES_MAX ? "Eight images at most"
+      : "Queued messages were not sent; they are back in the input.");
+  } else {
+    // A withdrawal may finish after navigation. Save it in its own conversation, never the new composer.
+    const restored = restoredDraft(text, drafts[sid] || "", draftFiles[sid] || []);
+    if (restored.text) drafts[sid] = restored.text;
+    draftFiles[sid] = [...files, ...restored.files];
+    draftImages[sid] = [...images, ...(draftImages[sid] || [])];
+    draftsTouched.add(sid);
+    if (view.tree) view.treeUI.draftChanged(sid);
+  }
   const ids = unseen.map((ev) => ev.return_id);
   for (const id of ids) restoredReturns.add(id);
   saveDrafts();
-  window.freehandStorage.ackReturns(view.session, ids, {
-    "freehand.drafts": draftText(), "freehand.draftImages": view.images.map(storedAttachment),
+  window.freehandStorage.ackReturns(sid, ids, {
+    "freehand.drafts": drafts[sid] || "", "freehand.draftImages": (draftImages[sid] || []).map(storedAttachment),
+    "freehand.draftFiles": (draftFiles[sid] || []).map(storedAttachment),
   });
-  notice("Queued messages were not sent; they are back in the input.");
 }
 
 function drawOpening(data, opening, opened = false) {
@@ -6187,6 +6216,7 @@ function localFileCard(file, index) {
 }
 
 // A browser cannot tell the page where a binary file lives. Desktop references never read it as text or upload it.
+const IMAGES_MAX = 8;
 const TEXT_MAX = 200_000;
 const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|"
   + "scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|m|mm|php|pl|lua|r|sql|sh|bash|"
@@ -6304,7 +6334,7 @@ function attach(files, asPaths = false) {
     attachmentReads.push(read);
     const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
     if (file.size > limit) { read.limit = limit; read.error = "Too large · limit $1"; continue; }
-    if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
+    if (image && images.length + pendingAttachments().filter((r) => r.image).length > IMAGES_MAX) {
       read.error = "Eight images at most";
       continue;
     }
@@ -6503,49 +6533,22 @@ function waitingNode(entry) {
   back.addEventListener("click", guard(async () => {
     back.disabled = true;
     try {
-      // Read attachments before withdrawing: a failed read must leave the message safely in the queue.
-      const images = await Promise.all((entry.images || []).map(async (image) => {
-        if (image.data) {
-          // A legacy queue uses the sent preview. A withdrawn draft must survive leaving this conversation.
-          const copy = { ...image };
-          restoreImageURLs([copy]);
-          return copy;
-        }
-        const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
-                                     { headers: window.freehandAuthHeaders() });
-        if (!response.ok) throw new Error("This image could not be read back");
-        const blob = await response.blob();
-        const url = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-        return { name: image.name, data: url.split(",")[1], url, size: blob.size };
-      }));
-      const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
-      const reopened = Boolean(answered) && (result.state?.questions || []).some((q) => q.id === answered);
+      const path = `/api/sessions/${sid}`;
+      const result = await api(`${path}/unqueue`, { text: entry.text, queue_id: entry.id }).catch(async error => {
+        if (error.code !== "gone") throw error;
+        const receipt = await api(`${path}/message-status`, { queue_id: entry.id });
+        if (!receipt.returned) throw error;
+        return receipt;
+      });
       if (view.session === sid) {
-        if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-        if (reopened) {
+        setState(result.state);
+        if (answered && result.state.questions.some(q => q.id === answered)) {
           $("questions").firstElementChild.reopen(answered);
           return;
         }
-        restoreUserMessage(entry.text);
-        view.images.push(...images);
-        drawThumbs();
-        keepDraft();
         input.focus();
-      } else if (!reopened) {
-        // A navigation during the request must return input to its own conversation, not discard it.
-        const restored = restoredDraft(entry.text, drafts[sid] || "", draftFiles[sid] || []);
-        drafts[sid] = restored.text;
-        draftFiles[sid] = restored.files;
-        draftImages[sid] = [...(draftImages[sid] || []), ...images];
-        draftsTouched.add(sid);
-        saveDrafts();
-        if (view.tree) view.treeUI.draftChanged(sid);
       }
+      if (result.returned) restoreFollowups([result.returned], false, sid);
     } finally { back.disabled = false; }
   }));
   if (entry.mode !== "wait") node.append(lead);
@@ -6647,6 +6650,7 @@ async function send(mode = "steer") {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
+  if (view.images.length > IMAGES_MAX) { notice("Eight images at most"); return; }
   const typed = draftText(), text = typed.trim();
   if (!text && !view.images.length && !view.files.length) return;
   if (flowDraftOnly()) return;
@@ -6761,9 +6765,7 @@ async function send(mode = "steer") {
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
   // The draft key moves from the welcome page to the new session as soon as it opens.
-  const echo = message.trim() || IMAGE_ONLY_TEXT;
-  pendingSendDraft = { get key() { return key; }, text: typed, images, files, echo,
-    waiting: view.waiting.filter((node) => node.dataset.text === echo).length };
+  pendingSendDraft = { id: crypto.randomUUID(), get key() { return key; }, text: typed, images, files };
   input.value = "";
   quoteLabels.clear();
   view.images = [];
@@ -6782,9 +6784,12 @@ async function send(mode = "steer") {
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
     const body = { mode, ...payload, images: images.map(({ name, data }) => ({ name, data })) };
+    if (files.some(f => !f.path)) {
+      body.draft_files = files.map(({ name, size, text, path }) => ({ name, size, text, path }));
+    }
     const sentSession = view.session, sentState = view.state;
     const previews = sentImageURLs;
-    const { result } = await api(at("message"), body);
+    const { result } = await postComposerMessage(sentSession, body, pendingSendDraft);
     // Wait for acceptance: giveBack() needs the original URLs on failure. Navigation can beat the reply.
     for (const url of pics || []) {
       if (!url.startsWith("blob:")) continue;

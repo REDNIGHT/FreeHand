@@ -170,7 +170,7 @@ def test_a_message_the_chat_already_shows_is_not_offered_again_after_a_reload(pa
         page.eval(f"setState({{...view.state, queued_messages: [{json.dumps(twin)}]}})")
         page.wait_for("view.waiting.length === 1")
     page.eval("window.realApi = api; api = (path, body) => path.endsWith('/message') "
-              "? new Promise(() => { window.posted = true; }) : realApi(path, body)")
+              "? new Promise(() => { window.posted = body.message_id; }) : realApi(path, body)")
     page.eval("input.value = 'delivered'; grow(); void send()")
     page.wait_for("Boolean(window.posted)")
     if arrival == "turn":
@@ -179,6 +179,9 @@ def test_a_message_the_chat_already_shows_is_not_offered_again_after_a_reload(pa
         entry = {**twin, "id": "new"} if arrival == "queue" else twin
         page.eval(f"showEvent({{type: 'queue_changed', state: {{...view.state, queued_messages: "
                   f"[{json.dumps(entry)}]}}}})")
+    if arrival != "older-twin":
+        result = "started" if arrival == "turn" else "queued"
+        page.eval(f"showEvent({{type:'message_accepted', id:posted, result:'{result}'}})")
     assert page.eval("saveDrafts(); freehandStorage.flush()")
     page.call("Page.reload")
     page.wait_for("!window.realApi && typeof view !== 'undefined' && view.overview && view.stream?.readyState === 1 "

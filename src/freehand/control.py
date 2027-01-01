@@ -134,6 +134,16 @@ def _shown(text: str) -> dict[str, Any]:
     return text.display if isinstance(text, _CommandText) else {"text": text}
 
 
+def _draft_images(files):
+    return [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+             "url": (image_part(data) or {}).get("image_url")} for name, data in files]
+
+
+def _steer_images(entry, parts):
+    return [{"name": im["name"], "data": part["image_url"].split(",", 1)[1], "url": part["image_url"]}
+            for im, part in zip(entry["images"], parts)]
+
+
 class _WebAgent(InteractiveAgent):
     def load_prompt(self) -> None:
         super().load_prompt()
@@ -182,7 +192,6 @@ class Controller:
         self._interrupted_event: dict[str, Any] | None = None
         self.last_turn: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
-        self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
         self.wait_message: wait.Message | None = None
         self._chat_effort: str | None = None  # while a queued turn uses its own level
@@ -708,7 +717,7 @@ class Controller:
 
     def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
              *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False,
-             flow_handoff: dict | None = None) -> str:
+             flow_handoff: dict | None = None, draft_files: list | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -739,8 +748,9 @@ class Controller:
             elif self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = self.queue_images(images)
-                self.queued.append(text)
                 entry = {"id": uuid.uuid4().hex, "text": text, "mode": mode, "images": attachments}
+                if draft_files:
+                    entry["draft_files"] = draft_files
                 self.waiting.append(entry)
                 if mode == "queue":
                     cfg = self.agent.cfg
@@ -795,14 +805,12 @@ class Controller:
             self.agent.user_input = handler
             self.agent.load_prompt()
 
-    def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
-        """Delivery and withdrawal must not consume an identical message queued in the other mode."""
-        indices = range(len(self.waiting) - 1, -1, -1) if latest else range(len(self.waiting))
-        entry = next((self.waiting.pop(i) for i in indices
-                      if self.waiting[i]["text"] == text and self.waiting[i]["mode"] == mode), None)
-        if entry is not None and text in self.queued:
-            self.queued.remove(text)
-        return entry
+    def forget_waiting(self, text: str, mode: str) -> dict[str, Any] | None:
+        """Delivery must not consume an identical message queued in the other mode."""
+        for i, entry in enumerate(self.waiting):
+            if entry["text"] == text and entry["mode"] == mode:
+                return self.waiting.pop(i)
+        return None
 
     def set_queue_effort(self, queue_id: str, effort: str) -> None:
         with self.lock:
@@ -817,42 +825,49 @@ class Controller:
                 return
             raise ControlError("This message is no longer waiting for a separate turn.")
 
-    def unqueue(self, text: str, queue_id: str = "") -> None:
+    def unqueue(self, text: str, queue_id: str = "") -> dict[str, Any]:
         """An ID identifies a particular follow-up even when several have identical text."""
         with self.lock:
             if self.wait_message and self.wait_message.entry["id"] == queue_id:
-                self.wait_message = None
-                self.emit({"type": "unqueued", "queue_id": queue_id, "state": self.state()})
-                return
-            entry = next((e for e in self.waiting if e["id"] == queue_id), None) if queue_id else None
-            if queue_id and entry is None:
+                wait_message, self.wait_message = self.wait_message, None
+                return self._withdrawn(wait_message.entry, _draft_images(wait_message.images))
+            deferred = [e for e in self.waiting if e["mode"] == "queue"]
+            if queue_id:
+                entry = next((e for e in self.waiting if e["id"] == queue_id), None)
+            else:
+                # Text-only withdrawal takes the newest deferred match before trying the inbox.
+                entry = next((e for e in reversed(deferred) if e["text"] == text), None)
+                if entry is None:
+                    entry = next((e for e in reversed(self.waiting) if e["text"] == text), None)
+            if entry is None:
                 raise ControlError("The model has read it already.")
-            if entry is not None:
-                text = entry["text"]
-            if entry is None or entry["mode"] == "queue":
-                deferred = [e for e in self.waiting if e["mode"] == "queue"]
-                index = next((i for i in range(len(self.deferred) - 1, -1, -1)
-                              if (deferred[i]["id"] == queue_id if queue_id else self.deferred[i][0] == text)), None)
-                if index is not None:
-                    del self.deferred[index]
-                    removed = deferred[index] if index < len(deferred) else None
-                    if removed:
-                        self.waiting.remove(removed)
-                    self.queued.remove(text)
-                    self.questions.reopen(text)             # an answer goes back to its question, not to the input
-                    self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
-                               "state": self.state()})
-                    return
-            if entry is not None:
-                matches = [e for e in self.waiting if e["mode"] == "steer" and e["text"] == text]
-                if matches[-1] is not entry:
+            text = entry["text"]
+            if entry["mode"] == "queue":
+                _, files = self.deferred.pop(deferred.index(entry))
+                images = _draft_images(files)
+            else:
+                latest = next(e for e in reversed(self.waiting) if e["mode"] == "steer" and e["text"] == text)
+                if latest is not entry:
                     raise ControlError("Take back the newest matching message first.")
-            if text not in self.queued or not self.agent.unqueue(text):
-                raise ControlError("The model has read it already.")
-            removed = self.forget_waiting(text, "steer", latest=True)
-            self.questions.reopen(text)
-            self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
-                       "state": self.state()})
+                parts = self.agent.withdraw_pending(text)
+                if parts is None:
+                    raise ControlError("The model has read it already.")
+                images = _steer_images(entry, parts)
+            self.waiting.remove(entry)
+            return self._withdrawn(entry, images)
+
+    def _withdrawn(self, entry, images) -> dict[str, Any]:
+        # Keep a recoverable copy before announcing removal. An answer goes back to its question instead.
+        text, key = entry["text"], entry["id"]
+        returned = None
+        if not self.questions.reopen(text):
+            returned = {"type": "returned", "return_id": key, "texts": [_shown(text)["text"]], "images": images}
+            if entry.get("draft_files"):
+                returned["files"] = entry["draft_files"]
+            self.pending_returns[key] = returned
+        state = self.state()
+        self.emit({"type": "unqueued", **_shown(text), "queue_id": key, "state": state})
+        return {"state": state, "returned": returned}
 
     def name(self) -> None:
         """The session's name, from its first exchange, when the person has not given it one."""
@@ -1037,7 +1052,6 @@ class Controller:
             branch_problem = branch_problem or move_problem
         self.stopping = False
         self.return_waiting()
-        self.queued.clear()
         self.waiting.clear()
         self.deferred.clear()
         problem = self.apply_pending() or branch_problem
@@ -1057,25 +1071,27 @@ class Controller:
         # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
         # Withdrawal takes the newest match, so walk backwards and restore the original order in the draft.
         unsent = deque()
-        waiting = self.waiting or [{"mode": "queue"} for _ in self.deferred]
-        for entry in reversed(waiting):
+        for entry in reversed(self.waiting):
             if entry["mode"] == "queue":
-                if not self.deferred:  # Stop already returned the follow-ups.
-                    continue
                 text, files = self.deferred.pop()
-                images = [{"name": name, "data": base64.b64encode(data).decode("ascii"),
-                           "url": (image_part(data) or {}).get("image_url")} for name, data in files]
+                images = _draft_images(files)
             else:
                 text = entry["text"]
                 parts = entry["blocked"] if "blocked" in entry else self.agent.withdraw_pending(text)
                 if parts is None:
                     continue
-                images = [{"name": im["name"], "data": part["image_url"].split(",", 1)[1], "url": part["image_url"]}
-                          for im, part in zip(entry["images"], parts)]
+                images = _steer_images(entry, parts)
             unsent.appendleft((_shown(text)["text"], images))
-        if unsent:
-            self.emit({"type": "returned", "texts": [text for text, _ in unsent],
-                       "images": [im for _, images in unsent for im in images]})
+        texts = [text for text, _ in unsent]
+        images = [im for _, group in unsent for im in group]
+        if self._interrupted_event is not None:
+            # Stop drops shared shell output too, but only the person's own messages belong in the draft.
+            shared = [text for text, _ in self.agent.take_pending()]
+            texts[:0] = self._interrupted_event.get("give_back", [])
+            images[:0] = self._interrupted_event.get("returned_images", [])
+            self._interrupted_event.update(not_sent=texts + shared, give_back=texts, returned_images=images)
+        elif unsent:
+            self.emit({"type": "returned", "texts": texts, "images": images})
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
@@ -1204,30 +1220,22 @@ class Controller:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
-            pending = self.agent.take_pending()
-            with self.lock:
-                deferred, self.deferred = self.deferred, []
-                give_back = [_shown(e["text"])["text"] for e in self.waiting]
-            pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
-            dropped = [_shown(text)["text"] for text, _ in pending]
-            returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
-                               for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
             if ready is not None:
                 if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
                     self.report_changes(snap.get("commit"))
                 else:
                     finish_text()
-            # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
-            self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
-                                       "not_sent": dropped, "give_back": give_back,
-                                       "returned_images": returned_images, "kept": bool(kept)}
+            self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "", "kept": bool(kept)}
+            if ready is None and not resuming:
+                self._interrupted_event.update(give_back=[_shown(asked)["text"]], returned_images=_draft_images(images))
             return False
         except SessionBusy:
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
             unsent = [] if resuming else [_shown(asked)["text"]]
             self.emit({"type": "turn_end", "status": "error", "not_sent": unsent, "give_back": unsent,
+                       "returned_images": _draft_images(images),
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
             return False

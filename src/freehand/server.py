@@ -1087,10 +1087,10 @@ class Hub:
         project = c.agent.cfg.get("project_instructions", True) is not False
         return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
 
-    def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
+    def pictures(self, c: Controller, names: list[str]) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
         found = []
-        for name in (names if isinstance(names, list) else [])[:IMAGES_MAX]:
+        for name in names:
             path = c.dir / "images" / str(name)
             if not PICTURE.fullmatch(str(name)) or not path.is_file():
                 raise ApiError(404, "An image of that message is no longer there.")
@@ -1834,9 +1834,30 @@ class Handler(BaseHTTPRequestHandler):
                 if type(turn) is not int:
                     raise ApiError(400, "Choose a failed request to retry.")
                 return {"result": c.send(Resume(turn))}
+            if action == "message-status":
+                # The reply can be lost before the event stream catches up. Query without resubmitting.
+                with c.lock:
+                    if data.get("queue_id"):
+                        return {"state": c.state(), "returned": c.pending_returns.get(str(data["queue_id"]))}
+                    return {"result": next((e["result"] for e in reversed(c.buffer)
+                                            if e["type"] == "message_accepted" and e["id"] == data.get("id")), None)}
             if action == "message":
+                message_id = data.get("message_id")
+                if message_id is not None and (not isinstance(message_id, str) or len(message_id) > 64):
+                    raise ApiError(400, "The request failed.")
+                files = data.get("draft_files", [])
+                if not isinstance(files, list) or any(
+                    not isinstance(f, dict) or not isinstance(f.get("name"), str)
+                    or not isinstance(f.get("path") or f.get("text"), str) for f in files
+                ):
+                    raise ApiError(400, "Could not read this file")
+                uploads, pictures = data.get("images") or [], data.get("pictures") or []
+                if not isinstance(uploads, list) or not isinstance(pictures, list):
+                    raise ApiError(400, "An image could not be read.")
+                if len(uploads) + len(pictures) > IMAGES_MAX:
+                    raise ApiError(400, "Eight images at most")
                 images = []
-                for img in (data.get("images") or [])[:IMAGES_MAX]:
+                for img in uploads:
                     try:
                         raw = base64.b64decode(str(img.get("data") or ""), validate=True)
                     except (binascii.Error, ValueError, AttributeError):
@@ -1844,7 +1865,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(raw) > IMAGE_MAX:
                         raise ApiError(413, f"{img.get('name') or 'An image'} is larger than 4 MB.")
                     images.append((str(img.get("name") or "image"), raw))
-                images += hub.pictures(c, data.get("pictures"))       # kept with the session: sent once more
+                images += hub.pictures(c, pictures)       # kept with the session: sent once more
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
@@ -1869,15 +1890,19 @@ class Handler(BaseHTTPRequestHandler):
                     invocation = {"kinds": {"wait": "builtin", **kinds}}
                 display = {"text": original.strip(), "command": invocation} if invocation else None
                 if waiting:
-                    return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
-                with c.lock:
-                    c.check_input()
-                    if invocation and workflow.is_unpinned_task(c.dir):
-                        kinds = invocation.get("kinds") or {invocation["name"]: invocation["kind"]}
-                        for name, kind in kinds.items():
-                            if kind == "builtin" and name in workflow.MANAGER_COMMANDS:
-                                raise ControlError(f"工作流内仅置顶对话可使用 /{name}。")
-                    return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
+                    result = hub.waits.submit(c, data.get("references"), text, images, display)
+                else:
+                    with c.lock:
+                        c.check_input()
+                        if invocation and workflow.is_unpinned_task(c.dir):
+                            kinds = invocation.get("kinds") or {invocation["name"]: invocation["kind"]}
+                            for name, kind in kinds.items():
+                                if kind == "builtin" and name in workflow.MANAGER_COMMANDS:
+                                    raise ControlError(f"工作流内仅置顶对话可使用 /{name}。")
+                        result = c.send(text, images, mode=mode, display=display, draft_files=files)
+                if message_id:
+                    c.emit({"type": "message_accepted", "id": message_id, "result": result})
+                return {"result": result}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":
@@ -1940,8 +1965,7 @@ class Handler(BaseHTTPRequestHandler):
                 c.set_queue_effort(str(data.get("queue_id") or ""), data.get("reasoning_effort"))
                 return {"ok": True}
             if action == "unqueue":
-                c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
-                return {"state": c.state()}
+                return c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
