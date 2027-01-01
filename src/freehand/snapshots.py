@@ -591,26 +591,36 @@ class Snapshots(_Store):
             problem = "Rewind saved the conversation but not its index. File restore is blocked."
             raise SnapshotIndexError(problem) from exc
 
-    def entries(self) -> list[dict[str, Any]]:
+    def _split_entries(self, check: str | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        # Partition one read of the shared index; never reuse it across lock acquisitions.
         folder = str(self.workdir.resolve())
-        return [e for e in self._all_entries() if e.get("workdir", folder) == folder]
+        here, other = [], []
+        for entry in self._all_entries():
+            if entry.get("workdir", folder) == folder:
+                here.append(entry)
+            elif entry["commit"] == check:
+                raise SnapshotError("This checkpoint belongs to another worktree. Switch back to restore its files.")
+            else:
+                other.append(entry)
+        return here, other
+
+    def entries(self) -> list[dict[str, Any]]:
+        return self._split_entries()[0]
 
     def bind_workdir(self) -> None:
         """Older checkpoints implicitly belong to the session's first directory, even after it moves."""
         if any("workdir" not in e for e in self._all_entries()):
             with self._locked():
-                self._save(self.entries())
+                self._save(*self._split_entries())
 
-    def _save(self, entries: list[dict[str, Any]]) -> None:
+    def _save(self, entries: list[dict[str, Any]], other: list[dict[str, Any]] | None = None) -> None:
+        # File restoration can outlast an update under another checkout's lock. Only reuse adjacent reads.
+        if other is None:
+            _, other = self._split_entries()
+        elif self._pending.exists():
+            raise SnapshotIndexError(REWIND_INCOMPLETE)
         folder = str(self.workdir.resolve())
-        other = [e for e in self._all_entries() if e.get("workdir", folder) != folder]
         session._atomic_write_json(self.index, other + [dict(e, workdir=folder) for e in entries])
-
-    def _check_workdir(self, commit: str) -> None:
-        # Message records and the journal span all worktrees, including legacy per-session snapshot repos.
-        folder = str(self.workdir.resolve())
-        if any(e["commit"] == commit and e.get("workdir", folder) != folder for e in self._all_entries()):
-            raise SnapshotError("This checkpoint belongs to another worktree. Switch back to restore its files.")
 
     def has_checkpoint(self, commit: str) -> bool:
         """Whether *commit* is still one of this session's checkpoints (an undo drops it)."""
@@ -720,30 +730,30 @@ class Snapshots(_Store):
         self._consecutive_timeouts = 0
         self.disabled = None
         with self._locked():                          # read, append and write as one step across processes
-            entries = self.entries()
+            entries, other = self._split_entries()
             entries.append({"commit": commit, "label": label[:200], "time": time.time(),
                             "owner": self.index.parent.name})
-            self._save(entries)
+            self._save(entries, other)
         return commit
 
     def drop(self, commit: str) -> bool:
         """Forget one checkpoint, under the lock so a checkpoint another process adds meanwhile is not lost."""
         with self._locked():
-            entries = self.entries()
+            entries, other = self._split_entries()
             kept = [entry for entry in entries if entry.get("commit") != commit]
             if len(kept) == len(entries):
                 return False
-            self._save(kept)
+            self._save(kept, other)
             return True
 
     def finish(self, commit: str, end: str) -> None:
         """Record the end of a turn, so undo cannot claim later edits as that turn's work."""
         with self._locked():
-            entries = self.entries()
+            entries, other = self._split_entries()
             for entry in entries:
                 if entry["commit"] == commit:
                     entry.update(end=end, end_time=time.time())
-            self._save(entries)
+            self._save(entries, other)
 
     def plan(self, entries: list[dict[str, Any]]) -> tuple[str, list[tuple[str, str, Any, str]]] | None:
         """What going back before *entries* (oldest first) does to each file they changed, as (path, how, result,
@@ -860,7 +870,7 @@ class Snapshots(_Store):
     def changes_since(self, commit: str, now: str | None = None) -> list[tuple[str, str]]:
         """(status, path) for every file that differs between *commit* and the files now: A added, M modified,
         D deleted since the checkpoint. Previously ignored files do not count as additions."""
-        self._check_workdir(commit)
+        self._split_entries(commit)
         now = now or self._commit("now")
         out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now, "--", *self._exclude)
         return [(s, p) for s, p in self._pairs(out)
@@ -924,8 +934,7 @@ class Snapshots(_Store):
         """What rewinding to *commit* would do to each file, without doing it: its status and line counts, and
         whether someone else's change in it is "kept" or in "conflict" with the turns' own edits."""
         with self._locked():
-            self._check_workdir(commit)
-            entries = self.entries()
+            entries, _ = self._split_entries(commit)
             at = self._checkpoint_index(commit, entries)
             planned = self.plan(entries[at:])
             if planned is None:
@@ -955,8 +964,7 @@ class Snapshots(_Store):
         A change someone else made to the same lines stops it (SnapshotConflict) unless *force*; the files as they
         were are then in `overwritten` for restore_paths()."""
         with self._locked():
-            self._check_workdir(commit)
-            entries = self.entries()
+            entries, _ = self._split_entries(commit)
             at = self._checkpoint_index(commit, entries)
             planned = self.plan(entries[at:])
             if require_end and planned is None:

@@ -458,9 +458,9 @@ def test_the_index_is_changed_while_the_snapshot_lock_is_held(tmp_path, monkeypa
     held = []
     real = Snapshots._save
 
-    def spy(self, entries):
+    def spy(self, entries, other):
         held.append(self._held)
-        return real(self, entries)
+        return real(self, entries, other)
     monkeypatch.setattr(Snapshots, "_save", spy)
     commit = snaps.checkpoint("turn 1")
     snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
