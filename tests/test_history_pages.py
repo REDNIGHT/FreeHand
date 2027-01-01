@@ -26,7 +26,7 @@ def history(tmp_path):
     outputs.mkdir(parents=True, exist_ok=True)
     path = outputs / "t001_c1.txt"
     command = "echo first\necho second"
-    path.write_bytes(f"$ {command}\n".encode() + b"a" * (control.OUTPUT_BYTES - 1) + "中文".encode())
+    path.write_bytes(f"$ {command}\n".encode() + b"a" * (pages.OUTPUT_BYTES - 1) + "中文".encode())
     for n in range(8):
         record(d, "user", text=f"Question {n}", ts=1000 + n)
         record(d, "tool_call", tool="bash", args=json.dumps({"command": command, "description": "Run checks"}))
@@ -48,7 +48,7 @@ def test_recent_history_reads_no_outputs_and_bounds_each_expansion(tmp_path, iso
             read = f.read
 
             def bounded(n=-1):
-                assert 0 <= n <= control.OUTPUT_BYTES + 1
+                assert 0 <= n <= pages.OUTPUT_BYTES + 1
                 reads.append(n)
                 return read(n)
 
@@ -56,17 +56,17 @@ def test_recent_history_reads_no_outputs_and_bounds_each_expansion(tmp_path, iso
         return f
 
     monkeypatch.setattr(Path, "open", track)
-    page = control.history_page(d)
+    page = pages.history_page(d)
     assert not reads and [e["n"] for e in page["history"] if "n" in e] == [5, 6, 7]
     assert "echo first" not in str(page) and str(path) not in str(page)
     key = page["history"][1]["detail"]
-    part = control.tool_detail(d, key, 0)
-    assert reads and part["next"] == control.OUTPUT_BYTES - 1
-    assert control.tool_detail(d, key, part["next"])["output"].startswith("中文")
+    part = pages.tool_detail(d, key, 0)
+    assert reads and part["next"] == pages.OUTPUT_BYTES - 1
+    assert pages.tool_detail(d, key, part["next"])["output"].startswith("中文")
     path.unlink()
-    assert "missing" in control.tool_detail(d, key, 0)["error"]
+    assert "missing" in pages.tool_detail(d, key, 0)["error"]
     with pytest.raises(control.ControlError):
-        control.tool_detail(d, "../anything", 0)
+        pages.tool_detail(d, "../anything", 0)
 
 
 def test_indexes_are_released_after_use_and_reopened_from_disk(tmp_path, isolated_home, monkeypatch):
@@ -76,7 +76,7 @@ def test_indexes_are_released_after_use_and_reopened_from_disk(tmp_path, isolate
         (d / 'log').mkdir(parents=True)
         for i in range(10):
             record(d, 'user', text=f'private message {i}')
-        index = control.history_index(d)
+        index = pages.history_index(d)
         refs.append(weakref.ref(index))
         del index
         gc.collect()
@@ -88,7 +88,7 @@ def test_indexes_are_released_after_use_and_reopened_from_disk(tmp_path, isolate
 
     monkeypatch.setattr(pages.HistoryIndex, 'extend', no_scan)
     for d in sessions:
-        assert [e['n'] for e in control.history_page(d)['history']] == [7, 8, 9]
+        assert [e['n'] for e in pages.history_page(d)['history']] == [7, 8, 9]
 
 
 @pytest.mark.parametrize('damage', ['missing', 'truncated', 'corrupt', 'foreign'])
@@ -96,7 +96,7 @@ def test_invalid_sidecar_rebuilds_without_changing_journal(tmp_path, isolated_ho
     d, _ = history(tmp_path)
     log, cache = d / 'log/journal.jsonl', d / 'log/journal.index'
     raw = log.read_bytes()
-    expected = control.history_page(d)
+    expected = pages.history_page(d)
     good = cache.read_bytes()
     if damage == 'missing':
         cache.unlink()
@@ -108,9 +108,9 @@ def test_invalid_sidecar_rebuilds_without_changing_journal(tmp_path, isolated_ho
         cache.write_bytes(bad)
     else:
         other, _ = history(tmp_path)
-        control.history_page(other)
+        pages.history_page(other)
         cache.write_bytes((other / 'log/journal.index').read_bytes())
-    assert control.history_page(d) == expected
+    assert pages.history_page(d) == expected
     assert cache.read_bytes() == good and log.read_bytes() == raw
 
 
@@ -124,10 +124,10 @@ def test_failed_index_write_is_disposable(tmp_path, isolated_home, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(pages.history_store.os, 'replace', refuse)
-        page = control.history_page(d)
+        page = pages.history_page(d)
         assert [e['n'] for e in page['history'] if 'n' in e] == [5, 6, 7]
         assert set(cache.parent.iterdir()) == before
-    assert control.history_page(d) == page and cache.is_file()
+    assert pages.history_page(d) == page and cache.is_file()
 
 
 def test_append_during_build_does_not_publish_stale_positions(tmp_path, isolated_home, monkeypatch):
@@ -140,52 +140,52 @@ def test_append_during_build_does_not_publish_stale_positions(tmp_path, isolated
 
     with monkeypatch.context() as patch:
         patch.setattr(pages.HistoryIndex, 'extend', append)
-        assert len(control.history_index(d).turns) == 8
+        assert len(pages.history_index(d).turns) == 8
         assert not (d / 'log/journal.index').exists()
-    assert control.history_page(d)['history'][-1]['text'] == 'late'
+    assert pages.history_page(d)['history'][-1]['text'] == 'late'
 
 
 def test_concurrent_index_builds_publish_a_complete_snapshot(tmp_path, isolated_home, monkeypatch):
     d, _ = history(tmp_path)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(control.history_index, [d] * 8))
+        results = list(pool.map(pages.history_index, [d] * 8))
     assert all(index == results[0] for index in results)
     assert not list((d / 'log').glob('.journal-index-*'))
     monkeypatch.setattr(pages.HistoryIndex, 'extend', lambda *_: pytest.fail('missing final snapshot'))
-    assert control.history_index(d) == results[0]
+    assert pages.history_index(d) == results[0]
 
 
 def test_same_file_rewrite_then_growth_invalidates_positions(tmp_path, isolated_home):
     d, _ = history(tmp_path)
     log = d / 'log/journal.jsonl'
-    control.history_index(d)
+    pages.history_index(d)
     log.write_bytes(b'{"kind":"user","text":"longer first question"}\n' + log.read_bytes())
-    assert control.history_index(d).question(d, 0)['text'] == 'longer first question'
-    assert len(control.history_index(d).turns) == 9
+    assert pages.history_index(d).question(d, 0)['text'] == 'longer first question'
+    assert len(pages.history_index(d).turns) == 9
 
 
 def test_paging_rewind_cache_and_long_turn(tmp_path, isolated_home):
     d, _ = history(tmp_path)
-    first = control.history_page(d)
-    index = control.history_index(d)
-    assert control.history_index(d) == index
+    first = pages.history_page(d)
+    index = pages.history_index(d)
+    assert pages.history_index(d) == index
     record(d, "user", text="queued", queued=True)
-    assert control.history_index(d) is not index
-    older = control.history_page(d, first["before"])
+    assert pages.history_index(d) is not index
+    older = pages.history_page(d, first["before"])
     assert [e["n"] for e in older["history"] if "n" in e] == [2, 3, 4]
     record(d, "rewind", users=2)
     record(d, "user", text="replacement")
     for i in range(190):
         record(d, "assistant", text=str(i))
     with pytest.raises(control.ControlError):
-        control.history_page(d, first["before"])
+        pages.history_page(d, first["before"])
     with pytest.raises(control.ControlError):
-        control.tool_detail(d, first["history"][1]["detail"], 0)
-    page = control.history_page(d)
-    assert page["asked"]["text"] == "replacement" and len(page["history"]) == control.PAGE_EVENTS
+        pages.tool_detail(d, first["history"][1]["detail"], 0)
+    page = pages.history_page(d)
+    assert page["asked"]["text"] == "replacement" and len(page["history"]) == pages.PAGE_EVENTS
     events = page["history"]
     while page["before"]:
-        page = control.history_page(d, page["before"])
+        page = pages.history_page(d, page["before"])
         events = page["history"] + events
     assert [e["text"] for e in events if e["type"] == "assistant"][-190:] == list(map(str, range(190)))
     assert [e["n"] for e in events if "n" in e] == [0, 1, 2]
@@ -282,13 +282,13 @@ def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkey
     (d / "images").mkdir(exist_ok=True)
     for n in range(1, 5):
         (d / "images" / f"{n:04d}.png").touch()
-    old = control.history_index(d)
+    old = pages.history_index(d)
     record(d, "rewind", users=9)
     record(d, "user", text="replacement", images=1)
     record(d, "tool_call", tool="bash", args=json.dumps({"command": "echo"}))
-    assert not control.history_page(d)["history"][-1]["done"]
+    assert not pages.history_page(d)["history"][-1]["done"]
     record(d, "tool_result", tool="bash", output=str(path), exit_code=0)
-    index = control.history_index(d)
+    index = pages.history_index(d)
     assert len(old.turns) == 11 and len(index.turns) == 10
     assert index.question(d, 9)["pictures"] == ["0004.png"]
     events = [event for i in range(len(index.segments)) for event in index.read(d, i)]
@@ -299,7 +299,7 @@ def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkey
 def test_only_new_records_are_indexed_and_replacements_rebuild(tmp_path, isolated_home, monkeypatch):
     d, _ = history(tmp_path)
     log = d / "log" / "journal.jsonl"
-    control.history_index(d)
+    pages.history_index(d)
     calls = []
     loads = json.loads
 
@@ -309,17 +309,17 @@ def test_only_new_records_are_indexed_and_replacements_rebuild(tmp_path, isolate
 
     monkeypatch.setattr(pages.json, "loads", count)
     record(d, "user", text="added")
-    assert len(control.history_index(d).turns) == 9
+    assert len(pages.history_index(d).turns) == 9
     assert len(calls) == 1
     log.write_bytes(b'{"kind":"user","text":"half')
-    assert not control.history_page(d)["history"]
+    assert not pages.history_page(d)["history"]
     with log.open("ab") as f:
         f.write(b'"}\n')
-    assert control.history_page(d)["history"][0]["text"] == "half"
+    assert pages.history_page(d)["history"][0]["text"] == "half"
     replacement = log.with_suffix(".new")
     replacement.write_text(json.dumps({"kind": "user", "text": "replacement"}) + "\n")
     replacement.replace(log)
-    assert control.history_page(d)["history"][0]["text"] == "replacement"
+    assert pages.history_page(d)["history"][0]["text"] == "replacement"
 
 
 def test_invisible_records_cannot_split_an_interrupt_from_its_reply(tmp_path, monkeypatch):
@@ -329,7 +329,7 @@ def test_invisible_records_cannot_split_an_interrupt_from_its_reply(tmp_path, mo
     record(tmp_path, "assistant", text="partial")
     record(tmp_path, "tool_result", tool="bash")
     record(tmp_path, "interrupt")
-    assert control.history_page(tmp_path)["history"] == control.history(tmp_path)
+    assert pages.history_page(tmp_path)["history"] == control.history(tmp_path)
 
 
 def test_rewind_closes_an_unanswered_tool_before_new_results(tmp_path):
@@ -337,20 +337,20 @@ def test_rewind_closes_an_unanswered_tool_before_new_results(tmp_path):
     record(tmp_path, "user", text="keep")
     record(tmp_path, "tool_call", tool="bash", args='{"command":"echo"}')
     record(tmp_path, "user", text="removed")
-    control.history_index(tmp_path)
+    pages.history_index(tmp_path)
     record(tmp_path, "rewind", users=1)
     record(tmp_path, "tool_result", tool="bash", exit_code=0)
-    assert control.history_page(tmp_path)["history"] == control.history(tmp_path)
+    assert pages.history_page(tmp_path)["history"] == control.history(tmp_path)
 
 
 def test_history_index_over_budget_is_not_retained(tmp_path, isolated_home, monkeypatch):
     d, _ = history(tmp_path)
     monkeypatch.setattr(pages, "INDEX_BYTES", 1)
-    first = control.history_index(d)
-    second = control.history_index(d)
+    first = pages.history_index(d)
+    second = pages.history_index(d)
     assert first == second and first is not second
     assert not (d / "log/journal.index").exists()
-    assert control.history_page(d)["history"][0]["n"] == 5
+    assert pages.history_page(d)["history"][0]["n"] == 5
 
 
 def test_direct_navigation_is_bounded_and_meets_the_tail_without_skipping(tmp_path, isolated_home):
@@ -361,29 +361,29 @@ def test_direct_navigation_is_bounded_and_meets_the_tail_without_skipping(tmp_pa
         record(d, 'assistant', text=str(n))
     for n in range(5):
         record(d, 'user', text=f'after {n}')
-    page = control.history_page(d)
+    page = pages.history_page(d)
     assert page['total'] == 14
     until = page['history'][0]['n']
     assert until == 11
-    preview = control.turn_previews(d, 8, 1)['turns'][0]
+    preview = pages.turn_previews(d, 8, 1)['turns'][0]
     assert preview['text'].startswith('text ') and len(preview['text']) == 150
     assert 'private' not in preview['text']
-    part = control.history_around(d, 8, until)
+    part = pages.history_around(d, 8, until)
     assert part['history'][0]['n'] == 8
-    assert control.history_page(d, part['before'])['history'][-3]['n'] == 7
+    assert pages.history_page(d, part['before'])['history'][-3]['n'] == 7
     loaded = []
     while True:
-        assert len(part['history']) <= control.PAGE_EVENTS
+        assert len(part['history']) <= pages.PAGE_EVENTS
         loaded.extend(part['history'])
         if not part['after']:
             break
-        part = control.history_around(d, 8, until, part['after'])
+        part = pages.history_around(d, 8, until, part['after'])
     assert [event['text'] for event in loaded if event['type'] == 'assistant'] == list(map(str, range(188)))
     assert [event['n'] for event in loaded + page['history'] if 'n' in event] == list(range(8, 14))
     record(d, 'rewind', users=4)
-    assert control.turn_previews(d, 0, 128)['total'] == 4
+    assert pages.turn_previews(d, 0, 128)['total'] == 4
     with pytest.raises(control.ControlError):
-        control.history_around(d, 8, until)
+        pages.history_around(d, 8, until)
 
 
 def test_forward_paging_stops_at_first_mounted_event_of_a_sliced_turn(tmp_path):
@@ -391,13 +391,13 @@ def test_forward_paging_stops_at_first_mounted_event_of_a_sliced_turn(tmp_path):
     record(d, 'user', text='Oversized')
     for n in range(321):
         record(d, 'assistant', text=str(n))
-    recent = control.history_page(d)
+    recent = pages.history_page(d)
     assert recent['asked']['n'] == 8
     events = []
     after = ''
     while True:
-        page = control.history_around(d, 4, 8, after, recent['before'])
-        assert 0 < len(page['history']) <= control.PAGE_EVENTS
+        page = pages.history_around(d, 4, 8, after, recent['before'])
+        assert 0 < len(page['history']) <= pages.PAGE_EVENTS
         assert sum('n' in event for event in page['history']) <= 3
         events.extend(page['history'])
         after = page['after']
@@ -407,4 +407,4 @@ def test_forward_paging_stops_at_first_mounted_event_of_a_sliced_turn(tmp_path):
     assert [e['n'] for e in events if 'n' in e] == list(range(4, 9))
     assert [e['text'] for e in events if e['type'] == 'assistant'][4:] == list(map(str, range(321)))
     with pytest.raises(control.ControlError):
-        control.history_around(d, 4, 7, boundary=recent['before'])
+        pages.history_around(d, 4, 7, boundary=recent['before'])

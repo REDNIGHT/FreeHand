@@ -4,6 +4,7 @@ from pathlib import Path
 
 import test_server
 from freehand import control, session
+from freehand.extensions import history as pages
 
 client = test_server.client
 
@@ -20,7 +21,7 @@ def test_history_ignores_old_tool_pair_warnings_but_keeps_compaction_notes(tmp_p
            dict(kind='compaction', tokens_before=5000, estimated_tokens_after=2000), dict(kind='assistant', text='ok'))
     events = control.history(tmp_path)
     assert [e['type'] for e in events] == ['user', 'compaction', 'assistant']
-    assert control.history_page(tmp_path)['history'] == events
+    assert pages.history_page(tmp_path)['history'] == events
 
 
 def test_history_windows_match_full_replay_and_extend_the_cached_index(client, tmp_path, monkeypatch):
@@ -83,7 +84,7 @@ def test_history_windows_match_full_replay_and_extend_the_cached_index(client, t
 
 
 def test_pages_count_all_original_image_slots_across_a_rewind(tmp_path):
-    index = control.HistoryIndex()
+    index = pages.TurnHistoryIndex()
     index.TURNS = 1
     (tmp_path / 'log').mkdir()
     images = tmp_path / 'images'
@@ -135,7 +136,7 @@ def test_only_visible_tool_outputs_are_read(client, tmp_path, monkeypatch):
 
 
 def test_oversized_turn_stays_whole_and_incomplete_result_is_retried(tmp_path):
-    index = control.HistoryIndex()
+    index = pages.TurnHistoryIndex()
     (tmp_path / 'log').mkdir()
     journal = tmp_path / 'log' / 'journal.jsonl'
     append(tmp_path, dict(kind='user', text='Earlier'), dict(kind='assistant', text='First answer'),

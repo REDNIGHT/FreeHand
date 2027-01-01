@@ -2,6 +2,7 @@
 import json
 
 from freehand import control, export, session
+from freehand.extensions import history as pages
 
 
 def append_journal(d, *events):
@@ -12,7 +13,7 @@ def append_journal(d, *events):
 
 
 def asked_count(d):
-    return len(control.history_index(d).turns)
+    return len(pages.history_index(d).turns)
 
 
 def timeline_count(d):

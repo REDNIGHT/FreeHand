@@ -45,9 +45,10 @@ def test_runtime_does_not_import_application_code():
 def test_history_api_shares_the_same_index_and_errors(tmp_path):
     (tmp_path / 'log').mkdir()
     (tmp_path / 'log/journal.jsonl').write_text('{"kind":"user","text":"test"}\n')
-    assert control.history_index is history.history_index
-    assert control.history_index(tmp_path) == history.history_index(tmp_path)
-    assert control.history_page(tmp_path)['history'] == control.history(tmp_path)
+    assert control.history is history.history
+    assert len(history.history_index(tmp_path).turns) == 1
+    for events in (history.history_page(tmp_path)['history'], control.history(tmp_path)):
+        assert [(e['type'], e['n'], e['text']) for e in events] == [('user', 0, 'test')]
     with pytest.raises(control.ControlError):
         history.tool_detail(tmp_path, 'stale', 0)
 

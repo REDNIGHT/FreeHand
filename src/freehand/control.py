@@ -39,17 +39,8 @@ WATCH_EVERY_S = 0.5           # how often the journal is looked at for what anot
 IMAGES_MAX = attachments.IMAGES_MAX
 
 
-# Existing callers (including ACP) import the history API from control. The implementation owns its cache.
+# ACP consumes the same replay as the browser.
 history = replay.history
-HistoryIndex = replay.TurnHistoryIndex
-history_page = replay.history_page
-history_index = replay.history_index
-history_around = replay.history_around
-turn_previews = replay.turn_previews
-tool_detail = replay.tool_detail
-find_tools = replay.find_tools
-OUTPUT_BYTES = replay.OUTPUT_BYTES
-PAGE_EVENTS = replay.PAGE_EVENTS
 
 
 def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -162,7 +153,7 @@ class Controller:
                  user_input: bool = False) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.history_index = HistoryIndex()
+        self.history_index = replay.TurnHistoryIndex()
         self.lock = threading.RLock()
         self.agent = _WebAgent(session_dir)
         self.interactive_questions = user_input
@@ -310,7 +301,7 @@ class Controller:
         for _ in range(3):
             size = self._journal_size()
             if mode == "page":
-                page = history_page(self.dir)
+                page = replay.history_page(self.dir)
             elif mode == "recent":
                 page = self.history_index.page(self.dir)
             else:
@@ -461,7 +452,7 @@ class Controller:
             self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
-            return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir).recent_text(self.dir))
+            return self.suggestions.request(turn, self.agent.cfg, replay.history_index(self.dir).recent_text(self.dir))
 
     def publish_suggestion(self, result: dict[str, Any]) -> None:
         with self.lock:
@@ -563,7 +554,7 @@ class Controller:
                 if size == self.journal_size and now == was:
                     continue
                 try:
-                    page = history_page(self.dir)
+                    page = replay.history_page(self.dir)
                     shown = page["history"]
                 except (OSError, ValueError):      # a line half written as it was read: looked at again next time
                     continue
@@ -863,7 +854,7 @@ class Controller:
 
     def asked_count(self) -> int:
         """How many messages the person sent as turns, without rebuilding the timeline."""
-        return len(history_index(self.dir).turns)
+        return len(replay.history_index(self.dir).turns)
 
     def work(self, text: str | Resume, images: list[tuple[str, bytes]]) -> None:
         branch_problem = None
@@ -1094,7 +1085,7 @@ class Controller:
         # context when even preparing the request failed.
         try:
             if resuming:
-                index = history_index(self.dir)
+                index = replay.history_index(self.dir)
                 command = index.question(self.dir, len(index.turns) - 1).get("command", {})
             else:
                 command = _shown(asked).get("command", {})
