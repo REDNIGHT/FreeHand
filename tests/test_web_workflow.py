@@ -170,6 +170,41 @@ def test_task_counts_show_by_lane_and_follow_task_panel(board, chrome_page):
     assert len(board.fake.requests) == 1 and not page.exceptions
 
 
+def test_cross_flow_to_do_appears_on_target_panel_refresh(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager = board.create()
+    board.post('pin', id=manager)
+    parent = hub.controller(manager)
+    session.set_title(parent.dir, '项目管理')
+    target = board.post('add', directory='搜索', branch='feature/search', **board.source)['id']
+    sid = board.post('create', flow=target)['id']
+    session.set_title(hub.controller(sid).dir, '搜索功能管理')
+    board.post('pin', flow=target, id=sid)
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{sid}"]')
+    page.wait_for(f"view.session === '{sid}'")
+    page.eval("freehandPanels.openPanel('taskPanel')")
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    parent.busy = True
+    parent.checkout_turn = object()
+    try:
+        result = hub.workbench.post('flow', dict(session=manager, op='task', task_action='create', target_flow=target,
+                                                item=dict(title='优化搜索结果高亮', description='高亮匹配的关键词。',
+                                                          priority='P1', acceptance=['支持深色和浅色主题'])))
+    finally:
+        parent.busy = False
+        parent.checkout_turn = None
+    assert not page.eval("!!document.querySelector('.tp-card')")
+    click(page, '.tp-refresh')
+    page.wait_for("document.querySelector('.tp-card[data-status=todo] strong')?.textContent === '优化搜索结果高亮'")
+    assert page.eval("document.querySelector('.tp-card').dataset.task") == result['task']['id']
+    assert page.eval("document.querySelector('.tp-score').textContent.includes('P1')")
+    assert page.eval("[...document.querySelectorAll('.wf-todos')].map(n => n.hidden ? '' : n.textContent)") == ['', '1']
+    click(page, '.tp-card summary')
+    review_screenshots(page, 'cross-flow-task')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_todo_badge_opens_first_pin_and_only_appends_a_draft(board, chrome_page, monkeypatch):
     from freehand import task_panel
 

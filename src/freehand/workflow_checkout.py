@@ -1,4 +1,4 @@
-"""Restore a trashed workflow task to the checkout bound to its flow."""
+"""Check workflow checkout bindings and restore trashed tasks."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,16 +24,20 @@ def check_target(root, target, kind):
         require(target == root or workbench.same_repository(root, target), checkout_draft.STALE, 409)
 
 
+def check_binding(root, target, flow):
+    check_target(root, target, flow['vcs'])
+    if flow['vcs'] == 'hg':
+        require(hgshares.main_root(target) == hgshares.main_root(root), checkout_draft.STALE, 409)
+    conversation_branch.check_flow(flow, target, conversation_branch.current(target))
+
+
 def rebind_restored(folder, info, config, flow, undo):
     source, target = Path(info['cwd']), Path(flow['worktree'])
     saved = conversation_branch.read(folder, source)
     if source == target and saved.get('branch') == flow['branch']:
         return
     root = Path(session.project_path(info))
-    check_target(root, target, flow['vcs'])
-    if flow['vcs'] == 'hg':
-        require(hgshares.main_root(target) == hgshares.main_root(root), checkout_draft.STALE, 409)
-    conversation_branch.check_flow(flow, target, conversation_branch.current(target))
+    check_binding(root, target, flow)
     Snapshots(folder, source).bind_workdir()
     info['cwd'] = config['workdir'] = str(target)
     if target == root:

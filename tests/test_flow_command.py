@@ -52,7 +52,8 @@ def test_flow_identity_follows_pinning_without_entering_history(board):
         if expected == 'manager':
             prompt = request['instructions']
             assert read_only.PROMPT not in prompt and '置顶管理对话' in prompt
-            assert f'`{command} flow doc --help`' in prompt and '唯一例外' in prompt
+            assert f'`{command} flow doc --help`' in prompt and f'`{command} flow task --help`' in prompt
+            assert '不得直接编辑任务文件' in prompt
             assert c.agent.cfg['read_only'] and c.agent.pre_bash_hook('rm file') == read_only.BLOCKED
             assert not c.agent.pre_bash_hook(f'printf %s notes | {command} flow doc docs/todo/x.md --write new')
         else:

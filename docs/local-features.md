@@ -148,6 +148,7 @@
 | F041 执行交接 | `workflow.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
 | F041 流记忆 | `extensions/flow_memory.py`、`workflow.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、移区、排序与控制本流 |
+| F041 跨流待办 | `commands/flow_task.py`、`extensions/turn_prompt.py` | 置顶对话感知项目内各流，按流 ID 查任务面板和新增待办 |
 | F041 资料 | `commands/flow_doc.py`、`extensions/turn_prompt.py` | 置顶管理对话按用户要求即时维护本流任务资料中的 Markdown |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 64 轮内查找合并多页后一次插入；保留按需工具预览、已加载内容和手动重试 |
@@ -236,7 +237,8 @@ F041 每列顶部的加号旁显示本工作树任务面板的未完成数量，
 F041 左下版本按钮与归档互斥展开；按工作树展示最近 30 条提交、合并连线和提交详情，不与对话绑定。
 F041 每条流可将多个准备对话置顶用于管理。仅有置顶对话时在准备区上方显示，按最近置顶排序；可手动聊天，
 不参与排队。取消置顶回到准备，归档或删除后恢复不自动置顶。
-F041 流内对话每轮都有一句身份提示和 `flow --help` 入口，区分普通任务和置顶管理对话。手动聊天不自动提供前后任务。
+F041 流内对话每轮提示身份和 `flow --help` 入口。仅置顶管理对话附带项目名称、本流 ID、同项目流名称与 ID；
+不自动附带其他流的状态、任务、记忆或聊天内容。手动聊天不自动提供前后任务。
 仅在流自动执行或继续并发起新回合时，临时附加本流结束区数量、后续排队数量及相邻任务信息，不写入聊天历史。
 上一项取最近正常执行结束且仍在结束区的对话 ID、标题及最终回复前 300 字符，不代表验收通过；手动移入或排序不算执行。
 该任务重新执行时清除旧摘要，不回溯更早的任务。
@@ -253,6 +255,9 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
 `flow config` 不加选项时查询当前及待生效配置；只管理本流未置顶、未归档任务。修改只影响目标对话，
 进行中的回合结束后应用模型和压缩设置，执行消息用于下次执行。
+`flow task list 流ID`、`flow task show 流ID 任务ID` 仅供置顶对话查询同项目目标流的活动任务列表和详情，不触发归档。
+`flow task create 流ID --json -` 从标准输入接收一个待办，写入目标工作树的 `.tasks/active/`，刷新任务面板可见。
+不创建对话、不排队、不执行、不提交，不开放跨流管理队列、编辑任务或写入资料。目标流运行时也可新增。
 `flow doc` 列出项目设置中的任务资料目录；`flow doc 相对路径` 读取本流工作树内的 Markdown 正文和版本。
 `flow doc 相对路径 --write 版本` 从标准输入读入完整内容，`--write new` 仅新建。只有置顶管理对话可用。
 运行中也即时写入，不暂停、不排队、不暂存或提交；文件会出现在共享工作树中。配置变更撤销权限或版本不匹配时拒绝写入。
@@ -783,7 +788,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F014、F047 索引与撤销 | `test_snapshot_indexes.py`、`test_snapshot_limits.py`、`test_rewind_preview.py` |
 | F017、F028 Git 目标 | `test_git_confirmation.py`、`test_remote_choices.py`、`test_mainline_push.py` |
 | F041 流记忆 | `test_flow_memory.py`、`test_web_workflow.py` |
-| F041 流命令 | `test_flow_command.py`、`test_web_workflow.py` |
+| F041 流命令 | `test_flow_command.py`、`test_flow_tasks.py`、`test_web_workflow.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |

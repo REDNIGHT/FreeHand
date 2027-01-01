@@ -149,13 +149,17 @@ def _load(path: Path) -> dict | None:
     return data if _valid_layout(data) else None
 
 
-def flow_worktrees(project: str) -> dict[str, str]:
-    # A task-count refresh only needs the saved bindings, not every conversation in the sidebar.
+def project_flows(project: str) -> dict[str, dict]:
+    # Counts and manager prompts only need saved flow nodes, not a scan of conversations or task files.
     data = _load(auth.home() / 'conversation-tree.json')
     if data is None:
         raise TreeError('Cannot read the saved conversation tree.')
-    return {fid: node['flow']['worktree'] for fid, node in data.get('empty_nodes', {}).items()
+    return {fid: node for fid, node in data.get('empty_nodes', {}).items()
             if node['project'] == project and 'flow' in node}
+
+
+def flow_worktrees(project: str) -> dict[str, str]:
+    return {fid: node['flow']['worktree'] for fid, node in project_flows(project).items()}
 
 
 def task_flow(sid: str) -> dict:
