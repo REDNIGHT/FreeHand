@@ -412,7 +412,6 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       const remote = pull ? plan.pullRemote : plan.remote;
       if (!remote) return control.remove();
       control.disabled = false;
-      const url = pull ? plan.pullUrl : plan.url;
       direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
       control.lastElementChild.before(icon('cloud'));
       const route = control.textContent;
@@ -449,6 +448,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
             : tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
               check.total, local, remote);
           const notice = pull ? `\n${tr('On conflict, ask AI in this chat to take over.')}` : '';
+          const url = s.vcs === 'hg' ? (pull ? plan.pullUrl : plan.url) : address;
           const message = detail + (url ? `\n${url}` : '') + notice;
           if (!await confirmDialog(pull ? tr('Pull?') : tr('Push?'), message, label) || here !== placeKey()) return;
           remoteJobs.set(here, pull ? 'Pulling…' : 'Pushing…');

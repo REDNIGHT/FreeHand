@@ -129,7 +129,7 @@
   const ALT = /Mac/.test(navigator.platform) ? "⌥" : "Alt+";
   function describe(action) {
     const s = summary || {};
-    const to = s.push_to || s.upstream || (s.remote ? `${s.remote}/${s.branch}` : "");
+    const to = action === "pull" ? s.upstream : s.push_to;
     return {
       commit: tr(s.changes === 1 ? "Commit $1 changed file on $2"
           : "Commit all $1 changed files on $2", s.changes, s.branch),
@@ -282,20 +282,24 @@
   async function runGit(action) {
     const s = summary;
     if (!s?.repo) return;
-    const to = s.push_to || s.upstream || `${s.remote}/${s.branch}`;
-    // The target the person confirms is sent back: the server pushes only if it is still where the branch goes.
-    const expect = s.push_to || undefined;
+    const here = placeKey(), to = action === "pull" ? s.upstream : s.push_to;
+    const destination = { expect: s.push_to, endpoint: s.push_endpoint };
+    const submit = data => {
+      if (placeKey() !== here) throw new Error(tr("Checkout changed. Refresh first."));
+      return postGit(s, { expected_root: s.root, expected_branch: s.branch, expected_node: s.node, ...data });
+    };
+    const address = s.push_address ? `\n${s.push_address}` : "";
     const sure = (title, detail, act) => confirmDialog(title, detail, act);
     let result = null;
     if (action === "commit") {
       const message = await commitMessage(); if (!message) return;
-      result = await postGit(s, { action: "commit-all", message });
+      result = await submit({ action: "commit-all", message });
       toast(tr("Committed"));
     } else if (action === "commit-push") {
       const message = await commitMessage(); if (!message) return;
       if (!await sure(tr("Commit and push?"), tr("All changes are committed on $1 and pushed to $2.",
-        s.branch, to), tr("Commit & push"))) return;
-      result = await postGit(s, { action: "commit-push", message, confirm: true, expect });
+        s.branch, to) + address, tr("Commit & push"))) return;
+      result = await submit({ action: "commit-push", message, confirm: true, ...destination });
       toast(tr("Committed and pushed"));
     } else if (action === "commit-push-pr" || action === "push-pr" || action === "pr") {
       const message = action === "commit-push-pr" ? await commitMessage() : "";
@@ -304,29 +308,30 @@
         : tr("on the repository's web page, where you write it");
       if (!await sure(tr("Open a pull request?"),
         tr("$1 is pushed to $2 and a pull request into $3 is opened $4.",
-          s.branch, s.remote, s.default, how), tr("Continue"))) return;
-      result = await postGit(s, { action: "create-pr", message, confirm: true, expect });
+          s.branch, to, s.default, how) + address, tr("Continue"))) return;
+      result = await submit({ action: "create-pr", message, confirm: true, ...destination });
       if (result.url) openUrl(result.url);
       toast(result.created ? tr("Pull request opened") : tr("Opened the pull request page"));
     } else if (action === "push") {
       if (!await sure(tr("Push?"), tr(s.ahead === 1 ? "$1 commit on $2 goes to $3."
           : "$1 commits on $2 go to $3.", s.ahead,
-        s.branch, to), tr("Push"))) return;
-      result = await postGit(s, { action: "push-auto", confirm: true, expect });
+        s.branch, to) + address, tr("Push"))) return;
+      result = await submit({ action: "push-auto", confirm: true, ...destination });
       toast(tr("Pushed"));
     } else if (action === "pull") {
-      if (!await sure(tr("Pull?"), tr("Fast-forward $1 to $2.", s.branch, to),
-        tr("Pull"))) return;
-      result = await postGit(s, { action: "pull", confirm: true });
+      const source = s.pull_source;
+      const detail = tr("Fast-forward $1 to $2.", s.branch, to);
+      if (!await sure(tr("Pull?"), detail + (source?.address ? `\n${source.address}` : ""), tr("Pull"))) return;
+      result = await submit({ action: "pull", confirm: true, pull_source: source });
       toast(tr("Pulled"));
     } else if (action === "view-pr") {
       openUrl(s.pr?.url);
     } else if (action === "merge-back") {
-      const main = summary.main;
+      const main = s.main;
       if (!await sure(tr("Merge into the main folder?"),
         tr("The commits of $1 are merged into the branch checked out in $2. A merge that conflicts is "
-            + "undone.", s.branch, short(main)), tr("Merge"))) return;
-      result = await postGit(s, { action: "merge-back", confirm: true });
+            + "undone.", s.branch, short(main)) + `\n${s.main_checkout.branch}`, tr("Merge"))) return;
+      result = await submit({ action: "merge-back", confirm: true, main_checkout: s.main_checkout });
       toast(tr("Merged into $1", result.into));
     }
     await refresh();

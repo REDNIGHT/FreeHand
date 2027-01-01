@@ -42,6 +42,9 @@ def git_targets(root: Path, branch: str, remotes: list[str]) -> tuple[str, str, 
             # Native Git inherits a pull remote for pushes. Keep an incomplete pair separate until both are chosen.
             pending = gitflow._try(root, 'config', '--local', '--get', f'branch.{branch}.freehandRemote')
             direction, _, value = pending.partition(' ')
+            # A deleted choice is not consent to the only remaining remote.
+            if pending == 'none' or (value and value not in remotes):
+                return '', '', branch
             if value and direction in ('push', 'pull'):
                 return (value, '', branch) if direction == 'push' else ('', value, branch)
             remote = remotes[0] if len(remotes) == 1 else ''
@@ -71,6 +74,7 @@ def _git_address(root: Path, name: str) -> dict:
     if re.fullmatch(r'git@[\w.-]+:[\w./-]+', url):
         safe = url
     return {'name': name, 'address': safe, 'pushAddress': display_address(push.split('\n')[0]),
+            'pushEndpoint': gitflow.endpoint(push) if '\n' not in push else '',
             'editable': editable and safe == url, 'version': hashlib.sha256(f'{url}\0{push}'.encode()).hexdigest()}
 
 
@@ -118,6 +122,14 @@ def configure(root: Path, data: dict, *, main: Path | None = None) -> dict:
     require(item, STALE, 409)
     if not main:
         gitflow.remote_name(name, [row['name'] for row in info['items']])
+        if data['action'] == 'remote-remove':
+            # Git removes its own branch tracking keys, but not our branch-local partial choices.
+            keys = gitflow._try(root, 'config', '--local', '--name-only', '--get-regexp',
+                                r'^branch\..*\.freehandremote$', rf'^(push|pull) {re.escape(name)}$')
+            out = git(root, 'remote', 'remove', '--', name)
+            for key in keys.splitlines():
+                git(root, 'config', '--local', key, 'none')
+            return {'output': out}
     if data['action'] == 'remote-edit':
         url = data.get('url')
         require(item['editable'], STALE, 409)

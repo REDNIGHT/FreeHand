@@ -3,7 +3,7 @@ import test_hg_merge_target as hg_targets
 import test_merge_target as git_targets
 from freehand import conversation_branch, gitflow, hgremote, remote_choices, session
 from test_mainline_push import operation
-from test_workbench import get, git, post
+from test_workbench import create, get, git, post
 
 project = git_targets.client
 checkout = git_targets.checkout
@@ -196,3 +196,25 @@ def test_hg_share_panel_scopes_choices_and_rejects_stale_addresses(client, repo,
     assert get(client, 'project-remotes', folder=repo)[1]['remotePanel']['items'][0]['url'] == str(main)
     (root / '.hg/hgrc').write_text('[paths]\ndefault = invalid-relative-address\n')
     assert not panel(client, c)['items']
+
+
+def test_git_remote_remove_rechecks_version_and_invalidates_partial_choice(project, tmp_path):
+    root = project.hub.cwd
+    git_targets.repo(root)
+    c = project.hub.controller(create(project))
+    for name in ('alpha', 'beta'):
+        git(root, 'remote', 'add', name, str(tmp_path / name))
+    args = dict(folder=str(root), expected_cwd=str(root), action='remote-remove', name='alpha', confirm=True)
+    for direction in ('push', 'pull'):
+        assert change(project, c, panel(project, c), 'alpha', direction) == 200
+        initial = get(project, 'project-remotes', folder=root)[1]['remotePanel']
+        git(root, 'remote', 'set-url', 'alpha', str(tmp_path / direction))
+        assert post(project, 'git', expected=initial, **args)[0] == 409
+        current = get(project, 'project-remotes', folder=root)[1]['remotePanel']
+        assert post(project, 'git', expected=current, **args)[0] == 200
+        choices = panel(project, c)
+        assert choices['push'] == choices['pull'] == ''
+        state = git_targets.status(project, c)
+        assert operation(project, c, state, 'push-info') == (200, {'chooseRemote': True})
+        git(root, 'remote', 'add', 'alpha', str(tmp_path / 'alpha'))
+        assert operation(project, c, state, 'push-info') == (200, {'chooseRemote': True})

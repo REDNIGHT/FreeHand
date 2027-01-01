@@ -1440,8 +1440,9 @@
     },
     gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
-      const op = async (action, extra = {}) => {
-        const result = await worktreeAction(sid, data, action, extra);
+      const op = async (action, extra = {}, target = data) => {
+        const result = await worktreeAction(sid, target, action, { expected_root: target.root,
+          expected_branch: target.branch, expected_node: target.node ?? "", ...extra });
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ") + result.path);
@@ -1454,22 +1455,37 @@
       };
       const remote = async (action) => {
         const target = data;
-        const info = action === "push" && !target.remotes
-          ? await request("git-summary", { tab: "Remotes", cwd: target.cwd, pr: "0" }, sid) : target;
+        const load = action !== "fetch" && (!target.remotes ||
+          (action === "push" && !target.push_to && !target.remotePanel));
+        const info = load ? await request("git-summary", { tab: "Remotes", cwd: target.cwd, pr: "0" }, sid) : target;
         if (sid !== view.session || data !== target || !active(body)) return;
-        if (info.root !== target.root || info.branch !== target.branch || info.vcs !== target.vcs) {
+        if (info.root !== target.root || info.branch !== target.branch || info.vcs === "hg") {
           return toast(tr("Checkout changed. Refresh first."));
         }
-        const where = action === "push" && info.push_to ? ` Push goes to ${info.push_to}.` : "";
-        if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
-          + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
-          let upstream = "";
-          if (action === "push" && !info.upstream && !info.remotePanel?.push) {
-            upstream = await askText("Set upstream", "Remote name for this branch");
-            if (!upstream) return;
-          }
-          await op(action, { confirm: true, upstream,
-            ...(action === "push" && info.push_to && !upstream ? { expect: info.push_to } : {}) });
+        let upstream, expect = info.push_to, endpoint = info.push_endpoint, address = info.push_address;
+        if (action === "push" && !expect) {
+          upstream = await askText("Set upstream", "Remote name for this branch");
+          if (!upstream) return;
+          const item = info.remotePanel.items.find(row => row.name === upstream);
+          if (!item) return toast(tr("Choose a remote"));
+          expect = `${upstream}/${info.branch}`;
+          endpoint = item.pushEndpoint;
+          address = item.pushAddress;
+        }
+        const plan = { confirm: true };
+        let where = "";
+        if (action === "push") {
+          Object.assign(plan, { upstream, expect, endpoint });
+          where = `\n${tr("Push")}: ${expect}` + (address ? `\n${address}` : "");
+        } else if (action === "pull" && info.pull_source) {
+          const { remote, ref, address } = info.pull_source;
+          plan.pull_source = info.pull_source;
+          where = `\n${tr("Pull")}: ${remote}/${ref.slice("refs/heads/".length)}` + (address ? `\n${address}` : "");
+        }
+        const note = tr("Use this branch's configured remote? Git credentials and hooks are used. "
+          + "Pull is fast-forward only; push never force-pushes.");
+        if (await danger(cap(action), note + where, cap(action))) {
+          await op(action, plan, info);
         }
       };
       const summary = el("span", "git-branch");
@@ -1511,10 +1527,10 @@
       search.oninput = filterBranches;
       const stillHere = cwd => active(branchTools) && view.session === sid && view.state?.cwd === cwd;
       branchTools.append(searchField, ...checkoutActions("branch", "New branch", async () => {
-        const cwd = data.cwd;
+        const target = data;
         const name = await askText(tr("New branch"), tr("Branch name"), "",
           { action: tr("Create") });
-        if (name && stillHere(cwd)) await op("branch-new", { branch: name });
+        if (name && stillHere(target.cwd)) await op("branch-new", { branch: name }, target);
       }, () => addCleanupDraft(sid, branchTools, data.cwd, "git-cleanup-context", gitCleanupDraft)));
       let updateFiles;
       const views = {
@@ -1608,16 +1624,16 @@
           selection.append(panelAction("plus", "Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
             panelAction("minus", "Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
             panelAction("rewind", "Discard unstaged…", async () => {
-              const paths = selectedPaths("discard");
+              const target = data, paths = selectedPaths("discard");
               if (await danger("Discard unstaged changes?", paths.join("\n"), "Discard"))
-                await op("discard", { paths, confirm: true });
+                await op("discard", { paths, confirm: true }, target);
             }, "danger"));
           content.replaceChildren(list, selection, detail);
           const commit = panelAction("git", "Commit staged", async () => {
+            const target = data, said = message.input.value;
             if (!await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
               + "Only the index is committed.", "Commit")) return;
-            const said = message.input.value;
-            await op("commit", { message: said });
+            await op("commit", { message: said }, target);
             if (message.input.value === said) message.input.value = "";
           });
           const line = row(message.wrap, commit);
@@ -1666,17 +1682,18 @@
             }
             tools.append(
               iconButton("gitmerge", tr("Merge…"), async () => {
-                const { cwd, branch: target, node, branch_commits } = data;
-                const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
-                if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
-                  await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
-                    expected_branch: target, expected_node: node });
+                const target = data;
+                const question = tr("Merge $1 into $2?", branch, target.branch || tr("Detached HEAD"));
+                if (await danger("Merge branch?", question, "Merge") && stillHere(target.cwd)) {
+                  await op("merge", { branch: `refs/heads/${branch}`, source_node: target.branch_commits[branch] },
+                    target);
                 }
               }, "ref-merge checkout-write"),
               iconButton("trash", tr("Delete…"), async () => {
+                const target = data;
                 const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
                 if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
-                  await op("branch-delete", { branch, confirm: true });
+                  await op("branch-delete", { branch, confirm: true }, target);
                 }
               }, "ref-remove"));
           }

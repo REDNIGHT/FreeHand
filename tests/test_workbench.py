@@ -41,6 +41,15 @@ def post(client, route, sid=None, **data):
     return client.request(f"/api/workbench/{route}", {"session": sid, **data})
 
 
+def git_review(client, sid, tab='Changes'):
+    cwd = client.hub.controller(sid).cwd
+    code, view = get(client, 'git-summary', sid, tab=tab, cwd=cwd, pr='0')
+    assert code == 200, view
+    return dict(expected_cwd=str(cwd), expected_root=view['root'], expected_branch=view['branch'],
+                expected_node=view['node'], expect=view.get('push_to'), endpoint=view.get('push_endpoint'),
+                main_checkout=view.get('main_checkout'), pull_source=view.get('pull_source'), confirm=True)
+
+
 def git(cwd, *args):
     return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                            "-c", "commit.gpgsign=false", *args], cwd=cwd, capture_output=True,
@@ -173,8 +182,9 @@ def test_git_operations_and_isolated_worktree(client):
     (cwd / "a space.txt").write_text("second\n")
     diff = get(client, "git-diff", sid, path="a space.txt")[1]
     assert "+second" in diff["patch"] and "-first" in diff["patch"]
-    assert post(client, "git", sid, action="discard", paths=["a space.txt"])[0] == 400
-    assert post(client, "git", sid, action="discard", paths=["a space.txt"], confirm=True)[0] == 200
+    args = git_review(client, sid)
+    assert post(client, "git", sid, action="discard", paths=["a space.txt"], **dict(args, confirm=False))[0] == 400
+    assert post(client, "git", sid, action="discard", paths=["a space.txt"], **args)[0] == 200
     assert (cwd / "a space.txt").read_text() == "first\n"
     assert post(client, "git", sid, action="stage", paths=["../outside"])[0] == 403
     status, new = post(client, "git", sid, action="worktree-add", branch="task-isolated")
@@ -211,7 +221,7 @@ def test_git_panel_operates_on_the_selected_symbolic_link(client):
     git(cwd, "add", link.name)
     link.unlink()
     link.symlink_to("missing.md")
-    assert post(client, "git", sid, action="discard", paths=[link.name], confirm=True)[0] == 200
+    assert post(client, "git", sid, action="discard", paths=[link.name], **git_review(client, sid))[0] == 200
     assert link.readlink() == Path("target.md")
     assert target.read_text() == "separate edit\n"
     (cwd / "directory-link").symlink_to(cwd.parent, target_is_directory=True)
@@ -233,7 +243,7 @@ def test_discard_retargeted_link_preserves_edit_to_its_new_target(client):
     link.symlink_to(target.name)
     target.write_text("independent edit\n")
 
-    assert post(client, "git", sid, action="discard", paths=[link.name], confirm=True)[0] == 200
+    assert post(client, "git", sid, action="discard", paths=[link.name], **git_review(client, sid))[0] == 200
     assert target.read_text() == "independent edit\n"
     assert link.readlink() == Path("first.txt")
 
@@ -374,19 +384,20 @@ def test_git_commit_branch_remote_configuration_and_history(client):
     git(cwd, "config", "core.hooksPath", str(cwd / "no-hooks"))
     (cwd / "note.txt").write_text("hello\n")
     assert post(client, "git", sid, action="stage", paths=["note.txt"])[0] == 200
-    assert post(client, "git", sid, action="commit", message="Workbench commit")[0] == 200
+    assert post(client, "git", sid, action="commit", message="Workbench commit", **git_review(client, sid))[0] == 200
     state = get(client, "git", sid)[1]
     sha = state["log"].split("\t")[0]
     assert "+hello" in get(client, "git-commit", sid, commit=sha)[1]["patch"]
     assert get(client, "git-commit", sid, commit="--help")[0] == 400
     assert post(client, "git", sid, action="branch", branch="review")[0] == 200
     assert post(client, "git", sid, action="switch", branch="main")[0] == 200
-    assert post(client, "git", sid, action="branch-delete", branch="review", confirm=True)[0] == 200
+    assert post(client, "git", sid, action="branch-delete", branch="review", **git_review(client, sid))[0] == 200
     project = dict(folder=str(cwd), expected_cwd=str(cwd), confirm=True)
     assert post(client, "git", action="remote-add", name="origin", url="https://example.invalid/repo.git",
                 **project)[0] == 200
     assert get(client, "git", sid)[1]["remotes"] == ["origin"]
-    assert post(client, "git", action="remote-remove", name="origin", **project)[0] == 200
+    expected = get(client, "project-remotes", folder=cwd)[1]["remotePanel"]
+    assert post(client, "git", action="remote-remove", name="origin", expected=expected, **project)[0] == 200
     assert not get(client, "git", sid)[1]["remotes"]
     assert post(client, "git", action="remote-add", name="bad", url="ext::echo bad", **project)[0] == 400
     assert post(client, "git", sid, action="push")[0] == 400  # no network operation without an explicit user action

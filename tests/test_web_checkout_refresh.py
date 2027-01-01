@@ -427,7 +427,62 @@ def test_git_branch_actions_disambiguate_tags_and_load_push_target_on_click(proj
     page.eval("document.querySelector('.git-options').click()")
     page.eval("[...document.querySelectorAll('.pop button')].find(b => b.innerText === 'Push').click()")
     page.wait_for('dialog.open')
-    assert 'Push goes to origin/main' in page.eval('dialog.innerText')
+    assert 'Push: origin/main' in page.eval('dialog.innerText')
+    assert 'https://example.invalid/test' in page.eval('dialog.innerText')
     assert page.eval("reads.length === 2 && reads[1].includes('tab=Remotes') && reads[1].includes('pr=0')")
     page.eval('dialog.close()')
+    assert not page.exceptions
+
+
+def test_quick_commit_push_checks_the_displayed_address(project, chrome_page, tmp_path):
+    page, root = chrome_page, project.hub.cwd
+    reviewed, other = tmp_path / 'reviewed.git', tmp_path / 'other.git'
+    git_repo(root, reviewed)
+    git(root, 'init', '--bare', str(other))
+    sid = create(project)
+    (root / 'a.txt').write_text('for reviewed')
+    before = git(root, 'show-ref')
+    watch(page, project, sid, 'Changes')
+
+    def confirm():
+        click(page, '.workspace-menu')
+        page.wait_for("!!document.querySelector('.git-action')")
+        click(page, '.git-action')
+        page.wait_for("dialog.open && !!dialog.querySelector('input')")
+        click(page, 'dialog .ink')
+        page.wait_for("dialog.open && dialog.innerText.includes('origin/main')")
+        assert 'reviewed.git' in page.eval('dialog.innerText')
+
+    confirm()
+    review_screenshots(page, 'git-quick-push')
+    git(root, 'remote', 'set-url', 'origin', str(other))
+    click(page, 'dialog .ink')
+    page.wait_for("$('notice').textContent.includes('Remote target changed')")
+    assert git(root, 'show-ref') == before and git(root, 'status', '--porcelain') == ' M a.txt\n'
+    assert not git(other, 'for-each-ref')
+    git(root, 'remote', 'set-url', 'origin', str(reviewed))
+    confirm()
+    click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.toast-message')?.textContent.includes('Committed and pushed')")
+    assert git(reviewed, 'show', 'main:a.txt') == 'for reviewed'
+    assert not git(other, 'for-each-ref') and not page.exceptions
+
+
+def test_panel_commit_keeps_the_checkout_shown_before_a_refresh(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'other')
+    (root / 'a.txt').write_text('reviewed')
+    git(root, 'add', 'a.txt')
+    before = git(root, 'show-ref')
+    watch(page, project, create(project), 'Changes')
+    page.eval("document.querySelector('.git-message input').value = 'reviewed'")
+    click(page, '.git-commit button')
+    page.wait_for('dialog.open')
+    git(root, 'switch', 'other')
+    page.eval('freehandPanels.refresh({pr:false}).then(() => true)')
+    assert page.eval("document.querySelector('.git-branch b').textContent") == 'other'
+    click(page, 'dialog .ink')
+    page.wait_for("$('notice').textContent.includes('Checkout changed')")
+    assert git(root, 'show-ref') == before and git(root, 'diff', '--cached', '--name-only') == 'a.txt\n'
     assert not page.exceptions
