@@ -1,7 +1,7 @@
 """The composer only proposes a checkout. Creation must revalidate it before any writes."""
 import pytest
 
-from freehand import conversation_branch, merge_target, session, workbench
+from freehand import checkout_guard, conversation_branch, merge_target, session, workbench
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -231,8 +231,7 @@ def test_child_suggestion_recognizes_same_directory_with_different_spelling(clie
     assert code == 200, result
 
 
-def test_grouped_worktrees_use_relative_paths_and_do_not_nest_checkouts(client, tmp_path):
-    from freehand import checkout_guard
+def test_grouped_worktrees_use_relative_paths_and_do_not_nest_checkouts(client):
     root = client.hub.cwd
     git_repo(root)
     base = checkout_guard.worktree_base(root, 'git')
@@ -247,9 +246,18 @@ def test_grouped_worktrees_use_relative_paths_and_do_not_nest_checkouts(client, 
     assert submit(client, data | {'directory': 'fix/login'})[0] == 409
     assert submit(client, data | {'directory': 'fix/login/nested'})[0] == 409
     assert not (base / 'fix/login/nested').exists()
+
+
+def test_grouped_worktrees_reject_linked_parent(client, tmp_path):
+    root = client.hub.cwd
+    git_repo(root)
+    base = checkout_guard.worktree_base(root, 'git')
+    base.mkdir(parents=True, exist_ok=True)
     try:
         (base / 'linked').symlink_to(tmp_path, target_is_directory=True)
-    except OSError:
-        return
-    assert submit(client, data | {'directory': 'linked/outside'})[0] == 409
+    except OSError as exc:
+        pytest.skip(f'cannot create directory symlinks: {exc}')
+    data = proposal(client, action='worktree', branch='test', directory='linked/outside')
+    assert submit(client, data)[0] == 409
     assert not (tmp_path / 'outside').exists()
+    assert not git(root, 'branch', '--list', 'test')

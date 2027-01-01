@@ -84,19 +84,25 @@ def test_wait_validation_deleted_target_withdrawal_and_override(tmp_path, isolat
         assert '/wait' not in json.dumps(model.requests[0]['input'])
         a.busy = True
         assert client.request(at + '/message', req)[1]['result'] == 'queued'
+        queue_id = b.wait_message.entry['id']
+        monkeypatch.setattr(server, 'MAX_IDLE_CONTROLLERS', 1)
+
+        def check_retained():
+            idle = client.hub.create(None)
+            client.hub.create(None)
+            assert idle.closed
+            assert client.hub.controller(b.dir.name) is b
+            assert b.wait_message.entry['id'] == queue_id
+
+        check_retained()
+        assert b.wait_message.entry['busy'] == [a.dir.name]
         with client.hub.waits.lock:
             a.busy = False
             client.hub.remove(a.dir.name)
         wait_until(lambda: b.wait_message.entry.get('error'), what='deleted reference')
-        monkeypatch.setattr(server, 'MAX_IDLE_CONTROLLERS', 1)
-        client.hub.create(None)
-        client.hub.create(None)
-        assert client.hub.controller(b.dir.name) is b
-        monkeypatch.setattr(server, 'MAX_IDLE_CONTROLLERS', 1)
-        client.hub.create(None)
-        client.hub.create(None)
-        assert client.hub.controller(b.dir.name) is b
-        assert client.request(at + '/unqueue', {'queue_id': b.wait_message.entry['id']})[0] == 200
+        check_retained()
+        assert b.wait_message.entry['error'] and len(model.requests) == 1
+        assert client.request(at + '/unqueue', {'queue_id': queue_id})[0] == 200
         assert not b.state()['queued_messages']
         mine = isolated_home / 'commands'
         mine.mkdir(exist_ok=True)

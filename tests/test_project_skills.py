@@ -136,15 +136,22 @@ def test_skill_name_follows_the_scanned_header_or_folder(client):
     assert post(client, 'skill', name='build.docs', remove=True, confirm=True)[0] == 200
 
 
-def test_skill_header_and_link_boundaries(client, tmp_path):
+def test_skill_link_outside_the_project_is_not_listed(client, tmp_path):
     root = client.hub.cwd
     outside = skill(tmp_path / 'external', 'external', 'Outside')
     path = skill(root, 'plain', 'Plain')
-    path.write_bytes(b'# Skill\n---\nbody')
     try:
         (path.parent.parent / 'linked').symlink_to(outside.parent, target_is_directory=True)
-    except OSError:
-        pass  # Windows may not allow directory links.
+    except OSError as exc:
+        pytest.skip(f'cannot create directory symlinks: {exc}')
+    item, = get(client, 'project-skills', folder=root)[1]['items']
+    assert item['path'] == str(path)
+
+
+def test_skill_header_boundaries(client):
+    root = client.hub.cwd
+    path = skill(root, 'plain', 'Plain')
+    path.write_bytes(b'# Skill\n---\nbody')
     item, = get(client, 'project-skills', folder=root)[1]['items']
     assert item['name'] == 'plain'
     assert post(client, 'project-skills', folder=str(root), action='invocation', enabled=False, **item)[0] == 200

@@ -1,11 +1,11 @@
 """Conversation navigation and nested scrolling in a real browser, without model calls."""
 from __future__ import annotations
 
+import base64
 import json
 import threading
 
 import pytest
-from PIL import Image
 
 import test_web_e2e as e2e
 from browser_ui import click, key
@@ -399,11 +399,12 @@ def paged_chat(page, tmp_path, count, long_tail=False, *, image=False, events=No
         events = history(count)
     if image:
         session.set_trust(tmp_path, True)
-        Image.new('RGB', (1, 1)).save(tmp_path / 'dot.png')
+        # A single-frame GIF exercises real image loading without the optional Pillow thumbnail decoder.
+        (tmp_path / 'dot.gif').write_bytes(base64.b64decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='))
         for event in events:
             if event['type'] == 'assistant':
                 event['text'] *= 2
-        events[1]['text'] = '![dot](dot.png)\n\n' + events[1]['text']
+        events[1]['text'] = '![dot](dot.gif)\n\n' + events[1]['text']
     with (d / 'log/journal.jsonl').open('w') as f:
         for ev in events:
             ev['kind'] = ev.pop('type')
@@ -686,7 +687,7 @@ def next_paint(page):
 def test_first_mark_replaces_reading_anchor_before_cached_image_load(page, tmp_path):
     page.set_viewport(1280, 820)
     paged_chat(page, tmp_path, 30, image=True)
-    # Warm the local PNG cache, then jump from an actual reading position rather than the sticky bottom.
+    # Warm the local image cache, then jump from an actual reading position rather than the sticky bottom.
     for up in (0, 400, 850):
         if up:
             click(page, '#latest')

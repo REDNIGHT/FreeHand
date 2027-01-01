@@ -642,16 +642,17 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         check_line(page, failed, 'pencil')
         assert page.eval('input.value') == 'fix later'
 
-        def mark_unread(selector, label):
-            page.eval(f'''document.querySelector('{selector}').dispatchEvent(
-              new MouseEvent('contextmenu', {{bubbles:true, cancelable:true}}))''')
-            page.wait_for(f"[...document.querySelectorAll('.pop button')].some(b => b.textContent === '{label}')")
-            ui.click(page, '.pop button:nth-child(2)')
+        def mark_unread(selector):
+            ui.click(page, selector + ' .name', button='right')
+            index = page.wait_for('''[...document.querySelectorAll('.pop > button')].findIndex(
+              b => b.textContent === freehandI18n.tr('Mark as unread')) + 1''')
+            ui.click(page, f'.pop > button:nth-of-type({index})')
             page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
             page.eval('input.focus()')
 
         page.eval("freehandLanguage('zh')")
-        mark_unread(failed, '标记未读')
+        assert page.eval("freehandI18n.tr('Mark as unread')") != 'Mark as unread'
+        mark_unread(failed)
         check_line(page, failed, 'pencil failed')
         page.eval('loadOverview().then(() => true)')
         check_line(page, failed, 'pencil failed')
@@ -660,7 +661,8 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         check_line(page, root, 'meta pencil failed tree-new x')
         ui.key(page, 'ArrowRight')
         page.eval("freehandLanguage('en')")
-        mark_unread(root, 'Mark as unread')
+        assert page.eval("freehandI18n.tr('Mark as unread')") == 'Mark as unread'
+        mark_unread(root)
         check_line(page, root, 'checkCircle')
         assert page.eval('view.session') == child.name
         ui.click(page, failed + ' .name')
