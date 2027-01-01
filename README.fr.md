@@ -269,12 +269,25 @@ pour le dépôt Git ou Mercurial local. Il n’est pas nécessaire de charger le
 - **Amélioration** : Triez par priorité, activité récente ou valeur et difficulté. Chaque fiche indique la
   progression et la prochaine action. Le panneau résume l’avancement global.
 - **Nouveauté** : Sélectionnez plusieurs dossiers et laissez l’IA relever les nouvelles tâches. Elles restent
-  dans `.tasks/` du répertoire de travail. Confirmez leur exécution, éventuellement dans une conversation enfant.
+  dans `.tasks/` du répertoire de travail.
+- **Reprise** : Sur la branche par défaut (`local-dev`), une confirmation est nécessaire. Sur la branche de
+  développement, **Exécuter** ajoute les détails au brouillon sans l’envoyer ni créer de conversation enfant.
 
 > **Exemple** : Deux tâches sur cinq sont terminées. Une attend la validation, les miniatures en sont à 65 % et
 > la dernière attend le choix des navigateurs à prendre en charge.
 
 ![Progression globale et état de chaque tâche](docs/assets/rednight/tasks-en.png)
+
+<details>
+<summary>Branche par défaut : poursuivre ici ou dans une conversation enfant ?</summary>
+
+Dans une conversation ordinaire, cliquez sur **Continuer** à côté de **Responsive thumbnails**.
+Vérifiez le répertoire de travail et l’avancement. Pour discuter de cette tâche à part, cochez la case
+avant de cliquer sur **Confirmer l’exécution**. Sinon, la tâche reprend dans la conversation en cours.
+
+![Miniatures à 65 % : option de conversation enfant cochée](docs/assets/rednight/task-confirm-en.png)
+
+</details>
 
 ## 08 Tâches planifiées
 
