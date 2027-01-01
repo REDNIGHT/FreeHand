@@ -1,6 +1,9 @@
 """Mainline transfers use only local test remotes and the reviewed revision."""
+import json
+
 import pytest
 
+from fakes import developer_texts
 from freehand import conversation_branch, hgremote, session
 from freehand.control_events import ControlError
 from freehand.extensions.history import history
@@ -9,6 +12,7 @@ import test_merge_target as git_targets
 import test_hg_merge_target as hg_targets
 from test_workbench import create, git, post
 
+model = git_targets.model
 project = git_targets.client
 checkout = git_targets.checkout
 client = hg_targets.client
@@ -37,7 +41,6 @@ def test_git_review_is_bound_to_commit_remote_and_branch(project, tmp_path):
     root, remote = project.hub.cwd, tmp_path / 'upstream.git'
     git_targets.repo(root, remote)
     c = project.hub.controller(create(project))
-    before = list(c.agent.items)
     git(root, 'branch', 'other')
     git_targets.commit(root, 'first')
     state = git_targets.status(project, c)
@@ -68,9 +71,44 @@ def test_git_review_is_bound_to_commit_remote_and_branch(project, tmp_path):
     assert [e['transfer']['status'] for e in receipts] == ['changed', 'changed', 'changed', 'ok']
     assert receipts[-1]['transfer'] == {'action': 'push', 'local': 'main', 'remote': 'origin/main',
                                         'status': 'ok', 'total': 2}
-    assert str(tmp_path) not in str(receipts) and c.agent.items == before and c.asked_count() == 0
+    assert str(tmp_path) not in str(receipts) and c.asked_count() == 0
+    note, = developer_texts(c.agent.items)
+    assert '手动推送成功' in note and str(tmp_path) not in note
+    event = json.loads(note.split('：', 1)[1])
+    assert event == {'branch': 'main', 'bookmark': None, 'remote': 'origin/main', 'total': 2}
     git(root, 'remote', 'remove', 'origin')
     assert operation(project, c, state, 'push', **args)[0] == 409
+
+
+@pytest.mark.parametrize('action', ['push', 'pull'])
+def test_transfer_note_survives_reopen_without_starting_a_turn(project, tmp_path, model, action):
+    root, remote = project.hub.cwd, tmp_path / 'origin.git'
+    git_targets.repo(root, remote)
+    c = project.hub.controller(create(project))
+    assert c.turn('before transfer', [])
+    c._wait_snapshot()
+    if action == 'push':
+        git_targets.commit(root, 'local change')
+    else:
+        git(tmp_path, 'clone', str(remote), 'peer')
+        git_targets.commit(tmp_path / 'peer', 'remote change')
+        git(tmp_path / 'peer', 'push', 'origin', 'main')
+    state = git_targets.status(project, c)
+    plan = operation(project, c, state, 'push-info')[1]
+    args = dict(plan=plan, confirm=True)
+    review = operation(project, c, state, action + '-preview', **args)[1]
+    assert operation(project, c, state, action, preview=review['preview'], **args) == (200, {'total': 1})
+    assert len(model.requests) == 1 and c.asked_count() == 1 and not c.busy
+    note = developer_texts(c.agent.items)[-1]
+    assert ('手动推送成功' if action == 'push' else '手动拉取成功') in note
+    c.closed = True
+    project.hub.controllers.pop(c.dir.name)
+    resumed = project.hub.controller(c.dir.name)
+    assert resumed.turn('continue', [])
+    resumed._wait_snapshot()
+    assert len(model.requests) == 2 and resumed.asked_count() == 2
+    assert developer_texts(model.requests[-1]['input']).count(note) == 1
+    assert sum(e['type'] == 'remote_result' for e in history(c.dir)) == 1
 
 
 def test_git_remote_with_new_work_hands_off_once(project, tmp_path, monkeypatch):
@@ -107,6 +145,7 @@ def test_git_remote_with_new_work_hands_off_once(project, tmp_path, monkeypatch)
     assert operation(project, c, state, 'push-preview', plan=plan, confirm=True)[1]['deliveryError']
     assert history(c.dir)[-1]['transfer'] == {'action': 'push', 'status': 'deliveryError', 'local': 'main',
                                               'remote': 'origin/main'}
+    assert not c.agent.items
 
 
 def test_hg_other_share_with_equal_tip_cannot_push(client, repo, task):
@@ -155,6 +194,8 @@ def test_hg_push_excludes_other_heads(client, repo, tmp_path):
     args = dict(plan=plan, confirm=True, preview=review['preview'])
     assert operation(client, c, state, 'push', **dict(args, preview='stale'))[0] == 409
     assert operation(client, c, state, 'push', **args) == (200, {'total': 2})
+    note, = developer_texts(c.agent.items)
+    assert '手动推送成功' in note and json.loads(note.split('：', 1)[1])['bookmark'] == 'stable'
     assert hg(remote, 'log', '-T', '{desc}\\n').splitlines() == ['on main', 'initial']
     assert hg(repo, 'log', '-r', '.', '-T', '{node}') == state['sourceId']
 
@@ -217,6 +258,8 @@ def test_hg_pull_updates_only_current_branch_and_bookmark(client, repo, tmp_path
     assert operation(client, c, state, 'pull', **dict(args, preview='old'))[0] == 409
     assert (repo / 'code').read_text() == 'initial\n'
     assert operation(client, c, state, 'pull', **args) == (200, {'total': 1})
+    note, = developer_texts(c.agent.items)
+    assert '手动拉取成功' in note and json.loads(note.split('：', 1)[1])['bookmark'] == 'stable'
     assert (repo / 'code').read_text() == 'main update'
     assert hg(repo, 'log', '-r', 'wdir()', '-T', '{activebookmark}') == 'stable'
     assert hg(repo, 'log', '-r', 'private', '-T', '{rev}') == '0'
