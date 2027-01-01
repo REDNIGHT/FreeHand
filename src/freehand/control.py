@@ -1145,7 +1145,7 @@ class Controller:
                 command = index.question(self.dir, len(index.turns) - 1).get("command", {})
             else:
                 command = _shown(asked).get("command", {})
-            suffix = turn_prompt.suffix(self, command=command)
+            prompt = turn_prompt.compose(self, command=command)
         except (OSError, ValueError, ControlError) as exc:
             self.flow_handoff = None
             self.emit({"type": "turn_end", "status": "error", "summary": str(exc)})
@@ -1237,7 +1237,7 @@ class Controller:
         status = ""
         try:
             self.agent.turn_recorded = recorded
-            self.agent.prompt = base_prompt + suffix
+            self.agent.prompt = prompt
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""

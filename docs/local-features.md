@@ -147,6 +147,7 @@
 | F041 执行交接 | `workflow.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
 | F041 流记忆 | `extensions/flow_memory.py`、`workflow.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、移区、排序与控制本流 |
+| F041 资料 | `commands/flow_doc.py`、`extensions/turn_prompt.py` | 置顶管理对话按用户要求即时维护本流任务资料中的 Markdown |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 64 轮内查找合并多页后一次插入；保留按需工具预览、已加载内容和手动重试 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
@@ -247,6 +248,9 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
 `flow config` 不加选项时查询当前及待生效配置；只管理本流未置顶、未归档任务。修改只影响目标对话，
 进行中的回合结束后应用模型和压缩设置，执行消息用于下次执行。
+`flow doc` 列出项目设置中的任务资料目录；`flow doc 相对路径` 读取本流工作树内的 Markdown 正文和版本。
+`flow doc 相对路径 --write 版本` 从标准输入读入完整内容，`--write new` 仅新建。只有置顶管理对话可用。
+运行中也即时写入，不暂停、不排队、不暂存或提交；文件会出现在共享工作树中。配置变更撤销权限或版本不匹配时拒绝写入。
 空闲面板复用同项目对话的变更通知同步其他窗口和置顶命令的操作，切回窗口时刷新当前可见的流面板。
 F041 未置顶的准备任务在首条消息前可在输入框下编辑执行消息，与右栏自动同步；发送后只保留右栏入口。
 两处共用同一任务的未保存文本和写入顺序。编辑须匹配上次读取的执行消息，冲突时拒绝覆盖。
