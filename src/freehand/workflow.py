@@ -13,7 +13,7 @@ import threading
 import time
 
 from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
-from freehand import conflicts, project_access, session, tree_delete, vcs, workflow_checkout, workbench
+from freehand import conflicts, project_access, session, task_panel, tree_delete, vcs, workflow_checkout, workbench
 from freehand.extensions import flow_handoff, flow_memory
 from freehand.runtime import auth, osutil
 from freehand.workbench import WorkbenchError, require
@@ -962,6 +962,7 @@ class Workflow:
             for c in controllers:
                 self.save(c, None)
             flow_memory.path(fid).unlink(missing_ok=True)
+            task_panel.flow_settings(fid).unlink(missing_ok=True)
 
     def control(self, tree, fid, action, locks, client=None):
         node = tree.empty_nodes[fid]
@@ -991,6 +992,40 @@ class Workflow:
             raise
         self.problems.pop(fid, None)
 
+    def panel(self, project, fid, data):
+        action = data.get('action')
+        sid = data.get('manager')
+        path = str(project)
+        flow = conversation_tree.project_flows(path).get(fid)
+        require(flow, STALE, 409)
+        cwd = Path(flow['worktree'])
+        workflow_checkout.check_target(project, cwd, flow['vcs'])
+        if action == 'discover':
+            # Recheck the displayed recipient: a different conversation may have been pinned since opening.
+            with self.lock:
+                tree = self.layout()
+                node_for(tree, fid, path)
+                manager = max(self.rows(tree, fid), key=lambda row: pin_time(tree, row), default=None)
+                require(manager and pin_time(tree, manager) and manager['id'] == sid, STALE, 409)
+                c = self.hub.controller(sid)
+                require(c.cwd == cwd, STALE, 409)
+                return task_panel.discover(c, data)
+        if action == 'draft':
+            current = data.get('session')
+            require(current and current in flow['order'], 'Open a conversation in this workflow first.', 409)
+            c = self.hub.controller(current)
+            with c.lock:
+                require(c.workflow_stage and c.cwd == cwd and session._header(c.dir).get('tree_parent') == fid,
+                        'Open a conversation in this workflow first.', 409)
+                c.check_input()
+        report_dir = None
+        if action in ('binding', 'refresh') and sid and sid in flow['order']:
+            info = conversation_tree.member(sid, path)
+            if info.get('tree_parent') == fid and info.get('flow_pinned_at'):
+                report_dir = info['path']
+        with task_panel.locked():
+            return task_panel.files(cwd, task_panel.flow_settings(fid), data, flow=True, report_dir=report_dir)
+
     def action(self, action, data):
         root = self.hub.folder(data.get('path'))
         require(project_access.listed(self.hub, root), 'Choose a listed project. 请选择项目。')
@@ -1000,11 +1035,18 @@ class Workflow:
         if action == 'options':
             return options(root)
         if action == 'task-counts':
-            from freehand import task_panel
             ids = data.get('flows')
             require(isinstance(ids, list), STALE)
-            bindings = conversation_tree.flow_worktrees(path)
-            return {fid: task_panel.workflow_summary(Path(cwd)) for fid, cwd in bindings.items() if fid in ids}
+            bindings = conversation_tree.project_flows(path)
+            return {fid: task_panel.workflow_summary(Path(flow['worktree']))
+                    for fid, flow in bindings.items() if fid in ids}
+        if action == 'task-panel':
+            try:
+                return self.panel(root, data.get('flow'), data)
+            except WorkbenchError:
+                raise
+            except (ValueError, OSError) as exc:
+                raise WorkbenchError(str(exc), 409) from None
         if action == 'versions':
             heads = data.get('heads')
             require(isinstance(heads, dict), STALE)

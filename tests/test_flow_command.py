@@ -504,10 +504,12 @@ def test_failed_queue_with_run_preserves_message_and_mode(board, manager, monkey
     assert not board.fake.requests
 
 
-def sources(board, text):
-    settings = task_panel.project_settings(board.path)
-    current = task_panel.location(board.client.hub.cwd, settings)
-    task_panel.location(board.client.hub.cwd, settings, dict(current, directory=text))
+def sources(board, text, fid=None):
+    fid = fid or board.flow
+    cwd = Path(next(f['worktree'] for f in board.flows() if f['id'] == fid))
+    settings = task_panel.flow_settings(fid)
+    current = task_panel.location(cwd, settings)
+    task_panel.location(cwd, settings, dict(current, directory=text))
 
 
 @pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
@@ -564,9 +566,11 @@ def test_pinned_doc_is_bound_to_the_current_flow_and_live_sources(board, flow):
     name = 'todo/开发.md'
     flow(manager, 'doc', name, '--write', 'new', text='outside', error='配置任务资料目录')
     sources(board, 'todo')
+    assert flow(manager, 'doc')['directories'] == []
+    sources(board, 'todo', side)
     version = flow(manager, 'doc', name, '--write', 'new', text='本流')['version']
     assert not (hub.cwd / name).exists() and (c.cwd / name).read_text(encoding='utf-8') == '本流'
-    sources(board, '资料')
+    sources(board, '资料', side)
     flow(manager, 'doc', name, '--write', version, text='old location', error='配置任务资料目录')
     assert (c.cwd / name).read_text(encoding='utf-8') == '本流'
     status, _ = board.client.request('/api/workbench/flow', dict(session=manager, flow=board.flow, op='doc',

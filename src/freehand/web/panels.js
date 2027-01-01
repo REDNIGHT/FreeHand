@@ -465,7 +465,8 @@
   const conversationTabs = () => [
     ["changes", "Changes"], ["files", "Files"], ["git", "Git"], ["preview", "Preview"],
     ...(view.session ? [["sessionInfo", "Conversation"]] : []),
-    ["taskPanel", "Task panel"], ["scheduler", "Scheduled tasks"], ["bot", "Bot"],
+    ...(!view.state?.workflow_stage ? [["taskPanel", "Task panel"]] : []),
+    ["scheduler", "Scheduled tasks"], ["bot", "Bot"],
     ...(view.state?.workflow_stage ? [["flow", "Flow"]] : []),
   ];
   // in the panel's header, in its title's place: the tab says what the panel shows
@@ -489,8 +490,10 @@
   function drawTabs(kind) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
-    const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
-    const available = active === "flowInfo" ? [["flowInfo", "Flow info"]]
+    const flow = kind === "flowInfo";
+    const active = flow ? freehandWorkflow.selectedTab() : kind === "workbench" ? window.freehandWorkbench?.selected()
+      : kind === "files" ? null : kind;
+    const available = flow ? [["flowInfo", "Flow info"], ["taskPanel", "Task panel"]]
       : view.projectView ? window.freehandProject.tabs() : conversationTabs();
     tabs.hidden = !available.some(([key]) => key === active);
     back.hidden = kind !== "files";
@@ -502,7 +505,7 @@
       const b = panelButton(tabIcons[key], title, key === active ? "on" : "");
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
-      if (key !== "flowInfo") b.addEventListener("click", () => openPanel(key));
+      b.addEventListener("click", () => flow ? freehandWorkflow.showTab(key) : openPanel(key));
       return b;
     }));
     if (focused && !tabs.hidden) tabs.querySelector(`[data-panel="${focused}"]`)?.focus({ preventScroll: true });
@@ -514,7 +517,7 @@
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
-    const shows = { sessionInfo: Boolean(sid), taskPanel: true, scheduler: true, bot: true,
+    const shows = { sessionInfo: Boolean(sid), taskPanel: !view.state?.workflow_stage, scheduler: true, bot: true,
       changes: Boolean(sid), files: true,
       flow: Boolean(view.state?.workflow_stage),
       git: Boolean(summary?.repo),

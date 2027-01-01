@@ -7,7 +7,7 @@ from repl_driver import wait_until
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
-from test_task_panel import endpoint, seed, update_command
+from test_task_panel import endpoint, seed, update_command, update_scope
 from test_workbench import create, post
 
 repo = hg_repo
@@ -52,8 +52,10 @@ def test_hg_precommit_update_and_turn_end(client, repo):
         hg(repo, 'commit', '-m', 'initial tasks')
         update = update_command(key, status='pending_review', progress=75, summary='hg pre-commit')
         command = f'{update} && printf code > hgcode.txt && hg add hgcode.txt && hg commit -m work'
-        req('execute', id=key, version=version, **main)
-        wait_until(lambda: not client.hub.controller(sid).busy, what='hg precommit turn')
+        c = client.hub.controller(sid)
+        with update_scope(c, key, version):
+            c.send('Ship Hg')
+            wait_until(lambda: not c.busy, what='hg precommit turn')
     finally:
         fake.close()
     head = json.loads(hg(repo, 'cat', '-r', 'tip', f".tasks/active/{data['filename']}"))
