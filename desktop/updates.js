@@ -115,7 +115,7 @@ function createUpdates({ currentVersion, channel, platform, arch, packageType, m
       }
       if (failed || !ready) throw new Error("Update is no longer ready");
       await saveDrafts();
-      await callService("/api/shutdown", {});
+      await callService("/api/shutdown", { only_if_idle: true });
       stopped = true;
       updater().quitAndInstall(false, true);
       if (failed) throw new Error("Installer refused the update");

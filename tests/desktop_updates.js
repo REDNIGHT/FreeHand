@@ -134,6 +134,20 @@ test("busy and unknown service state block installation but keep the downloaded 
   }
 });
 
+test("a terminal opened after the idle check still blocks the install", async () => {
+  let terminal = false;
+  const f = fixture({
+    saveDrafts: async () => { terminal = true; },
+    callService: async (route, body) => {
+      if (route === "/api/shutdown" && body?.only_if_idle && terminal) throw new Error("busy");
+      return { busy: false };
+    },
+  });
+  f.answers.push(0, 0);
+  assert.match((await f.check()).message, /Installation could not start/);
+  assert.equal(f.count("quit"), 0);
+});
+
 for (const failing of ["/api/ping", "save", "/api/shutdown"]) {
   test(`${failing} failure never quits or loses the downloaded update`, async () => {
     let fail = true;
