@@ -1964,7 +1964,7 @@ export default {
     "Після відповіді пропонує наступне повідомлення. Tab або → приймає пропозицію. Без автоматичного "
       + "надсилання. Типово вимкнено.",
   "AI Cleanup": "Очищення з ШІ",
-  "AI auto-worktree": "Автоматичне робоче дерево ШІ",
+  "AI development in a separate worktree": "Розробка з ШІ в окремому робочому дереві",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Попросити ШІ працювати в тимчасовому дереві, перевірити зміни, злити їх із поточним деревом і "
       + "видалити тимчасове.",
@@ -2590,6 +2590,8 @@ export default {
   "Queued for AI in the original conversation.": "У черзі на обробку ШІ в початковій розмові.",
   "Sent to AI in the original conversation.": "Надіслано ШІ в початковій розмові.",
   "AI handoff failed: ": "Не вдалося передати ШІ: ",
+  "Nothing to push: ": "Немає змін для надсилання: ",
+  "Nothing to pull: ": "Немає змін для отримання: ",
   "Push successful: ": "Зміни надіслано: ",
   "Pull successful: ": "Зміни отримано: ",
   "Push failed: ": "Помилка надсилання змін: ",

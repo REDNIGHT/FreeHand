@@ -740,6 +740,7 @@ def test_create_and_execute(board, chrome_page):
             .every(el => getComputedStyle(el).transform === 'none')""")
         assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
         page.wait_for(f'!!{mark}?.checkVisibility()')
+        assert page.eval("document.querySelector('.wf-auto-commit .switch').disabled")
         review_screenshots(page, 'workflow-running')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
@@ -1150,6 +1151,7 @@ def test_pinned_management_area(board, chrome_page):
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
+    assert page.eval("!document.querySelector('.wf-auto-commit').checkVisibility()")
     assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
     review_screenshots(page, 'workflow-pinned')
     click(page, '.wf-archive')
@@ -2044,6 +2046,10 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     click(page, tab)
     page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 2 位')")
     assert page.eval("document.querySelectorAll('.wf-task dt').length") == 4
+    switch = '.wf-task .wf-auto-commit [role=switch]'
+    checked = f"document.querySelector('{switch}')?.getAttribute('aria-checked')"
+    assert page.eval(checked) == 'true'
+    assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 自动提交'
     field = "document.querySelector('.wf-message')"
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
@@ -2052,6 +2058,9 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     assert state['run'] == '请按已确认的方案执行。\n完成后运行相关测试。' and state['queued_at'] == queued
     assert [r['id'] for r in board.state()['rows']] == [first, sid]
     review_screenshots(page, 'flow-tab')
+    click(page, switch)
+    page.wait_for(f"{checked} === 'false' && !document.querySelector('{switch}').disabled")
+    assert board.task(sid)['auto_commit'] is False
     board.post('move', id=sid, stage='queued', anchor=first, after=False)
     page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
     board.post('move', id=sid, stage='queued', anchor=first, after=True)
@@ -2060,6 +2069,11 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
     board.post('move', id=sid, stage='prep')
     page.wait_for("document.querySelectorAll('.wf-task dt').length === 2")
+    assert page.eval(checked) == 'false'
+    review_screenshots(page, 'flow-auto-commit-off')
+    click(page, switch)
+    page.wait_for(f"{checked} === 'true' && !document.querySelector('{switch}').disabled")
+    assert board.task(sid)['auto_commit'] is True
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '离开分页保存'})
     click(page, '.drawer-tabs [data-panel=files]')

@@ -363,10 +363,11 @@ def test_restore_deleted_queue_member_never_requeues_or_reorders(board):
         board.post('edit', id=sid, run=title)
         board.queue(sid)
     hub = board.client.hub
+    board.post('edit', id=b, auto_commit=False)
     workflow.queue_reply(hub.controller(b), pending=True)
     hub.remove(b)
     restore_from_trash(board, b)
-    assert board.task(b) == dict(stage='prep', run='B', queued_at=None)
+    assert board.task(b) == dict(stage='prep', run='B', queued_at=None, auto_commit=False)
     assert board.config(b)['read_only'] and not hub.controller(b).state()['workflow_locked']
     assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [a, c]
     board.post('start')
@@ -1998,7 +1999,7 @@ def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch)
     board.post('edit', id=second, run='本对话执行消息')
     status, detail = info(second)
     assert status == 200 and detail == dict(flow=board.flow, title=board.state()['title'], stage='queued',
-                                             run='本对话执行消息', position=2,
+                                             run='本对话执行消息', position=2, auto_commit=True,
                                              queued_at=board.task(second)['queued_at'])
     board.post('move', id=first, stage='prep')
     assert info(second)[1]['position'] == 1 and 'position' not in info(first)[1]

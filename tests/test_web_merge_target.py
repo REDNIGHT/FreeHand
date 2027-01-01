@@ -401,9 +401,12 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page, tm
     })""")
     review_screenshots(page, 'no-mainline')
     click(page, '.mainline-pull')
-    page.wait_for("document.querySelector('.mainline-pull:disabled')?.textContent.includes('0 个提交')")
-    assert page.eval("!!document.querySelector('.mainline-pull:disabled > svg.i')")
+    page.wait_for("log.querySelector('.remote-result.ok')?.textContent === "
+                  "'无需拉取：feature/login ← origin/feature/login（0 个提交）'")
+    assert page.eval("!dialog.open && !document.querySelector('.targets-menu')")
     assert targets.status(client, c)['noMainline']
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu button[title=release]')")
     click(page, '.targets-menu button[title=release]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
     click(page, '.merge-target')
@@ -797,16 +800,87 @@ def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path)
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.mainline-push:enabled')")
     click(page, '.mainline-push')
-    page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('已同步')")
-    assert not page.eval('dialog.open') and not page.exceptions
-    assert [e['type'] for e in history(client.hub.controller(sid).dir)] == ['remote_result']
+    expected.append('无需推送：main → origin/main（0 个提交）')
+    page.wait_for(f"{notes}.length === 2")
+    assert page.eval(notes) == expected
+    assert page.eval("!dialog.open && !document.querySelector('.targets-menu')") and not page.exceptions
     page.eval("keep('freehand.appearance', {...recall('freehand.appearance', {}), language:'zh'})")
     page.wait_for('freehandStorage.flush()')
     page.call('Page.reload')
     page.wait_for("performance.getEntriesByType('navigation')[0].type === 'reload'")
-    page.wait_for(f"{notes}.length === 1")
+    page.wait_for(f"{notes}.length === 2")
     assert page.eval(notes) == expected
     review_screenshots(page, 'push-reopened')
+
+
+@pytest.mark.parametrize('action, scenario', [('push', 'confirm'), ('pull', 'confirm'), ('push', 'dialog'),
+                                              ('push', 'unchanged'), ('pull', 'unchanged')])
+def test_remote_preview_outlives_menu(client, chrome_page, tmp_path, action, scenario):
+    changed = scenario != 'unchanged'
+    root, remote, page = client.hub.cwd, tmp_path / 'test.git', chrome_page
+    targets.repo(root, remote)
+    if changed and action == 'push':
+        commit(root, 'local change')
+    if changed and action == 'pull':
+        wb.git(tmp_path, 'clone', str(remote), 'peer')
+        commit(tmp_path / 'peer', 'remote change')
+        wb.git(tmp_path / 'peer', 'push', 'origin', 'main')
+    sid = wb.create(client)
+    other = saved(root, '另一个对话', 1).name
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.eval("""(() => {
+      const request = api;
+      window.transfers = [];
+      api = async (url, body, signal) => {
+        if (url.endsWith('/merge-target')) {
+          if (body.action.endsWith('-preview')) await new Promise(resolve => window.releasePreview = resolve);
+          if (['pull', 'push'].includes(body.action)) transfers.push([body.action, body.session]);
+        }
+        return request(url, body, signal);
+      };
+    })()""")
+    click(page, '.merge-target')
+    page.wait_for(f"!!document.querySelector('.mainline-{action}:enabled')")
+    click(page, f'.mainline-{action}')
+    page.wait_for('!!window.releasePreview')
+    assert page.eval("!document.querySelector('.targets-menu') && !dialog.open && "
+                     "document.querySelector('.merge-target:disabled')?.textContent === '正在检查连接…'")
+    if scenario == 'dialog':
+        page.eval("void confirmDialog('保留此对话框', '', '确定')")
+    else:
+        if scenario == 'confirm' and action == 'push':
+            review_screenshots(page, 'checking-remote')
+        page.eval(f"openSession('{other}')")
+        page.wait_for(f"view.session === '{other}' && !!document.querySelector('.merge-target:enabled')")
+    page.eval('releasePreview()')
+    label = '推送' if action == 'push' else '拉取'
+    feedback = '等待你的回答' if changed else f'无需{label}'
+    page.wait_for(f"$('toasts').textContent.includes('{feedback}')")
+    assert page.eval("!transfers.length && !log.querySelector('.remote-result')")
+    if scenario == 'dialog':
+        assert page.eval("dialog.open && dialog.textContent.includes('保留此对话框')")
+        click(page, 'dialog[open] .btn:not(.ink)')
+    else:
+        assert not page.eval('dialog.open')
+        if changed:
+            review_screenshots(page, f'{action}-awaiting')
+            click(page, '.toast button')
+    if changed:
+        page.wait_for(f"view.session === '{sid}' && dialog.open && dialog.textContent.includes('origin/main')")
+        assert not page.eval('transfers.length')
+        click(page, 'dialog[open] .ink')
+    else:
+        page.eval(f"openSession('{sid}')")
+    page.wait_for(f"view.session === '{sid}' && !!log.querySelector('.remote-result.ok')")
+    assert page.eval('transfers') == ([[action, sid]] if changed else [])
+    assert page.eval("log.querySelectorAll('.remote-result').length === 1 && !dialog.open")
+    if not changed:
+        assert not client.hub.controller(sid).agent.items
+        assert '0 个提交' in page.eval("log.querySelector('.remote-result').textContent")
+        review_screenshots(page, f'{action}-unchanged')
+    assert not page.exceptions
 
 
 @pytest.mark.parametrize('action, outcome', [('push', 'ok'), ('pull', 'ok'), ('pull', 'handoff'), ('push', 'stale')])

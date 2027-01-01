@@ -120,7 +120,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         shown = previous?.key === key && previous.branch === assigned ? previous
           : { key, branch: assigned, actual: s.preview ? null : s.branch };
         if (s.aiCommit) autoMark(branchChip, 'commit', tr('AI auto-commit'));
-        if (s.aiWorktree) autoMark(treeChip, 'worktree', tr('AI auto-worktree'));
+        if (s.aiWorktree) autoMark(treeChip, 'worktree', tr('AI development in a separate worktree'));
         shown.title = branchChip.title;
         if (shown.actual !== null) showMismatch();
       }
@@ -362,7 +362,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     }));
   }
   function worktreeOption(s) {
-    autoOption(worktreeFooter, s, 'worktree', 'aiWorktree', tr('AI auto-worktree'),
+    autoOption(worktreeFooter, s, 'worktree', 'aiWorktree', tr('AI development in a separate worktree'),
       tr('Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.'));
   }
   function branchMenu(initial, switchBranch) {

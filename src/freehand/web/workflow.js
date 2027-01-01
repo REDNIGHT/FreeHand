@@ -657,7 +657,7 @@ window.freehandWorkflow = (() => {
     if (inline) text.rows = 3;
     const title = el('span'), status = el('small', 'wf-save');
     status.setAttribute('role', 'status');
-    const heading = el('div', 'wf-heading');
+    const heading = el('div', 'wf-heading'), option = el('div', 'wf-heading wf-auto-commit');
     heading.append(title, status);
     const edit = edits.get(sid) || {version: 0};
     edits.set(sid, edit);
@@ -701,6 +701,21 @@ window.freehandWorkflow = (() => {
       if (data.queued_at) field(tr('Queued at'), new Date(data.queued_at * 1000).toLocaleString(dateLocale()));
       body.toggleAttribute('data-pinned', text.readOnly);
       if (text.readOnly) field(tr('Purpose'), tr('Manual chat only; not queued.'));
+      else {
+        const name = tr('AI auto-commit');
+        const commit = toggle(data.auto_commit, guard(async enabled => {
+          commit.disabled = true;
+          try {
+            await act('edit', {id: sid, flow: data.flow, auto_commit: enabled}, project);
+            data.auto_commit = enabled;
+          } finally {
+            commit.setAttribute('aria-checked', String(data.auto_commit));
+            commit.disabled = data.stage === 'running';
+          }
+        }), name);
+        commit.disabled = data.stage === 'running';
+        option.replaceChildren(el('span', '', name), commit);
+      }
     }
     async function save() {
       clearTimeout(edit.timer);
@@ -740,7 +755,7 @@ window.freehandWorkflow = (() => {
     body.addEventListener('freehand-language', render);
     await update();
     if (inline) body.replaceChildren(heading, text);
-    else body.replaceChildren(fields, heading, text);
+    else body.replaceChildren(fields, option, heading, text);
   }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);

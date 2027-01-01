@@ -173,6 +173,7 @@ def test_workflow_auto_commit_is_scoped_to_dispatch(board, manual):
         board.post('start')
         wait_until(lambda: board.fake.requests)
         assert choices(board.client, c)['aiCommit']
+        board.post('edit', id=c.dir.name, auto_commit=False, status=409)
         assert conversation_branch.read(c.dir) == original
         prompt = board.fake.requests[0]['instructions']
         assert prompt.count('<ai_commit>') == 1 and '<ai_merge>' not in prompt
@@ -187,3 +188,25 @@ def test_workflow_auto_commit_is_scoped_to_dispatch(board, manual):
     c.send('manual follow-up')
     wait_until(lambda: not c.busy)
     assert ('<ai_commit>' in board.fake.requests[1]['instructions']) is manual
+
+
+def test_workflow_auto_commit_switch_is_per_task(board):
+    first, second = board.create(), board.create()
+    c = board.client.hub.controller(first)
+    assert toggle(board.client, c, True)[0] == 200
+    board.post('edit', id=first, auto_commit='false', status=400)
+    board.post('edit', id=first, auto_commit=False)
+    board.post('edit', id=first, run='first task')
+    board.client.hub.flag(first, 'archived', True)
+    board.client.hub.flag(first, 'archived', False)
+    board.queue(first)
+    board.queue(second)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'], timeout=10)
+    assert [r['instructions'].count('<ai_commit>') for r in board.fake.requests] == [0, 1]
+    assert board.task(first)['auto_commit'] is False and choices(board.client, c)['aiCommit']
+    board.post('edit', id=first, auto_commit=True)
+    board.queue(first)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.fake.requests[2]['instructions'].count('<ai_commit>') == 1
