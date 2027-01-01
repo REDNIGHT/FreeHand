@@ -98,28 +98,39 @@ pub fn active_project(list: &[Value], path: Option<&str>, selected: Option<&str>
         .or_else(|| list.first().and_then(|p| p.get("path").and_then(Value::as_str)).map(str::to_string))
 }
 
-/// `applyUpdates(flows)`: merges lanes in place and returns the lanes whose running row finished.
-pub fn apply_updates(lanes: &mut [FlowLane], flows: &[Value]) -> (Vec<String>, Vec<String>) {
-    let updates: std::collections::HashMap<String, FlowLane> = flows
-        .iter()
-        .map(FlowLane::from_json)
-        .map(|lane| (lane.id.clone(), lane))
-        .collect();
-    let mut finished = Vec::new();
-    let mut toasts = Vec::new();
-    for lane in lanes.iter_mut() {
-        let Some(next) = updates.get(&lane.id) else { continue };
-        if !next.problem.is_empty() && next.problem != lane.problem {
-            toasts.push(format!("{}: {}", lane.title, next.problem));
-        }
-        if let Some(running) = lane.rows.iter().find(|row| row.stage == "running") {
-            if !next.rows.iter().any(|row| row.id == running.id && row.stage == "running") {
-                finished.push(lane.id.clone());
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApplyUpdates {
+    pub finished: Vec<String>,
+    pub toasts: Vec<String>,
+    /// Lanes needing a version refresh in stream order: new lanes and lanes whose run ended.
+    pub version_changes: Vec<String>,
+}
+
+/// `applyUpdates(flows)`: rebuilds lanes in the server order, merges existing lanes, logs new
+/// lanes and finished running rows for version refresh, and reports problem toasts.
+pub fn apply_updates(lanes: &mut Vec<FlowLane>, flows: &[Value]) -> ApplyUpdates {
+    let mut previous: std::collections::HashMap<String, FlowLane> =
+        lanes.drain(..).map(|lane| (lane.id.clone(), lane)).collect();
+    let mut result = ApplyUpdates::default();
+    for value in flows {
+        let next = FlowLane::from_json(value);
+        if let Some(lane) = previous.remove(&next.id) {
+            if !next.problem.is_empty() && next.problem != lane.problem {
+                result.toasts.push(format!("{}: {}", lane.title, next.problem));
             }
+            let finished = lane.rows.iter().find(|row| row.stage == "running").is_some_and(|running| {
+                !next.rows.iter().any(|row| row.id == running.id && row.stage == "running")
+            });
+            if finished {
+                result.finished.push(next.id.clone());
+                result.version_changes.push(next.id.clone());
+            }
+        } else {
+            result.version_changes.push(next.id.clone());
         }
-        *lane = next.clone();
+        lanes.push(next);
     }
-    (finished, toasts)
+    result
 }
 
 /// Split an NDJSON event stream chunk, keeping the trailing partial line in `buffer`.
@@ -404,14 +415,21 @@ pub fn delete_flow_payload(flow: &str, confirmation: Option<&str>) -> Value {
     json!({"flow": flow, "confirmation": confirmation})
 }
 
-/// `switchMenu`: body sent after the user confirms switching the flow's worktree.
-pub fn switch_worktree_payload(flow: &str, source: &str, target: &str, identity: &str) -> Value {
-    json!({"flow": flow, "source": source, "target": target, "identity": identity})
-}
+/// Actions handled by `Workflow.action` after whole-flow checkout switching was removed.
+pub const WORKFLOW_ACTIONS: [&str; 14] = [
+    "refresh", "options", "versions", "add", "memory", "preview", "create", "delete", "start", "pause",
+    "pin", "unpin", "edit", "move",
+];
+pub const UNKNOWN_WORKFLOW_ACTION: &str = "Unknown workflow action.";
 
-/// Message for the switch-worktree confirmation dialog.
-pub fn switch_worktree_message(flow: &FlowLane, target: &str, note: &str) -> String {
-    format!("{} → {target}\n{note}", flow.worktree)
+/// `Workflow.action`: removed actions such as `switch`/`switch-options` now fall through to
+/// `Unknown workflow action.` instead of switching a flow's checkout.
+pub fn workflow_action_error(action: &str) -> Result<(), &'static str> {
+    if WORKFLOW_ACTIONS.contains(&action) {
+        Ok(())
+    } else {
+        Err(UNKNOWN_WORKFLOW_ACTION)
+    }
 }
 
 /// `syncComposer`: the inline execution-message composer exists only for an unarchived prep stage.
@@ -691,9 +709,8 @@ pub fn settle_returns_rows(pause: bool, waiting_for_idle: bool) -> bool {
     pause || !waiting_for_idle
 }
 
-/// Switching a member conversation's worktree is only done from Flow info.
-pub const FLOW_CHECKOUT: &str =
-    "Switch the entire flow from Flow info. 流内对话请在「流信息」中整体切换工作树。";
+/// Workflows cannot switch worktrees or branches at all; a member cannot switch individually either.
+pub const FLOW_CHECKOUT: &str = "Workflows cannot switch worktrees or branches.";
 pub const CHECKOUT_WRITE_ERROR: &str =
     "Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。";
 pub const PREVIOUS_RUN_ERROR: &str =
@@ -718,6 +735,43 @@ pub const MANAGER_COMMANDS: [&str; 3] = ["wait", "dispatch", "worktree"];
 /// `is_unpinned_task(folder, info)`: a workflow task file without a pin timestamp.
 pub fn is_unpinned_task(has_task_file: bool, flow_pinned_at: bool) -> bool {
     has_task_file && !flow_pinned_at
+}
+
+/// `conversation_tree.registered_archive`: an archived task still listed under an empty flow's order.
+pub fn registered_archive(archived: bool, tree_parent: Option<&str>, in_flow_order: bool) -> bool {
+    archived && tree_parent.is_some_and(|parent| parent.starts_with("empty-")) && in_flow_order
+}
+
+/// `workflow.ordered_ids`: keep readable row order, then keep archived IDs registered in the flow
+/// order even when their task file is missing or unreadable.
+pub fn ordered_ids(
+    row_ids: &[String],
+    flow_order: &[String],
+    mut is_archived: impl FnMut(&str) -> bool,
+) -> Vec<String> {
+    let mut ids = BTreeSet::new();
+    let mut out = Vec::new();
+    for id in row_ids {
+        if ids.insert(id.clone()) {
+            out.push(id.clone());
+        }
+    }
+    for id in flow_order {
+        if is_archived(id) && ids.insert(id.clone()) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// `workflow.load_task` on a missing file: a registered archive is damaged (409 readable error),
+/// while an ordinary missing task is simply trash (`Ok(())`).
+pub fn missing_task_problem(path: &str, registered: bool) -> Result<(), String> {
+    if registered {
+        Err(format!("Cannot read {path}"))
+    } else {
+        Ok(())
+    }
 }
 
 /// Error raised when a non-pinned task invokes one of the builtin manager commands.
@@ -863,6 +917,7 @@ pub fn flow_control_result(fid: &str, running: Option<&ActiveFlow>) -> Value {
 pub fn notify_checkout_targets(
     worktree: &str,
     running: bool,
+    conflict: bool,
     listeners: &[(String, String)],
 ) -> Vec<(String, Value)> {
     let root = std::path::Path::new(worktree);
@@ -872,10 +927,26 @@ pub fn notify_checkout_targets(
         .map(|(sid, _)| {
             (
                 sid.clone(),
-                json!({"type": "workflow_checkout", "root": worktree, "active": running}),
+                json!({"type": "workflow_checkout", "root": worktree, "active": running, "conflict": conflict}),
             )
         })
         .collect()
+}
+
+/// `notify_inputs` conflict flag: held while active after a conflict pause.
+pub fn checkout_conflict_flag(held: bool, active_contains_flow: bool, problem_source: Option<&str>) -> bool {
+    held && active_contains_flow && problem_source == Some("conflict")
+}
+
+/// Latest `workflow_checkout` event consumed by the workbench lock model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowCheckoutNotice {
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub conflict: bool,
 }
 
 /// Child notices from `notify_inputs`: queued children learn whether sending is locked by `held`;
@@ -1060,14 +1131,6 @@ pub fn send_guard_route(
     }
 }
 
-/// `workflow_checkout.switch`: every member (including archived) must withdraw `/wait` first.
-pub fn checkout_switch_wait_error(members: &[(String, String, bool)]) -> Option<String> {
-    members.iter().find(|(_, _, has_wait)| *has_wait).map(|(sid, title, _)| {
-        let name = if title.trim().is_empty() { sid.as_str() } else { title.as_str() };
-        format!("Withdraw /wait before switching. 请先撤回等待消息：{name}")
-    })
-}
-
 /// `Workflow.task_action` pin/unpin/edit/move guards.
 pub fn pin_guard(stage: &str, archived: bool) -> Result<(), &'static str> {
     if stage == "prep" && !archived {
@@ -1125,11 +1188,21 @@ mod tests {
             rows: vec![FlowRow { id: "s1".into(), stage: "running".into(), title: "A".into() }],
             ..Default::default()
         }];
-        let flows = vec![json!({"id": "f1", "title": "Flow", "problem": "stopped here", "rows": []})];
-        let (finished, toasts) = apply_updates(&mut lanes, &flows);
-        assert_eq!(finished, vec!["f1"]);
-        assert_eq!(toasts, vec!["Flow: stopped here"]);
+        let flows = vec![
+            json!({"id": "f1", "title": "Flow", "problem": "stopped here", "rows": []}),
+            json!({"id": "f2", "title": "New", "rows": []}),
+        ];
+        let result = apply_updates(&mut lanes, &flows);
+        assert_eq!(result.finished, vec!["f1"]);
+        assert_eq!(result.toasts, vec!["Flow: stopped here"]);
+        assert_eq!(result.version_changes, vec!["f1", "f2"]);
+        assert_eq!(lanes.len(), 2);
+        assert_eq!(lanes[0].id, "f1");
         assert!(lanes[0].rows.is_empty());
+        // A dropping stream removes missing lanes; an unchanged running lane needs no version refresh.
+        let update = apply_updates(&mut lanes, &[json!({"id": "f2", "title": "New", "rows": []})]);
+        assert_eq!(lanes.len(), 1);
+        assert!(update.version_changes.is_empty());
         let mut buffer = String::new();
         let a = split_ndjson(&mut buffer, "{\"flows\":[{\"id\":\"f1\"}]}\n{\"flows\":[");
         assert_eq!(a.len(), 1);
@@ -1469,12 +1542,16 @@ mod tests {
 
     #[test]
     fn payloads_and_info() {
-        let body = workflow_action_payload("switch", "/p", json!({"x": 1}));
+        let body = workflow_action_payload("move", "/p", json!({"x": 1}));
         assert_eq!(body["path"], "/p");
-        assert_eq!(body["action"], "switch");
+        assert_eq!(body["action"], "move");
         assert_eq!(body["x"], 1);
         assert_eq!(delete_flow_payload("f", Some("c"))["confirmation"], "c");
-        assert_eq!(switch_worktree_payload("f", "a", "b", "i")["source"], "a");
+        assert_eq!(workflow_action_error("move"), Ok(()));
+        assert_eq!(workflow_action_error("refresh"), Ok(()));
+        assert_eq!(workflow_action_error("switch"), Err(UNKNOWN_WORKFLOW_ACTION));
+        assert_eq!(workflow_action_error("switch-options"), Err(UNKNOWN_WORKFLOW_ACTION));
+        assert_eq!(FLOW_CHECKOUT, "Workflows cannot switch worktrees or branches.");
         let lane = FlowLane { worktree: "/w".into(), branch: "main".into(), problem: "bad".into(), ..Default::default() };
         let rows = describe_flow(&lane, Some("main"));
         assert_eq!(rows[2].0, "Flow stopped");
@@ -1533,10 +1610,19 @@ mod tests {
             ("c2".to_string(), "/w/.wt/a".to_string()),
             ("c3".to_string(), "/other".to_string()),
         ];
-        let targets = notify_checkout_targets("/w", true, &listeners);
+        let targets = notify_checkout_targets("/w", true, false, &listeners);
         assert_eq!(targets.len(), 2);
         assert_eq!(targets[0].0, "c1");
-        assert_eq!(targets[0].1, json!({"type": "workflow_checkout", "root": "/w", "active": true}));
+        assert_eq!(
+            targets[0].1,
+            json!({"type": "workflow_checkout", "root": "/w", "active": true, "conflict": false})
+        );
+        let conflict_targets = notify_checkout_targets("/w", false, true, &[listeners[0].clone()]);
+        assert_eq!(conflict_targets[0].1["conflict"], true);
+        assert!(checkout_conflict_flag(true, true, Some("conflict")));
+        assert!(!checkout_conflict_flag(true, false, Some("conflict")));
+        assert!(!checkout_conflict_flag(true, true, Some("checkout")));
+        assert!(!checkout_conflict_flag(false, true, Some("conflict")));
         assert_eq!(child_input_notice(Some("queued"), false, true), Some(json!({"type": "workflow_queue", "locked": true})));
         assert_eq!(child_input_notice(Some("queued"), true, true), Some(json!({"type": "workflow_queue", "locked": false})));
         assert_eq!(
@@ -1601,16 +1687,19 @@ mod tests {
         assert_eq!(send_guard_route(None, false, true, false), SendGuardRoute::CheckInput);
         assert_eq!(send_guard_route(None, false, false, true), SendGuardRoute::CheckInput);
         assert_eq!(send_guard_route(None, false, false, false), SendGuardRoute::None);
-        let members = vec![("s1".to_string(), "T1".to_string(), true), ("s2".to_string(), "".to_string(), true)];
+        assert!(registered_archive(true, Some("empty-f"), true));
+        assert!(!registered_archive(true, Some("empty-f"), false));
+        assert!(!registered_archive(true, Some("parent"), true));
+        assert!(!registered_archive(false, Some("empty-f"), true));
+        let rows = vec!["a".to_string(), "b".to_string(), "a".to_string()];
+        let order = vec!["a".to_string(), "old".to_string(), "gone".to_string()];
         assert_eq!(
-            checkout_switch_wait_error(&members).unwrap(),
-            "Withdraw /wait before switching. 请先撤回等待消息：T1"
+            ordered_ids(&rows, &order, |id| id == "old" || id == "gone"),
+            vec!["a".to_string(), "b".to_string(), "old".to_string(), "gone".to_string()]
         );
-        assert_eq!(
-            checkout_switch_wait_error(&[("s2".to_string(), "".to_string(), true)]).unwrap(),
-            "Withdraw /wait before switching. 请先撤回等待消息：s2"
-        );
-        assert_eq!(checkout_switch_wait_error(&[( "s".into(), "T".into(), false)]), None);
+        assert_eq!(ordered_ids(&rows, &order, |id| id == "a"), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(missing_task_problem("/s/waterfall.json", true), Err("Cannot read /s/waterfall.json".into()));
+        assert_eq!(missing_task_problem("/s/waterfall.json", false), Ok(()));
     }
 
     #[test]

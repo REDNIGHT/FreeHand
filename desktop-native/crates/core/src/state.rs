@@ -113,8 +113,8 @@ pub struct AppState {
     pub question_drafts: crate::live::QuestionDraftStore,
     /// Whether a workflow event asked the UI to reload commands and refresh task-panel permissions.
     pub workflow_permissions_dirty: bool,
-    /// Latest `workflow_checkout` event `(root, active)` for the workbench lock model.
-    pub workflow_checkout: Option<(String, bool)>,
+    /// Latest `workflow_checkout` event for the workbench lock model.
+    pub workflow_checkout: Option<crate::workflow::WorkflowCheckoutNotice>,
 }
 
 impl Default for InputMode {
@@ -489,7 +489,8 @@ impl AppState {
                     .unwrap_or("")
                     .to_string();
                 let active = event.get("active").and_then(Value::as_bool).unwrap_or(false);
-                self.workflow_checkout = Some((root, active));
+                let conflict = event.get("conflict").and_then(Value::as_bool).unwrap_or(false);
+                self.workflow_checkout = Some(crate::workflow::WorkflowCheckoutNotice { root, active, conflict });
                 self.transcript.apply(&event);
             }
             "deleted" => {
@@ -1769,5 +1770,17 @@ mod tests {
         assert_eq!(configs[1]["key"], "session_compaction");
         assert_eq!(configs[2]["key"], "reasoning_effort");
         assert!(log.iter().any(|(method, target, _)| method == "GET" && target == "/api/compaction?model=gpt-6&cwd=%2Fp"));
+    }
+
+    #[test]
+    fn workflow_checkout_event_keeps_conflict_flag() {
+        let mut app = AppState::default();
+        app.apply_event(json!({"type": "workflow_checkout", "root": "/w", "active": false, "conflict": true}));
+        let notice = app.workflow_checkout.as_ref().expect("notice");
+        assert_eq!(notice.root, "/w");
+        assert!(!notice.active);
+        assert!(notice.conflict);
+        app.apply_event(json!({"type": "workflow_checkout", "root": "/w", "active": true}));
+        assert!(!app.workflow_checkout.unwrap().conflict);
     }
 }

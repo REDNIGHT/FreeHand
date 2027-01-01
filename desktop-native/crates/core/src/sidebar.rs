@@ -322,6 +322,22 @@ fn group_view(group: &ProjectGroup, search: &SidebarModel) -> SidebarGroup {
 }
 
 /// All sidebar groups: loose sessions ("No project") first, then projects.
+/// `session.sidebar_visible`: keep explicit/used conversations, and tree tasks when their task
+/// file exists or they remain a registered archive even after `waterfall.json` was lost.
+pub fn session_sidebar_visible(
+    has_turns: bool,
+    has_messages: bool,
+    keep_empty: bool,
+    tree_parent: Option<&str>,
+    has_task_file: bool,
+    registered_archive: bool,
+) -> bool {
+    if has_turns || has_messages || keep_empty {
+        return true;
+    }
+    tree_parent.is_some_and(|parent| parent.starts_with("empty-")) && (has_task_file || registered_archive)
+}
+
 pub fn sidebar_groups(overview: &Overview, search: &SidebarModel) -> Vec<SidebarGroup> {
     let mut groups = Vec::new();
     let mut loose = group_view(&overview.no_project, search);
@@ -807,5 +823,17 @@ mod tests {
         let unload = loaded.menu.iter().find(|entry| entry.label == "Unload project").unwrap();
         assert!(unload.separator_before);
         assert!(loaded.load.is_none());
+    }
+
+    #[test]
+    fn sidebar_visibility_keeps_registered_archives() {
+        assert!(session_sidebar_visible(true, false, false, None, false, false));
+        assert!(session_sidebar_visible(false, true, false, None, false, false));
+        assert!(session_sidebar_visible(false, false, true, None, false, false));
+        assert!(session_sidebar_visible(false, false, false, Some("empty-f"), true, false));
+        assert!(session_sidebar_visible(false, false, false, Some("empty-f"), false, true));
+        assert!(!session_sidebar_visible(false, false, false, Some("empty-f"), false, false));
+        assert!(!session_sidebar_visible(false, false, false, Some("parent"), true, true));
+        assert!(!session_sidebar_visible(false, false, false, None, true, true));
     }
 }
