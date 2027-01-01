@@ -148,6 +148,43 @@ def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chro
     assert not board.fake.requests and not page.exceptions
 
 
+def test_workflow_language_switch_keeps_conversation_and_message(board, chrome_page):
+    page = chrome_page
+    sid = board.create()
+    session.set_title(board.client.hub.controller(sid).dir, 'Workflow')
+    board.queue(sid)
+    show(board, page)
+    click(page, '.wf-dot.queued')
+    page.wait_for(f"view.session === '{sid}' && view.state.workflow_stage === 'queued'")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("!!document.querySelector('.wf-message')")
+    page.eval("window.runText = document.querySelector('.wf-message'); runText.value = 'Queue $1'")
+    for lang, workflow, queue, position, message in [
+        ('ja', 'ワークフロー', 'キュー', '1 番目', '実行メッセージ'),
+        ('fr', 'Flux de travail', 'File', 'Nº 1', 'Message d’exécution'),
+        ('zh-TW', '工作流程', '佇列', '第 1 位', '執行訊息'),
+        ('en', 'Workflow', 'Queue', '#1', 'Execution message'),
+        ('zh', '工作流', '排队', '第 1 位', '执行消息'),
+    ]:
+        page.eval(f"freehandLanguage('{lang}')")
+        assert page.eval("$('workflow-view').title") == workflow
+        assert page.eval("document.querySelector('#workflow h2').textContent") == workflow
+        assert page.eval("document.querySelector('[data-stage=queued] .wf-label').textContent") == queue
+        assert page.eval("document.querySelector('.wf-task dd.queued').textContent") == queue
+        assert page.eval("document.querySelector('.wf-task dd.queued + dt + dd').textContent") == position
+        assert page.eval("document.querySelector('.wf-dot.queued').title") == 'Workflow'
+        assert page.eval("runText.isConnected && runText.value === 'Queue $1'")
+        assert page.eval('runText.ariaLabel') == message
+        assert page.eval("$('hint').textContent === freehandI18n.tr('Queued, waiting for this flow')")
+        if lang in ('ja', 'fr'):
+            click(page, '.wf-dot.queued', button='right')
+            page.wait_for("!!document.querySelector('.wf-menu')")
+            assert page.eval("document.querySelector('.wf-menu').innerText.includes(freehandI18n.tr('Cancel queue'))")
+            review_screenshots(page, 'workflow-' + lang)
+            key(page, 'Escape')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_board_and_details(board, chrome_page):
     page = chrome_page
     search = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -257,6 +294,23 @@ def resize_board(page, width):
                                                    buttons=0 if kind == 'mouseReleased' else 1))
     page.wait_for(f"document.querySelector('.wf-frame').clientWidth === {width}")
     page.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+
+
+def test_workflow_header_fits_every_language(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    for width in (263, 209):
+        resize_board(page, width)
+        for lang in page.eval('[...freehandI18n.languages.keys()]'):
+            page.eval(f"freehandLanguage('{lang}')")
+            assert page.eval("""(() => {
+                const head = document.querySelector('#workflow .side-head');
+                const title = head.querySelector('h2');
+                const buttons = [...head.querySelectorAll('button')];
+                return title.textContent === freehandI18n.tr('Workflow') && title.scrollWidth <= title.clientWidth
+                    && title.offsetHeight <= head.clientHeight && head.scrollWidth <= head.clientWidth
+                    && buttons.every(b => b.offsetWidth >= 22 && b.scrollWidth <= b.clientWidth);
+            })()"""), (width, lang)
 
 
 def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chrome_page, tmp_path):

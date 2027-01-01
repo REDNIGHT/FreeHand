@@ -242,9 +242,10 @@ function initConversationTree() {
     const [kind, label] = s.flow ? ["treeFlow", "Flow node"] : s.empty ? ["diamond", "Empty node"]
       : s.bot_enabled ? ["treeBot", "Bot"] : ["treeChat", "Conversation"];
     const mark = el("span", "tree-kind");
-    mark.title = label;
+    // The icon lives inside the raw conversation name, outside the translation observer.
+    mark.title = freehandI18n.tr(label);
     mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", label);
+    mark.setAttribute("aria-label", mark.title);
     mark.append(icon(kind));
     return mark;
   }
