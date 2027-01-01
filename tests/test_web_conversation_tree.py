@@ -808,7 +808,8 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
                 head.left === left + 12 && head.right === band.right - 12 &&
                 [...group.querySelectorAll('.row')].every(row => {
                   const r = row.getBoundingClientRect();
-                  return r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
+                  return getComputedStyle(row.querySelector('.name')).fontSize === '14px' &&
+                    r.left >= band.left && r.right <= band.right && r.top >= band.top && r.bottom <= band.bottom;
                 });
             })""".replace('GROUPS', json.dumps(groups)))
             head = f"document.querySelector('{groups} .proj-head')"
