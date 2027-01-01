@@ -516,12 +516,23 @@ function initConversationTree() {
     attach({conversation: node.id, name: titlePreview(node.s) || node.id});
   });
   function chip(ref) {
-    const box = el("span", "conversation-chip"), open = el("button", "reference");
+    // A native button prevents starting a text selection on a conversation title.
+    const box = el("span", "conversation-chip"), open = el("span", "reference");
     box.dataset.conversation = ref.id;
-    open.type = "button";
+    open.setAttribute("role", "button");
+    open.tabIndex = 0;
     open.title = ref.title || ref.id;
     open.append(icon("tree"), el("span", "raw", open.title));
-    open.onclick = guard(() => openSession(ref.id));
+    open.onclick = guard(event => {
+      const sel = getSelection();
+      if (event.detail && !sel.isCollapsed && sel.containsNode(open, true)) return;
+      return openSession(ref.id);
+    });
+    open.onkeydown = event => {
+      if (event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      open.click();
+    };
     box.append(open);
     return box;
   }

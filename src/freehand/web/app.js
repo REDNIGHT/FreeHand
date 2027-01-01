@@ -1958,7 +1958,6 @@ function showPictures(pictures, at) {
     close.append(icon("close"));
     header.append(heading, controls, actions, close);
     const stage = el("div", "picture-stage");
-    stage.title = "Scroll to zoom · Drag to pan · Double-click to fit";
     box.append(header, stage, source);
     const step = (cls, glyph, label, by) => {
       const b = button(`icon picture-step ${cls}`, "", label, () => show(at + by));
@@ -2257,7 +2256,6 @@ function bindReplyImages(node) {
     if (img.closest("a, button")) {
       for (const attr of ["title", "tabindex", "role", "aria-label"]) img.removeAttribute(attr);
     } else if (!img.hasAttribute("role")) {
-      img.title = img.dataset.path;
       img.tabIndex = 0;
       img.setAttribute("role", "button");
       img.setAttribute("aria-label", `Preview ${img.alt || baseName(img.dataset.path)}`);

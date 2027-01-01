@@ -182,7 +182,8 @@ def test_drag_reference_keeps_draft_and_new_session_is_a_child(tmp_path, page):
         assert text.count('tree --help') == 1
         page.call('Page.reload')
         page.wait_for("typeof view !== 'undefined' && Boolean(document.querySelector('.you .conversation-chip'))")
-        page.eval("document.querySelector('.you .conversation-chip button').click()")
+        page.eval("document.querySelector('.you .conversation-chip .reference').focus()")
+        ui.key(page, 'Enter')
         page.wait_for(f"view.session === '{parent}'")
         assert not page.exceptions
     finally:
@@ -957,7 +958,8 @@ def test_drop_same_named_conversations_inline_preserves_order_and_targets(tmp_pa
         assert page.eval("log.querySelector('.you .sent-file').dataset.file") == '/tmp/example.py'
         assert page.eval("[...log.querySelector('.you .text').childNodes].map(n=>n.textContent)") == [
             '请比较🔍', title, ' 和', title, ' 的差异。结尾']
-        page.eval("log.querySelectorAll('.you .text .conversation-chip button')[1].click()")
+        page.eval("log.querySelectorAll('.you .text .conversation-chip .reference')[1].focus()")
+        ui.key(page, ' ')
         page.wait_for(f"view.session === '{a.name}'")
         assert not page.exceptions
     finally:

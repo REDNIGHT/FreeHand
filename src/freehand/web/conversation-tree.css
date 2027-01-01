@@ -101,6 +101,7 @@
   max-width: 100%; padding: 4px 6px; border: 1px solid var(--hair); gap: 4px; vertical-align: middle; }
 .conversation-chip .reference { display: inline-flex; min-width: 0; align-items: center; gap: 6px; color: var(--soft);
   font-size: 13px; max-width: 22em; }
+.conversation-chip[data-conversation] .reference { cursor: pointer; }
 .conversation-chip .reference:hover { color: var(--ink); }
 .conversation-chip .reference span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .conversation-chip .reference .i { width: 15px; height: 15px; color: var(--accent); flex: none; }
