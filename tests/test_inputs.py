@@ -375,6 +375,8 @@ def test_menu_in_the_middle_of_a_message_offers_skills_only(tmp_path):
     assert area._suggest("run /mo") == []
     assert [m[0] for m in area._suggest("/mo")] == ["/model"]
     assert [m[0] for m in area._suggest("/deploy then /de")] == ["/debug"]
+    for separator in (" ", "   ", "\t", "\n"):
+        assert [m[0] for m in area._suggest("/deploy" + separator + "/de")] == ["/debug"]
     assert area._suggest("example `run /de") == []
     assert area._suggest("example\n```sh\nrun /de") == []
     assert [m[0] for m in area._suggest("`run /deploy` then /de")] == ["/deploy", "/debug"]

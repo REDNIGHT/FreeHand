@@ -1463,7 +1463,7 @@ def set_trust(cwd: Path, trusted: bool) -> None:
 def project_files(cwd: Path) -> list[Path]:
     """AGENTS.md (or CLAUDE.md) from the repository root down to cwd, outermost first."""
     cwd = cwd.resolve()
-    root = git_root(cwd) or cwd
+    root = Path(project_key(cwd))
     dirs = [cwd] + [p for p in cwd.parents if root == p or root in p.parents]
     found = []
     try:
@@ -1549,7 +1549,7 @@ def skill_dirs(cwd: Path, project: bool = True) -> dict[Path, str]:
     dirs[managed / "skills"] = "freehand"
     if project:
         cwd = cwd.resolve()
-        for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
+        for base in dict.fromkeys([Path(project_key(cwd)), cwd]):
             # A trusted home is not a project override, even when using an isolated profile.
             if base == home.resolve():
                 continue

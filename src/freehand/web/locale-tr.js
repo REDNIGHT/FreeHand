@@ -1256,6 +1256,8 @@ export default {
   "Signed in with your Copilot subscription.": "Copilot aboneliğinizle oturum açıldı.",
   "Silence before reconnecting": "Yeniden bağlanmadan önceki sessizlik süresi",
   "Skill name": "Beceri adı",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Ayrılmamış bir beceri adı kullanın: 1–40 karakter (A–Z, a–z, 0–9, _, -). Bir harf veya rakamla başlayın.",
   "Skill saved": "Beceri kaydedildi",
   "Skills": "Beceriler",
   "Skip": "Atla",

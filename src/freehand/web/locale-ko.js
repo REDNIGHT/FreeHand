@@ -1149,6 +1149,8 @@ export default {
   "Signed in with your Copilot subscription.": "Copilot을 구독 중인 계정으로 로그인했습니다.",
   "Silence before reconnecting": "재연결 전 무응답 대기 시간",
   "Skill name": "스킬 이름",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "예약되지 않은 스킬 이름을 사용하세요. 1~40자(A–Z, a–z, 0–9, _, -)로 입력하고 영문자나 숫자로 시작하세요.",
   "Skill saved": "스킬 저장됨",
   "Skills": "스킬",
   "Skip": "건너뛰기",

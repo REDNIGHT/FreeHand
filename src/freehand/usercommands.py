@@ -23,7 +23,7 @@ def command_dirs(cwd: Path, project: bool = True) -> list[Path]:
     dirs = [auth.home() / "commands"]
     if project:
         cwd = cwd.resolve()
-        for base in dict.fromkeys([session.git_root(cwd) or cwd, cwd]):
+        for base in dict.fromkeys([Path(session.project_key(cwd)), cwd]):
             dirs.append(base / ".freehand" / "commands")
     return dirs
 
@@ -50,7 +50,12 @@ def available(cwd: Path, project: bool = True, taken: Any = (), *,
     found = _files(BUILTIN_DIR, "builtin")
     for skill in session.skills(cwd, project):
         name = skill["name"].lower()
-        if NAME.fullmatch(name) and (not for_model or skill["model_invocation"]):
+        if not NAME.fullmatch(name):
+            continue
+        if for_model and not skill["model_invocation"]:
+            # A manual-only skill still owns the name, until a command file overrides it.
+            found.pop(name, None)
+        else:
             found[name] = {"name": name, "description": skill["description"][:200] or "a skill",
                            "kind": "skill", "path": skill["path"]}
     for root in command_dirs(cwd, project):

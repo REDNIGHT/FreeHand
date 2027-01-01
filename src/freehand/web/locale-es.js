@@ -1269,6 +1269,9 @@ export default {
   "Signed in with your Copilot subscription.": "Sesión iniciada con tu suscripción a Copilot.",
   "Silence before reconnecting": "Tiempo de inactividad antes de reconectar",
   "Skill name": "Nombre de la habilidad",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Usa un nombre de habilidad no reservado de 1 a 40 caracteres (A–Z, a–z, 0–9, _, -) que empiece por "
+      + "una letra o un dígito.",
   "Skill saved": "Habilidad guardada",
   "Skills": "Habilidades",
   "Skip": "Omitir",

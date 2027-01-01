@@ -1249,6 +1249,9 @@ export default {
   "Signed in with your Copilot subscription.": "Đã đăng nhập bằng gói đăng ký Copilot của bạn.",
   "Silence before reconnecting": "Thời gian không nhận được dữ liệu trước khi kết nối lại",
   "Skill name": "Tên kỹ năng",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Dùng tên kỹ năng không thuộc danh sách dành riêng: 1–40 ký tự (A–Z, a–z, 0–9, _, -), bắt đầu bằng "
+      + "chữ cái hoặc chữ số.",
   "Skill saved": "Đã lưu kỹ năng",
   "Skills": "Kỹ năng",
   "Skip": "Bỏ qua",

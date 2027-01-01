@@ -54,6 +54,46 @@ def test_memory_stays_with_the_flow_not_the_checkout(board, tmp_path):
     assert '<flow_memory>' not in board.fake.requests[-1]['instructions']
 
 
+def test_manual_only_skill_does_not_redirect_memory_to_packaged_command(board, isolated_home):
+    hub = board.client.hub
+    sid = board.create()
+    board.post('pin', id=sid)
+    c = hub.controller(sid)
+    text = 'Use /commit'
+    project_memory.save(board.path, dict(action='memory', text=text))
+    project_memory.save(board.path, dict(action='set-enabled', enabled=True))
+    memory(board, 'memory', text=text)
+    memory(board, 'set-enabled', enabled=True)
+    session._atomic_write_json(c.dir / bot_panel.FILE, dict(enabled=True, memory=text))
+    skill = c.cwd / '.agents/skills/check/SKILL.md'
+    skill.parent.mkdir(parents=True)
+
+    def check(kind, path):
+        matches = [item['kind'] for item in memory(board, 'references', prefix='/')['items']
+                   if item['name'] == 'commit']
+        assert matches == ([kind] if kind else [])
+        assert c.turn('Check notes', [])
+        c._wait_snapshot()
+        prompt = board.fake.requests[-1]['instructions']
+        for tag in ('project_memory', 'flow_memory', 'bot'):
+            payload = json.loads(prompt.split(f'\n</{tag}>')[0].splitlines()[-1])
+            assert payload['memory'] == text
+            refs = [(r['kind'], r['path']) for r in payload.get('references', [])]
+            assert refs == ([(kind, str(path))] if kind else [])
+
+    for disabled in (False, True, False):
+        skill.write_text(f'---\nname: commit\ndisable-model-invocation: {disabled}\n---\n')
+        assert str(skill) in hub.expand(c, '/commit')
+        check(None if disabled else 'skill', skill)
+    command = isolated_home / 'commands/commit.md'
+    command.parent.mkdir(exist_ok=True)
+    command.write_text('Use my command')
+    check('file', command)
+    command.unlink()
+    skill.unlink()
+    check('builtin', Path(session.__file__).parent / 'commands/commit.md')
+
+
 def test_flow_memory_scope_order_and_live_turns(board, github):
     net_skills.manage(dict(action='add', url=net.URL))
     hub = board.client.hub

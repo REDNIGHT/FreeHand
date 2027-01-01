@@ -1257,6 +1257,9 @@ export default {
   "Signed in with your Copilot subscription.": "Sudah masuk dengan langganan Copilot Anda.",
   "Silence before reconnecting": "Durasi tanpa data sebelum menyambung ulang",
   "Skill name": "Nama keterampilan",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Gunakan nama keterampilan yang tidak dicadangkan: 1–40 karakter (A–Z, a–z, 0–9, _, -), diawali "
+      + "huruf atau angka.",
   "Skill saved": "Keterampilan tersimpan",
   "Skills": "Keterampilan",
   "Skip": "Lewati",

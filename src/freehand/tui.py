@@ -1120,7 +1120,7 @@ class InputArea:
         self.menu, self.menu_at = self._suggest(self.buffer.document.text_before_cursor), 0
 
     def _suggest(self, before: str) -> list[tuple[str, str, str]]:
-        if before.startswith("/") and " " not in before and "\n" not in before:
+        if before.startswith("/") and not any(c.isspace() for c in before):
             starts = [c for c in self.commands if c.startswith(before)]
             inside = [c for c in self.commands if before[1:] and before[1:] in c[1:] and c not in starts]
             return [(c, c, self.commands[c]) for c in starts + inside]

@@ -517,6 +517,13 @@ def locked(path: Path) -> bool:
     return False
 
 
+def require_skill_name(name: str) -> None:
+    from freehand import usercommands
+    key = name.lower()
+    require(usercommands.NAME.fullmatch(key) and key not in usercommands.PAGE_COMMANDS,
+            "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.")
+
+
 class Workbench:
     def __init__(self, hub: Any) -> None:
         self.hub = hub
@@ -1112,8 +1119,10 @@ class Workbench:
                 target.unlink()
             else:
                 text = data.get("text")
-                require(isinstance(text, str) and 0 < len(text.encode()) <= 1_000_000,
-                  "Skill text is empty or too large.")
+                raw = text.encode() if isinstance(text, str) else b""
+                require(0 < len(raw) <= 1_000_000, "Skill text is empty or too large.")
+                meta, _ = session._parse_header(session._skill_lines(io.BytesIO(raw)))
+                require_skill_name(meta.get("name") or name)
                 require(not target.exists() or data.get("replace") is True,
                   "This skill exists. Confirm replacement.", 409)
                 path.mkdir(parents=True, exist_ok=True)

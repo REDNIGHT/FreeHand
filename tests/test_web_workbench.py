@@ -413,6 +413,55 @@ def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(d
     assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
 
 
+def test_personal_skill_reports_invalid_invocation_name_in_editor(client, chrome_page, isolated_home):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandLanguage('zh'); void openSettings('skills')")
+    page.wait_for("!!document.querySelector('.skill-editor')")
+    click(page, ".settings-more .section-tools button:last-child")
+    page.eval("document.querySelector('.skill-editor input').value = 'build.docs';"
+              "document.querySelector('.skill-editor textarea').value = 'my draft'")
+    click(page, ".skill-editor .ink")
+    page.wait_for("document.querySelector('.skill-editor .wb-error')?.innerText.includes('技能名')")
+    assert page.eval("document.querySelector('.skill-editor textarea').value") == 'my draft'
+    assert not (isolated_home / 'skills/build.docs').exists()
+    review_screenshots(page, 'invalid-skill-name')
+    assert not page.exceptions
+
+
+def test_personal_skill_edit_only_authorizes_the_original_name(client, chrome_page, isolated_home):
+    page = chrome_page
+    for name in ("alpha", "bravo"):
+        assert wb.post(client, "skill", name=name, text=name + " original")[0] == 200
+    root = isolated_home / "skills"
+    alpha, bravo = root / "alpha/SKILL.md", root / "bravo/SKILL.md"
+    start(page, client, create(client))
+    page.eval("void openSettings('skills')")
+    edit = ".settings-more .card button"
+    save = ".skill-editor .ink"
+    page.wait_for(f"!!document.querySelector('{edit}')")
+    click(page, edit)
+    page.eval("document.querySelector('.skill-editor input').value = 'bravo'")
+    click(page, save)
+    page.wait_for("!!document.querySelector('dialog.stacked .danger')")
+    review_screenshots(page, "skill-replace")
+    click(page, "dialog.stacked .btn:not(.danger)")
+    assert [alpha.read_bytes(), bravo.read_bytes()] == [b"alpha original", b"bravo original"]
+    click(page, save)
+    click(page, "dialog.stacked .danger")
+    page.wait_for("document.querySelector('.skill-editor')?.hidden")
+    assert bravo.read_bytes() == alpha.read_bytes() == b"alpha original"
+    for name in ("alpha", "charlie"):
+        click(page, edit)
+        page.eval(f"document.querySelector('.skill-editor input').value = '{name}';"
+                  f"document.querySelector('.skill-editor textarea').value = '{name} edited'")
+        click(page, save)
+        page.wait_for("document.querySelector('.skill-editor')?.hidden")
+        assert (root / name / 'SKILL.md').read_text() == name + ' edited'
+    assert alpha.read_text() == 'alpha edited' and bravo.read_text() == 'alpha original'
+    assert not page.exceptions
+
+
 def test_context_settings_default_on_and_save_current_or_new_defaults(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)

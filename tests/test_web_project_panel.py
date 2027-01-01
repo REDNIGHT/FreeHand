@@ -498,6 +498,32 @@ def choose_rule(page, name):
         s.value = '{name}'; s.dispatchEvent(new Event('change')); }})()""")
 
 
+def test_project_rule_refresh_after_conflict_keeps_draft_until_discard(client, chrome_page):
+    page = chrome_page
+    path = client.hub.cwd / 'AGENTS.md'
+    path.write_bytes(b'original\r\n')
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    expand_rules(page)
+    click(page, '.project-agents .btn')
+    page.eval("document.querySelector('.project-agents textarea').select()")
+    page.call('Input.insertText', {'text': 'local draft'})
+    path.write_bytes(b'external change\r\n')
+    click(page, '.project-agents .ink')
+    page.wait_for("document.body.innerText.includes('AGENTS.md changed')")
+    click(page, '#drawer-tools .refresh')
+    page.wait_for("!!document.querySelector('dialog[open] .danger')")
+    review_screenshots(page, 'rules-discard')
+    click(page, 'dialog .btn:not(.danger)')
+    assert page.eval("document.querySelector('.project-agents textarea').value") == 'local draft'
+    assert path.read_bytes() == b'external change\r\n'
+    click(page, '#drawer-tools .refresh')
+    click(page, 'dialog .danger')
+    page.wait_for("document.querySelector('.project-agents')?.innerText.includes('external change')")
+    assert path.read_bytes() == b'external change\r\n' and not page.exceptions
+
+
 def test_project_rule_conflict_is_visible(client, chrome_page):
     page, root = chrome_page, client.hub.cwd
     target = root / 'AGENTS.md'

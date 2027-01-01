@@ -812,6 +812,28 @@ def test_resume_lists_this_folder_then_every_folder_and_renames_and_deletes(tmp_
     assert not theirs.exists() and (session.auth.home() / "trash" / theirs.name).is_dir()
 
 
+def test_terminal_aliases_do_not_offer_or_expand_shadowed_messages(tmp_path, isolated_home, monkeypatch):
+    commands = isolated_home / "commands"
+    commands.mkdir(parents=True)
+    for alias in ("clear", "exit"):
+        (commands / f"{alias}.md").write_text(f"custom {alias}")
+    skill = isolated_home / "skills/branch/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("custom branch")
+    app = ui.Interactive(session.create(tmp_path, interactive=True), tmp_path, console=Console(file=io.StringIO()))
+    actions, sent, skills = [], [], []
+    monkeypatch.setattr(app, "command", actions.append)
+    monkeypatch.setattr(app, "start_turn", lambda text, images: sent.append(text))
+    monkeypatch.setattr(session, "credentials_problem", lambda cfg: None)
+    menu = app.menu_commands(skills)
+    for alias in ("/clear", "/branch", "/exit"):
+        app.handle(alias)
+    assert actions == ["/new", "/fork", "/quit"]
+    assert not set(ui.ALIASES).intersection(menu) and "/branch" not in skills
+    app.handle("Check /branch")
+    assert sent == ["Check /branch"]
+
+
 def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
     from freehand.runtime import auth
     (auth.home() / "commands").mkdir(parents=True)

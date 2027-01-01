@@ -96,6 +96,7 @@ NEEDS_ARG = {"/rename"}
 SCROLLBACK_LINES = 5000                   # of the conversation, written to the terminal on leaving the full screen
 # the words other coding agents use for these, so that habit does not end in "no command"; not in the menu
 ALIASES = {"/exit": "/quit", "/clear": "/new", "/branch": "/fork"}
+RESERVED_COMMANDS = COMMANDS.keys() | ALIASES.keys()
 GATEWAY_DOC = "https://github.com/microsoft/FreeHand/blob/main/docs/gateway.md"
 # the thread: a turn hangs off one vertical line; each step is a branch, the turn's receipt closes it
 DOT, PIPE, BRANCH, CLOSE = "●", " │", " ├─ ", " ╰─ "
@@ -2057,7 +2058,7 @@ class Interactive:
         model_text: str | None = None
         if re.fullmatch(r"/[a-z0-9][a-z0-9_-]*", cmd):
             # a command of your own, a skill by name, /init or /review: its text is the message
-            model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=COMMANDS)
+            model_text = usercommands.expand(self.cwd, stripped, project=self.trusted(), taken=RESERVED_COMMANDS)
         if model_text is None and re.fullmatch(r"/[a-z0-9_-]+", cmd):
             near = difflib.get_close_matches(cmd, list(self.menu_commands()), n=1)
             self.renderer.command(stripped)
@@ -2071,7 +2072,7 @@ class Interactive:
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
         if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
-            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=RESERVED_COMMANDS)
             model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
@@ -2142,7 +2143,7 @@ class Interactive:
     def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
-        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=RESERVED_COMMANDS)
         if skills is not None:
             skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")

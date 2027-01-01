@@ -1112,6 +1112,8 @@
     "Signed in with your Copilot subscription.": "已用你的 Copilot 订阅登录。",
     "Silence before reconnecting": "重连前的静默时长",
     "Skill name": "技能名称",
+    "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+      "请使用非保留的技能名，长度为 1–40 个字符（A–Z、a–z、0–9、_、-），以字母或数字开头。",
     "Skill saved": "技能已保存",
     "Skills": "技能",
     "Skip": "跳过",

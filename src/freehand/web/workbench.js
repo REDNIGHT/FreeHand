@@ -3550,11 +3550,14 @@
       name.setAttribute("aria-label", tr("Skill name"));
       content.input.rows = 14;
       content.input.placeholder = "---\nname: release-notes\ndescription: Write release notes from the git log\n---\n";
-      let editing = false;
-      const sheet = el("div", "settings-block skill-editor");
+      let originalName;
+      const sheet = el("div", "settings-block skill-editor"), problem = el("div");
       sheet.hidden = true;
       const edit = (skill) => {
-        name.value = skill ? skill.name : ""; content.input.value = skill ? skill.text : ""; editing = Boolean(skill);
+        problem.replaceChildren();
+        originalName = skill?.name || "";
+        name.value = originalName;
+        content.input.value = skill?.text || "";
         sheet.hidden = false;
         (skill ? content.input : name).focus();
       };
@@ -3578,14 +3581,16 @@
           }
         }, "danger")));
       const nameRow = card(tr("Name"), tr("Letters, digits and dashes"), name);
-      sheet.append(el("h3", "", tr("Write a skill")), nameRow, content.wrap,
+      sheet.append(el("h3", "", tr("Write a skill")), nameRow, content.wrap, problem,
         actions(tr("Review a skill before you save it: conversations follow it."),
           button(tr("Cancel"), () => { sheet.hidden = true; }, "quiet-btn"),
           button(tr("Save skill"), async () => {
-            const exists = data.items.some((s) => s.name === name.value.trim());
-            if (exists && !editing && !await danger("Replace skill?", "New conversations can discover these "
-              + "instructions.", "Replace")) return;
-            await post("skill", { name: name.value.trim(), text: content.input.value, replace: editing || exists });
+            const target = name.value.trim();
+            const exists = data.items.some((s) => s.name === target);
+            if (exists && target !== originalName && !await danger("Replace skill?",
+              "New conversations can discover these instructions.", "Replace")) return;
+            try { await post("skill", { name: target, text: content.input.value, replace: exists }); }
+            catch (error) { problem.replaceChildren(text(tr(error.message), "wb-error")); return; }
             await loadCommands(); await open("skills"); toast("Skill saved");
           }, "ink")));
       body.replaceChildren(heading(tr("Your skills"),

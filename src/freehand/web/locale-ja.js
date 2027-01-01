@@ -1149,6 +1149,8 @@ export default {
   "Signed in with your Copilot subscription.": "ご契約の Copilot サブスクリプションでサインインしています。",
   "Silence before reconnecting": "再接続までの無通信時間",
   "Skill name": "スキル名",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "予約されていないスキル名を使用してください。1～40 文字（A–Z、a–z、0–9、_、-）で、先頭は英字または数字にしてください。",
   "Skill saved": "スキルを保存しました",
   "Skills": "スキル",
   "Skip": "スキップ",

@@ -12,19 +12,29 @@
     return openDialog((box, done) => {
       const error = el("p", "net-error"), actions = el("div", "net-actions");
       const confirm = button(submit, async () => {
-        confirm.disabled = true;
+        // Neither Esc nor a backdrop click can cancel the request once sent.
+        box.closedBy = "none";
+        const controls = box.querySelectorAll("button,input,textarea");
+        for (const control of controls) control.disabled = true;
         error.textContent = "";
         confirm.textContent = tr("Saving…");
-        try { done(await save()); }
-        catch (e) { error.textContent = e.message; }
-        finally { confirm.disabled = false; confirm.textContent = submit; }
+        try { await save(); done(true); }
+        catch (e) {
+          error.textContent = e.message;
+          box.closedBy = "closerequest";
+          for (const control of controls) control.disabled = false;
+          confirm.textContent = submit;
+        }
       }, "ink");
+      box.addEventListener("pointerdown", event => {
+        if (confirm.disabled) event.stopImmediatePropagation();
+      });
       actions.append(button(tr("Cancel"), () => done(null)), confirm);
       box.append(el("h2", "", title), ...fields, error, actions);
     }, "net-editor");
   }
 
-  function edit(lib = {}) {
+  function edit(change, lib = {}) {
     const url = el("input"), name = el("input"), description = el("textarea");
     url.type = "url";
     url.placeholder = "https://github.com/affaan-m/ECC";
@@ -43,36 +53,47 @@
     });
     if (!lib.id) fields.push(el("p", "", tr("Only add libraries you trust.")));
     return editor(lib.id ? tr("Edit library") : tr("Add library"), fields,
-      lib.id ? tr("Save") : tr("Add"), () => request(lib.id ? "edit" : "add", {
+      lib.id ? tr("Save") : tr("Add"), () => change(lib.id ? "edit" : "add", {
         id: lib.id, url: url.value, name: name.value, description: description.value }));
   }
 
   function settings(pane) {
-    const root = el("div", "net-settings");
-    pane.append(root);
-    async function change(operation) {
-      const result = await operation();
-      if (!result) return;
-      draw(result);
+    const initial = el("div", "net-settings");
+    pane.append(initial);
+    async function change(action, data) {
+      const result = await request(action, data);
       pending = null;
       commands = null;
+      // Settings may have been closed and reopened while the download was in flight.
+      const current = document.querySelector("dialog.settings[open] .net-settings");
+      if (current) draw(current, result);
       drawCommandMarks();
     }
-    function draw({ libraries }) {
+    function draw(root, { libraries, errors }) {
       const header = el("div", "net-actions");
-      header.append(button(tr("+ Add library"), () => change(edit), "ink net-add"));
+      header.append(button(tr("+ Add library"), () => edit(change), "ink net-add"));
       root.replaceChildren(header);
-      if (!libraries.length) root.append(el("div", "card empty", tr("No libraries yet.")));
+      for (const { id, error } of errors) {
+        root.append(el("p", "wb-error raw", `${tr("Cannot read file: ")}${id}/config.json\n${error}`));
+      }
+      if (!libraries.length && !errors.length) root.append(el("div", "card empty", tr("No libraries yet.")));
       for (const lib of libraries) {
         const card = el("div", "card net-library"), what = el("div", "what"), actions = el("div", "net-actions");
+        const error = el("p", "net-error wb-error");
+        const apply = async (action, data = {}) => {
+          error.textContent = "";
+          try { await change(action, { id: lib.id, ...data }); }
+          catch (e) { error.textContent = e.message; }
+        };
         const toggle = el("label", "net-toggle"), active = el("input");
         active.type = "checkbox";
         active.checked = lib.enabled;
         active.setAttribute("aria-label", tr("Activate $1", lib.name));
         active.onchange = guard(async () => {
           active.disabled = true;
-          try { await change(() => request("activate", { id: lib.id, enabled: active.checked })); }
-          catch (e) { active.checked = lib.enabled; active.disabled = false; throw e; }
+          await apply("activate", { enabled: active.checked });
+          active.checked = lib.enabled;
+          active.disabled = false;
         });
         toggle.append(active, el("b", "raw", lib.name));
         what.append(toggle, el("span", "mono", lib.url));
@@ -81,19 +102,22 @@
         const update = button(tr("Update"), async () => {
           update.disabled = true;
           update.textContent = tr("Updating…");
-          try { await change(() => request("update", { id: lib.id })); }
-          finally { update.disabled = false; update.textContent = tr("Update"); }
+          await apply("update");
+          update.disabled = false;
+          update.textContent = tr("Update");
         });
-        actions.append(button(tr("Edit"), () => change(() => edit(lib))), update,
+        actions.append(button(tr("Edit"), () => edit(change, lib)), update,
           button(tr("Remove"), async () => {
             if (await confirmDialog(lib.name, tr("Remove this library and its cache?"),
-              tr("Remove"), { danger: true })) await change(() => request("remove", { id: lib.id }));
+              tr("Remove"), { danger: true })) await apply("remove");
           }));
-        card.append(what, actions);
+        card.append(what, error, actions);
         root.append(card);
       }
     }
-    request("list").then(draw).catch(e => { root.textContent = e.message; });
+    request("list").then(data => {
+      if (!initial.childElementCount) draw(initial, data);
+    }).catch(e => { if (!initial.childElementCount) initial.textContent = e.message; });
   }
 
   let commands = null, pending = null;

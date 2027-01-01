@@ -1113,6 +1113,8 @@ export default {
   "Signed in with your Copilot subscription.": "已用你的 Copilot 訂閱登入。",
   "Silence before reconnecting": "重連前的靜默時長",
   "Skill name": "技能名稱",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "請使用非保留的技能名稱，長度為 1–40 個字元（A–Z、a–z、0–9、_、-），以字母或數字開頭。",
   "Skill saved": "技能已儲存",
   "Skills": "技能",
   "Skip": "跳過",

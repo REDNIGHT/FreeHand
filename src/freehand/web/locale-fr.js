@@ -1295,6 +1295,9 @@ export default {
   "Signed in with your Copilot subscription.": "Connecté avec votre abonnement Copilot.",
   "Silence before reconnecting": "Durée d’inactivité avant reconnexion",
   "Skill name": "Nom de la compétence",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Utilisez un nom de compétence non réservé de 1 à 40 caractères (A–Z, a–z, 0–9, _, -) commençant par "
+      + "une lettre ou un chiffre.",
   "Skill saved": "Compétence enregistrée",
   "Skills": "Compétences",
   "Skip": "Passer",

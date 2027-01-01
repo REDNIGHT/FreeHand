@@ -1263,6 +1263,8 @@ export default {
   "Signed in with your Copilot subscription.": "Выполнен вход в аккаунт с вашей подпиской Copilot.",
   "Silence before reconnecting": "Время без данных до переподключения",
   "Skill name": "Название навыка",
+  "Use a non-reserved skill name: 1–40 characters (A–Z, a–z, 0–9, _, -), starting with a letter or digit.":
+    "Укажите незарезервированное имя навыка: 1–40 символов (A–Z, a–z, 0–9, _, -). Начните с буквы или цифры.",
   "Skill saved": "Навык сохранён",
   "Skills": "Навыки",
   "Skip": "Пропустить",

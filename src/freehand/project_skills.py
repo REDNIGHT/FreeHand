@@ -22,16 +22,15 @@ def _version(path: Path) -> str:
     return f'{path.parent.stat().st_ino}:{info.st_ino}:{info.st_mtime_ns}:{info.st_size}'
 
 
-def _skills(cwd: Path) -> dict:
+def _skills(cwd: Path, root: Path) -> dict:
     # Filter after the official name resolution so a shadowed skill never becomes a deletion target.
     found = {}
     for skill in session.skills(cwd):
         if skill['source'] != 'project':
             continue
         path = Path(skill['path'])
-        # A project skill lives at <base>/.agents|.freehand/skills/<folder>/SKILL.md.
         try:
-            safepath.check_within(path.parents[3], path)
+            safepath.check_within(root, path)
             if stat.S_ISREG(path.lstat().st_mode):
                 found[skill['name']] = {**skill, 'version': _version(path)}
         except (FileNotFoundError, safepath.OutsideRoot):
@@ -40,9 +39,10 @@ def _skills(cwd: Path) -> dict:
 
 
 def catalog(cwd: Path) -> dict:
-    if session.trust(cwd) is not True:
+    key = session.project_key(cwd)
+    if session.trust(cwd, key) is not True:
         return {'trusted': False, 'items': []}
-    return {'trusted': True, 'items': list(_skills(cwd).values())}
+    return {'trusted': True, 'items': list(_skills(cwd, Path(key)).values())}
 
 
 def _invocation(raw: bytes, enabled: bool) -> bytes:
@@ -96,9 +96,10 @@ function run(argv) {
 
 
 def operate(cwd: Path, data: dict) -> dict:
-    require(session.trust(cwd) is True, 'Trust this project first. 请先信任该项目。', 409)
+    key = session.project_key(cwd)
+    require(session.trust(cwd, key) is True, 'Trust this project first. 请先信任该项目。', 409)
     require(isinstance(data.get('name'), str), 'Choose a project skill.')
-    skill = _skills(cwd).get(data['name'])
+    skill = _skills(cwd, Path(key)).get(data['name'])
     require(skill and skill['path'] == data.get('path') and skill['version'] == data.get('version'), _CHANGED, 409)
     path = Path(skill['path'])
     action = data.get('action')
@@ -118,6 +119,8 @@ def operate(cwd: Path, data: dict) -> dict:
     elif action == 'invocation':
         enabled = data.get('enabled')
         require(isinstance(enabled, bool), 'Choose whether to allow model invocation.')
+        if not enabled:
+            workbench.require_skill_name(skill['name'])
         raw = _invocation(path.read_bytes(), enabled)
         require(_version(path) == skill['version'], _CHANGED, 409)
         project_rules.write_file(path, raw, existing=True)

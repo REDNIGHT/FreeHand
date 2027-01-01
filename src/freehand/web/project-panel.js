@@ -41,7 +41,11 @@ window.freehandProject = (() => {
     body.dataset.section = kind;
     const current = () => project === view.projectView && body.isConnected && view.drawer === kind;
     const reload = button('icon refresh', tr('Refresh'), icon('refresh'));
-    reload.onclick = () => open(kind);
+    reload.onclick = guard(async () => {
+      const field = body.querySelector('.project-agents textarea');
+      if (field && !await field.confirmDiscard()) return;
+      if (current()) return open(kind);
+    });
     openDrawer(kind, tr(en), [reload], [body]);
     body.append(el('p', 'lede', tr('Loading…')));
     const action = { project: 'project-info', projectTrees: 'worktree-snapshot',
