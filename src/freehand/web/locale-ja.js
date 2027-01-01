@@ -2361,6 +2361,8 @@ export default {
   "Queued for AI in the original conversation.": "元の会話で AI の処理待ちです。",
   "Sent to AI in the original conversation.": "元の会話の AI に送信しました。",
   "AI handoff failed: ": "AI への引き継ぎに失敗しました： ",
+  "Nothing to push: ": "プッシュは不要です： ",
+  "Nothing to pull: ": "プルは不要です： ",
   "Push successful: ": "プッシュ成功： ",
   "Pull successful: ": "プル成功： ",
   "Push failed: ": "プッシュ失敗： ",

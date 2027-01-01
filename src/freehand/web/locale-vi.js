@@ -2575,6 +2575,8 @@ export default {
   "Queued for AI in the original conversation.": "Đã xếp hàng chờ AI xử lý trong cuộc trò chuyện ban đầu.",
   "Sent to AI in the original conversation.": "Đã gửi cho AI trong cuộc trò chuyện ban đầu.",
   "AI handoff failed: ": "Không thể chuyển cho AI: ",
+  "Nothing to push: ": "Không có gì để đẩy lên: ",
+  "Nothing to pull: ": "Không có gì để kéo về: ",
   "Push successful: ": "Đẩy thành công: ",
   "Pull successful: ": "Kéo thành công: ",
   "Push failed: ": "Đẩy thất bại: ",

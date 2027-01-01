@@ -2633,6 +2633,8 @@ export default {
   "Queued for AI in the original conversation.": "In coda per l’IA nella conversazione originale.",
   "Sent to AI in the original conversation.": "Inviato all’IA nella conversazione originale.",
   "AI handoff failed: ": "Trasferimento all’IA non riuscito: ",
+  "Nothing to push: ": "Nessun commit da inviare: ",
+  "Nothing to pull: ": "Nessun commit da recuperare: ",
   "Push successful: ": "Push riuscito: ",
   "Pull successful: ": "Pull riuscito: ",
   "Push failed: ": "Push non riuscito: ",

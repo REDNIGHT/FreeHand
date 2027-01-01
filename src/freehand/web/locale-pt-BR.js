@@ -2594,6 +2594,8 @@ export default {
   "Queued for AI in the original conversation.": "Na fila da IA na conversa original.",
   "Sent to AI in the original conversation.": "Enviado à IA na conversa original.",
   "AI handoff failed: ": "Falha ao encaminhar à IA: ",
+  "Nothing to push: ": "Nada para enviar: ",
+  "Nothing to pull: ": "Nada para puxar: ",
   "Push successful: ": "Push concluído: ",
   "Pull successful: ": "Pull concluído: ",
   "Push failed: ": "Falha no push: ",
