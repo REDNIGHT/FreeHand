@@ -5,6 +5,16 @@ const recovery = require("../desktop/recovery");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-recovery-test-"));
 const file = path.join(root, "recovery.json");
 try {
+  assert.deepEqual(recovery.read(file), {});
+  for (const damaged of ['{"freehand.drafts":{"s":"unsent"}', '[]', 'null']) {
+    fs.writeFileSync(file, damaged);
+    for (const operation of [recovery.read, recovery.save, recovery.ack]) {
+      assert.throws(() => operation(file, { "freehand.sideWidth": "300" }), /recovery/i);
+      assert.equal(fs.readFileSync(file, "utf8"), damaged);
+    }
+  }
+  fs.unlinkSync(file);
+  assert.throws(() => recovery.read(root));
   recovery.save(file, { "freehand.drafts": { a: "first", b: "other" }, "freehand.sideWidth": "300" });
   recovery.save(file, { "freehand.drafts": { a: "latest" } });
   recovery.ack(file, { "freehand.drafts": { a: "first", b: "other" }, "freehand.sideWidth": "300" });
