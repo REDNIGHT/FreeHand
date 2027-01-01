@@ -67,6 +67,20 @@ Buscar ramas y marcadores · Uso del contexto · Umbral de compresión
 </details>
 
 <details>
+<summary>Citar una frase para hacer otra pregunta</summary>
+
+Vuelve a la respuesta desde un marcador y selecciona una frase. Pulsa la barra espaciadora o haz clic derecho y
+elige **Añadir cita**. La cita se inserta en el cursor. El borrador muestra una etiqueta breve, pero el mensaje
+incluye todo el texto seleccionado.
+
+> **Ejemplo**: cita «Si el navegador no admite WebP, devuelve un JPEG» y pregunta:
+> «¿Cómo definimos la clave de caché?».
+
+![La frase sobre JPEG seleccionada e insertada en el borrador](docs/assets/rednight/excerpt-en.png)
+
+</details>
+
+<details>
 <summary>Prueba local: de 39,47 s a 174 ms para abrir una conversación de 3520 eventos</summary>
 
 La prueba se hizo con Chrome en un Mac con procesador Intel. Se alternó entre una conversación breve y otra simulada
