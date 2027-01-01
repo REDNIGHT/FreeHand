@@ -281,6 +281,293 @@
 - Python 后端 `src/freehand/`（继续复用 `freehand web`，不重写；上列只记录与其对接的字段/动作/错误码）。
 - GPUI 显示层（`desktop-native/crates/app`）；P1/P2 中的 DOM 事件绑定、滚动/布局与动效在显示层实现。
 
+## 2027-01-01 新分支合并差异扫描（Workflow 重命名、移除 `/trim` 与工作流约束）
+
+`feature/gpui-desktop` 的 `5165c246` 合并了 `ad7d4e64`（`waterfall-panel` 合入 `f248ee86`）。
+相对合并前第一父 `42eeb947`，`src/freehand` 共 70 个文件变更（+2241/-1610），带入 44 个提交
+（30 个非合并提交）。主要来源：`879bca2e` Waterfall→Workflow 重命名、`db2c458b` 移除内置 `/trim`、
+`41430ae5` 运行中禁止修改绑定工作树、`680c1b26` 本地化、`ad9cdc81` 冲突暂停派发、
+`2675e66d`/`c965e530` 置顶对话权限、`84c55199` 上下文窗口抽离、`5f968655` 问题草稿跨会话保留、
+`c08831f8` 引用点击详情，以及 `02a79851`/`388cd72f`/`766d6f68`/`5d75e833`/`5cc8ecf8`/
+`5de0c8ca`/`d0445189` 等工作流发送、运行恢复与 transcript/rewind 语义。
+
+`c8a7bc2c` 在合并后已经提前覆盖的模型，不要重复实现：`waterfall.rs::update_last_execution`
+（同 sid 重跑清除旧 `last_execution`）、`flow_handoff_prompt_suffix` 的「工作流」文案、
+`uses_worktree(active_worktrees, root)` 基础谓词、`flow_idle_actions` 的 `RecoverRunning` 分支、
+`merge.rs::mainline_error_transfer`/`mainline_transfer_receipt`、`workbench.rs::worktree_row` 的
+`workflow_stage` 参数（流程内已禁用单会话切换工作树）、`command.rs::slash_suggestions` 仅在首词后跳过
+内置 `wait`。下面只记录仍缺或需要改名的部分；旧任务 T02 的 `/trim` 部分和 T17 的 Waterfall 命名以本节为准。
+
+### 待复刻清单（按建议优先级）
+
+- [ ] **P0-1 Workflow 全栈重命名、路由/状态/事件与多端刷新协议**
+  - `Workflow` 对外 API 改为 `GET /api/workflow/flows`、`GET /api/workflow/flows/events`、
+    `POST /api/workflow/flows/{action}`（`workflow.js` 的 `url`、`server.py` 路由）；会话任务信息仍是
+    `GET /api/sessions/{sid}/flow`；`api.rs` 的 `waterfall_flows`/`waterfall_action` 改为
+    `workflow_flows`/`workflow_action`。后端存储文件名仍是 `waterfall.json`，`conversation-tree.js` 的
+    `freehand.waterfall`/`freehand.waterfallSelected` 两个 localStorage 键也保持兼容不改，其余
+    DOM id `#workflow`、全局名 `window.freehandWorkflow`、MIME `application/x-freehand-workflow` 已改名。
+  - 状态与事件字段：`SessionState` 由 `waterfall_stage`/`waterfall_locked` 改为
+    `workflow_stage`/`workflow_locked`，并新增 `workflow_pinned`（`control.py::state` 从
+    `flow_pinned_at` 取值）；`state.rs`、`transcript.rs`、`live.rs`、`workbench.rs`、`waterfall.rs`
+    里的旧字段/函数注释同步。事件名改为 `workflow`（`stage`/`locked`）、`workflow_changed`
+    （`project`/`client`）、`workflow_queue`（`locked`）、`workflow_checkout`（`root`/`active`）；
+    `Transcript` 保存 `workflow_changed`/`workflow_queue`；`workflow` 清空 `stage` 时触发
+    `workflowPermissionsChanged()`（重载命令并唤醒 `.wake-panel` 的 `input-mode`），非空时刷新任务面板；
+    `flags` 带 `workflow_stage` 时也触发权限刷新；`workflow_queue` 只在本地 stage 为 `queued` 时更新
+    `workflow_locked`。`app.js::loadCommands` 完成后若 `workflow_stage && busy` 需重绘发送按钮。
+  - 客户端刷新协议：`workflow.js` 创建面板级 `client = crypto.randomUUID()`，所有 `act()` 请求体都带
+    `client`（与 `path`、动作参数并列）；`tasksChanged({id, project, client})` 先对当前会话
+    `refreshTask()`，若 `project !== path || client === sender` 直接返回；无 `id` 且已有
+    `lanes.some(f => f.watching)` 的流式面板不再重拉，否则 `load(path)`。后端
+    `Workflow.notify(path, tree=None, client=None)` 除通知流监听者外，仅当 `tree` 传入（非 `edit` 动作）
+    时向同一项目内所有带 listener 的打开会话广播 `workflow_changed`；`edit` 只唤醒本项目的流。
+    需在核心层建模该广播条件、`Workflow.action` 返回 `{id,stage}`/`{flow,active,running}` 等结果，
+    以及 `Hub.__init__` 构造后调用 `workflow.recover()`、`shutdown` 调用 `workflow.close()`。
+  - `workflow.js` 的标签使用 `freehandI18n`（`Pinned tasks`/`Prep`/`Queue`/`Executing`/`Finished`/
+    `Stopped`/`Archive`/`Versions`，停止原因 `Paused`/`Interrupted`/`Execution failed`/
+    `Previous run unfinished`），`taskPanel` 保存最后一次快照并在 `freehand-language` 事件只重渲染不重拉、
+    不覆盖未保存文本；`workflow.js`/`workflow.css` 改名，所有 `panels.js`、`task-panel.js`、`bot-panel.js`、
+    `project-panel.js`、`conversation-tree.js`、`suggestions.js`、`workbench.js`、`app.js` 的
+    `freehandWorkflow`/`workflow_stage` 接线与 `flow_memory` 的 `memory` 动作路径一起迁移。
+    `workflow.rs::flow_info_rows` 的阶段标签与 `describe_flow`/面板文案也需按新词表更新。
+
+- [ ] **P0-2 全链路移除内置 `/trim` 与裁剪状态**
+  - 删除后端 `commands/trim.py`、`extensions/trim_model.py`、提示词 `trim.md`，以及前端
+    `web/trim.js`/`trim.css`。`server.py` 不再注册 `/trim` 端点与 `trim` 内置命令；`control.py`
+    移除 `trim_preview`/`trim_dialog` 及其 `can_evict`/恢复分支；`ui.py` 移除 trim 交互；
+    `project_memory.py`/`usercommands.py` 不再对 trim 做特判。`/trim` 现在就是普通未注册 slash 文本：
+    按 `send()` 的未知命令规则本地拒绝，若项目自己提供同名命令才按普通命令走。
+  - 核心清理：`command.rs` 去掉 `InputKind::{TrimAnalyze,TrimConfirm,TrimCancel}`、`is_trim_command`、
+    `trim_payload`、`COMMAND_NAMES` 中的 `/trim`、`draft_commands` 的 trim 过滤与早退、`classify_input`
+    对「确认裁剪/取消裁剪」的识别；`state.rs` 去掉 `trim_preview`、`clear_trim_preview`、`run_trim`、
+    `send_text` 的 trim 分支及「No matching preview」等错误；`api.rs` 删除 `Service::trim`。
+    保留 `/trim` 作为普通输入时应有的引号/shell/未知命令处理。相关旧单测与 T02 文档同步标记删除/改写。
+
+- [ ] **P0-3 Workflow 运行生命周期、派发通知、冲突暂停与发送守卫**
+  - `ActiveFlow(worktree, sid=None)`：排队头尚未启动时 `sid=None` 也占住 worktree；`uses_worktree`
+    在 active 任意项工作树匹配时为真；`close()` 清空 active/pending。`notify_inputs` 对工作树内所有带
+    listener 的打开会话（包括普通对话的工作台）广播 `workflow_checkout {root, active}`，`active =
+    not held and fid in active`；queued 子会话收到 `workflow_queue`，done 子会话收到
+    `workflow {stage:'done', locked: running}`。该事件驱动 `panels.workflowCheckout` 和工作台锁定。
+  - `recorded_stop(c,row)`：读取 `.state/workbench.json`，仅当 marker.time ≥ row.started_at 时用
+    `stop_reason(outcome, summary)`，否则 `{'reason':'restart'}`；`recover_running` 在 `waiting_for_idle`
+    为假时用它收尾（pause=true）；`settle` 无 `last_turn` 且不是 pause 中断时也回退到它。
+    `recover()` 改由 `Hub.__init__` 显式调用；`on_idle` 在 active 外部或没有 sid 时按当前 layout
+    `recover_running`，并修复 `waiting_for_idle`/`locked_elsewhere` 的外部释放同步。
+  - `advance(start=True)` 要求可见行中无 `running`（错误 `Wait for the previous run to finish...`）；
+    启动前按 `flow['vcs']` 检查 `hgflow.unresolved` 或 `conflicts.unresolved`（新增
+    `hgflow.unresolved(root)` 解析 `hg resolve -l` 的 `U ` 行），有冲突 409
+    `Unresolved merge conflicts...` 并在 `fail` 中记录；`ready` 要求无 `wait_message`/shell 进程且
+    `sync_read_only`；`start` 动作先占位 `active[fid]` 再检查控制器，失败回滚；`action` 成功后
+    `notify(path, tree if action != 'edit' else None, client)`。`change` 进入 running 时写 `started_at`
+    （busy 用 `asked_at`，否则当前时间），由 `conversation_tree.update_flow(..., starting=sid)` 清除
+    同一 sid 的旧 `last_execution`（核心已有 `update_last_execution`，注意接入调用链）。
+  - `flow.py::operate` 的 `start`/`pause`/`resume` 改为只调用 `board.action('pause'|'start', ...)`
+    并返回 `{flow, active, running}`，不再在 `finally` 里手动 emit/workflow_changed；`flow_config`
+    输出 `stage` 等字段同步。`control.py::send` 的条件顺序改为：`workflow_stage == 'running' &&
+    flow_handoff is not None` 只走 `_check_input_mode()`（允许合并交接继续，不被忙碌锁拦）；
+    其余 `workflow_stage`、`Resume`、`queue_id` 才走 `check_input()`；`input_locked(c)` 改为按 active
+    状态判断 done 流、queued 的 `held` 以及 running。需把这些判断抽成核心纯模型并补状态测试。
+  - `workflow_checkout.switch` 要求流程内每个成员（含 archived）无 `wait_message`
+    （`Withdraw /wait before switching. 请先撤回等待消息：{title|sid}`）；`workflow_checkout` 额外受
+    P1-2 的工作树写锁保护。`Workflow.fail` 将当前 active 运行标记 stopped/failed 并保留问题文本；
+    `TaskInfo`/`taskPanel` 的 pinned、blocked/held、position、stop 字段保持。
+
+- [ ] **P1-1 置顶管理权限、内置管理命令过滤与调度器锁文案**
+  - 新增 `workflow.py::is_unpinned_task(folder, info=None)`：存在 `waterfall.json` 且
+    `flow_pinned_at` 为假；`MANAGER_COMMANDS={'wait','dispatch','worktree'}`。
+    `server.commands(..., for_send=False)` 对未置顶任务且非 `for_send` 时从菜单过滤 `kind=='builtin'`
+    且命中 `MANAGER_COMMANDS` 的命令；发送路径仍先做命令展开（`for_send` 语义），若展开后的
+    invocation 命中则 `ControlError('工作流内仅置顶对话可使用 /{name}。')`。`commands/wait.py`
+    在锁内先于目标校验拒绝 `/wait`（`工作流内仅置顶对话可使用 /wait。`）；`dispatch.py::start`
+    409 `工作流内仅置顶对话可发起调度。`；`scheduler/binding.py` 409
+    `工作流内仅置顶对话可使用定时任务。`
+  - `Workflow.task_action('pin'|'unpin')`：只允许 prep 且未归档；unpin 前要求无 `wait_message`
+    (`请先撤回 /wait 等待消息，再取消置顶。`)，执行 `scheduler.revoke(sid)`，更新 `set_flow_pin` 并
+    `emit({'type':'flags','state':c.state()})`；pinned 行不可 edit/move（`Pinned conversations do not run.`
+    / `Unpin the conversation before moving it.`）。`flow.py::operate` 自身仅置顶 prep 会话可管理
+    flow；`flow_handoff` 与 `scheduler` 路径复用 `is_unpinned_task`。
+  - `app.js::runCommand` 对 `workflow_stage && !workflow_pinned` 且命令名为
+    `wait|dispatch|worktree` 提示 `Only pinned conversations can use $1 in a workflow.` 并返回
+    `unknown`；`suggest` 仍只在首词后隐藏内置 `wait`；`flowDraftOnly` 改为：首词按空白截取，
+    仅当 `command.toLowerCase() === '/wait'` 且 `view.commands` 中存在 `{name:'wait', kind:'builtin'}`
+    时才豁免；其余则要求 `command.startsWith('!!')` 为假且精确匹配内置 `COMMANDS` 表（区分大小写）。
+    `scheduler.js::lockReason` 增加
+    `workflow_stage && !workflow_pinned` → `Only pinned conversations can schedule tasks in a workflow.`
+    并保留输入锁文案优先级。核心需补 `scheduler_lock_reason`/`flow_draft_only` 新模型与测试。
+
+- [ ] **P1-2 Workflow 工作树写锁（后端守卫 + 工作台锁定模型）**
+  - `workbench.py::check_checkout_write(root)`：`uses_worktree(root)` 时 409
+    `Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。`。调用点：
+    `workbench.py` 的 git 动作集合（stage/unstage/discard/resolve-file/stash/stash-pop/add/commit/
+    commit-all/commit-push/merge/merge-ref/switch/branch/branch-create/branch-close/bookmark-activate/
+    bookmark-deactivate、带 message 的 create-pr、非 Hg pull、Hg merge-back），以及
+    `merge_target.py::operate`（incoming 或 state.incoming 检查 root；outgoing 有目标工作树时检查 dest）、
+    `hg_merge_target.py`（同规则 414/416 行）、`mainline_push.py::_operate` 的 pull 检查 root。
+    `workbench.py` 的 `switch-worktree`、`conversation_branch.py::change`、
+    `commands/worktree_switch.py::queue` 都要求 `not c.workflow_stage`，否则 409 `FLOW_CHECKOUT =
+    Switch the entire flow from Flow info. 流内对话请在「流信息」中整体切换工作树。`。
+    `hgflow.unresolved` 与冲突面板编辑拒绝保持不变（`resolve-file` 仍不接受 Hg 冲突）。
+  - 工作台响应新增 `workflow_active`：`workbench.py::get` 的 `worktree-snapshot` 动作在含 controller
+    且 `snapshot.root` 存在时写入 `hub.workflow.uses_worktree(Path(snapshot.root))`；`git-summary`
+    在请求带 `tab` 且结果含 `root` 时通过 `describe()` 写入同一字段（`workbench.py` 746/801 行附近）。
+    核心 `workbench.rs`/`worktree_snapshot.rs` 需保留该字段并在快照/摘要模型里消费。
+  - `workbench.js` 锁定模型：`bindButton` 的 `finally` 根据 `node.classList.contains('workflow-locked')`
+    恢复 disabled（不是无条件 false）；`panel.workflowCheckout(path, running)` 只在 `sid && root===path`
+    生效，状态变化时关闭 `view.menuFrom` 菜单，插入/移除提示 `Workflow running. Pause it to change this
+    worktree.`（zh `工作流运行中，暂停后可修改此工作树。`），对 `.checkout-write`、`.git-selection button`、
+    `.git-commit button` 设置/恢复 disabled 并切换 `workflow-locked` class；刷新时传
+    `data.workflow_active ?? (tab === 'Worktrees' && !!panel.locked)`。工作流内隐藏单会话 Switch 工作树按钮，
+    Git branch merge/switch、Hg bookmark 切换/取消/建分支/切换分支等按钮带 `checkout-write`；
+    Git 操作菜单在 locked 时禁用 pull/stash/stash-pop。`panels.workflowCheckout` 代理给
+    `checkout().workflowCheckout`，`app.js` 的 `workflow_checkout` 事件调用它。核心已实现
+    `worktree_row` 的 `workflow_stage` 参数，仍需补 `workflow_active` 字段与锁定状态机。
+
+- [ ] **P1-3 上下文窗口按连接/模型作用域解析（`context_limits.py`）**
+  - 新增 `extensions/context_limits.py`：`_window_key(config, model) =
+    "{connection_id or 'current'}/{model}"`；`resolve(config, model, lookup)` 优先级为
+    `session_windows[key]` → 该模型 `model_options[model].context_window` →
+    `model_defaults.context_window` → `lookup(model)` 目录；若 `provider == copilot && model == 'auto'`
+    且前三级为空，直接返回 `None`，不落到共享目录里的同名 `auto`。所有空值按 truthy 判定。
+    `set_window(config, value, lookup)` 在 `None` 时删除当前 key，否则写入，再用合并后的
+    `session_windows` 重新 `resolve`，返回 `{session_windows, context_window}`，不覆盖连接/model
+    默认项；`fill_missing_window` 只在 `context_window is None` 且已有 model 时补齐；
+    `apply_override(config, changes, removed)` 在切换连接后恢复目标会话覆盖值，并把
+    `context_window` 从 removed 中移除。
+  - 调用点迁移：`session.py::model_changes` 用 `resolve`；`control.py::configure('session_window')`
+    用 `set_window`；`connections.move_session` 用 `apply_override`；`ui.py` 用
+    `fill_missing_window`；原 `session.py` 内的窗口查找/写入函数删除。核心 `models.rs` 当前只有
+    `context_window` 字段，需新增等效纯模型（建议新 `context_limits.rs` 或并入 `models.rs`），保留
+    `session_windows`/`model_options`/`model_defaults`/`provider`/`connection_id` 输入并补覆盖优先级测试。
+
+- [ ] **P1-4 `remote_result` 回执、远端传输进行态与 handoff 原文对话归属**
+  - 后端 `merge_target.record_receipt(c, kind, **fields)` 在 controller 锁内写 `round(time.time(), 3)`
+    时间戳、`agent.journal(kind, **fields, ts=stamp)`、`c.mine()` 并 `emit({type:kind, **fields, at})`；
+    `record_merge` 改用该 helper，并在 journal 后执行 `agent.sync()`/`load_transcript_if_edited(
+    when='between turns')` 再 append note（失败不重试合并）。`mainline_push.operate` 包裹 `_operate`：
+    捕获 `WorkbenchError` 时仅对 `confirm is True` 的 push/pull 记录 `remote_result`，
+    `status='changed'` 当错误等于 `CHANGED`/`merge_target.STALE`，否则 `'failed'`，只带
+    `{action,status}`；成功/`handoff`/`deliveryError` 时记录
+    `{action:'pull'|'push', status, local: state.bookmark or state.branch, remote:
+    plan.pullRemote|remote}`，仅 `status=='ok'` 附带 `total`。`history.py::display_events` 与
+    `export.py::_timeline` 透传 `remote_result`（和 `merge_success` 一样保留 `transfer`/`merge`）。
+  - 前端 `merge-target.js`：`checkoutReceipt(cls,title,from,arrow,to,detail)` 统一渲染；
+    `remoteResultNote({action,status,local,remote,total})` 输出 `.receipt.remote-result`，ok 标题
+    `Pull successful: `/`Push successful: `、`($1 commit(s))`；失败按 `status` 给出默认
+    `Check the working directory and remote.`、`changed` `Branch or remote changed. Review it again.`、
+    `handoff` ` · Integration needed. Sent to AI.`、`deliveryError` ` · Integration needed. AI handoff
+    failed.`；`mergeSuccessNote` 改用同一 `checkoutReceipt`。`showHandoff(result, source='')` 在传 source
+    时用原文对话措辞：queued → `Queued for AI in the original conversation.`，普通 → `Sent to AI in the
+    original conversation.`，失败 → `AI handoff failed: ...`，无 source 才用旧 `Merge failed...`；
+    source 为 `${label} · ${route} · `。`remoteRow` 新增 `remoteJobs` Map（键 placeKey）与
+    `actionsBusy`：预览/执行期间禁用 anchor/对应旧控件、设置 `aria-busy`、chip 显示
+    `Checking connection…`/`Pulling…`/`Pushing…`，`draw(state)` 重绘时保留进度；确认后 toast 为
+    `${Pulled|Pushed} · ${route}${count}`（`kind='done'`），异常 toast 带 source 前缀并恢复节点/disabled
+    后抛出，finally 清 `remoteJobs.delete(here)` 并在仍同 place 时重绘，成功仅同 place 才 `refresh({pr:false})`；
+    handoff 后仅同 place 且 row 仍连接才关闭菜单。`app.js` 的 `showEvent` 增加 `remote_result` 渲染，
+    `show()` 在非 replay 且存在 `log.timelinePage` 时只保留 `merge_success`/`remote_result` 到
+    `replayed`（带 `merge`/`transfer`），否则重置 `timelinePage = null`。核心 `merge.rs` 已有回执字段 helper，
+    仍需 `remote_result_note`、带 source 的 handoff 文案/结果、`remoteJobs`/`actionsBusy` 状态机，以及
+    `transcript.rs`/`history.rs`/`state.rs` 对 `remote_result` 的保存与重放。
+
+- [ ] **P1-5 问题表单草稿跨会话保留与工作流迟到回答锁定**
+  - `app.js::questionPage` 支持 `saved` 快照精确恢复：`{choice: radios.findIndex(checked) 或 -1,
+    text: custom.value}`；有 `saved` 时按精确 index 选 radio，否则用草稿值匹配 radio value，再不中则填
+    custom；`snapshot()` 记录精确选择与原文（即使与选项同文）。`questionForm` 每个 group 记 `edited`
+    （`oninput` 置真），`keepDrafts()` 只把 edited 的 group 按 request id 存入 tab 级
+    `questionDrafts: Map<sid, Map<id, snapshots>>`；`refreshQuestions(requests, drafts)` 在新卡片
+    挂载时消费 `drafts?.get(id)` 并初始化 `edited=Boolean(saved)`；`syncQuestions(state)`：
+    `state` 为 null 时先把当前表单 `keepDrafts()`（导航不是回答/过期），再取当前会话草稿并删除条目，
+    按新状态重建/刷新。`setState` 不再调用 `syncQuestions`；改由 `drawStopping()` 在 `tick`/
+    发送按钮/任务面板同步之后调用 `syncQuestions(state)`（并拆出 `drawSendHint(state)`）。
+  - 迟到回答锁：`const locked = !group.wait && view.state?.workflow_stage &&
+    (atWork(view.state) || isSendLocked())`；`skip.disabled = group.sending || locked`，
+    `submit.disabled = group.sending || (last ? locked || !pages.every(p => p.read()) : !current.read())`；
+    非等待组且 locked 且没有 `waiting` 组时，note 显示 `Sending disabled. You can still edit your draft.`
+    （当 `isSendLocked()`）否则 `You can edit your draft. Send it after this turn finishes or stops.`；
+    等待组仍优先显示等待文案。`test_unsent_answers_follow_their_pending_questions_across_conversations`
+    覆盖切换会话保留未发送答案、提交只发一次。
+  - 核心 `live.rs` 当前 `QuestionGroup` 只有 `wait/pages`、`question_note(groups,current,busy)` 无锁定
+    与草稿状态；需扩展 `QuestionGroup`/`question_note` 的 locked/sendLocked 参数与等待组优先级，并新增
+    问题草稿 store/snapshot 模型。
+
+- [ ] **P1-6 对话 transcript 静默编辑、工具对恢复、rewind/branch 与 headless 顺序**
+  - 删除 `runtime/toolpairs.py`、`extensions/rewind.py`；`providers.py`/`agent.py` 不再做本地
+    `valid_pairs`/`valid_edit_pairs`/`archive_unpaired` 或写 `transcript.unpaired.*.json`，不再发
+    `tool_pair_warning`；Responses `pair_calls(items, NO_RESULT)` 只为缺失结果的调用补错误结果，
+    `Agent.repair_tool_pairs` 仅在 `start()` 恢复且未 `locked_elsewhere()` 时调用一次。移除
+    `tool_pair_warning` 后，核心 `transcript.rs`/`state.rs` 里的旧事件处理与文案同步删除。
+  - `Agent` 语义恢复为上游 + FreeHand 边界：`save_transcript(good=True)` 在
+    `edited_pending` 时把 `_edit_tail` 写入 `meta.transcript_edit_tail`，仅 `good && !edited_pending`
+    复制 `last_good`；`load_transcript_if_edited(when)` 的 `start` 为 mid-turn 时的 `step_len` 否则
+    `saved_len`，保留当前 turn tail；append-only 图片编辑在 mid-turn 时跟随已生成前缀；记录
+    `viewed/tokens/images` 并置 `edited_pending`；`sync()` 在 meta sha 与 self 不同且磁盘文件 hash
+    等于 meta sha 时 `load_state()`，不再因 `locked_elsewhere()` 直接跳过；`load_state()` 在
+    transcript hash 不匹配时从 `last_good` 恢复内存状态但保留磁盘上的 live 编辑；`save_mid_turn`
+    用 `load_transcript_if_edited(when='mid-turn')` + `save_transcript(good=False)` + `save_meta()`；
+    移除旧 accepted-prefix 恢复块。
+  - `submit()` 顺序：先 `sync()`/`resolve_cancel`/`load_transcript_if_edited(when='between turns')`，
+    校验 `Resume` 仍可恢复，记录 `before = len(items)`，flush notes，写 user/`turn_resume` journal，
+    置 `status='running'`、`save_transcript()`（若 edited_pending 再 `save_meta()`），再进入
+    headless checkpoint / `run_turn`；未开始就失败的 resume/setup 不改写上次结果；API 拒绝编辑时
+    恢复 `last_good`+`_edit_tail` 并清 pending，下一次不再二次恢复。`run()` 首次 headless 先写 user
+    journal/transcript 再进 checkpoint；`interrupted()` 仍补 tool result。
+  - `control.py::cut_point`/`ui.py::cut_point` 改读当前活跃 `agent.items`（磁盘编辑在 Agent 加载前
+    不算）：先收集 `ui.user_item_text(item)` 包含 `text.strip()[:200]` 的所有下标；若 messages record
+    存在且其中有下标落在 `[record.items, record.items+2]` 则返回 `record.items`，否则返回
+    `found[min(nth, len(found)-1)]`（无匹配返回 `None`）。`rewind_preview`/`rewind` 与 `branch`
+    直接 `agent.cut_items(cut)`、`save_transcript()`，不再 `prepare_rewind`，也不再 pop
+    `meta['workspace']` 或清理 workspace；branch/rewind 使用 active history。`ui.py` 内部
+    `user_item_text` 本地实现，删除 `_HeadlessHistoryError` 旧逻辑；`_headless_record(snaps,text)` 用
+    `snaps.checkpoint(label)` 在回合前建立基线，`checkpoint(text, at)` 先算 commit，再在已持有 session
+    lock 的上下文中调用 `_headless_message(session_dir,text,at,commit,time)` 追加
+    `{items:at, commit, text, time}` 到 messages.json，finally `_headless_finish`；`run()` 的非
+    resumed 路径先保存 user transcript 再进 checkpoint，避免被拒回合污染消息历史。
+    `merge_target.record_merge`/`mainline_push` 记录事件前后的 transcript 同步也按上面的
+    `sync + load_transcript_if_edited` 规则处理。需要为上述纯状态新增/扩展核心模型和
+    `test_runtime.py`/`test_retry.py`/`test_rewind_preview.py`/`test_state_recovery.py`/
+    `test_headless_history.py` 对应单测。
+
+- [ ] **P2-1 输入框行内引用点击详情与命令菜单交互**
+  - `command-chips.js`：命令/文件/技能 token 不再设 `title`；token 内标签为
+    `span[role=button][aria-expanded=false]`，仅图标/文本区域 clickable，remove 按钮仍独立；
+    mousedown 标签 `preventDefault`，click 把 input 光标移到 token.end 后调用 `showDraftQuote(anchor,
+    raw)`；支持 Enter/Space；`showDraftQuote` 切换/重建 `.pop.draft-quote-detail.raw` 显示完整原始
+    引用（文本/图片/文件名），根据 anchor 与视口 clamp 左右/上下并设最大高度，保持 `watchMenu` 与
+    菜单互斥；再次点击或外部关闭时清理 detail/aria-expanded，不影响草稿与命令识别。
+    `drawCommandMarks` 若菜单来源位于 `#command-marks` 内则关闭菜单；input `scroll` 在菜单来源位于
+    command-marks 时也关闭；`leaveMenu` 对 command-marks 内来源只回焦 input（不隐藏菜单）。
+    核心 `quotes.rs` 已有 `draft_quotes` raw，显示层需新增可点击 token 与当前 detail 状态模型；DOM
+    几何/定位仍归显示层。
+
+- [ ] **P2-2 其余重命名清理与测试对齐**
+  - `conversation_tree.py::update_flow` 的错误文案从 waterfall 改 workflow，`starting` 清理同 sid
+    旧 `last_execution`（核心 `update_last_execution` 已有）；`session.py`、`control.py`、
+    `workbench.py`、`task_turn.py`、`turn_prompt.py`、`flow_config.py`、`bot_panel`/`task_panel`/
+    `project_panel`/`suggestions` 的业务字段统一 `workflow_stage`，`turn_prompt` 的 flow 提示词和
+    `flow_handoff` 的 `<flow_handoff>` 文案同步为「工作流」（核心 `flow_handoff_prompt_suffix`
+    已覆盖新文案，其它调用点检查是否仍有旧「瀑布流」）；`control.py` 移除 `trim_dialog` 的
+    `can_evict` 分支并改用 `context_limits`；`ui.py`/`session.py` 不再引用已删除的 rewind/trim 模块。
+  - 测试改名/重排验证参考：`tests/test_workflow.py`（原 `test_waterfall.py`）、
+    `tests/test_web_workflow.py`（原 `test_web_waterfall.py`）、删除 `tests/test_trim.py`；
+    本轮新增/改写的重点用例分布在 `tests/test_web_merge_target.py`（remote_result 原对话归属、
+    远端进度与回执）、`tests/test_web_text_quotes.py`（点击引用详情）、`tests/test_web_user_input.py`
+    （跨会话草稿）、`tests/test_web_composer.py`、`tests/test_web_scheduler.py`、
+    `tests/test_context_window.py`、`tests/test_runtime.py`、`tests/test_retry.py`、
+    `tests/test_rewind_preview.py`、`tests/test_state_recovery.py`、`tests/test_headless_history.py`、
+    `tests/test_mainline_push.py`、`tests/test_flow_handoff.py`、`tests/test_vcs_review.py`。
+    后续批次逐项复刻时，以这些测试的行为断言补核心单测。
+
+### 本次合并的边界说明
+
+- `locale-*.js`、`i18n.js` 的最终翻译文本与新增语言文件不在核心层复刻；核心模型只保留 `tr()` 键、
+  标签枚举和按语言重渲染所需的状态（如 `Workflow.taskPanel` 保存最后快照）。
+- `workflow.css`/`workflow.js` 的 DOM 布局、拖拽动画、SVG 连线、popover 定位等继续由 GPUI 显示层实现；
+  核心层保留这里列出的状态机、请求体、事件与守卫判断。
+- Python 后端 `src/freehand/` 继续复用；上述 Python 侧条目是 Rust 核心需要对齐的共享契约、校验文案或
+  纯决策模型，不重写 Python 实现。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
