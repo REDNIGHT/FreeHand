@@ -2710,4 +2710,6 @@ export default {
       + "Nichts wurde wiederhergestellt. Verschiebe die Dateien und versuche es erneut.",
   "Search sessions, projects and actions ($1)": "Sitzungen, Projekte und Aktionen durchsuchen ($1)",
   "New conversation ($1)": "Neue Unterhaltung ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "Der Workflow läuft. Pausiere ihn, um diesen Worktree zu ändern.",
 };

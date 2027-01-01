@@ -2433,4 +2433,5 @@ export default {
     "$1 위치에 덮어쓰면 되살릴 수 없는 파일이 있어 복원할 수 없습니다. 아무것도 복원되지 않았습니다. 다른 곳으로 옮긴 후 다시 시도하세요.",
   "Search sessions, projects and actions ($1)": "세션, 프로젝트 및 작업 검색 ($1)",
   "New conversation ($1)": "새 대화 ($1)",
+  "Workflow running. Pause it to change this worktree.": "워크플로가 실행 중입니다. 이 워크트리를 변경하려면 워크플로를 일시 중지하세요.",
 };

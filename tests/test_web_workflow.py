@@ -1725,6 +1725,12 @@ def test_flow_git_panel_locks_only_checkout_writes(board, chrome_page, delayed_i
     wait_until(lambda: not board.client.hub.controller(task).busy)
     page.wait_for("!!document.querySelector('.git-commit button:disabled')", timeout=4)
     assert page.eval("document.querySelectorAll('.git-selection button:disabled').length === 3")
+    hint = "document.querySelector('#drawer .git-content').previousElementSibling.textContent"
+    assert page.eval(hint) == '工作流运行中，暂停后可修改此工作树。'
+    page.eval("freehandLanguage('ja')")
+    assert page.eval(hint) == 'ワークフローの実行中です。このワークツリーを変更するには一時停止してください。'
+    review_screenshots(page, 'workflow-checkout-lock-ja')
+    page.eval("freehandLanguage('zh')")
     assert page.eval("document.querySelector('.git-message input').value === '保留提交说明'")
     click(page, '.git-files .file-name')
     page.wait_for("document.querySelector('.git-patch')?.textContent.includes('local change')")

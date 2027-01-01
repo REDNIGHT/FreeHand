@@ -2426,4 +2426,5 @@ export default {
     + "Move them elsewhere and try again."]: "$1 に上書きすると元に戻せないファイルがあるため、復元できません。何も復元していません。別の場所に移動してから再試行してください。",
   "Search sessions, projects and actions ($1)": "セッション、プロジェクト、アクションを検索（$1）",
   "New conversation ($1)": "新しい会話（$1）",
+  "Workflow running. Pause it to change this worktree.": "ワークフローの実行中です。このワークツリーを変更するには一時停止してください。",
 };

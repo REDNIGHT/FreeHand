@@ -2359,4 +2359,5 @@ export default {
     + "Move them elsewhere and try again."]: "無法還原：原路徑「$1」有覆寫後無法復原的檔案。未還原任何內容。請先將它們移至其他位置再試一次。",
   "Search sessions, projects and actions ($1)": "搜尋會話、專案和操作（$1）",
   "New conversation ($1)": "新增對話（$1）",
+  "Workflow running. Pause it to change this worktree.": "工作流程執行中，暫停後即可修改此工作樹。",
 };

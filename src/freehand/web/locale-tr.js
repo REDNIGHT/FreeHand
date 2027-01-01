@@ -2637,4 +2637,6 @@ export default {
       + "bir yere taşıyıp tekrar deneyin.",
   "Search sessions, projects and actions ($1)": "Oturum, proje ve eylem ara ($1)",
   "New conversation ($1)": "Yeni sohbet ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "İş akışı çalışıyor. Bu çalışma ağacını değiştirmek için iş akışını duraklatın.",
 };

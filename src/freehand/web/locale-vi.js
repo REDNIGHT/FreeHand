@@ -2645,4 +2645,6 @@ export default {
       + "chuyển các tệp đó đến nơi khác rồi thử lại.",
   "Search sessions, projects and actions ($1)": "Tìm phiên, dự án và thao tác ($1)",
   "New conversation ($1)": "Cuộc trò chuyện mới ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "Quy trình đang chạy. Hãy tạm dừng quy trình để chỉnh sửa worktree này.",
 };

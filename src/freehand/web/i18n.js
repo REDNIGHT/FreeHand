@@ -2283,6 +2283,7 @@
     "Flow node": "流节点",
     "Refresh flows": "刷新流",
     "Workflow": "工作流",
+    "Workflow running. Pause it to change this worktree.": "工作流运行中，暂停后可修改此工作树。",
     "A flow is running in this project.": "该项目有正在运行的工作流，暂时无法卸载。",
     "Flow": "流",
     "Flow info": "流信息",

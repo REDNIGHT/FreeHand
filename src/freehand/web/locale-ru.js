@@ -2652,4 +2652,6 @@ export default {
       + "их в другое место и повторите попытку.",
   "Search sessions, projects and actions ($1)": "Поиск сессий, проектов и действий ($1)",
   "New conversation ($1)": "Новая беседа ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "Рабочий процесс запущен. Приостановите его, чтобы изменить это рабочее дерево.",
 };

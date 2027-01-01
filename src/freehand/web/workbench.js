@@ -806,16 +806,17 @@
       }
       window.addEventListener("blur", release, { signal: hold.signal });
     });
-    const hint = text(document.documentElement.lang === "zh-CN"
-      ? "工作流运行中，暂停后可修改此工作树。" : "Workflow running. Pause it to change this worktree.", "sub");
+    const hint = text("", "sub");
     const panel = body.checkout = {
       tab,
       workflowCheckout(path, running) {
         if (!sid || root !== path) return;
         if (panel.locked !== running && body.contains(view.menuFrom)) closeMenus();
         panel.locked = running;
-        if (running) body.querySelector(".git-content").before(hint);
-        else hint.remove();
+        if (running) {
+          hint.textContent = tr("Workflow running. Pause it to change this worktree.");
+          body.querySelector(".git-content").before(hint);
+        } else hint.remove();
         for (const node of body.querySelectorAll(".checkout-write, .git-selection button, .git-commit button")) {
           if (running || node.classList.contains("workflow-locked")) node.disabled = running;
           node.classList.toggle("workflow-locked", running);

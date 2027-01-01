@@ -2659,4 +2659,6 @@ export default {
       + "Pindahkan file tersebut ke tempat lain, lalu coba lagi.",
   "Search sessions, projects and actions ($1)": "Cari sesi, proyek, dan tindakan ($1)",
   "New conversation ($1)": "Percakapan baru ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "Alur kerja sedang berjalan. Jeda alur kerja untuk mengubah worktree ini.",
 };

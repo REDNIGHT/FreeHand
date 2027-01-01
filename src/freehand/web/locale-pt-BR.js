@@ -2663,4 +2663,6 @@ export default {
       + "restaurado. Mova-os para outro local e tente novamente.",
   "Search sessions, projects and actions ($1)": "Pesquisar sessões, projetos e ações ($1)",
   "New conversation ($1)": "Nova conversa ($1)",
+  "Workflow running. Pause it to change this worktree.":
+    "O fluxo de trabalho está em execução. Pause-o para alterar esta worktree.",
 };
