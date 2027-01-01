@@ -46,7 +46,9 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 | Diff review | Add file references, selected lines and review comments from Git or turn diffs into the composer draft; nothing is sent until you send it. |
 | External editors | Open a file (at line) or folder with VS Code, Cursor, Windsurf or Zed CLIs when the chosen editor's CLI is installed. |
 | Files and artifacts | Full project file tree and session data directory, modified filter, recent-modified sort, copy path, download, reveal/open in system app and Save As. |
-| Inline preview | Images, Markdown (source or rendered), UTF-8 text, PDF (up to 30 MB) and CSV/TSV (up to 2 MB, first 1,000 rows × 100 columns). Static SVG can be previewed or read as source. Active SVG is not rendered. |
+| Inline preview | Images, Markdown (source or rendered), UTF-8 text and PDF (up to 30 MB). |
+| CSV/TSV preview | Up to 2 MB, first 1,000 rows × 100 columns. Markdown and table contents are never translated. |
+| SVG preview | View static SVG or read its source. Active SVG is not rendered. |
 | Web preview | Connects to a local port you started in a terminal, with desktop/mobile widths and an open-in-browser link. Does not start servers automatically. |
 | Project migration | Copy or move files from a **No project** workspace into a project folder. The original conversation and context remain unchanged; the target project starts a fresh conversation. |
 | Storage and cleanup | Shows size, file count and owners (including empty chats, forks and Trash) for each workspace; only unreferenced directories can be removed. |

@@ -70,6 +70,8 @@
   以及在切换会话或读者主动滚动时通知时间轴停止。
 - `web/session-open.js`（F012）：重复选择共用详情请求，换目标或清空会话时取消；校验通过后才由 `displaySession`
   交接历史与事件流。`Controller.opening_history()` 对齐分页、未落盘正文和序号，重放缺口使用同一分段接口。
+  发送按 `message_id` 对账；接收事件与 HTTP 先后无关。`Controller.waiting` 统一保存待发顺序，撤回后保留回执直到草稿确认。
+  `web/state.js`、`workbench_state.py` 及桌面 `recovery.js` 区分缺少草稿与读取失败，后者不以空字典替换。
   首发在草稿转入新会话时立即更新归属，连接或配置期间被中断也不把附件带入其他会话。
   请求失败保留原会话，重连不得抢占新选择。树行按下期间延后重绘，避免替换点击目标。
 - `web/reading-bookmark.js`（F036）：离开前保存轮次内文字位置，打开后通过现有分页和锚点恢复，不重新聚焦消息。
@@ -104,6 +106,7 @@
   同项目名单、上次状态和工作计时，回合结束即释放。仅投递时打开成员控制器，复用输入锁、空闲和分支检查。
   `web/dispatch-panel.*` 复用会话状态、`dispatch_changed` 事件及页面时钟。展示用快照不调用 `status`，不改变 `watch` 的比较基准。
   父对话阻塞提问及前台 `watch` 根据成员状态暂停或继续工作计时，预算与面板共用同一计时，单次轮询超时独立。
+  调度计时独立于上次观察的成员状态，成员开始、结束或待答时重新判断是否全局等待。
   升级核对 `checkout_turn` 生命周期、成员结束标记与脚本中止；不要求子对话回调，不增加模型工具或后台调度器。
   `commands/worktree.py` 默认经当前实例后台服务向子对话投递一次，F028 主线和创建起点分开核对。
   `commands/model_selection.py` 在查询和派发时共用 `--connection` 解析，按 ID 或唯一名称只读选择，不激活全局连接。
@@ -198,6 +201,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   工作位置和信任设置。执行任务时，进度只经 `freehand task update <编号> --json '<执行结果>'` 写入。
   无需提交时也使用同一命令；有提交要求时先更新，再随相关代码提交。最终回复只需自然语言，不解析、不补写。
 - CLI 通过 `FREEHAND_SESSION` 定位 `.state/task-panel-turn.json`，按根目录、任务编号、文件名和版本限制写入。
+  更新时还须有原生会话占用及存活的面板执行锁 `.state/task-panel-turn.lock`。重启后的普通回合不能复用遗留记录。
   保留任务锁、执行字段白名单和并发校验；命令成功后推进预期版本。执行回合结束或发送失败时清理授权记录。
 - 仅「AI 整理任务」在成功回合后解析最后回复的 JSON，校验并增量导入。`.state/task-panel.json` 记录整理结果及来源。
   这不是版本管理钩子，也不限制 Agent 原有文件权限。无法强制模型执行命令、保证文件被提交或阻止
@@ -285,6 +289,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`workflow.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
+`workflow.py` 使用实例的 `locks/flow-*.lock` 对流、队列变更和检出目录分别加锁。`workbench.py` 让目录预留覆盖原生写入，
+`workflow_checkout.py` 为整条流切换工作树时同时核对定时计划版本；失败时不覆盖其他窗口的新编辑。
+编辑携带 `expected_run`，与锁内读取的执行消息比较。损坏任务按流隔离；工作流不能用会话头重建丢失的队列顺序。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
 `Controller` 在对话锁内保留所属流信息，释放锁后调用 `Workflow.on_idle()`；外部进程结束沿用 `Controller.watch()`。
 `turn_end` 只记录结果，真正空闲后才读取 `last_turn`、核对当前执行项并接续最新队首。无独立调度轮询和永久监听器。

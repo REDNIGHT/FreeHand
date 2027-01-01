@@ -57,9 +57,11 @@ FREEHAND_BUTTON_GROUP=mainline FREEHAND_BUTTON_SAMPLES=3 FREEHAND_BUTTON_REPORT=
   指定 `feature/001`。Hg 在同一主目录、同一会话 `default · topic` 中逐档登记 1、10、30 个真实 Share；
   指定第一个 Share `stable`，只追加 0、9、29 个无关目录，提交和书签不变。主目录不计入 Share 数。
 - 每轮重新加载已有对话，等底栏显示指定主线。分别点击主线名称打开、关闭、再次打开。
-  打开看弹层首次可见和搜索框、置顶主线及另一真实候选同时可用。Hg 核对指定目录和书签及 `release`，Git 核对分支和 `feature/000`。
+  打开时分别记录弹层首次可见和候选可操作的时间。须同时看见正确的主线标题、可用的搜索框和另一可点击候选。
+  Hg 核对指定目录、书签及 `release`；Git 专项核对 `feature/001` 和候选 `feature/000`，普通 `pickers` 分组反之。
   关闭看弹层消失、底栏可操作。为保证单 Share 也有**真实变更**，再点“无主线”清除指定，等按钮恢复，
   打开、输入搜索词并确认筛选，这些是准备步骤。最后从点击真实候选计到弹层消失和底栏显示指定目标且可点。
+  清除和改选都核实会话实际保存值，只有界面切换不算成功。
   Hg 取消后不再展示未绑定的私有 `stable`，改选主仓非活动书签 `release`；Git 仍选 `feature/001`。
   不点击合并，不切换检出。目标：首显 ≤100 ms，首次列表 Git ≤300 ms、Hg ≤1000 ms，再开 ≤100 ms。
 - 失败列包含超时和前置失败，超时列是子集。失败后同轮无法进行的操作仍保留尝试，下一轮重新设置指定主线。
@@ -68,7 +70,8 @@ FREEHAND_BUTTON_GROUP=mainline FREEHAND_BUTTON_SAMPLES=3 FREEHAND_BUTTON_REPORT=
 - 每档首轮首次打开期间，`tests/button_mainline.py` 在临时服务捕获真实 `checkout-picker?picker=targets`
   候选响应（Hg 为 `candidates=1`），不把 `summary=1` 当作菜单请求。记录 `hgshares.verified`、`hgflow.current`、`hg` 子进程次数，
   以及登记目录和 `.hg` 标记的 `Path.stat/open` 触达；不将登记表里出现的路径本身算作访问。
-  访问任何非当前、非指定的 Share 即失败，报告列出临时目录名和各自次数。此为应用层检查，不是系统调用跟踪。
+  首批主仓候选访问非当前、非指定的 Share 即失败。后续 `hg-mainline-bookmarks` 明确读取登记 Share，
+  单独记录服务耗时、目录数和 Hg 命令次数，不能计入首批候选就绪时间。此为应用层检查，不是系统调用跟踪。
 - 每档另做一次慢响应连点。新页面上连续发出 10 次真实点击；仅完整菜单请求在临时服务中等待放行，
   第十次点击后放行，每个请求再延迟 250 ms，回放该档首击响应。真实 HTTP，**不重复执行十遍 Hg 扫描**。
   分开统计可信点击、页面 fetch 数及峰值在途、服务收到数及同时处理峰值、未完成和错误。
