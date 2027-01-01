@@ -108,6 +108,7 @@ PRICING: dict[str, dict[str, Any]] = {
     "gpt-5.6-luna": {**_per_million(0.20, 0.02, 0.25, 1.20), "long": _per_million(0.40, 0.04, 0.50, 1.80)},
     # Anthropic list prices (read 2026-10-06): input, cache read, 5-minute cache write, output.
     "claude-fable-5-2": _per_million(8, 0.20, 10, 40),
+    "claude-mythos-5-2": _per_million(8, 0.20, 10, 40),     # the same model and rates as Fable 5.2
     "claude-fable-5-1": _per_million(10, 0.25, 12.50, 50),
     "claude-fable-5": _per_million(10, 1, 12.50, 50),
     "claude-opus-5-5": _per_million(4, 0.20, 5, 20),

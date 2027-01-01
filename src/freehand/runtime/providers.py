@@ -1707,14 +1707,24 @@ class Anthropic:
                                 watch.data()
                                 self.relay(agent, event, kinds)
                             watch.ended()
-                        msg = stream.get_final_message()
+                        try:
+                            msg = stream.get_final_message()
+                        except AssertionError:
+                            # The SDK asserts a non-None snapshot, which is only created on message_start; an empty
+                            # stream (0 events before EOF) is the same cut stream the no-stop_reason check retries.
+                            agent._check_cancel()
+                            raise StreamInterrupted("the stream ended before message_stop (no message)") from None
                     finally:
                         agent._resp = None
         except anthropic.APIStatusError as exc:
             if 300 <= exc.status_code < 400:
                 raise HTTPStatusError(exc.status_code, _REDIRECT_ERROR) from None
             body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
-            raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
+            retry_after = _retry_after(getattr(exc.response, "headers", None))
+            if exc.status_code == 200:
+                # An `error` event after the stream began: the 200 only says that the request was accepted.
+                raise StreamFailure(_auth.error_code(body), body, retry_after) from None
+            raise HTTPStatusError(exc.status_code, body, retry_after) from None
         except anthropic.APITimeoutError:
             agent._check_cancel()
             raise TimeoutError("the Anthropic API timed out") from None
