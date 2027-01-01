@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P0
 - 参考源码：`src/freehand/web/session-open.js`（69 行）、`app.js` 的 `watchServer` / `reloadCurrentSession` / `loadOverview`
-- 目标模块：`crates/logic/src/state.rs`、`api.rs`
+- 目标模块：`crates/core/src/state.rs`、`api.rs`
 
 ## 现状
 

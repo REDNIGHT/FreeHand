@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P2
 - 参考源码：`src/freehand/web/timeline.js`（348 行）、`timeline-bookmarks.js`（79 行）、`reading-bookmark.js`（175 行）
-- 目标模块：`crates/logic/src/history.rs`、新模块 `timeline.rs`（或 `reading.rs`）
+- 目标模块：`crates/core/src/history.rs`、新模块 `timeline.rs`（或 `reading.rs`）
 
 ## 现状
 

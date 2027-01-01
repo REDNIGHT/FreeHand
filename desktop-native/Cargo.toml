@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/logic", "crates/app"]
-default-members = ["crates/logic"]
+members = ["crates/core", "crates/app"]
+default-members = ["crates/core"]
 
 [profile.dev]
 debug = 0

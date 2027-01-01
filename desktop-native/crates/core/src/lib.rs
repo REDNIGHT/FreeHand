@@ -1,4 +1,4 @@
-//! Pure Rust logic layer for the Freehand desktop client.
+//! Pure Rust core layer for the Freehand desktop client.
 //!
 //! Layering: the display layer (GPUI views in `crates/app`) talks only to this crate; this crate talks
 //! to the existing Python service (`freehand web`) over loopback HTTP + SSE. Nothing here depends on

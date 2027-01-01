@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P1
 - 参考源码：`app.js` 的 `send()`（约 6223 起：trim 命令、`!`/`!!` 前缀、`/` 命令、`runShell`、`runCommand`）、`command-chips.js`、`trim.js`
-- 目标模块：`crates/logic/src/state.rs`、新模块 `command.rs` / `trim.rs`（或并入 `drafts.rs`）
+- 目标模块：`crates/core/src/state.rs`、新模块 `command.rs` / `trim.rs`（或并入 `drafts.rs`）
 
 ## 现状
 

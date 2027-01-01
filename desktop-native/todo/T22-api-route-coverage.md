@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P0
 - 参考源码：`src/freehand/server.py` 的全部 `GET`/`POST` 路由
-- 目标模块：`crates/logic/src/api.rs`
+- 目标模块：`crates/core/src/api.rs`
 
 ## 现状
 

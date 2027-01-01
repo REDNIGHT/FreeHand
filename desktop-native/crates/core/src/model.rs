@@ -1,4 +1,4 @@
-//! Wire models shared by the local Freehand service (`freehand web`) and the Rust logic layer.
+//! Wire models shared by the local Freehand service (`freehand web`) and the Rust core layer.
 //! Unknown fields are kept in `extra` so a newer service never breaks the client.
 
 use serde::{Deserialize, Serialize};

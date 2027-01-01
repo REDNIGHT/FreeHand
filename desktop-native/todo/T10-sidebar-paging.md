@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P2
 - 参考源码：`app.js` 的 `loadSidebarPage` / `loadMoreSidebar` / `sidebarPeriod` / 搜索框与归档过滤（约 4650–4750）
-- 目标模块：`crates/logic/src/sidebar.rs`、`api.rs`、`state.rs`
+- 目标模块：`crates/core/src/sidebar.rs`、`api.rs`、`state.rs`
 
 ## 现状
 

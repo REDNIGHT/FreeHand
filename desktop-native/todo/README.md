@@ -1,13 +1,13 @@
-# Freehand Rust 逻辑层复刻 TODO
+# Freehand Rust 核心层复刻 TODO
 
-后续推进逻辑层复刻时，从本目录挑任务继续工作。每个文件是一个独立任务，完成后勾选清单、把「状态」改为已完成并提交。
+后续推进核心层复刻时，从本目录挑任务继续工作。每个文件是一个独立任务，完成后勾选清单、把「状态」改为已完成并提交。
 
 ## 扫描结论（2026-12-30）
 
 - 已用 `rust-anything analyze .` 扫描仓库：它只把 Python 包识别为迁移单元（132 个源文件 / 9 个单元，全部是 `src/freehand/` 后端），且报告 `0 UI files`，看不到 `src/freehand/web/*.js`。按既定三层约定，**Python 后端继续复用、不重写**，所以这些单元不进入本 todo。
-- 逻辑层是否完整，改以 `src/freehand/web/*.js`（约 6 万行，含 locale）对照 `desktop-native/crates/logic/src/` 逐文件核查得出。
-- 当前逻辑层已覆盖 P0–P5 的主干：HTTP/SSE 客户端、事件折叠、64 轮历史窗口与翻页、发消息/排队/取消排队、drafts/偏好同步、侧边栏排序与未读、会话树折叠、模型选择、工作台数据模型、基础 Markdown 解析；45 个测试 + 真实守护进程集成测试通过。
-- **结论：T01–T23 已全部完成并提交。** 逻辑层覆盖 `web/*.js` 的非 DOM 逻辑；显示层（GPUI）与 Python 后端不在本批范围。
+- 核心层是否完整，改以 `src/freehand/web/*.js`（约 6 万行，含 locale）对照 `desktop-native/crates/core/src/` 逐文件核查得出。
+- 当前核心层已覆盖 P0–P5 的主干：HTTP/SSE 客户端、事件折叠、64 轮历史窗口与翻页、发消息/排队/取消排队、drafts/偏好同步、侧边栏排序与未读、会话树折叠、模型选择、工作台数据模型、基础 Markdown 解析；45 个测试 + 真实守护进程集成测试通过。
+- **结论：T01–T23 已全部完成并提交。** 核心层覆盖 `web/*.js` 的非 DOM 逻辑；显示层（GPUI）与 Python 后端不在本批范围。
 
 ## 2026-12-31 新分支合并差异扫描
 
@@ -204,7 +204,7 @@
     title='Copy', cls='ref-copy')`（disabled=!value、title/aria-label、mousedown preventDefault）、
     `ref(name,stamp,bookmark,current)`（code.file-name.raw、vcs-entry、current 时 ref-current check 与
     aria-current=true、bookmark/gitbranch 图标、vcs-caption 时间与 `Bookmark/Branch tip commit`
-    tooltip、copy 按钮）；需在逻辑层补对应视图模型并覆盖 project-panel 调用。
+    tooltip、copy 按钮）；需在核心层补对应视图模型并覆盖 project-panel 调用。
 - [ ] **P1-4 远端与合并目标的剩余局部状态**（本批补齐 `merge.rs` 纯模型：`remote_row_loading`（`Loading…`/禁用
   Push/Pull/非 preview 调度）、`remote_plan_current` 双守卫、`remote_actions_key`/`RemoteActionsCache`
   缓存与强制清空、`merge_footer`（主/反向按钮文案/count/`already included`/disabled/目标 destination、
@@ -309,15 +309,15 @@
 | [T22](T22-api-route-coverage.md) | P0 | Service 路由覆盖补齐（文件/图片/导出/设置登录等） | `server.py`, `api.rs` |
 | [T23](T23-app-helpers.md) | P5 | 纯工具函数（路径、格式化、令牌预览、错误语义） | `app.js` |
 
-## 不在逻辑层 todo 范围内
+## 不在核心层 todo 范围内
 
 - `locale-*.js`、`i18n.js` 的界面文案与翻译（显示层/后续单独处理）。
 - 纯 DOM/CSS/动效模块：`pen.js`、`welcome-motion.js`、`splash.js`、`animation-preview.js`、`file-icons.js` 的图标绘制等。
 - Python 后端 `src/freehand/`（继续复用 `freehand web`，不重写）。
-- GPUI 显示层（`desktop-native/crates/app`），等逻辑层补齐后再做。
+- GPUI 显示层（`desktop-native/crates/app`），等核心层补齐后再做。
 
 ## 约定
 
-- 每个任务开始前先读对应参考源码和 `desktop-native/crates/logic/src/` 现状，避免重复实现。
+- 每个任务开始前先读对应参考源码和 `desktop-native/crates/core/src/` 现状，避免重复实现。
 - 行为以 `src/freehand/web/*.js` 与 `src/freehand/server.py` 为准；新增/修改行为要配测试。
 - 完成后在任务文件勾选条目、更新「状态」，并 `git commit`（自动提交，无需等待指令）。

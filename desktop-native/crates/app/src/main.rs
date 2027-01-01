@@ -1,6 +1,6 @@
-use freehand_logic::api::Service;
-use freehand_logic::model::{Overview, SessionRow, event_kind, event_text};
-use freehand_logic::state::AppState;
+use freehand_core::api::Service;
+use freehand_core::model::{Overview, SessionRow, event_kind, event_text};
+use freehand_core::state::AppState;
 use gpui::{
     App, Bounds, Context, FontWeight, KeyBinding, Menu, MenuItem, QuitMode, ScrollHandle, Task,
     Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,

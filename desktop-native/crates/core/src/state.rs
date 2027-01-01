@@ -1,4 +1,4 @@
-//! Application state for the desktop logic layer: owns the overview, the open session transcript,
+//! Application state for the desktop core layer: owns the overview, the open session transcript,
 //! history window, drafts, sidebar/tree models and workbench summaries, and drives the API client.
 
 use crate::api::{ApiError, EventMessage, EventStream, Location, Service};

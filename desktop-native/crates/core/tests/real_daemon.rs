@@ -1,7 +1,7 @@
 //! Real-daemon integration test: launches the checkout's `freehand web --background` with a temporary
-//! FREEHAND_HOME and a synthetic session. Makes no model calls. Run with `cargo test -p freehand-logic -- --ignored`.
+//! FREEHAND_HOME and a synthetic session. Makes no model calls. Run with `cargo test -p freehand-core -- --ignored`.
 
-use freehand_logic::{AppState, Service};
+use freehand_core::{AppState, Service};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;

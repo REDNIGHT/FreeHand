@@ -3,7 +3,7 @@
 - 状态：已完成
 - 优先级：P1
 - 参考源码：`src/freehand/web/app.js`（rewind/undo/branch/title/flag/answer/delete/shell 等调用点）、`src/freehand/server.py`（会话 POST 路由与 `expected_cwd` 校验）
-- 目标模块：`crates/logic/src/state.rs`、`crates/logic/src/api.rs`
+- 目标模块：`crates/core/src/state.rs`、`crates/core/src/api.rs`
 
 ## 现状
 
