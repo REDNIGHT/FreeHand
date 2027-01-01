@@ -1,6 +1,7 @@
 """The person's workbench: files, Git, terminals and app management."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import csv
 import io
 import json
@@ -516,6 +517,7 @@ class Workbench:
         self.terminals: dict[str, Terminal] = {}
         self._activity: dict[Path, tuple[tuple, dict]] = {}
         self.lock = threading.RLock()
+        self._checkout_writes = ExitStack()
 
     def _activity_details(self, path: Path) -> tuple[tuple, dict]:
         # Other windows can replace either file. Cache only the fields a card uses, never the config.
@@ -551,7 +553,9 @@ class Workbench:
         return None, folder, str(folder)
 
     def check_checkout_write(self, root: Path) -> None:
-        require(not self.hub.workflow.uses_worktree(root),
+        from freehand.workflow import reservation
+        # Keep all accepted destinations reserved until the native operation has returned.
+        require(self._checkout_writes.enter_context(reservation(root, shared=True)),
                 "Pause the workflow before changing this worktree. 请先暂停工作流，再修改该工作树。", 409)
 
     def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None,
@@ -992,7 +996,7 @@ class Workbench:
             # Like a flow checkout switch, take the scheduler lock before the workbench lock.
             with self.hub.workflow.lock, self.lock:
                 return self._post(action, data)
-        with self.lock:
+        with self.lock, self._checkout_writes:
             if action == "git" and data.get("action") in (
                     "switch", "branch", "branch-create", "bookmark-activate", "use-current-branch"):
                 from freehand import conversation_branch
@@ -1327,8 +1331,7 @@ class Workbench:
                                                 expect=data.get("expect")),
                             "commit": out}
                 if operation == "merge-back":
-                    if self.hub.workflow.active:
-                        self.check_checkout_write(gitflow.main_worktree(root))
+                    self.check_checkout_write(gitflow.main_worktree(root))
                     return gitflow.merge_back(root)
                 return {"output": out}
             elif operation == "commit":

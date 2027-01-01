@@ -173,7 +173,7 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
 def test_queue_change_preserves_concurrent_tree_rename(board, monkeypatch):
     sid = board.create()
     flow = board.client.hub.workflow
-    save = flow.save
+    save = flow.write_task
 
     def save_and_rename(controller, state):
         save(controller, state)
@@ -181,7 +181,7 @@ def test_queue_change_preserves_concurrent_tree_rename(board, monkeypatch):
         conversation_tree.layout(node=dict(action='rename', id=board.flow, project=board.path,
                                            title='Renamed', revision=tree.revision))
 
-    monkeypatch.setattr(flow, 'save', save_and_rename)
+    monkeypatch.setattr(flow, 'write_task', save_and_rename)
     board.queue(sid)
     state = board.state()
     assert state['title'] == 'Renamed' and state['rows'][0]['stage'] == 'queued'
@@ -2123,3 +2123,104 @@ def test_unloaded_flow_keeps_tasks_for_explicit_edits_and_reload(board):
     assert hub.workflow.layout().parents[sid] == board.flow
     hub.set_project_loaded(board.path, True)
     assert board.state()['rows'][0]['id'] == sid
+
+
+@pytest.mark.parametrize('operation', ['enqueue', 'cancel', 'reorder', 'finish'])
+def test_failed_order_publication_keeps_queue_and_prevents_wrong_handoff(board, monkeypatch, operation):
+    extra, first, second = [board.create() for _ in range(3)]
+    for sid, run in [(first, 'EXEC_A'), (second, 'EXEC_B'), (extra, 'EXEC_C')]:
+        board.post('edit', id=sid, run=run)
+    board.queue(first)
+    board.queue(second)
+    if operation == 'reorder':
+        board.queue(extra)
+    release = threading.Event()
+    board.fake.script[:] = [lambda _: release.wait(20) and [say('A')], [say('B')], [say('C')]]
+    write = session._atomic_write_json
+    failed = False
+
+    def fail_once(path, data):
+        nonlocal failed
+        if path.name == 'conversation-tree.json' and not failed:
+            failed = True
+            raise OSError('queue unavailable')
+        write(path, data)
+
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        before = board.task(extra), board.task(second), board.state()['order']
+        with monkeypatch.context() as patch:
+            patch.setattr(session, '_atomic_write_json', fail_once)
+            if operation == 'finish':
+                release.set()
+                wait_until(lambda: not board.state()['active'])
+                assert board.state()['held'] and board.task(first)['stage'] == 'stopped'
+            elif operation == 'cancel':
+                board.post('move', id=second, stage='prep', status=500)
+            else:
+                anchor = second if operation == 'reorder' else None
+                board.post('move', id=extra, stage='queued', anchor=anchor, status=500)
+        assert failed and (board.task(extra), board.task(second), board.state()['order']) == before
+        assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'][0] == second
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    board.client.close()
+    board.client = Client(Path(board.path))
+    expected = ['EXEC_A'] if operation == 'finish' else ['EXEC_A', 'EXEC_B']
+    if operation == 'reorder':
+        expected.append('EXEC_C')
+    assert [r['input'][-1]['content'][-1]['text'][-6:] for r in board.fake.requests] == expected
+    assert board.task(extra)['stage'] == ('done' if operation == 'reorder' else 'prep')
+
+
+@pytest.mark.parametrize('fault', ['first', 'last', 'layout'])
+def test_switch_restores_schedules_and_all_bindings_before_retry(board, tmp_path, monkeypatch, fault):
+    managers = sorted([board.create(), board.create()])
+    queued = board.create()
+    board.queue(queued)
+    hub = board.client.hub
+    store = hub.scheduler.store
+    for sid in managers:
+        board.post('pin', id=sid)
+        hub.scheduler.api('save', dict(session=sid, kind='delay', interval=900, prompt='later', confirm='conversation'))
+    before = board.state()
+    plans = {sid: store._read(sid) for sid in managers}
+    change = switch_target(board, tmp_path / 'next')
+    events = []
+    for sid in [*managers, queued]:
+        hub.controller(sid).listeners.append(lambda event: events.append(event['type']))
+    write = session._atomic_write_json
+
+    def fail(path, value):
+        if fault == 'layout' and path.name == 'conversation-tree.json':
+            raise OSError('layout unavailable')
+        if fault != 'layout' and path == store._file(managers[0 if fault == 'first' else -1]):
+            raise OSError('schedule unavailable')
+        write(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, '_atomic_write_json', fail)
+        board.post('switch', status=500, **change)
+    assert 'worktree' not in events
+    for reopen in (False, True):
+        if reopen:
+            board.client.close()
+            board.client = Client(Path(board.path))
+            hub = board.client.hub
+            store = hub.scheduler.store
+        assert board.state() == before
+        for sid in [*managers, queued]:
+            c = hub.controller(sid)
+            assert c.cwd == c.snaps.workdir == Path(board.path)
+            assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
+            assert workbench.read_json(c.dir / 'worktree.json')['cwd'] == board.path
+        assert {sid: store._read(sid) for sid in managers} == plans
+    board.post('switch', **change)
+    assert board.state()['worktree'] == change['target'] and board.state()['order'] == before['order']
+    for sid in managers:
+        plan = store.get(sid)
+        assert plan['state'] == 'paused' and plan['due'] is None and plan['spec'] == plans[sid]['spec']
+        assert board.client.request('/api/scheduler/run', dict(session=sid, revision=plan['revision']))[0] == 409
+    assert board.task(queued)['stage'] == 'queued' and not board.fake.requests
