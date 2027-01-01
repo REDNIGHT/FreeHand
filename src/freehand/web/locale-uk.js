@@ -1967,6 +1967,7 @@ export default {
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "Під час виконання ШІ робить коміт у тимчасовому дереві та зливає його з початковим, навіть якщо "
       + "автокоміт завдання вимкнено.",
+  "Applies to all tasks in this flow.": "Застосовується до всіх завдань цього потоку.",
   "AI development in a separate worktree": "Розробка з ШІ в окремому робочому дереві",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Попросити ШІ працювати в тимчасовому дереві, перевірити зміни, злити їх із поточним деревом і "

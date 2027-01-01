@@ -1951,6 +1951,7 @@ export default {
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "Khi chạy, AI thực hiện commit trong cây làm việc tạm rồi hợp nhất vào cây gốc, ngay cả khi tác vụ "
       + "đã tắt tự động commit.",
+  "Applies to all tasks in this flow.": "Áp dụng cho tất cả tác vụ trong luồng này.",
   "AI development in a separate worktree": "Phát triển bằng AI trong cây làm việc riêng",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Yêu cầu AI làm việc trong cây tạm, kiểm tra thay đổi, hợp nhất vào cây hiện tại rồi dọn dẹp cây tạm.",

@@ -2004,6 +2004,7 @@ export default {
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "Die KI führt bei der Ausführung Commits im temporären Arbeitsbaum aus und führt sie zurück, auch "
       + "wenn automatische Commits für die Aufgabe aus sind.",
+  "Applies to all tasks in this flow.": "Gilt für alle Aufgaben in diesem Workflow.",
   "AI development in a separate worktree": "KI-Entwicklung im separaten Arbeitsbaum",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Die KI soll in einem temporären Arbeitsbaum arbeiten, nach Prüfung hierher zusammenführen und aufräumen.",

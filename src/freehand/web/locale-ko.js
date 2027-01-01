@@ -1783,6 +1783,7 @@ export default {
   "AI Cleanup": "AI 정리",
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "작업의 자동 커밋이 꺼져 있어도 실행 시 AI가 임시 작업 트리에서 커밋한 후 원래 작업 트리로 병합합니다.",
+  "Applies to all tasks in this flow.": "이 흐름의 모든 작업에 적용됩니다.",
   "AI development in a separate worktree": "별도 작업 트리에서 AI 개발",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "AI가 임시 작업 트리에서 작업하고 검증한 뒤 현재 작업 트리로 병합하고 임시 작업 트리를 정리하도록 합니다.",

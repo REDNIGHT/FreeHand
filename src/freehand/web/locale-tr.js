@@ -1954,6 +1954,7 @@ export default {
   "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
     "Görevin otomatik commit ayarı kapalı olsa bile yapay zekâ geçici çalışma ağacında commit yapıp asıl "
       + "ağaçla birleştirir.",
+  "Applies to all tasks in this flow.": "Bu akıştaki tüm görevler için geçerlidir.",
   "AI development in a separate worktree": "Ayrı çalışma ağacında yapay zekâ ile geliştirme",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "Yapay zekâdan geçici bir çalışma ağacında çalışmasını, değişiklikleri doğrulayıp buraya "

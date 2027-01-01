@@ -914,7 +914,7 @@ def test_create_and_execute(board, chrome_page, auto_commit):
     assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 独立工作树开发'
     assert page.eval("document.querySelector('.wf-auto-worktree .bot-hint').textContent.includes('提交并合回')")
     click(page, switch)
-    page.wait_for(f"document.querySelector('{switch}').ariaChecked === 'true'")
+    page.wait_for(f"document.querySelector('{switch}:enabled')?.ariaChecked === 'true'")
     assert board.state()['aiWorktree'] is True
     review_screenshots(page, 'workflow-auto-worktree')
     click(page, '.wf-plus')
@@ -950,6 +950,7 @@ def test_create_and_execute(board, chrome_page, auto_commit):
         assert page.eval(f'!!{mark}?.checkVisibility()') is auto_commit
         assert page.eval("document.querySelector('.wf-auto-commit .switch').ariaChecked") == str(auto_commit).lower()
         assert page.eval("document.querySelector('.wf-auto-commit .switch').disabled")
+        assert page.eval("document.querySelector('.wf-task .wf-auto-worktree .switch:disabled').ariaChecked") == 'true'
         review_screenshots(page, 'workflow-running' if auto_commit else 'workflow-worktree-only')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
@@ -966,7 +967,7 @@ def test_create_and_execute(board, chrome_page, auto_commit):
     click(page, lane)
     page.wait_for(f"document.querySelector('{switch}')?.ariaChecked === 'true'")
     click(page, switch)
-    page.wait_for(f"document.querySelector('{switch}').ariaChecked === 'false'")
+    page.wait_for(f"document.querySelector('{switch}:enabled')?.ariaChecked === 'false'")
     assert not board.state()['aiWorktree'] and not page.exceptions
 
 
@@ -1366,6 +1367,7 @@ def test_pinned_management_area(board, chrome_page):
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
     assert page.eval("!document.querySelector('.wf-auto-commit').checkVisibility()")
+    assert page.eval("!document.querySelector('.wf-task .wf-auto-worktree').checkVisibility()")
     assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
     review_screenshots(page, 'workflow-pinned')
     click(page, '.wf-archive')
@@ -2269,6 +2271,11 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     checked = f"document.querySelector('{switch}')?.getAttribute('aria-checked')"
     assert page.eval(checked) == 'true'
     assert page.eval(f"document.querySelector('{switch}').ariaLabel") == 'AI 自动提交'
+    worktree = '.wf-task .wf-auto-worktree [role=switch]'
+    enabled = f"document.querySelector('{worktree}')?.ariaChecked"
+    assert page.eval(f"document.querySelector('{worktree}').ariaLabel") == 'AI 独立工作树开发'
+    assert page.eval(enabled) == 'false'
+    assert page.eval("document.querySelector('.wf-task .wf-auto-worktree').title") == '此设置对本流的所有任务生效。'
     field = "document.querySelector('.wf-message')"
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
@@ -2280,6 +2287,14 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     click(page, switch)
     page.wait_for(f"{checked} === 'false' && !document.querySelector('{switch}').disabled")
     assert board.task(sid)['auto_commit'] is False
+    click(page, worktree)
+    page.wait_for(f"{enabled} === 'true' && !document.querySelector('{worktree}').disabled")
+    assert board.state()['aiWorktree'] and page.eval(checked) == 'false'
+    assert board.task(sid)['auto_commit'] is False and board.task(sid)['run'] == state['run']
+    review_screenshots(page, 'flow-tab-worktree-only')
+    click(page, '.drawer-tabs [data-panel=files]')
+    click(page, tab)
+    page.wait_for(f"{enabled} === 'true' && {checked} === 'false'")
     board.post('move', id=sid, stage='queued', anchor=first, after=False)
     page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
     board.post('move', id=sid, stage='queued', anchor=first, after=True)
@@ -2292,7 +2307,10 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     review_screenshots(page, 'flow-auto-commit-off')
     click(page, switch)
     page.wait_for(f"{checked} === 'true' && !document.querySelector('{switch}').disabled")
-    assert board.task(sid)['auto_commit'] is True
+    assert board.task(sid)['auto_commit'] is True and page.eval(enabled) == 'true'
+    click(page, worktree)
+    page.wait_for(f"{enabled} === 'false' && !document.querySelector('{worktree}').disabled")
+    assert not board.state()['aiWorktree'] and page.eval(checked) == 'true'
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '离开分页保存'})
     click(page, '.drawer-tabs [data-panel=files]')
@@ -2648,3 +2666,110 @@ def test_phone_workflow_heading_never_covers_project_buttons(board, chrome_page)
                 project.contains(document.elementFromPoint(r.left + 3, box.top + box.height / 2));
         })()"""), width
     assert not page.exceptions
+
+
+def delay_switch(page, endpoint):
+    page.eval(f"window.endpoint = '/flows/{endpoint}'")
+    page.eval("""const request = window.fetch;
+        window.fetch = async (url, options) => {
+            if (String(url).endsWith(endpoint)) await new Promise(done => window.release = done);
+            return request(url, options);
+        }; void 0""")
+
+
+@pytest.mark.parametrize('endpoint,field,selector,expected', [
+    ('edit', 'auto_commit', '.wf-task .wf-auto-commit .switch', False),
+    ('ai-worktree', 'aiWorktree', '.wf-task .wf-auto-worktree .switch', True),
+])
+def test_pending_flow_switch_survives_panel_refresh(board, chrome_page, endpoint, field, selector, expected):
+    page, sid = chrome_page, board.create()
+    start(page, board.client, sid)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('flow')")
+    switch = f"document.querySelector('{selector}')"
+    page.wait_for(f"!!{switch}")
+    delay_switch(page, endpoint)
+    click(page, selector)
+    page.wait_for('!!window.release')
+    page.eval("freehandLanguage('en')")
+    page.wait_for("document.querySelector('.wf-auto-commit .switch').ariaLabel === 'AI auto-commit'")
+    pending = page.eval(f"[{switch}.disabled, {switch}.ariaChecked]")
+    page.eval('release()')
+    assert pending == [True, str(expected).lower()]
+    page.wait_for(f"!{switch}.disabled && {switch}.ariaChecked === '{str(expected).lower()}'")
+    assert board.client.hub.workflow.task_info(sid)[field] is expected
+    assert not board.fake.requests and not page.exceptions
+
+
+@pytest.mark.parametrize('from_task', [True, False])
+def test_worktree_save_follows_the_flow_not_the_original_panel(board, chrome_page, from_task):
+    page, sid = chrome_page, board.create()
+    show(board, page)
+    task = '.wf-task .wf-auto-worktree .switch'
+    info = '.wf-info .wf-auto-worktree .bot-switch'
+
+    def open_panel(task_panel):
+        if task_panel:
+            click(page, '.wf-dot.prep')
+            page.wait_for(f"view.session === '{sid}' && view.state?.workflow_stage === 'prep'")
+            page.eval("freehandPanels.openPanel('flow')")
+        else:
+            click(page, f'.wf-lane[data-flow="{board.flow}"]')
+        selector = task if task_panel else info
+        page.wait_for(f"!!document.querySelector('{selector}')")
+        return selector
+
+    source = open_panel(from_task)
+    delay_switch(page, 'ai-worktree')
+    click(page, source)
+    page.wait_for('!!window.release')
+    target = open_panel(not from_task)
+    switch = f"document.querySelector('{target}')"
+    pending = page.eval(f"[{switch}.disabled, {switch}.ariaChecked]")
+    page.eval('release()')
+    assert pending == [True, 'true']
+    page.wait_for(f"{switch}.ariaChecked === 'true' && !{switch}.disabled", timeout=4)
+    page.eval("freehandLanguage('en')")
+    page.wait_for("document.documentElement.lang === 'en'")
+    assert page.eval(f"{switch}.ariaChecked") == 'true'
+    assert board.state()['aiWorktree'] and not page.exceptions
+
+
+def test_failed_flow_switch_restores_the_saved_value_and_can_retry(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    start(page, board.client, sid)
+    page.eval("freehandPanels.openPanel('flow')")
+    option = '.wf-task .wf-auto-worktree .switch'
+    page.wait_for(f"!!document.querySelector('{option}')")
+    page.eval("""const realApi = api; api = async (url, ...args) => {
+        if (url.endsWith('/flows/ai-worktree')) { api = realApi; throw new Error('save failed'); }
+        return realApi(url, ...args);
+    }; void 0""")
+    click(page, option)
+    page.wait_for("$('notice').textContent.includes('save failed')")
+    assert page.eval(f"document.querySelector('{option}:enabled').ariaChecked") == 'false'
+    assert not board.state()['aiWorktree']
+    click(page, option)
+    page.wait_for(f"document.querySelector('{option}:enabled')?.ariaChecked === 'true'")
+    assert board.state()['aiWorktree'] and not board.fake.requests and not page.exceptions
+
+
+def test_late_task_snapshot_does_not_undo_worktree_switch(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    start(page, board.client, sid)
+    page.eval("freehandPanels.openPanel('flow')")
+    selector = '.wf-task .wf-auto-worktree .switch'
+    toggle = f"document.querySelector('{selector}')"
+    page.wait_for(f"{toggle}?.ariaChecked === 'false'")
+    page.eval('''const originalApi = api;
+        api = async (url, ...args) => {
+            const result = await originalApi(url, ...args);
+            if (url.endsWith('/flow') && !window.release) await new Promise(go => window.release = go);
+            return result;
+        };
+        document.querySelector('.wf-task').dispatchEvent(new Event('refresh'))''')
+    page.wait_for('!!window.release')
+    click(page, selector)
+    page.wait_for(f"{toggle}.ariaChecked === 'true' && !{toggle}.disabled")
+    page.eval('release(); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval(f'{toggle}.ariaChecked') == 'true'
+    assert board.state()['aiWorktree'] and not page.exceptions

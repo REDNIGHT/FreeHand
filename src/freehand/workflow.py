@@ -392,6 +392,7 @@ class Workflow:
             stage = 'archive' if archived else 'pinned' if pin_time(tree, row) else row['stage']
             result = dict(flow=fid, title=node['title'], stage=stage, run=row['run'], queued_at=row['queued_at'])
             result['auto_commit'] = row.get('auto_commit', True)
+            result['aiWorktree'] = node['flow'].get('aiWorktree') is True
             if stage == 'stopped':
                 result['stop'] = row.get('stop')
             if stage == 'queued':

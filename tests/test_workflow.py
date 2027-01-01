@@ -2012,8 +2012,10 @@ def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch)
     board.post('edit', id=second, run='本对话执行消息')
     status, detail = info(second)
     assert status == 200 and detail == dict(flow=board.flow, title=board.state()['title'], stage='queued',
-                                             run='本对话执行消息', position=2, auto_commit=True,
+                                             run='本对话执行消息', position=2, auto_commit=True, aiWorktree=False,
                                              queued_at=board.task(second)['queued_at'])
+    board.post('ai-worktree', enabled=True)
+    assert info(first)[1]['aiWorktree'] and info(second)[1]['aiWorktree']
     board.post('move', id=first, stage='prep')
     assert info(second)[1]['position'] == 1 and 'position' not in info(first)[1]
     assert info(create(board.client))[0] == 409
