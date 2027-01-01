@@ -358,7 +358,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       if (key !== placeKey()) return;
       s[field] = saved[field];
       if (s === summary()) drawBranch(s);
-      await refresh({ pr: false });
+      await refresh({ composerOnly: true });
     }));
   }
   function worktreeOption(s) {

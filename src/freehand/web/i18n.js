@@ -1704,6 +1704,8 @@
     "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
       "回复后显示一条下一问建议。按 Tab、→ 或点击采用，不会自动发送。默认关闭。",
     "AI Cleanup": "AI清理",
+    "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+      "自动执行时，AI 在临时工作树中提交并合回，即使任务未开启「AI 自动提交」。",
     "AI development in a separate worktree": "AI 独立工作树开发",
     "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
       "让 AI 在临时工作树中开发，验证后合回当前工作树并清理临时工作树。",

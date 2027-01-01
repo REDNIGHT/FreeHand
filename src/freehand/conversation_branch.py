@@ -127,19 +127,18 @@ def check_flow(flow: dict, cwd: Path, name: str | None) -> None:
         raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。请恢复流绑定的分支。')
 
 
-def worktree_enabled(c, saved: dict, source: list) -> bool:
-    _, branch, _ = source
-    return bool(not c.workflow_stage and branch and branch == saved.get('branch') and source == saved.get('aiWorktree'))
-
-
-def commit_enabled(c, saved: dict, source: list) -> bool:
+def checkout_permissions(c, saved: dict, source: list) -> tuple[bool, bool]:
+    """Return the same commit and worktree permissions for the composer and this turn's instructions."""
     root, branch, _ = source
     if not branch or branch != saved.get('branch'):
-        return False
-    # Continuing a flow may adopt a manual turn. Only a new dispatch has a handoff.
-    if c.workflow_stage == 'running' and c.flow_handoff is not None:
-        return c.flow_auto_commit and root == str(c.cwd) and not c.agent.cfg.get('read_only')
-    return source == saved.get('aiCommit')
+        return False, False
+    # Temporary worktree delivery includes its own commit, independently of the task's auto-commit option.
+    handoff = c.flow_handoff
+    if c.workflow_stage == 'running' and handoff is not None:
+        if root != str(c.cwd) or c.agent.cfg.get('read_only'):
+            return False, False
+        return c.flow_auto_commit, handoff.get('aiWorktree') is True
+    return source == saved.get('aiCommit'), not c.workflow_stage and source == saved.get('aiWorktree')
 
 
 def describe(c, cwd: Path, data: dict) -> dict:
@@ -160,10 +159,9 @@ def describe(c, cwd: Path, data: dict) -> dict:
         data['assigned_branch'] = name
         if c.workflow_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
-        source = commit_source(data)
-        data['aiCommit'] = commit_enabled(c, saved, source)
+        data['aiCommit'], temporary = checkout_permissions(c, saved, commit_source(data))
         if data.get('root'):
-            data['aiWorktree'] = worktree_enabled(c, saved, source)
+            data['aiWorktree'] = temporary
     except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data

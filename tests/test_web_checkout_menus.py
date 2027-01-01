@@ -346,6 +346,8 @@ def test_auto_worktree_option_is_local_to_the_current_conversation(client, chrom
     click(page, check)
     page.wait_for(f"!!document.querySelector('{star}')")
     assert conversation_branch.read(c.dir)['aiWorktree'] == [str(root), 'main', '']
+    assert 'aiCommit' not in conversation_branch.read(c.dir)
+    assert not page.eval("!!document.querySelector('.chip.branch .ai-commit-mark')")
     key(page, 'Escape')
     click(page, tree)
     page.wait_for(f"document.querySelector('{check}')?.checked")

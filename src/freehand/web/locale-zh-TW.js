@@ -1719,6 +1719,8 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "回覆後顯示一條下一問建議。按 Tab、→ 或點選採用，不會自動傳送。預設關閉。",
   "AI Cleanup": "AI 清理",
+  "During execution, AI commits in a temporary worktree and merges back, even if task auto-commit is off.":
+    "自動執行時，AI 會在暫存工作樹中提交並合併回來，即使任務未啟用「AI 自動提交」。",
   "AI development in a separate worktree": "AI 獨立工作樹開發",
   "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
     "讓 AI 在暫存工作樹中開發，驗證後合併回目前的工作樹並清理暫存工作樹。",

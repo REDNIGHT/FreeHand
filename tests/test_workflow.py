@@ -94,6 +94,11 @@ def test_create_board_and_flow(board):
     other = board.post('add', directory='test-flow', branch='side', **board.source)['id']
     main, side = board.flows()
     assert 'history' not in main
+    assert not main['aiWorktree'] and not side['aiWorktree']
+    board.post('ai-worktree', enabled='true', status=400)
+    board.post('ai-worktree', enabled=True, flow=other)
+    main, side = board.flows()
+    assert not main['aiWorktree'] and side['aiWorktree']
     versions = board.post('versions', heads={board.flow: None, other: None})
     assert versions[board.flow]['history'][0]['message'] == 'initial'
     assert side['id'] == other and side['branch'] == 'side'
@@ -588,7 +593,10 @@ def test_restart_does_not_reuse_a_previous_reply(board):
     assert len(board.fake.requests) == 1
 
 
-def test_pause_and_manual_turn(board):
+@pytest.mark.parametrize('separate', [False, True])
+def test_pause_and_manual_turn(board, separate):
+    if separate:
+        board.post('ai-worktree', enabled=True)
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(5) and [say('slow')]
     a, b = board.create(), board.create()
@@ -615,11 +623,14 @@ def test_pause_and_manual_turn(board):
     wait_until(lambda: not c.busy)
     assert board.state()['held'] and len(board.fake.requests) == 2
     assert '<flow_handoff>' not in board.fake.requests[1]['instructions']
+    assert '<ai_worktree>' not in board.fake.requests[1]['instructions']
     board.post('start')
     wait_until(lambda: not board.state()['active'])
     assert [r['stage'] for r in board.state()['rows']] == ['done', 'done']
     assert len(board.fake.requests) == 4
-    assert [r['instructions'].count('<ai_commit>') for r in board.fake.requests] == [1, 0, 1, 1]
+    for tag, enabled in [('<ai_worktree>', separate), ('<ai_commit>', not separate)]:
+        expected = [1, 0, 1, 1] if enabled else [0, 0, 0, 0]
+        assert [r['instructions'].count(tag) for r in board.fake.requests] == expected
     assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == '继续执行未完成的任务'
     assert execution_context(board.fake.requests[2])['next'] == dict(id=b, title='更新后的任务名')
     assert board.task(a)['run'] == '下一次排队的执行消息'
@@ -872,6 +883,7 @@ def test_resume_without_another_queued_task(board):
 
 @pytest.mark.parametrize('interrupt', [False, True])
 def test_resume_follows_the_current_manual_turn_without_resending(board, interrupt):
+    board.post('ai-worktree', enabled=True)
     a, b = board.create(), board.create()
     board.queue(a)
     board.queue(b)
@@ -891,6 +903,7 @@ def test_resume_follows_the_current_manual_turn_without_resending(board, interru
         board.post('start')
         assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
         assert controller.state()['workflow_locked'] and not controller.waiting
+        assert controller.flow_handoff is None and '<ai_worktree>' not in board.fake.requests[1]['instructions']
         board.post('edit', id=a, run='下次执行')
         board.post('move', id=a, stage='prep', status=409)
         assert board.state()['active'] and not board.state()['held']

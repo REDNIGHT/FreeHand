@@ -247,7 +247,7 @@ def add(root, data):
         node = tree.empty_nodes[tree.created_id]
         node['title'] = target.name
         node['flow'] = dict(worktree=str(target), branch=branch, vcs=choices['vcs'], created=time.time(),
-                            held=False, order=[])
+                            held=False, order=[], aiWorktree=False)
 
     return {'id': conversation_tree.layout(projects=[path], edit=register).created_id}
 
@@ -748,6 +748,8 @@ class Workflow:
                 self.change(tree, fid, rows, row, 'running', held=False)
                 if not c.busy:
                     handoff = flow_handoff.snapshot(visible, sid, flow.get('last_execution'))
+                    if node['flow'].get('aiWorktree') is True:
+                        handoff['aiWorktree'] = True
                     c.send(RESUME if resuming else row['run'], unattended=True, flow_handoff=handoff,
                            flow_auto_commit=row.get('auto_commit', True))
             except Exception as exc:
@@ -1030,7 +1032,11 @@ class Workflow:
             if action == 'preview':
                 return tree_delete.preview(self.hub, fid, flow=Path(flow['worktree']))
             result = {'ok': True}
-            if action == 'create':
+            if action == 'ai-worktree':
+                enabled = data.get('enabled')
+                require(isinstance(enabled, bool), 'enabled must be true or false.')
+                conversation_tree.update_flow(path, fid, ai_worktree=enabled)
+            elif action == 'create':
                 result = self.create(path, fid, flow, data)
             elif action == 'delete':
                 self.delete_flow(tree, fid, path, flow, data.get('confirmation'))

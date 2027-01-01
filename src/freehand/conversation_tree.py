@@ -194,7 +194,7 @@ def flow_for_restore(info: dict) -> dict | None:
 
 def update_flow(project: str, fid: str, *, held: bool | None = None,
                 order: list[str] | None = None, last_execution: dict | None = None,
-                starting: str | None = None) -> tuple[dict, list[str]]:
+                starting: str | None = None, ai_worktree: bool | None = None) -> tuple[dict, list[str]]:
     # Scheduling does not change tree edges. Patch the latest layout under the same lock as tree edits.
     path = auth.home() / 'conversation-tree.json'
     with _lock, session._settings_lock():
@@ -205,6 +205,8 @@ def update_flow(project: str, fid: str, *, held: bool | None = None,
         if not node or node['project'] != project or 'flow' not in node:
             raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新工作流。')
         flow = node['flow']
+        if ai_worktree is not None:
+            flow['aiWorktree'] = ai_worktree
         if held is not None:
             flow['held'] = held
         if order is not None:

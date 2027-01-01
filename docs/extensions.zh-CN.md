@@ -60,6 +60,8 @@
 - `extensions/auto_commit.py`（F068）：分支菜单按当前检出把授权写入 `worktree.json` 的 `aiCommit`，独立于 `merge`。
   回合开始时仅为开启且检出匹配的可写会话追加打包的 `/commit` 正文。不执行提交，也不改变显式提交或合并命令。
 - F069 复用 F068 的来源校验，`aiWorktree` 与 `aiCommit` 分开授权。临时工作树指令已有提交规则，不重复注入。
+  `workflow.py` 派发时从 `flow.aiWorktree` 读取本轮授权，随 `flow_handoff` 失效，不写入交接正文或会话设置。
+  `conversation_branch.checkout_permissions` 同时供星标与提示使用。核对执行中改开关、暂停后手动聊天和续跑。
   AI 通过原生命令在临时目录执行，实际会话目录、快照及改动面板仍对应原工作树；清理完全由 AI 判断和执行。
 - `git_executable.py`（F011）：`vcs.py` 和 `workbench.py` 在启动 Git 工作树命令前共用选择逻辑。
   macOS 系统 Git 不支持 NUL 列表时，在独立临时仓库验证常用安装位置；按 PATH 缓存，不改进程环境，
