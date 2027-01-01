@@ -1959,6 +1959,10 @@ export default {
     "После ответа предлагается следующее сообщение. Нажмите Tab или → для принятия. Автоотправки нет. По "
       + "умолчанию выключено.",
   "AI Cleanup": "Очистка с ИИ",
+  "AI auto-worktree": "Автоматическое рабочее дерево ИИ",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Попросить ИИ работать во временном дереве, проверить изменения, влить их в текущее дерево и удалить "
+      + "временное.",
   "AI auto-commit": "Автоматический коммит с ИИ",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Перед сдачей ИИ коммитит только изменения этой задачи, без отправки.",

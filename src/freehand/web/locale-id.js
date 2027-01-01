@@ -1970,6 +1970,10 @@ export default {
     "Saran pesan setelah balasan. Tekan Tab atau → untuk menerima. Tidak dikirim otomatis. Nonaktif "
       + "secara default.",
   "AI Cleanup": "Pembersihan AI",
+  "AI auto-worktree": "Pohon kerja otomatis AI",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Minta AI bekerja di pohon kerja sementara, memverifikasi hasilnya, menggabungkannya ke sini, lalu "
+      + "membersihkannya.",
   "AI auto-commit": "Commit otomatis AI",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Sebelum penyerahan, AI hanya membuat commit atas perubahan tugas ini, tanpa push.",

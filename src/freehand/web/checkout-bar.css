@@ -42,8 +42,8 @@
 }
 @container (max-width: 240px) {
   #checkout-bar:has(~ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }
-  #checkout-bar:has(~ #model:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i, .ai-commit-mark) {
-    display: none; }
+  #checkout-bar:has(~ #model:not([hidden])) .chip
+    > :not(.checkout-icon, .merge-target > .i, .ai-commit-mark, .ai-worktree-mark) { display: none; }
 }
 /* Keep checkout search and actions in reach while the full result list scrolls. */
 .pop.checkout-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
@@ -119,7 +119,7 @@
 .mainline-icon .i + .i { position: absolute; inset: 0; }
 .mainline-icon [data-included=true] { opacity: .2; }
 .mainline-icon [data-included=false] { color: var(--ink); }
-.targets-menu .merge-footer, .branch-footer { border-top: 1px solid var(--hair); }
+.targets-menu .merge-footer, .branch-footer, .worktree-footer { border-top: 1px solid var(--hair); }
 #checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
   font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
 .merge-success, .remote-result { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
@@ -150,8 +150,8 @@
 @container (max-width: 420px) {
   #checkout-bar:has(.merge-target:not([hidden])) .chip { min-width: 28px; justify-content: center;
     padding-inline: 2px; }
-  #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i, .ai-commit-mark) {
-    display: none; }
+  #checkout-bar:has(.merge-target:not([hidden])) .chip
+    > :not(.checkout-icon, .merge-target > .i, .ai-commit-mark, .ai-worktree-mark) { display: none; }
 }
 /* Only duplicate bookmarks need a visible folder. */
 .hg-target { display: flex; min-width: 0; flex: 1; gap: 8px; align-items: center; }

@@ -1970,6 +1970,10 @@ export default {
     "Sugere a próxima mensagem após uma resposta. Aceite com Tab ou →. Não há envio automático. "
       + "Desativado por padrão.",
   "AI Cleanup": "Limpeza com IA",
+  "AI auto-worktree": "Árvore de trabalho automática por IA",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Peça à IA para trabalhar em uma árvore temporária, verificar as alterações, mesclá-las aqui e "
+      + "remover a árvore temporária.",
   "AI auto-commit": "Commit automático com IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Antes da entrega, a IA faz commit só das alterações desta tarefa, sem fazer push.",

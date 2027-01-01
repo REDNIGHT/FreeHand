@@ -22,11 +22,12 @@ def choices(client, c):
     return result
 
 
-def toggle(client, c, value, **overrides):
+def toggle(client, c, value, *, worktree=False, **overrides):
     state = choices(client, c)
     data = {key: state.get(key) for key in ('root', 'branch', 'bookmark')}
-    data.update(expected_cwd=str(c.cwd), aiCommit=value)
-    return post(client, 'ai-commit', c.dir.name, **(data | overrides))
+    action, key = ('ai-worktree', 'aiWorktree') if worktree else ('ai-commit', 'aiCommit')
+    data.update(expected_cwd=str(c.cwd), **{key: value})
+    return post(client, action, c.dir.name, **(data | overrides))
 
 
 def test_git_auto_commit_controls_next_turn_without_writing(project, model, monkeypatch):
@@ -73,12 +74,13 @@ def test_git_switch_does_not_transfer_auto_commit(project):
     git(root, 'branch', 'side')
     c = project.hub.controller(create(project))
     assert toggle(project, c, True)[0] == 200
+    assert toggle(project, c, True, worktree=True)[0] == 200
     git(root, 'switch', 'side')
     assert not auto_commit.prompt_suffix(c) and not choices(project, c)['aiCommit']
     assert toggle(project, c, True)[0] == 409
     assert post(project, 'git', c.dir.name, action='use-current-branch', expected_cwd=str(c.cwd),
                 branch='side', assigned_branch='main')[0] == 200
-    assert 'aiCommit' not in conversation_branch.read(c.dir)
+    assert not {'aiCommit', 'aiWorktree'} & conversation_branch.read(c.dir).keys()
 
 
 def test_hg_auto_commit_checks_active_bookmark(mercurial, repo):
@@ -90,3 +92,58 @@ def test_hg_auto_commit_checks_active_bookmark(mercurial, repo):
     assert '"bookmark": "task"' in auto_commit.prompt_suffix(c)
     hg(repo, 'bookmark', 'new-task')
     assert not choices(mercurial, c)['aiCommit'] and not auto_commit.prompt_suffix(c)
+
+
+def test_temporary_worktree_targets_the_original_checkout_and_only_instructs(project, model, monkeypatch):
+    from test_gitflow import worktree_controller
+    from test_ai_merge import toggle as toggle_merge
+    from test_merge_target import status
+
+    main = project.hub.cwd
+    git_repo(main)
+    c = worktree_controller(project, 'topic')
+    other = project.hub.controller(create(project))
+    origin = c.cwd
+    before = git(main, 'worktree', 'list', '--porcelain')
+    assert not choices(project, c)['aiWorktree']
+    assert toggle(project, c, 'true', worktree=True)[0] == 400
+    assert toggle(project, c, True, worktree=True, branch='main')[0] == 409
+    assert toggle(project, c, True, worktree=True) == (200, {'aiWorktree': True})
+    assert choices(project, c)['aiWorktree'] and not choices(project, other)['aiWorktree']
+    assert not choices(project, c)['aiCommit'] and not model.requests
+    with monkeypatch.context() as patch:
+        patch.setattr(c, 'workflow_stage', 'running')
+        assert not auto_commit.prompt_suffix(c)
+        assert post(project, 'ai-worktree', c.dir.name, aiWorktree=True, expected_cwd=str(origin))[0] == 409
+    base = c.agent.prompt
+    prompt, message = send_command(project, c, model, 'Implement a change')
+    assert prompt.count('<ai_worktree>') == 1 and '<ai_merge>' not in prompt
+    assert json.loads(prompt.split('\n</ai_worktree>')[0].splitlines()[-1]) == {
+        'path': str(origin), 'branch': 'topic', 'bookmark': ''}
+    assert '合回目标是原工作树' in prompt and '禁止强删' in prompt and '仅清理本轮创建' in prompt
+    assert '<ai_worktree>' not in message and c.agent.prompt == base
+    assert '<ai_worktree>' not in (c.dir / 'transcript.json').read_text()
+    assert toggle(project, c, True)[0] == 200
+    assert toggle_merge(project, c, status(project, c), True)[0] == 200
+    prompt, _ = send_command(project, c, model, 'Another change')
+    assert prompt.index('<ai_worktree>') < prompt.index('<ai_merge>')
+    assert '<ai_commit>' not in prompt and prompt.count(usercommands.builtin('commit')) == 1
+    for command in ('/worktree new', '/commit', '/merge'):
+        assert '<ai_worktree>' not in send_command(project, c, model, command)[0]
+    c.configure('read_only', True)
+    assert not auto_commit.prompt_suffix(c)
+    c.configure('read_only', False)
+    assert toggle(project, c, False, worktree=True)[0] == 200
+    assert '<ai_commit>' in auto_commit.prompt_suffix(c) and '<ai_worktree>' not in auto_commit.prompt_suffix(c)
+    assert c.cwd == origin and git(main, 'worktree', 'list', '--porcelain') == before
+
+
+def test_hg_temporary_worktree_permission_disallows_changed_bookmark(mercurial, repo):
+    hg(repo, 'bookmark', 'work')
+    c = mercurial.hub.controller(create(mercurial))
+    assert toggle(mercurial, c, True, worktree=True)[0] == 200
+    assert '<ai_worktree>' in auto_commit.prompt_suffix(c)
+    hg(repo, 'bookmark', 'other')
+    assert not auto_commit.prompt_suffix(c) and not choices(mercurial, c)['aiWorktree']
+    assert toggle(mercurial, c, True)[0] == 200
+    assert '<ai_commit>' in auto_commit.prompt_suffix(c)

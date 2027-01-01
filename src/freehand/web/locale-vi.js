@@ -1948,6 +1948,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Gợi ý tin nhắn sau câu trả lời. Nhấn Tab hoặc → để chấp nhận. Không tự gửi. Mặc định tắt.",
   "AI Cleanup": "Dọn dẹp bằng AI",
+  "AI auto-worktree": "Cây làm việc tự động của AI",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Yêu cầu AI làm việc trong cây tạm, kiểm tra thay đổi, hợp nhất vào cây hiện tại rồi dọn dẹp cây tạm.",
   "AI auto-commit": "AI tự động tạo commit",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Trước khi bàn giao, AI chỉ commit thay đổi của tác vụ này và không đẩy lên máy chủ.",

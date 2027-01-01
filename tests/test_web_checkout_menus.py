@@ -324,3 +324,39 @@ def test_branch_menu_auto_commit_checkbox(client, chrome_page):
     page.wait_for("!document.querySelector('.chip.branch .ai-commit-mark')")
     assert 'aiCommit' not in conversation_branch.read(c.dir)
     assert not page.exceptions
+
+
+def test_auto_worktree_option_is_local_to_the_current_conversation(client, chrome_page):
+    from freehand import conversation_branch
+
+    page, root = chrome_page, client.hub.cwd
+    git_repo(root)
+    sid = create(client)
+    c = client.hub.controller(sid)
+    start(page, client, sid)
+    page.eval('freehandLanguage("zh")')
+    page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()")
+    tree = '.chip.worktree'
+    check = '.worktrees-menu .ai-worktree-option input'
+    star = '.chip.worktree .ai-worktree-mark'
+    click(page, tree)
+    page.wait_for(f"!!document.querySelector('{check}:enabled')")
+    assert page.eval(f"document.querySelector('{check}').getAttribute('aria-label')") == 'AI 自动工作树'
+    assert not page.eval(f"document.querySelector('{check}').checked")
+    click(page, check)
+    page.wait_for(f"!!document.querySelector('{star}')")
+    assert conversation_branch.read(c.dir)['aiWorktree'] == [str(root), 'main', '']
+    key(page, 'Escape')
+    click(page, tree)
+    page.wait_for(f"document.querySelector('{check}')?.checked")
+    review_screenshots(page, 'ai-worktree')
+    key(page, 'Escape')
+    page.set_viewport(390, 740)
+    assert page.eval(f"document.querySelector('{star}').checkVisibility()")
+    click(page, tree)
+    page.wait_for(f"document.querySelector('{check}')?.checked")
+    assert page.eval(f"document.querySelector('{check}').getBoundingClientRect().bottom <= innerHeight")
+    click(page, check)
+    page.wait_for(f"!document.querySelector('{star}')")
+    assert 'aiWorktree' not in conversation_branch.read(c.dir)
+    assert c.agent.meta['model_calls'] == 0 and not page.exceptions

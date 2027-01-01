@@ -2001,6 +2001,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Vorschlag nach einer Antwort. Mit Tab oder → übernehmen. Kein automatischer Versand. Standardmäßig aus.",
   "AI Cleanup": "KI-Bereinigung",
+  "AI auto-worktree": "Automatischer KI-Arbeitsbaum",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Die KI soll in einem temporären Arbeitsbaum arbeiten, nach Prüfung hierher zusammenführen und aufräumen.",
   "AI auto-commit": "Automatische Commits mit KI",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Die KI committet vor der Übergabe nur Änderungen dieser Aufgabe, ohne Push.",

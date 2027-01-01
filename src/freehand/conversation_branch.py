@@ -62,6 +62,7 @@ def save(folder: Path, cwd: Path, branch: str, *, moved_from: Path | None = None
     saved = read(folder, moved_from or cwd)
     if saved.get('cwd') != str(cwd) or saved.get('branch') != branch:
         saved.pop('aiCommit', None)
+        saved.pop('aiWorktree', None)
     if selection is not None:
         prefs = saved.setdefault('merge', {})
         prefs.update(selection)
@@ -144,7 +145,11 @@ def describe(c, cwd: Path, data: dict) -> dict:
         data['assigned_branch'] = name
         if c.workflow_stage:
             check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
-        data['aiCommit'] = bool(name and name == data['branch'] and saved.get('aiCommit') == commit_source(data))
+        matches = bool(name and name == data['branch'])
+        source = commit_source(data)
+        data['aiCommit'] = matches and saved.get('aiCommit') == source
+        if data.get('root'):
+            data['aiWorktree'] = matches and not c.workflow_stage and saved.get('aiWorktree') == source
     except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data

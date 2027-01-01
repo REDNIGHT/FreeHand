@@ -2006,6 +2006,10 @@ export default {
     "Suggerisce il messaggio successivo. Tab o → per accettare. Nessun invio automatico. Disattivato per "
       + "default.",
   "AI Cleanup": "Pulizia con IA",
+  "AI auto-worktree": "Albero di lavoro automatico IA",
+  "Ask AI to work in a temporary checkout, merge back into this checkout and clean up after verification.":
+    "Chiedi all’IA di lavorare in una copia temporanea, verificare le modifiche, integrarle qui ed "
+      + "eliminare la copia.",
   "AI auto-commit": "Commit automatico con IA",
   "AI commits only the changes from this task before delivery, without pushing.":
     "Prima della consegna, l’IA esegue il commit delle sole modifiche di questa attività, senza push.",

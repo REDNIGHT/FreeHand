@@ -18,9 +18,9 @@ def suffix(c, *, command: dict) -> str:
     info = session._header(c.dir)
     # An ordinary conversation can have a tree parent too.
     flow_id = info.get('tree_parent') if c.workflow_stage else None
-    explicit_commit_or_merge = (command.get('name') in ('commit', 'merge')
-                                or any(name in command.get('kinds', {}) for name in ('commit', 'merge')))
-    commit = '' if explicit_commit_or_merge else auto_commit.prompt_suffix(c)
+    explicit = {command.get('name'), *command.get('kinds', {})}
+    commit = '' if explicit & {'commit', 'merge'} else auto_commit.prompt_suffix(
+        c, allow_worktree='worktree' not in explicit)
     return (commit + auto_merge.prompt_suffix(c, manual=manual) + project_memory.prompt_suffix(c, info=info)
             + flow_memory.prompt_suffix(c, flow_id) + bot_context.prompt_suffix(c) + _flow_hint(c, info)
             + flow_handoff.prompt_suffix(c.flow_handoff))

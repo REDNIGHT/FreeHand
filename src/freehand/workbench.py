@@ -1181,9 +1181,10 @@ class Workbench:
             require(data.get("action") in allowed, "Select a conversation first.", 409)
         else:
             c, cwd = self.context(data)
-        if action == 'ai-commit':
+        if action in ('ai-commit', 'ai-worktree'):
             from freehand.extensions import auto_commit
-            return auto_commit.set_enabled(c, cwd, data)
+            key = 'aiCommit' if action == 'ai-commit' else 'aiWorktree'
+            return auto_commit.set_enabled(c, cwd, data, key)
         if action == 'merge-target':
             from freehand import merge_target
             if not vcs.hg_root(cwd):

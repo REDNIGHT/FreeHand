@@ -82,6 +82,7 @@
 | F066 | 对话内静态大图缩略图缓存，点开查看原图 | `long-chat-dev` | 应用层 | 无 |
 | F067 | 项目右侧提交统计：今日、本周、本月及日、周趋势 | `FreeHand-项目unload` | 应用层 | 无 |
 | F068 | 对话分支菜单按检出授权 AI 自动提交 | `local-dev-分支` | 适配 | 无 |
+| F069 | 工作树菜单按检出授权 AI 自动工作树 | `FreeHand-Waterfall-01` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -137,7 +138,7 @@
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
-| F028、F037、F041、F065、F068 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
+| F028、F037、F041、F065、F068、F069 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待期间不回收控制器，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
@@ -196,6 +197,7 @@
 | F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
 | F067 | `commit_stats.py`、`workbench.py`、`web/commit-stats.js`、`web/project-panel.*` | 按需统计本地 Git/Hg 提交，可排除合并，不加载对话 |
 | F068 | `extensions/auto_commit.py`、`conversation_branch.py`、`web/checkout-bar.js` | `worktree.json` 保存当前检出授权 |
+| F069 | `extensions/auto_commit.py`、`conversation_branch.py`、`web/checkout-bar.js` | `worktree.json` 的 `aiWorktree` |
 | F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
 
 F066 原图权限与回复快照先于缩略图；缩略图只用于行内显示，不改发送、下载、框选坐标或原图预览。动图和 SVG 保持原流程。
@@ -528,6 +530,11 @@ F068 底栏「分支」菜单的「AI 自动提交」默认关闭、每对话独
 AI 只提交本轮开发的改动，不推送、不自动合并。与自动合并同开时先提交再合入，不重复提交。
 只读、显式 `/commit` 或 `/merge` 回合不追加自动提交规则；关闭时不为此功能读取版本库。
 
+F069 工作树菜单的「AI 自动工作树」默认关闭，开启后工作树按钮显示星标。仅用每轮指令让 AI 为已授权的开发任务
+创建临时 Git 工作树或独立 Hg 本地克隆，在其中验证并提交，合回原工作树后仅清理本轮临时副本与已合入的临时分支。
+不改变对话绑定；失败保留现场。与 F068 共用一次提交指令；另有 F028 授权时合回原工作树后再从原处交付主线。
+只读、工作流及显式 `/worktree`、`/commit`、`/merge` 不追加临时工作树指令。不在后台创建、合并或删除。
+
 F028 Git 提交复核会话绑定、仓库根、分支和提交；推送同时复核目标地址，不能跟随同名远端改址。
 删除已选远端后 `branch.<name>.freehandRemote=none` 表示待重新选择；不自动改投其他远端。
 Hg 传输不带本地书签；按完整的远端头集合判断是否能快进，下载后未整合的目标可再次确认。
@@ -805,6 +812,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 | F067 | `test_commit_stats.py`、`test_web_project_panel.py` |
 | F068 | `test_ai_commit.py`、`test_web_checkout_menus.py` |
+| F069 | `test_ai_commit.py`、`test_web_checkout_menus.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
