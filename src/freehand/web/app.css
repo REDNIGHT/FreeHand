@@ -220,7 +220,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
    bottom, by --above and --below, while its list is out of sight. */
 #sessions > section { display: contents; }
 #sessions > section[hidden] { display: none; }
-#sessions { --side-heading-height: 40px; --project-heading-height: 34px; }
+#sessions { --side-heading-height: 40px; --project-heading-height: 30px; }
 .side-head { position: sticky; z-index: 2; height: var(--side-heading-height);
              top: calc(var(--above, 0) * var(--side-heading-height));
              bottom: calc(var(--below, 0) * var(--side-heading-height));
@@ -245,7 +245,8 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
   gap: 0; font-size: 12.5px;
   & h2 { flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
-:is(.side-head:has(.session-views), .proj-head) .icon { width: 34px; height: 34px; }
+.side-head:has(.session-views) .icon { width: 34px; height: 34px; }
+.proj-head .icon { width: 34px; height: var(--project-heading-height); }
 :is(.side-head:has(.session-views), .proj-head) .icon .i { width: 20px; height: 20px; }
 #sessions { flex: 1; overflow-y: auto; margin: -4px -4px 0; padding: 0 4px; min-height: 0; }
 /* the room under the list, as an element: a padding would hold the headings stuck at the bottom off its edge */

@@ -812,13 +812,13 @@ def test_even_project_bands_fill_the_tree_and_dark_list(tmp_path, page):
                 });
             })""".replace('GROUPS', json.dumps(groups)))
             head = f"document.querySelector('{groups} .proj-head')"
-            assert page.eval(f"{head}.offsetHeight") == 34
+            assert page.eval(f"{head}.offsetHeight") == 30
             page.eval(f"{head}.focus()")
             assert page.eval("""(() => {
               const head = document.activeElement, tools = [...head.querySelectorAll('.tools button')];
-              return head.offsetHeight === 34 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
+              return head.offsetHeight === 30 && getComputedStyle(head.querySelector('.name')).fontSize === '18px'
                 && head.querySelector('.fold-mark').getBoundingClientRect().width === 20 && tools.length >= 2
-                && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 34 &&
+                && tools.every(b => b.offsetWidth === 34 && b.offsetHeight === 30 &&
                     b.querySelector('svg').getBoundingClientRect().width === 20);
             })()""")
             ui.review_screenshots(page, f'{mode}-even-project-bands')
