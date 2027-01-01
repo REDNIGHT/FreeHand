@@ -65,7 +65,7 @@ def source_matches(source: Path, kind: str, original: tuple) -> bool:
 def active(c, source: Path) -> bool:
     return (c.checkout_turn is not None and c.busy and not c.closed and not c.stopping and not c.elsewhere
             and c.cwd == source and not c.waiting and not c.deferred and c.shell_proc is None
-            and c.pending_checkout is None)
+            and not c.wait_message and c.pending_checkout is None)
 
 
 def queue(bench, c, cwd: Path, data: dict) -> dict:

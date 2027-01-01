@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -263,8 +264,8 @@ def test_concurrent_claim_publishes_exactly_one_complete_record(tmp_path, retry)
 
     def claim(i):
         try:
-            handoff.claim(path, {'sender': i, 'id': path.stem, 'phase': 'creating'})
-            return i
+            with handoff.claim(path, {'sender': i, 'id': path.stem, 'phase': 'creating'}):
+                return i
         except handoff.HandoffError:
             assert 'sender' in json.loads(path.read_text())
             return None
@@ -475,6 +476,25 @@ def test_switch_checks_turn_and_checkout_and_rolls_back(main, live, run, monkeyp
         assert events[-1]['problem'] and c.pending_checkout is None
 
 
+def test_read_only_parent_cannot_create_a_child_or_register_a_switch(main, live, run, isolated_home):
+    c = live(main)
+    c.configure('read_only', True)
+
+    def turn(text, images):
+        run('start', 'child', success=False)
+        run('start', 'switch', '-s', success=False)
+        return True
+
+    c.turn, c.busy = turn, True
+    c.work('review', [])
+    assert c.cwd == main and c.pending_checkout is None
+    assert git(main, 'branch', '--list').strip() == '* main'
+    assert not (isolated_home / 'worktrees').exists() and not (isolated_home / 'worktree-tasks').exists()
+    assert list(session.sessions_dir().iterdir()) == [c.dir]
+    assert c.shell('echo manual > manual.txt', share=False)['rc'] == 0
+    assert (main / 'manual.txt').read_text().strip() == 'manual'
+
+
 def test_no_child_requires_a_running_web_turn(main, live, run, monkeypatch, isolated_home):
     c = live(main)
     run('start', NAME, '--no-child', success=False)
@@ -502,6 +522,31 @@ def test_queued_followup_does_not_inherit_checkout_request(main, live, run):
     assert run('status', job['id'])['phase'] == 'switch_cancelled'
 
 
+@pytest.mark.parametrize('wait_first', [False, True])
+def test_wait_blocks_switch_registration_or_cancels_registered_switch(main, live, run, wait_first):
+    c = live(main)
+    target = session.create(main, interactive=True)
+    job = {}
+
+    def turn(text, images):
+        if not wait_first:
+            job.update(run('start', NAME, '-s'))
+        display = {'text': '/wait check', 'command': {}}
+        assert c.workbench.hub.waits.submit(c, [target.name], 'check', [], display) == 'queued'
+        if wait_first:
+            run('start', NAME, '-s', success=False)
+        return True
+
+    c.turn, c.busy = turn, True
+    c.work('first', [])
+    assert c.cwd == main and c.wait_message and not c.pending_checkout
+    if wait_first:
+        assert not git(main, 'branch', '--list', NAME)
+    else:
+        assert run('status', job['id'])['phase'] == 'switch_cancelled'
+    c.unqueue('', c.wait_message.entry['id'])
+
+
 def test_no_child_rejects_terminal_and_invalid_mainline_before_creation(main, live, run, monkeypatch, isolated_home):
     from types import SimpleNamespace
     c = live(main)
@@ -517,6 +562,45 @@ def test_no_child_rejects_terminal_and_invalid_mainline_before_creation(main, li
     c.turn, c.busy = turn, True
     c.work('first', [])
     assert not (isolated_home / 'worktree-tasks').exists() and not git(main, 'branch', '--list', NAME)
+
+
+@pytest.mark.parametrize('created', [False, True])
+def test_terminated_claim_can_only_retry_before_checkout_creation(main, service, run, tmp_path, created):
+    from repl_driver import wait_until
+
+    ready = tmp_path / 'claimed'
+    program = """
+import io, sys, time
+from pathlib import Path
+from freehand import cli, session
+from freehand.commands import worktree
+
+def hold(*args, **kwargs):
+    Path(sys.argv[1]).touch()
+    time.sleep(60)
+    raise RuntimeError('unexpected resume')
+
+worktree.local_service = lambda: {}
+if sys.argv[2] == 'True':
+    session.create = hold
+else:
+    worktree.create = hold
+sys.stdin = io.StringIO('not delivered')
+sys.exit(cli.main(['worktree', 'start', 'release']))
+"""
+    with subprocess.Popen([sys.executable, '-c', program, str(ready), str(created)]) as proc:
+        try:
+            wait_until(lambda: ready.exists() or proc.poll() is not None)
+            assert proc.poll() is None
+            run('start', 'release', success=False)
+            assert not service
+        finally:
+            proc.terminate()
+    assert bool(git(main, 'branch', '--list', 'release')) == created
+    if not created:
+        assert run('start', 'release')['phase'] == 'started'
+    run('start', 'release', success=False)
+    assert len(service) == (0 if created else 1)
 
 
 def test_creation_failure_before_delivery_can_retry_without_new_name(main, service, run, monkeypatch):

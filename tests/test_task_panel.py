@@ -322,17 +322,77 @@ def test_user_edit_during_execution_wins(client, tmp_path):
         fake.close()
 
 
-def test_cli_update_uses_app_validation(client, tmp_path):
+@pytest.mark.parametrize('updated', [False, True])
+def test_task_update_cannot_outlive_crashed_execution(client, updated):
+    release = threading.Event()
+    fake = FakeResponses([])
+    try:
+        session.save_setting('api_base', fake.url)
+        root = client.hub.cwd
+        folder = session.create(root, interactive=True, web=True)
+        created = seed(cwd=root, item={'title': 'Ship', 'progress': 10})
+        key = created['task']['id']
+        if updated:
+            command = update_command(key, status='in_progress', progress=25)
+            fake.script.append([call('bash', 1, command=command)])
+        fake.script.append(lambda _: release.wait(45) and [say('late')])
+        # Stop only this disposable service, while it owns the native session lock and the task marker.
+        program = """
+from pathlib import Path
+import sys
+from freehand import server, task_panel
+hub = server.Hub(Path.cwd())
+c = hub.controller(sys.argv[1])
+task_panel.api(hub, c, dict(action='execute', id=sys.argv[2], version=sys.argv[3], cwd=str(c.cwd), directories=[]))
+c.worker.join(45)
+"""
+        with subprocess.Popen([sys.executable, '-c', program, folder.name, key, created['version']], cwd=root) as proc:
+            try:
+                wait_until(lambda: len(fake.requests) == len(fake.script) or proc.poll() is not None)
+                assert proc.poll() is None and panel.read_turn_state(folder)['id'] == key
+            finally:
+                proc.kill()
+        release.set()
+        ordinary = client.hub.controller(folder.name)
+        command = update_command(key, status='in_progress', progress=87)
+        fake.script.extend([[call('bash', 2, command=command)], [say('done')]])
+        ordinary.send('Normal follow-up')
+        ordinary.worker.join(20)
+        assert not ordinary.busy and len(fake.requests) == len(fake.script)
+        assert '没有在执行该任务' in json.dumps(fake.requests[-1]['input'], ensure_ascii=False)
+        assert panel.Board(root / '.tasks').active[key]['progress'] == (25 if updated else 10)
+    finally:
+        release.set()
+        fake.close()
+
+
+def test_cli_update_uses_app_validation(client, request):
+    release = threading.Event()
+    fake = FakeResponses([lambda _: release.wait(45) and [say('done')]])
+    session.save_setting('api_base', fake.url)
     sid = wb.create(client)
     req = endpoint(client, sid)
     args = req('bind', directory='docs/tasks', **req('binding'))
     created = seed(item={'title': 'Ship', 'user_note': 'keep me', 'progress': 10}, **args)
     key = created['task']['id']
-    env = {**os.environ, 'FREEHAND_SESSION': str(client.hub.controller(sid).dir)}
+    c = client.hub.controller(sid)
+    env = {**os.environ, 'FREEHAND_SESSION': str(c.dir)}
     cwd = client.hub.cwd
-    before = panel.Board(cwd / '.tasks').active[key]
-    panel.write_turn_state(client.hub.controller(sid).dir,
-                           {'root': str(cwd / '.tasks'), 'id': key, 'version': panel.digest(before)})
+
+    def finish():
+        release.set()
+        c.worker.join(10)
+        fake.close()
+
+    req('execute', id=key, version=created['version'], **args)
+    request.addfinalizer(finish)
+    wait_until(lambda: bool(fake.requests))
+    other_service = wb.Client(cwd)
+    try:
+        endpoint(other_service, sid)('execute', 409, id=key, version=created['version'], **args)
+        assert panel.read_turn_state(c.dir)['id'] == key
+    finally:
+        other_service.close()
     # A valid pre-commit update through the same application-layer write path.
     out = subprocess.run([sys.executable, '-m', 'freehand', 'task', 'update', key, '--json',
                           json.dumps({'status': 'in_progress', 'progress': 40, 'next_step': 'commit'})],

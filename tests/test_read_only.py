@@ -7,11 +7,14 @@ from fakes import FakeResponses, call, say
 from freehand import control, session
 from freehand.extensions import read_only
 import test_workbench as wb
+from test_workspace_context import model as responses
 
 client = wb.client
+model = responses
 
 
 @pytest.mark.parametrize('command', [
+    'freehand worktree start fix -s', '/opt/bin/python3.12 -m freehand worktree start fix',
     'bash -lc "rm a"', 'ls | xargs -n 1 rm', 'hg commit',
     'rm file', 'cat a && mv a b', 'ls; /bin/cp a b', 'cat a # read\nrm a', 'ls | tee out', 'echo hi>file',
     'echo hi >> file', 'echo hi >& file', 'sed -i.bak s/a/b/ a', 'sed -Ei s/a/b/ a', 'perl -pi -e s/a/b/ a',
@@ -24,6 +27,7 @@ def test_writes(command):
 
 
 @pytest.mark.parametrize('command', [
+    'freehand worktree status abc', 'python -m freehand worktree status abc', 'echo freehand worktree start fix',
     'hg status', 'sh -c "cat a"',
     'cat a && head b', 'ls | grep "rm"', 'grep ">" file', "sed -n '1,10p' file", 'git -C dir diff -- a',
     'git status 2>/dev/null', 'git log -n 2', 'git branch --show-current', 'git worktree list', 'ls 2>&1 | head',
@@ -122,3 +126,80 @@ def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     c.configure('read_only', False)
     assert not c.state()['input_locked'] and not c.state()['read_only']
     assert scheduler.api('save', {**data, 'revision': paused['revision']})['plan']['state'] == 'waiting'
+
+
+@pytest.mark.parametrize('answers', [None, ['CSV', 'report.csv']])
+def test_input_lock_preserves_late_answer_until_unlocked(client, model, answers):
+    from test_user_input import ask
+
+    model.script[:] = [[ask()], [say('Ready')], [say('Received')]]
+    sid = wb.create(client)
+    c = client.hub.controller(sid)
+
+    def retain(event):
+        if event['type'] == 'tool_end' and event.get('request'):
+            c.questions.draft(event['request'], True)
+
+    c.listeners.append(retain)
+    c.send('Export')
+    c.worker.join(10)
+    question, = c.questions.snapshot()
+    c.configure('input_locked', True)
+    url = f'/api/sessions/{sid}/answer'
+    reply = {'id': question['id'], 'answers': answers}
+    assert client.request(url, reply)[0] == 409
+    assert c.questions.snapshot() == [question] and len(model.requests) == 2 and c.asked_count() == 1
+    c.configure('input_locked', False)
+    assert client.request(url, reply)[0] == 200
+    c.worker.join(10)
+    assert not c.questions.snapshot() and len(model.requests) == 3 and c.asked_count() == 2
+    assert ('report.csv' if answers else 'Skipped.') in str(model.requests[-1]['input'])
+
+
+@pytest.mark.parametrize('action', ['execute', 'discover'])
+def test_input_lock_blocks_task_turn_without_importing_or_authorizing_updates(client, model, action):
+    from freehand import task_panel
+    from test_task_panel import endpoint, seed
+
+    model.script[0] = [say('{"tasks":[{"title":"New"}]}')]
+    sid = wb.create(client)
+    c = client.hub.controller(sid)
+    panel = endpoint(client, sid)
+    (c.cwd / 'docs').mkdir()
+    args = panel('bind', directory='docs', **panel('binding'))
+    old = seed(item={'title': 'Existing'}, **args)
+    if action == 'execute':
+        args.update(id=old['task']['id'], version=old['version'])
+    c.configure('input_locked', True)
+    assert '禁止发送' in panel(action, 409, **args)['error']
+    assert not model.requests and not c.asked_count() and not task_panel.read_turn_state(c.dir)
+    assert panel('refresh', **args)['tasks'] == [old['task']]
+    c.configure('input_locked', False)
+    assert panel(action, **args)['session'] == sid
+    c.worker.join(10)
+    assert len(model.requests) == 1 and c.asked_count() == 1
+    titles = {t['title'] for t in panel('refresh', **args)['tasks']}
+    assert titles == ({'Existing', 'New'} if action == 'discover' else {'Existing'})
+
+
+def test_input_lock_blocks_conflict_handoff_but_keeps_merge_result(client, model):
+    from test_gitflow import repo, worktree_controller
+    from test_merge_target import commit, status, submit
+
+    root = client.hub.cwd
+    repo(root)
+    c = worktree_controller(client, 'feature/test')
+    commit(c.cwd, 'feature')
+    commit(root, 'main')
+    heads = [wb.git(path, 'rev-parse', 'HEAD') for path in (root, c.cwd)]
+    state = status(client, c)
+    c.configure('input_locked', True)
+    code, result = submit(client, c, state, incoming=True)
+    assert code == 200 and not result['merged'] and '禁止发送' in result['deliveryError']
+    assert 'handoff' not in result and not model.requests and not c.asked_count()
+    for path, head in zip((root, c.cwd), heads):
+        assert wb.git(path, 'rev-parse', 'HEAD') == head and not wb.git(path, 'status', '--porcelain')
+    c.configure('input_locked', False)
+    assert submit(client, c, state, incoming=True)[1]['handoff'] == 'started'
+    c.worker.join(10)
+    assert len(model.requests) == 1 and c.asked_count() == 1

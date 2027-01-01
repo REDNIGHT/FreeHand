@@ -99,6 +99,25 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         fake.close()
 
 
+def test_task_send_buttons_follow_input_mode_while_open(client, chrome_page, model):
+    from test_web_read_only import existing_session
+
+    p = chrome_page
+    sid = existing_session(client)
+    task_panel.Board(client.hub.cwd / '.tasks').add([{'title': 'Check'}])
+    open_task_panel(p, sid, client)
+    p.eval("qp('input').value='docs'; qp('.tp-folders .tp-row:last-child button').click()")
+    p.wait_for("!qp('.tp-send').disabled")
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("!!qp('.tp-run')")
+    p.eval("chooseInputMode(view.session, 'input_locked')")
+    assert p.eval("qp('.tp-run').disabled && qp('.tp-send').disabled && !qp('.tp-card .btn').disabled")
+    assert p.eval("!$('input').disabled && !qp('.tp-refresh').disabled")
+    p.eval("chooseInputMode(view.session, 'read_only')")
+    assert p.eval("!qp('.tp-run').disabled && !qp('.tp-send').disabled")
+    assert not model.requests and not p.exceptions
+
+
 def test_child_opened_before_first_journal_entry(client, chrome_page, monkeypatch, model):
     page = chrome_page
     ready = threading.Event()

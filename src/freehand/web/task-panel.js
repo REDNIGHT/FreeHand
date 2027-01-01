@@ -29,7 +29,7 @@
     return node;
   };
   function busy() {
-    const blocked = atWork(view.state) || (view.state?.workflow_stage && $("input").disabled);
+    const blocked = atWork(view.state) || isSendLocked();
     for (const b of document.querySelectorAll(".tp-send")) {
       b.disabled = blocked || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
     }

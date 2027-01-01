@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterator
 
 from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui
 from freehand import workflow
-from freehand.commands import wait
+from freehand.commands import dispatch, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import compaction_settings, context_limits, read_only, reopen_checkout, turn_prompt
@@ -177,7 +177,7 @@ class Controller:
         self.dispatches: dict[str, Any] = {}
         self.checkout_turn: object | None = None
         self.pending_checkout = None
-        self.busy = False
+        self._busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
         self.last_turn: dict[str, Any] | None = None
@@ -239,6 +239,8 @@ class Controller:
                 pass  # An optional inbox marker must not make an otherwise completed turn fail.
         with self.lock:
             kind = event.get("type")
+            if kind in ("questions_changed", "queue_changed", "unqueued", "external", "stopping", "idle"):
+                dispatch.activity_changed(self)
             if kind == "retry":
                 self.retry = dict(event)
             elif kind in ("model_call", "text", "reasoning", "tool_start", "retry_end", "turn_end",
@@ -337,6 +339,15 @@ class Controller:
             if not self.buffer or self.buffer[0]["seq"] > last_seq + 1:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    @busy.setter
+    def busy(self, value: bool) -> None:
+        self._busy = value
+        dispatch.activity_changed(self)
 
     def dispatch_state(self) -> list[dict]:
         return [run.panel(key) for key, run in self.dispatches.items()]
@@ -605,7 +616,7 @@ class Controller:
                 if self.dispatches:
                     with self.lock:
                         for run in self.dispatches.values():
-                            if run.paused_at is not None and run.sync_wait(False):
+                            if run.watching and run.sync_wait(False):
                                 self.dispatch_changed()
                 output, ok, status = ui.bash_parts(output)
             elif data["name"] == "request_user_input":
@@ -714,7 +725,7 @@ class Controller:
             # Only the scheduler starts the execution it just locked. Late answers and merge handoffs are new turns.
             if self.workflow_stage == "running" and flow_handoff is not None:
                 self._check_input_mode()
-            elif self.workflow_stage or isinstance(text, Resume) or queue_id:
+            else:
                 self.check_input()
             # A flow owns the queue: a follow-up must not start under the previous stage's mode.
             if self.workflow_stage or isinstance(text, Resume):
@@ -1021,7 +1032,8 @@ class Controller:
                 branch_problem = str(exc)
         self.busy = False
         if move:
-            move_problem = move.finish(self, completed and not self.stopping and not self.waiting)
+            can_switch = completed and not self.stopping and not self.waiting and not self.wait_message
+            move_problem = move.finish(self, can_switch)
             branch_problem = branch_problem or move_problem
         self.stopping = False
         self.return_waiting()
@@ -1341,7 +1353,7 @@ class Controller:
         """Caller holds folder_lock and lock, including when completing a turn."""
         self._check_open()
         self.idle()
-        if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+        if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred or self.wait_message:
             raise ControlError("Wait for this conversation and its shell commands to finish first.")
         if self._last_snap is not None and not self._last_snap.is_set():
             raise ControlError("Wait for the file checkpoint to finish first.")

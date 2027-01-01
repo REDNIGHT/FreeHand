@@ -4351,6 +4351,7 @@ function applyInputMode(state) {
   drawInputMode();
   drawSendButton();
   if (changed) {
+    window.freehandTaskPanel?.syncInput();
     window.freehandSuggestions?.sync();
     document.querySelector(".wake-panel")?.dispatchEvent(new Event("input-mode"));
   }

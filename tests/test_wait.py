@@ -1,9 +1,12 @@
 """Conditional follow-ups use the normal message API, without taking a model turn while waiting."""
 import base64
+from contextlib import closing
 import json
 import threading
 
-from fakes import FakeResponses, say
+import pytest
+
+from fakes import FakeResponses, call, say
 from freehand import server
 from freehand.commands import wait
 from repl_driver import wait_until
@@ -104,3 +107,35 @@ def test_wait_validation_deleted_target_withdrawal_and_override(tmp_path, isolat
     finally:
         client.close()
         model.close()
+
+
+@pytest.mark.parametrize('withdraw', [False, True])
+def test_wait_template_runs_only_in_its_original_checkout(tmp_path, monkeypatch, withdraw):
+    from test_gitflow import linked, switch
+
+    monkeypatch.setattr(wait, 'CHECK_SECONDS', 0.05)
+    script = [[call('bash', 1, command='pwd', description='Check folder')], [say('done')]]
+    with closing(FakeResponses(script)) as model, closing(_client(tmp_path, model.url)) as client:
+        main, other, sid = linked(client)
+        for root, marker in [(main, 'MAIN-TEMPLATE'), (other, 'OTHER-TEMPLATE')]:
+            commands = root / '.freehand' / 'commands'
+            commands.mkdir(parents=True)
+            (commands / 'where.md').write_text(marker + ' $ARGUMENTS')
+        c = client.hub.controller(sid)
+        target = client.hub.create(main)
+        target.busy = True
+        at = f'/api/sessions/{sid}'
+        message = with_references('/wait /where check ', target)
+        assert client.request(at + '/message', message)[1]['result'] == 'queued'
+        assert switch(client, sid, main, other)[0] == 409
+        assert c.cwd == main and c.wait_message and not model.requests
+        if withdraw:
+            assert client.request(at + '/unqueue', {'queue_id': c.wait_message.entry['id']})[0] == 200
+            assert switch(client, sid, main, other)[0] == 200
+            assert client.request(at + '/message', message)[1]['result'] == 'queued'
+        target.busy = False
+        wait_until(lambda: not c.wait_message and not c.busy, what='waiting command')
+        assert len(model.requests) == 2
+        assert ('OTHER-TEMPLATE' if withdraw else 'MAIN-TEMPLATE') in str(model.requests[0]['input'])
+        output, = [i['output'] for i in model.requests[1]['input'] if i['type'] == 'function_call_output']
+        assert str(other if withdraw else main) in output
