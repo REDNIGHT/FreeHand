@@ -369,7 +369,8 @@
       location.title = `${tr("Checkout")} · ${baseName(cwd)}\n${joinPath(cwd, ".tasks/")}`;
       const storage = row(el("span", "", tr("Task data")), location,
         button("folderOpen", tr("Open"), () => request("open")));
-      const folder = field(tr("Sources"), directories.join(";"));
+      const folderLabel = tr("Task folders");
+      const folder = field(folderLabel, directories.join(";"));
       folder.placeholder = tr("Relative paths separated by ;");
       const discover = button("skill", tr("Organize with AI"), () => send(), "tp-send ink");
       const sync = () => {
@@ -407,8 +408,9 @@
         if (e.key === "Enter" && !e.isComposing) await bind(folder.value);
       });
       const top = el("div", "tp-folders");
-      top.append(storage, row(el("span", "", tr("Sources")), folder, choose));
-      body.replaceChildren(top, row(discover, button("refresh", tr("Refresh"), refresh, "tp-refresh")));
+      const reload = button("refresh", tr("Refresh"), refresh, "tp-refresh");
+      top.append(storage, row(el("span", "", folderLabel), folder, choose, discover, reload));
+      body.replaceChildren(top);
       sync();
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();

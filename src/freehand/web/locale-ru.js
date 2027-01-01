@@ -2409,7 +2409,7 @@ export default {
   "Skip if the conversation is busy": "Пропустить, если беседа занята",
   "Skip once, then pause.": "Однократно пропустите, потом сделаете паузу.",
   "Sort": "Сортировка",
-  "Sources": "Источники",
+  "Task folders": "Папки задач",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Сначала начните разговор, а потом включите ботовый режим.",
   "Start a conversation to schedule a wake.": "Начните разговор, чтобы запланировать сообщение.",

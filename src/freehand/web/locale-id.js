@@ -2416,7 +2416,7 @@ export default {
   "Skip if the conversation is busy": "Lewati jika percakapan sibuk",
   "Skip once, then pause.": "Lolos sekali, lalu berhenti sejenak.",
   "Sort": "Urutkan",
-  "Sources": "Sumber",
+  "Task folders": "Folder tugas",
   "Start a conversation first, then turn on Bot mode for it here.":
     "Mulai percakapan dulu, lalu hidupkan mode Bot untuk itu di sini.",
   "Start a conversation to schedule a wake.": "Mulai percakapan untuk menjadwalkan pesan yang dijadwalkan.",
