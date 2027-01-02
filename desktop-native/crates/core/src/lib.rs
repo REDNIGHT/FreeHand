@@ -50,6 +50,7 @@ pub mod task_turn;
 pub mod task_values;
 pub mod tasks;
 pub mod workflow;
+pub mod workflow_checkout;
 pub mod terminal;
 pub mod scheduler;
 pub mod server_compat;

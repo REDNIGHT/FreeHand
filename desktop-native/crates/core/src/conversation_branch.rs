@@ -1,9 +1,11 @@
 //! Conversation branch assignment from `conversation_branch.py`: the per-conversation
 //! `worktree.json` record, branch/flow checks before sending, and checkout preview labels.
 
+use crate::auto_commit;
 use crate::conversation_tree;
 use crate::git_executable;
 use crate::task_store::atomic_write_json;
+use crate::workflow::FLOW_CHECKOUT;
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::ErrorKind;
@@ -415,6 +417,210 @@ pub fn preview(folder: &Path, cwd: &Path) -> Result<Option<Value>, String> {
     Ok(Some(Value::Object(labels)))
 }
 
+/// Controller facts read by `conversation_branch.describe` for one checkout summary.
+pub struct DescribeContext<'a> {
+    pub session_dir: &'a Path,
+    pub cwd: &'a Path,
+    pub live_cwd: &'a Path,
+    pub closed: bool,
+    pub workflow_stage: Option<&'a str>,
+    pub flow_handoff: Option<&'a Value>,
+    pub flow_auto_commit: bool,
+    pub read_only: bool,
+}
+
+fn python_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0 && !value.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
+fn set_branch_error(data: &mut Value, message: &str) {
+    if let Some(object) = data.as_object_mut() {
+        object.insert("branch_error".to_string(), json!(message));
+    }
+}
+
+/// `conversation_branch.describe`: attach the assigned branch, enforce flow bindings and apply the
+/// shared AI commit/worktree permissions. The caller must hold the controller lock around the
+/// missing-assignment reload and save performed here.
+pub fn describe(data: &Value, context: Option<&DescribeContext<'_>>) -> Value {
+    let mut result = data.clone();
+    let Some(context) = context else {
+        return result;
+    };
+    if !result.get("branch").is_some_and(Value::is_string) || python_truthy(result.get("error")) {
+        return result;
+    }
+    let saved = match read(context.session_dir, Some(context.cwd)) {
+        Ok(saved) => saved,
+        Err(error) => {
+            set_branch_error(&mut result, &error);
+            return result;
+        }
+    };
+    let mut name = saved.get("branch").and_then(Value::as_str).map(str::to_string);
+    if name.is_none() {
+        let session_file = read_json_object(&context.session_dir.join("session.json"));
+        let cwd_text = context.cwd.to_string_lossy();
+        let session_cwd = session_file.get("cwd").and_then(Value::as_str);
+        if context.closed || context.live_cwd != context.cwd || session_cwd != Some(cwd_text.as_ref()) {
+            return result;
+        }
+        let assigned_branch = match assigned(context.session_dir, context.cwd) {
+            Ok(assigned) => assigned,
+            Err(error) => {
+                set_branch_error(&mut result, &error);
+                return result;
+            }
+        };
+        if let Some(assigned) = assigned_branch {
+            name = Some(assigned);
+        } else {
+            let fallback = result.get("branch").and_then(Value::as_str).unwrap_or("").to_string();
+            if let Err(error) = save(context.session_dir, context.cwd, &fallback, None, None) {
+                set_branch_error(&mut result, &error);
+                return result;
+            }
+            name = Some(fallback);
+        }
+    }
+    let name = name.unwrap_or_default();
+    if let Some(object) = result.as_object_mut() {
+        object.insert("assigned_branch".to_string(), json!(name));
+    }
+    let stage = context.workflow_stage.filter(|stage| !stage.is_empty());
+    if stage.is_some() {
+        let home = context.session_dir.parent().unwrap_or_else(|| Path::new(""));
+        let session_id = context
+            .session_dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let flow_check = conversation_tree::task_flow(home, &session_id)
+            .and_then(|flow| check_flow(&flow, context.cwd, Some(name.as_str())));
+        if let Err(error) = flow_check {
+            set_branch_error(&mut result, &error);
+            return result;
+        }
+    }
+    let source = auto_commit::commit_source(&result);
+    let live_cwd = context.live_cwd.to_string_lossy();
+    let permissions = auto_commit::checkout_permissions(
+        &saved,
+        &source,
+        &live_cwd,
+        stage,
+        context.flow_handoff,
+        context.flow_auto_commit,
+        context.read_only,
+    );
+    if let Some(object) = result.as_object_mut() {
+        object.insert("aiCommit".to_string(), Value::Bool(permissions.ai_commit));
+        if python_truthy(object.get("root")) {
+            object.insert("aiWorktree".to_string(), Value::Bool(permissions.ai_worktree));
+        }
+    }
+    result
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeError {
+    pub message: String,
+    pub status: u16,
+}
+
+impl ChangeError {
+    fn control(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: 409,
+        }
+    }
+
+    fn conflict(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: 409,
+        }
+    }
+}
+
+/// Controller/request fields used by `conversation_branch.change`.
+pub struct ChangeContext<'a> {
+    pub session_dir: &'a Path,
+    pub cwd: &'a Path,
+    pub live_cwd: &'a Path,
+    pub closed: bool,
+    pub busy: bool,
+    pub workflow_stage: bool,
+    pub action: Option<&'a str>,
+    pub expected_cwd: Option<&'a Value>,
+    pub assigned_branch: Option<&'a Value>,
+    pub branch: Option<&'a Value>,
+}
+
+/// `conversation_branch.change`: adopt the live branch or run the workbench `git` action, then save
+/// the resulting branch. The caller is responsible for the folder/controller locks and `post_git`
+/// receives the original request through its own closure.
+pub fn change(
+    context: &ChangeContext<'_>,
+    post_git: &mut dyn FnMut() -> Result<Value, ChangeError>,
+    current_branch: &mut dyn FnMut(&Path) -> Result<Option<String>, ChangeError>,
+) -> Result<Value, ChangeError> {
+    if context.closed {
+        return Err(ChangeError::control(
+            "This conversation is closed. Refresh the conversation list.",
+        ));
+    }
+    if context.workflow_stage {
+        return Err(ChangeError::conflict(FLOW_CHECKOUT));
+    }
+    if context.busy {
+        return Err(ChangeError::control("This waits until the model is done."));
+    }
+    let cwd_text = context.cwd.to_string_lossy();
+    let session_file = read_json_object(&context.session_dir.join("session.json"));
+    if context.live_cwd != context.cwd
+        || session_file.get("cwd").and_then(Value::as_str) != Some(cwd_text.as_ref())
+    {
+        return Err(ChangeError::conflict("The working folder changed. Reopen this conversation."));
+    }
+    let previous = assigned(context.session_dir, context.cwd).map_err(ChangeError::control)?;
+    let adopt = context.action == Some("use-current-branch");
+    let result = if adopt {
+        let assigned_matches = match (context.assigned_branch, previous.as_deref()) {
+            (None, None) | (Some(Value::Null), None) => true,
+            (Some(Value::String(data)), Some(previous)) => data == previous,
+            _ => false,
+        };
+        let expected_matches = context.expected_cwd.and_then(Value::as_str) == Some(cwd_text.as_ref());
+        if !expected_matches || !assigned_matches {
+            return Err(ChangeError::conflict(
+                "The conversation changed. Refresh first. 对话已变化，请刷新。",
+            ));
+        }
+        json!({"ok": true})
+    } else {
+        post_git()?
+    };
+    let branch = current_branch(context.cwd)?;
+    let branch_matches = branch.as_deref().is_some_and(|branch| {
+        !branch.is_empty() && context.branch.and_then(Value::as_str) == Some(branch)
+    });
+    if branch.is_none() || (adopt && !branch_matches) {
+        return Err(ChangeError::conflict("The branch changed. Refresh first."));
+    }
+    save(context.session_dir, context.cwd, branch.as_deref().unwrap_or(""), None, None)
+        .map_err(ChangeError::control)?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -717,5 +923,189 @@ mod tests {
             check_send(&missing, &mut matching).unwrap_err(),
             "Cannot find the parent flow. 找不到所属流，请刷新工作流。"
         );
+    }
+
+    #[test]
+    fn describe_assigns_missing_branch_and_applies_permissions_or_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("session");
+        let cwd = dir.path().join("work");
+        fs::create_dir_all(&session).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+        let cwd_text = cwd.to_string_lossy().into_owned();
+        fs::write(session.join("session.json"), json!({"cwd": cwd_text}).to_string()).unwrap();
+        let context = DescribeContext {
+            session_dir: &session,
+            cwd: &cwd,
+            live_cwd: &cwd,
+            closed: false,
+            workflow_stage: None,
+            flow_handoff: None,
+            flow_auto_commit: false,
+            read_only: false,
+        };
+        let data = json!({"branch": "main", "root": cwd_text});
+        let described = describe(&data, Some(&context));
+        assert_eq!(described["assigned_branch"], "main");
+        assert_eq!(described["aiCommit"], false);
+        assert_eq!(described["aiWorktree"], false);
+        assert_eq!(assigned(&session, &cwd).unwrap().as_deref(), Some("main"));
+
+        let source = json!(["root", "main", ""]);
+        write_record(
+            &session,
+            &json!({
+                "cwd": cwd_text,
+                "branch": "main",
+                "aiCommit": source,
+                "aiWorktree": source
+            }),
+        );
+        let described = describe(&json!({"branch": "main", "root": "root"}), Some(&context));
+        assert_eq!(described["assigned_branch"], "main");
+        assert_eq!(described["aiCommit"], true);
+        assert_eq!(described["aiWorktree"], true);
+        let no_root = describe(&json!({"branch": "main"}), Some(&context));
+        assert_eq!(no_root["aiCommit"], false);
+        assert!(no_root.get("aiWorktree").is_none());
+
+        let closed_dir = dir.path().join("closed-session");
+        fs::create_dir_all(&closed_dir).unwrap();
+        let closed_context = DescribeContext { session_dir: &closed_dir, ..context };
+        let closed = describe(&json!({"branch": "main"}), Some(&closed_context));
+        assert!(closed.get("assigned_branch").is_none());
+        assert!(!closed_dir.join(FILE).exists());
+
+        let with_error = describe(&json!({"branch": "main", "error": "boom"}), Some(&context));
+        assert_eq!(with_error, json!({"branch": "main", "error": "boom"}));
+        let invalid_type = json!({"branch": 3});
+        assert_eq!(describe(&invalid_type, Some(&context)), invalid_type);
+        fs::write(session.join(FILE), "{").unwrap();
+        let broken = describe(&json!({"branch": "main"}), Some(&context));
+        assert_eq!(broken["branch_error"], INVALID_ASSIGNMENT);
+        assert!(broken.get("assigned_branch").is_none());
+        let missing_controller = json!({"branch": "main"});
+        assert_eq!(describe(&missing_controller, None), missing_controller);
+
+        let home = dir.path().join("home");
+        let flow_session = home.join("sid");
+        fs::create_dir_all(&flow_session).unwrap();
+        fs::write(flow_session.join("session.json"), json!({"cwd": cwd_text}).to_string()).unwrap();
+        write_record(&flow_session, &json!({"cwd": cwd_text, "branch": "main"}));
+        let layout = json!({
+            "revision": 1,
+            "projects": ["/proj"],
+            "children": {"": ["empty-f1"], "empty-f1": ["sid"]},
+            "promoted": {},
+            "empty_nodes": {
+                "empty-f1": {
+                    "project": "/proj",
+                    "title": "",
+                    "flow": {"worktree": cwd_text, "branch": "topic", "vcs": "git", "order": ["sid"]}
+                }
+            }
+        });
+        fs::write(home.join("conversation-tree.json"), layout.to_string()).unwrap();
+        let flow_context = DescribeContext {
+            session_dir: &flow_session,
+            workflow_stage: Some("running"),
+            ..context
+        };
+        let blocked = describe(&json!({"branch": "main"}), Some(&flow_context));
+        assert_eq!(
+            blocked["branch_error"],
+            "Branch mismatch. 分支不一致：流 topic，对话 main。请恢复流绑定的分支。"
+        );
+        assert_eq!(blocked["assigned_branch"], "main");
+        assert!(blocked.get("aiCommit").is_none());
+    }
+
+    #[test]
+    fn change_validates_context_adopts_and_saves_the_live_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("session");
+        let cwd = dir.path().join("work");
+        fs::create_dir_all(&session).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+        let cwd_text = cwd.to_string_lossy().into_owned();
+        fs::write(session.join("session.json"), json!({"cwd": cwd_text}).to_string()).unwrap();
+        save(&session, &cwd, "main", None, None).unwrap();
+        let cwd_value = json!(cwd_text);
+        let main_value = json!("main");
+        let other_value = json!("other");
+        let context = ChangeContext {
+            session_dir: &session,
+            cwd: &cwd,
+            live_cwd: &cwd,
+            closed: false,
+            busy: false,
+            workflow_stage: false,
+            action: Some("use-current-branch"),
+            expected_cwd: Some(&cwd_value),
+            assigned_branch: Some(&main_value),
+            branch: Some(&main_value),
+        };
+        let mut post_unused = || -> Result<Value, ChangeError> {
+            Err(ChangeError::control("post must not run"))
+        };
+        let mut current = |_path: &Path| Ok(Some("main".to_string()));
+        assert_eq!(change(&context, &mut post_unused, &mut current).unwrap(), json!({"ok": true}));
+
+        let stale_expected = json!("/elsewhere");
+        let stale_context = ChangeContext { expected_cwd: Some(&stale_expected), ..context };
+        let error = change(&stale_context, &mut post_unused, &mut current).unwrap_err();
+        assert_eq!(
+            (error.message.as_str(), error.status),
+            ("The conversation changed. Refresh first. 对话已变化，请刷新。", 409)
+        );
+        let stale_assigned = ChangeContext { assigned_branch: Some(&other_value), ..context };
+        assert_eq!(
+            change(&stale_assigned, &mut post_unused, &mut current).unwrap_err().message,
+            "The conversation changed. Refresh first. 对话已变化，请刷新。"
+        );
+        let mut other_current = |_path: &Path| Ok(Some("other".to_string()));
+        let stale_branch = change(&context, &mut post_unused, &mut other_current).unwrap_err();
+        assert_eq!((stale_branch.message.as_str(), stale_branch.status), ("The branch changed. Refresh first.", 409));
+        let mut missing_branch = |_path: &Path| Ok(None);
+        assert_eq!(
+            change(&context, &mut post_unused, &mut missing_branch).unwrap_err().message,
+            "The branch changed. Refresh first."
+        );
+
+        let closed = ChangeContext { closed: true, ..context };
+        assert_eq!(
+            change(&closed, &mut post_unused, &mut current).unwrap_err().message,
+            "This conversation is closed. Refresh the conversation list."
+        );
+        let workflow = ChangeContext { workflow_stage: true, ..context };
+        assert_eq!(
+            (change(&workflow, &mut post_unused, &mut current).unwrap_err().message.as_str(), 409),
+            (FLOW_CHECKOUT, 409)
+        );
+        let busy = ChangeContext { busy: true, ..context };
+        assert_eq!(
+            change(&busy, &mut post_unused, &mut current).unwrap_err().message,
+            "This waits until the model is done."
+        );
+
+        let branch_context = ChangeContext {
+            action: Some("branch"),
+            expected_cwd: None,
+            assigned_branch: None,
+            branch: Some(&main_value),
+            ..context
+        };
+        let calls = std::cell::Cell::new(0);
+        let mut post = || -> Result<Value, ChangeError> {
+            calls.set(calls.get() + 1);
+            Ok(json!({"changed": true}))
+        };
+        let mut topic = |_path: &Path| Ok(Some("topic".to_string()));
+        assert_eq!(
+            change(&branch_context, &mut post, &mut topic).unwrap(),
+            json!({"changed": true})
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(assigned(&session, &cwd).unwrap().as_deref(), Some("topic"));
     }
 }

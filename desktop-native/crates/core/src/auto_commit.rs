@@ -28,8 +28,8 @@ pub const AUTO_COMMIT_STALE: &str = "The working folder or branch changed. Reope
 
 /// `conversation_branch.commit_source`: `[root, branch, bookmark or ""]`.
 pub fn commit_source(state: &Value) -> Value {
-    let root = state.get("root").cloned().unwrap_or(Value::String(String::new()));
-    let branch = state.get("branch").cloned().unwrap_or(Value::String(String::new()));
+    let root = state.get("root").cloned().unwrap_or(Value::Null);
+    let branch = state.get("branch").cloned().unwrap_or(Value::Null);
     let bookmark = state
         .get("bookmark")
         .and_then(Value::as_str)
@@ -380,6 +380,7 @@ mod tests {
         let saved = json!({"cwd": "/w", "branch": "main", "merge": {}});
         let source = commit_source(&json!({"root": "/w", "branch": "main"}));
         assert_eq!(source, json!(["/w", "main", ""]));
+        assert_eq!(commit_source(&json!({})), json!([null, null, ""]));
         let data = json!({"aiCommit": true, "expected_cwd": "/w", "root": "/w", "branch": "main"});
         let update = ai_commit_update(&data, &saved, &source, "/w", "/w", "/w").unwrap();
         assert!(update.enabled);

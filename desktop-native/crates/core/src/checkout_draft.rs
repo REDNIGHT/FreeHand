@@ -12,6 +12,11 @@ use crate::merge::{MergeRef, duplicate_hg_bookmarks, hg_target_label, hg_target_
 
 /// Directory/worktree chooser glyph (`icon("worktree")`, formerly `folder`).
 pub const DIRECTORY_ICON: &str = "worktree";
+
+/// Staleness errors shared by checkout draft validation and workflow restore (`checkout_draft.py`).
+pub const STALE: &str = "Checkout changed. Refresh and choose again. 工作位置已变化，请刷新后重选。";
+pub const REPLACED: &str = "Worktree folder or metadata replaced. 工作树目录或元数据已被替换。";
+pub const BRANCH_CHANGED: &str = "Source branch changed. Select the worktree again. 来源分支已切换，请重新选择工作树。";
 use crate::util::short;
 
 /// Default field values shown by `draw` before any user edit overrides them.

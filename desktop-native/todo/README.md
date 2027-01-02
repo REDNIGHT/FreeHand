@@ -712,6 +712,27 @@
 说明：本批新增能力尚未接入现有 `server_compat`/`workflow` 调用点；`conversation_branch.describe`/
 `change` 与 `workflow_checkout.py` 的 `check_target`/`restore_files`/`rebind_restored` 仍未移植。
 
+## 2027-01-02 18:27 定时任务批次复刻记录（工作树恢复守卫、分支描述/切换与文档前置校验）
+
+- [x] **J1** 对齐 `workflow_checkout.py`：新增 `workflow_checkout.rs`，复刻 `restore_files`（按 JSON
+  比较后原子还原或删除新建文件）、`same_repository`（隔离 `GIT_*` 的 `rev-parse --show-toplevel
+  --git-common-dir`）、`check_target`（真实路径/目录、信任根与目标、Git 共享仓库守卫，保留 403/409
+  状态与文案）以及 `rebind_restored`（工作树/分支/Hg 主根校验后更新 `worktree.json` 与 `workdir`、
+  保存流绑定并返回 undo 映射），外部依赖通过 `RebindEnv` 闭包注入；`checkout_draft.rs` 补齐
+  `STALE`/`REPLACED`/`BRANCH_CHANGED` 错误常量。
+- [x] **J2** 补齐 `conversation_branch.py` 的 `describe`/`change`：`describe` 返回无效记录与错误、
+  为缺分配记录选择分支并保存、校验 `workflow_stage` 流绑定、附加 `aiCommit`/`aiWorktree` 权限；
+  `change` 校验打开/空闲/工作目录/分配分支，支持 `use-current-branch` 与 `post_git` 回调、检查
+  当前分支并保存，控制类错误统一按 HTTP 409 映射。另修正 `auto_commit::commit_source` 缺省
+  `root`/`branch` 返回 `null` 而非空字符串。
+- [x] **J3** 对齐 `commands/flow_doc.py::operate` 前置守卫：`flow_doc::check_document_guards` 先调
+  `workflow_checkout::check_target`（保留 400/403/409），再以显式流调用
+  `conversation_branch::check_send`（流绑定/工作树/分支错误统一 409），保证 target 失败时不读取
+  当前分支。
+
+说明：`workflow_checkout` 的信任、Hg 主根、当前分支与 `bind_workdir` 依赖仍由调用方注入；`server.py`
+/ `workflow.py` 路由层实际接线与 GPUI 显示层留待后续批次。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

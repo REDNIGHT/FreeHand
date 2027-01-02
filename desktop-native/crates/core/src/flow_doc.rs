@@ -2,12 +2,14 @@
 //! Markdown files inside the flow's configured task source folders, never rules or task data.
 //! Filesystem probing stays with the caller; this module models the pure path/content decisions.
 
+use crate::conversation_branch;
 use crate::project::{RULE_FIXED, valid_rule_name};
 use crate::task_casefold::casefold;
 use crate::task_execution::lock_task_panel;
 use crate::task_folders::{TASK_LOCATION_INVALID, resolve_source_directory};
 use crate::task_settings::read_location_sources;
 use crate::task_values::digest;
+use crate::workflow_checkout;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -497,6 +499,36 @@ pub fn save_document(
         replace_existing_file(path, raw)?;
     }
     Ok(json!({"version": digest(&Value::String(normalized))}))
+}
+
+/// `flow_doc.operate` checkout and send preconditions: verify the project/root checkout target
+/// and that the controller still sits on its flow-bound worktree and branch before document IO.
+pub fn check_document_guards(
+    project: &Path,
+    root: &Path,
+    flow: &Value,
+    send: &conversation_branch::SendCheck<'_>,
+    trust: &mut dyn FnMut(&Path) -> Option<bool>,
+    same_repository: &mut dyn FnMut(&Path, &Path) -> bool,
+    current_branch: &mut dyn FnMut(&Path) -> Result<Option<String>, String>,
+) -> Result<(), FlowDocIoError> {
+    let vcs = flow
+        .get("vcs")
+        .and_then(Value::as_str)
+        .ok_or_else(|| FlowDocIoError::new("Invalid flow vcs.", 400))?;
+    workflow_checkout::check_target(project, root, vcs, trust, same_repository)
+        .map_err(|error| FlowDocIoError::new(error.message, error.status))?;
+    let bound = conversation_branch::SendCheck {
+        worktree_dir: send.worktree_dir,
+        session_id: send.session_id,
+        home: send.home,
+        cwd: send.cwd,
+        session_cwd: send.session_cwd,
+        workflow_stage: send.workflow_stage,
+        flow: Some(flow),
+    };
+    conversation_branch::check_send(&bound, current_branch)
+        .map_err(|message| FlowDocIoError::new(message, 409))
 }
 
 /// Filesystem-backed `flow_doc.operate` after the checkout and send guards: lock task-panel
@@ -1020,5 +1052,83 @@ mod tests {
             (missing_document.message.as_str(), missing_document.status),
             (FLOW_DOC_MISSING_DOCUMENT, 400)
         );
+    }
+
+    #[test]
+    fn document_guards_check_target_before_send_and_map_statuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let session = dir.path().join("session");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&session).unwrap();
+        let root_text = root.to_string_lossy().into_owned();
+        fs::write(
+            session.join("worktree.json"),
+            json!({"cwd": root_text, "branch": "main"}).to_string(),
+        )
+        .unwrap();
+        fs::write(session.join("session.json"), json!({"cwd": root_text}).to_string()).unwrap();
+        let flow = json!({"worktree": root_text, "branch": "main", "vcs": "git"});
+        let send = conversation_branch::SendCheck {
+            worktree_dir: &session,
+            session_id: "session",
+            home: dir.path(),
+            cwd: &root,
+            session_cwd: &root,
+            workflow_stage: false,
+            flow: None,
+        };
+        let mut trust = |_path: &Path| Some(true);
+        let mut same = |_a: &Path, _b: &Path| true;
+        let mut current = |_path: &Path| Ok(Some("main".to_string()));
+        assert_eq!(
+            check_document_guards(&root, &root, &flow, &send, &mut trust, &mut same, &mut current),
+            Ok(())
+        );
+
+        let checked = std::cell::Cell::new(false);
+        let mut untrusted = |path: &Path| Some(path != root);
+        let mut current_never = |_path: &Path| {
+            checked.set(true);
+            Ok(Some("main".to_string()))
+        };
+        let error = check_document_guards(
+            &root,
+            &root,
+            &flow,
+            &send,
+            &mut untrusted,
+            &mut same,
+            &mut current_never,
+        )
+        .unwrap_err();
+        assert_eq!((error.message.as_str(), error.status), (workflow_checkout::TRUST_FIRST, 403));
+        assert!(!checked.get());
+
+        let wrong_flow = json!({"worktree": root_text, "branch": "topic", "vcs": "git"});
+        let error = check_document_guards(
+            &root,
+            &root,
+            &wrong_flow,
+            &send,
+            &mut trust,
+            &mut same,
+            &mut current,
+        )
+        .unwrap_err();
+        assert_eq!(error.status, 409);
+        assert!(error.message.contains("Branch mismatch"));
+        let missing_vcs = json!({"worktree": root_text, "branch": "main"});
+        let error = check_document_guards(
+            &root,
+            &root,
+            &missing_vcs,
+            &send,
+            &mut trust,
+            &mut same,
+            &mut current,
+        )
+        .unwrap_err();
+        assert_eq!((error.message.as_str(), error.status), ("Invalid flow vcs.", 400));
     }
 }
