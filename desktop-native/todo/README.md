@@ -733,6 +733,23 @@
 说明：`workflow_checkout` 的信任、Hg 主根、当前分支与 `bind_workdir` 依赖仍由调用方注入；`server.py`
 / `workflow.py` 路由层实际接线与 GPUI 显示层留待后续批次。
 
+## 2027-01-02 19:27 定时任务批次复刻记录（对话树布局编辑、附件引用格式与引用插入）
+
+- [x] **K1** 对齐 `conversation_tree.py` 的 `Tree` 与 `parent_metadata`：新增纯内存森林模型
+  `Tree::new`/`visible`/`walk`/`edit_empty`/`move_project`/`move_node`/`remove_missing`/
+  `saved_layout`，复刻首次可见边、归档父节点提升（`promoted` 重组）、空节点创建/重命名/删除、
+  普通父子流内拒绝、项目重排、可见祖先定位与本项目子树/流节点移动守卫，以及 `parent_metadata`
+  的保存树读取与流内普通父拒绝；磁盘目录裁剪与 session 扫描由调用方注入。
+- [x] **K2** 新增 `attachments.rs` 对齐 `attachments.py` 的纯文本侧：`conversation_references`
+  （Python 默认 JSON 空格、保留非 ASCII、转义尖括号）、`reference_titles`、`message_title`、
+  `image_budget`（`OUTPUT_MAX`/`OUTPUT_MIN` 与仅接受正整数上限）及 `unique_ids`。
+- [x] **K3** 补齐 `conversation_tree.references`/`insert_references`：`references_with` 与
+  `insert_references_with` 通过注入的成员查询校验 interactive/id/项目归属，按首次出现去重并
+  以 Unicode 字符偏移插入引用块，保持无效引用与偏移错误文案。
+
+说明：`conversation_tree.layout` 的共享锁、损坏布局备份与 `session.info`/目录扫描接线，以及
+附件图片重编码（Pillow 路径）仍留待后续批次。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

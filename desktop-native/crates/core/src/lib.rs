@@ -6,6 +6,7 @@
 
 pub mod agent_transcript;
 pub mod api;
+pub mod attachments;
 pub mod auto_commit;
 pub mod checkout;
 pub mod checkout_activity;

@@ -4,7 +4,7 @@
 
 use crate::task_store::atomic_write_json;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -376,6 +376,703 @@ pub fn update_flow(
     Ok((flow_value, children))
 }
 
+pub const INVALID_TREE: &str = "Invalid conversation tree.";
+pub const FLOW_ORDINARY_PARENT: &str =
+    "Use the workflow panel or flow create from a pinned conversation. 流内不能添加普通对话或空节点。";
+pub const CHOOSE_EMPTY_NODE: &str = "Choose an empty node in this project.";
+pub const CHOOSE_PROJECT: &str = "Choose a project.";
+pub const DELETE_IN_FLOW: &str =
+    "Cannot promote children into a flow. 删除会将普通子节点提升到流内，不能删除。";
+pub const EMPTY_NAME_REQUIRED: &str = "Supply a new name.";
+pub const INVALID_NODE_ACTION: &str = "Invalid node action.";
+pub const MOVE_PROJECT_ERROR: &str = "Choose another project to reorder.";
+pub const INVALID_DROP: &str = "Invalid drop position.";
+pub const CHOOSE_DESTINATION: &str = "Choose a destination.";
+pub const CHOOSE_VISIBLE: &str = "Choose a visible conversation in this project.";
+pub const MOVE_FLOW_ITEM: &str =
+    "Cannot move flow items in the tree. 对话树中不能拖动流节点和子对话。";
+pub const MOVE_SUBTREE_ERROR: &str = "Cannot move a conversation into its own subtree.";
+
+fn python_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0 && !value.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+fn string_map(value: Option<&Value>) -> BTreeMap<String, String> {
+    value
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, item)| item.as_str().map(|text| (key.clone(), text.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn children_map(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
+    value
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .map(|(key, items)| (key.clone(), string_list(Some(items))))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parents_of(children: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, String> {
+    let mut parents = BTreeMap::new();
+    for (parent, ids) in children {
+        for sid in ids {
+            parents.insert(sid.clone(), parent.clone());
+        }
+    }
+    parents
+}
+
+fn in_flow(sid: &str, parents: &BTreeMap<String, String>, empty_nodes: &serde_json::Map<String, Value>) -> bool {
+    let mut current = sid.to_string();
+    while !current.is_empty() {
+        if empty_nodes
+            .get(&current)
+            .and_then(Value::as_object)
+            .is_some_and(|node| node.contains_key("flow"))
+        {
+            return true;
+        }
+        current = parents.get(&current).cloned().unwrap_or_default();
+    }
+    false
+}
+
+fn require_ordinary_parent(
+    parent: &str,
+    parents: &BTreeMap<String, String>,
+    empty_nodes: &serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    if in_flow(parent, parents, empty_nodes) {
+        Err(FLOW_ORDINARY_PARENT.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn new_empty_id() -> String {
+    use sha2::{Digest, Sha256};
+    use std::fs::File;
+    use std::io::Read;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let mut bytes = [0u8; 16];
+    if File::open("/dev/urandom")
+        .ok()
+        .and_then(|mut file| file.read_exact(&mut bytes).ok())
+        .is_none()
+    {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut hasher = Sha256::new();
+        hasher.update(std::process::id().to_le_bytes());
+        hasher.update(nanos.to_le_bytes());
+        hasher.update(sequence.to_le_bytes());
+        bytes.copy_from_slice(&hasher.finalize()[..16]);
+    }
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("empty-{hex}")
+}
+
+/// `conversation_tree.Tree`: an ordered forest built from session metadata and the saved layout.
+/// Only the first sighting seeds an edge; archived parents promote their children in place.
+#[derive(Debug, Clone)]
+pub struct Tree {
+    pub nodes: BTreeMap<String, Value>,
+    pub created_id: Option<String>,
+    pub empty_nodes: serde_json::Map<String, Value>,
+    pub projects: Vec<String>,
+    pub children: BTreeMap<String, Vec<String>>,
+    pub promoted: BTreeMap<String, String>,
+    pub revision: u64,
+    pub parents: BTreeMap<String, String>,
+    pub dirty: bool,
+}
+
+/// One row yielded by `Tree::walk`: `(session info, effective parent, depth)`.
+pub type TreeRow = (Value, String, usize);
+
+impl Tree {
+    /// Build the in-memory tree. `found` are session infos in scan order; disk pruning of missing
+    /// parents (`_prune`) is left to the caller via `remove_missing` once it knows which folders exist.
+    pub fn new(found: &[Value], projects: &[String], saved: &Value) -> Result<Self, String> {
+        let mut nodes = BTreeMap::new();
+        let mut node_order = Vec::new();
+        for session in found {
+            if !python_truthy(session.get("interactive")) {
+                continue;
+            }
+            let Some(sid) = session.get("id").and_then(Value::as_str) else {
+                return Err(TREE_READ_ERROR.to_string());
+            };
+            if !nodes.contains_key(sid) {
+                node_order.push(sid.to_string());
+            }
+            nodes.insert(sid.to_string(), session.clone());
+        }
+        let mut empty_nodes = saved
+            .get("empty_nodes")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (sid, node) in empty_nodes.iter_mut() {
+            let object = node.as_object().ok_or_else(|| TREE_READ_ERROR.to_string())?;
+            let project = object
+                .get("project")
+                .and_then(Value::as_str)
+                .ok_or_else(|| TREE_READ_ERROR.to_string())?;
+            let title = object
+                .get("title")
+                .and_then(Value::as_str)
+                .ok_or_else(|| TREE_READ_ERROR.to_string())?;
+            if !nodes.contains_key(sid) {
+                node_order.push(sid.clone());
+            }
+            nodes.insert(sid.clone(), json!({"id": sid, "project": project, "title": title}));
+        }
+        let saved_projects = string_list(saved.get("projects"));
+        let children = children_map(saved.get("children"));
+        let promoted = string_map(saved.get("promoted"));
+        let revision = saved.get("revision").and_then(Value::as_u64).unwrap_or(0);
+        let mut tree = Self {
+            nodes,
+            created_id: None,
+            empty_nodes,
+            projects: saved_projects,
+            children,
+            promoted,
+            revision,
+            parents: BTreeMap::new(),
+            dirty: false,
+        };
+        if !tree.promoted.is_empty() {
+            tree.children = tree.regroup(false);
+        }
+        tree.parents = parents_of(&tree.children);
+        let promoted_ids: Vec<String> = tree.promoted.keys().cloned().collect();
+        for sid in promoted_ids {
+            if tree.parents.get(&sid) == tree.promoted.get(&sid) {
+                tree.promoted.remove(&sid);
+                tree.dirty = true;
+            }
+        }
+        let mut project_order: Vec<String> = projects.to_vec();
+        project_order.extend(node_order.iter().filter_map(|sid| {
+            tree.nodes.get(sid).and_then(project_path).map(str::to_string)
+        }));
+        for path in project_order {
+            if !path.is_empty() && !tree.projects.contains(&path) {
+                tree.projects.push(path);
+                tree.dirty = true;
+            }
+        }
+        let empty_saved = saved.as_object().is_none_or(|object| object.is_empty());
+        let mut new_ids: Vec<String> = node_order
+            .iter()
+            .filter(|sid| !tree.parents.contains_key(*sid))
+            .cloned()
+            .collect();
+        let asked = |sid: &String| -> f64 {
+            tree.nodes
+                .get(sid)
+                .and_then(|node| node.get("asked"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+        };
+        new_ids.sort_by(|left, right| {
+            if empty_saved {
+                let left_pinned = python_truthy(tree.nodes.get(left).and_then(|node| node.get("pinned")));
+                let right_pinned = python_truthy(tree.nodes.get(right).and_then(|node| node.get("pinned")));
+                right_pinned
+                    .cmp(&left_pinned)
+                    .then_with(|| asked(right).partial_cmp(&asked(left)).unwrap_or(std::cmp::Ordering::Equal))
+            } else {
+                let created = |sid: &String| -> String {
+                    tree.nodes
+                        .get(sid)
+                        .and_then(|node| node.get("created"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string()
+                };
+                created(left)
+                    .cmp(&created(right))
+                    .then_with(|| asked(left).partial_cmp(&asked(right)).unwrap_or(std::cmp::Ordering::Equal))
+            }
+        });
+        for sid in new_ids {
+            let Some(session) = tree.nodes.get(&sid).cloned() else { continue };
+            let mut parent = session
+                .get("tree_parent")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let parent_ok = !parent.is_empty()
+                && tree.nodes.contains_key(&parent)
+                && project_path(&tree.nodes[&parent]) == project_path(&session);
+            if !parent_ok {
+                parent.clear();
+            }
+            let mut ancestor = parent.clone();
+            while !ancestor.is_empty() && ancestor != sid {
+                ancestor = tree.parents.get(&ancestor).cloned().unwrap_or_default();
+            }
+            if !ancestor.is_empty() {
+                parent.clear();
+            }
+            tree.children.entry(parent.clone()).or_default().push(sid.clone());
+            tree.parents.insert(sid, parent);
+            tree.dirty = true;
+        }
+        Ok(tree)
+    }
+
+    /// `_parents` / saved edge maintenance for callers that only have the serialized maps.
+    pub fn parents(&self) -> &BTreeMap<String, String> {
+        &self.parents
+    }
+
+    pub fn visible(&self, sid: &str, archived: bool) -> bool {
+        self.nodes
+            .get(sid)
+            .is_some_and(|node| archived || !python_truthy(node.get("archived")))
+    }
+
+    fn regroup(&self, archived: bool) -> BTreeMap<String, Vec<String>> {
+        let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (parent, ids) in &self.children {
+            let mut destinations: BTreeMap<String, String> = BTreeMap::new();
+            for sid in ids {
+                let mut dest = parent.clone();
+                if let Some(original) = self.promoted.get(sid) {
+                    dest = if self.visible(original, archived) {
+                        original.clone()
+                    } else {
+                        destinations.get(original).cloned().unwrap_or_else(|| parent.clone())
+                    };
+                }
+                destinations.insert(sid.clone(), dest.clone());
+                groups.entry(dest).or_default().push(sid.clone());
+            }
+        }
+        groups
+    }
+
+    fn lift(&mut self, sid: &str) {
+        let Some(parent) = self.parents.get(sid).cloned() else { return };
+        let lifted = self.children.remove(sid).unwrap_or_default();
+        if let Some(siblings) = self.children.get_mut(&parent) {
+            if let Some(index) = siblings.iter().position(|item| item == sid) {
+                let insert_at = index + 1;
+                siblings.splice(insert_at..insert_at, lifted.iter().cloned());
+            }
+        }
+        for child in lifted {
+            self.parents.insert(child.clone(), parent.clone());
+            self.promoted.entry(child).or_insert_with(|| sid.to_string());
+        }
+    }
+
+    /// `_remove`: lift each missing node's children to its parent, then keep promoted links that
+    /// still point at surviving ancestors.
+    pub fn remove_missing(&mut self, missing: &BTreeSet<String>) {
+        if missing.is_empty() {
+            return;
+        }
+        for sid in missing {
+            self.lift(sid);
+            if let Some(parent) = self.parents.remove(sid) {
+                if let Some(siblings) = self.children.get_mut(&parent) {
+                    if let Some(index) = siblings.iter().position(|item| item == sid) {
+                        siblings.remove(index);
+                    }
+                }
+            }
+        }
+        let mut kept = BTreeMap::new();
+        for (child, original) in &self.promoted {
+            let mut current = original.clone();
+            while missing.contains(&current) {
+                current = self.promoted.get(&current).cloned().unwrap_or_default();
+            }
+            if !current.is_empty() && !missing.contains(child) {
+                kept.insert(child.clone(), current);
+            }
+        }
+        self.promoted = kept;
+        self.dirty = true;
+    }
+
+    /// `Tree.walk`: visible rows in order with hidden parents promoting children in place.
+    pub fn walk(&self, archived: bool, include_empty: bool) -> Result<Vec<TreeRow>, String> {
+        let regrouped = if archived && !self.promoted.is_empty() {
+            Some(self.regroup(true))
+        } else {
+            None
+        };
+        let children = regrouped.as_ref().unwrap_or(&self.children);
+        let mut stack: Vec<(String, String, usize)> = children
+            .get("")
+            .map(|ids| ids.iter().rev().map(|sid| (sid.clone(), String::new(), 0)).collect())
+            .unwrap_or_default();
+        let mut seen = BTreeSet::new();
+        let mut rows = Vec::new();
+        while let Some((sid, mut parent, mut depth)) = stack.pop() {
+            if !seen.insert(sid.clone()) {
+                return Err(INVALID_TREE.to_string());
+            }
+            let session = self.nodes.get(&sid);
+            let shown = session.is_some_and(|node| {
+                (archived || !python_truthy(node.get("archived")))
+                    && (include_empty || !self.empty_nodes.contains_key(&sid))
+            });
+            if shown {
+                let session = session.cloned().unwrap_or(Value::Null);
+                if !parent.is_empty() && project_path(&session) != project_path(&self.nodes[&parent]) {
+                    parent.clear();
+                    depth = 0;
+                }
+                rows.push((session, parent.clone(), depth));
+                parent = sid.clone();
+                depth += 1;
+            }
+            if let Some(items) = children.get(&sid) {
+                for child in items.iter().rev() {
+                    stack.push((child.clone(), parent.clone(), depth));
+                }
+            }
+        }
+        if self.nodes.keys().any(|sid| !seen.contains(sid)) {
+            return Err(INVALID_TREE.to_string());
+        }
+        Ok(rows)
+    }
+
+    pub fn require_empty(&self, sid: Option<&str>, project: Option<&str>) -> Result<(), String> {
+        let valid = sid.is_some_and(|sid| {
+            self.empty_nodes
+                .get(sid)
+                .and_then(|node| node.get("project"))
+                .and_then(Value::as_str)
+                == project
+        });
+        if valid {
+            Ok(())
+        } else {
+            Err(CHOOSE_EMPTY_NODE.to_string())
+        }
+    }
+
+    /// `Tree.edit_empty`: create, rename or delete an empty project node.
+    pub fn edit_empty(&mut self, change: &Value) -> Result<(), String> {
+        let project = change.get("project").and_then(Value::as_str);
+        let Some(project) = project.filter(|project| self.projects.iter().any(|item| item == project)) else {
+            return Err(CHOOSE_PROJECT.to_string());
+        };
+        if change.get("action").and_then(Value::as_str) == Some("create") {
+            let parent = match change.get("parent") {
+                None => String::new(),
+                Some(Value::String(text)) => text.clone(),
+                Some(_) => return Err(CHOOSE_EMPTY_NODE.to_string()),
+            };
+            if !parent.is_empty() {
+                self.require_empty(Some(&parent), Some(project))?;
+                require_ordinary_parent(&parent, &self.parents, &self.empty_nodes)?;
+            }
+            let sid = new_empty_id();
+            self.created_id = Some(sid.clone());
+            self.empty_nodes
+                .insert(sid.clone(), json!({"project": project, "title": ""}));
+            self.nodes
+                .insert(sid.clone(), json!({"id": sid, "project": project, "title": ""}));
+            self.children.entry(parent.clone()).or_default().push(sid.clone());
+            self.parents.insert(sid, parent);
+        } else {
+            let sid = change.get("id").and_then(Value::as_str);
+            self.require_empty(sid, Some(project))?;
+            let sid = sid.unwrap_or_default();
+            match change.get("action").and_then(Value::as_str) {
+                Some("delete") => {
+                    let parent = self.parents.get(sid).cloned().unwrap_or_default();
+                    let has_children = self.children.get(sid).is_some_and(|items| !items.is_empty());
+                    if has_children && in_flow(&parent, &self.parents, &self.empty_nodes) {
+                        return Err(DELETE_IN_FLOW.to_string());
+                    }
+                    let mut missing = BTreeSet::new();
+                    missing.insert(sid.to_string());
+                    self.remove_missing(&missing);
+                    self.empty_nodes.remove(sid);
+                    self.nodes.remove(sid);
+                }
+                Some("rename") => {
+                    let title = change.get("title").and_then(Value::as_str).unwrap_or("");
+                    if title.trim().is_empty() {
+                        return Err(EMPTY_NAME_REQUIRED.to_string());
+                    }
+                    let normalized: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let normalized: String = normalized.chars().take(200).collect();
+                    if let Some(node) = self.nodes.get_mut(sid).and_then(Value::as_object_mut) {
+                        node.insert("title".to_string(), json!(normalized));
+                    }
+                    if let Some(node) = self.empty_nodes.get_mut(sid).and_then(Value::as_object_mut) {
+                        node.insert("title".to_string(), json!(normalized));
+                    }
+                }
+                _ => return Err(INVALID_NODE_ACTION.to_string()),
+            }
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn move_project(
+        &mut self,
+        source: Option<&str>,
+        target: Option<&str>,
+        placement: Option<&str>,
+    ) -> Result<(), String> {
+        let (Some(source), Some(target), Some(placement)) = (source, target, placement) else {
+            return Err(MOVE_PROJECT_ERROR.to_string());
+        };
+        if !matches!(placement, "before" | "after")
+            || source == target
+            || !self.projects.iter().any(|project| project == source)
+            || !self.projects.iter().any(|project| project == target)
+        {
+            return Err(MOVE_PROJECT_ERROR.to_string());
+        }
+        if let Some(index) = self.projects.iter().position(|project| project == source) {
+            self.projects.remove(index);
+        }
+        let Some(index) = self.projects.iter().position(|project| project == target) else {
+            return Err(MOVE_PROJECT_ERROR.to_string());
+        };
+        let insert_at = index + usize::from(placement == "after");
+        self.projects.insert(insert_at, source.to_string());
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// `Tree.move`: move a visible conversation or empty node within one project.
+    pub fn move_node(
+        &mut self,
+        sid: Option<&str>,
+        target: Option<&str>,
+        placement: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<(), String> {
+        let placement = placement.unwrap_or("");
+        if !matches!(placement, "before" | "after" | "inside" | "root") {
+            return Err(INVALID_DROP.to_string());
+        }
+        let target_text = if placement == "root" {
+            String::new()
+        } else {
+            match target {
+                Some(target) if !target.is_empty() => target.to_string(),
+                _ => return Err(CHOOSE_DESTINATION.to_string()),
+            }
+        };
+        let mut keys = Vec::new();
+        if let Some(sid) = sid {
+            keys.push(sid);
+        } else {
+            return Err(CHOOSE_VISIBLE.to_string());
+        }
+        if !target_text.is_empty() {
+            keys.push(target_text.as_str());
+        }
+        for key in keys {
+            let Some(node) = self.nodes.get(key) else {
+                return Err(CHOOSE_VISIBLE.to_string());
+            };
+            if project_path(node) != project || python_truthy(node.get("archived")) {
+                return Err(CHOOSE_VISIBLE.to_string());
+            }
+        }
+        let sid = sid.unwrap_or_default();
+        if in_flow(sid, &self.parents, &self.empty_nodes) {
+            return Err(MOVE_FLOW_ITEM.to_string());
+        }
+        let mut check = target_text.clone();
+        let mut seen = BTreeSet::new();
+        while !check.is_empty() {
+            if !seen.insert(check.clone()) {
+                return Err(INVALID_TREE.to_string());
+            }
+            if check == sid {
+                return Err(MOVE_SUBTREE_ERROR.to_string());
+            }
+            check = self.parents.get(&check).cloned().unwrap_or_default();
+        }
+        let relative = matches!(placement, "before" | "after");
+        if relative {
+            loop {
+                let parent = self.parents.get(&target_text).cloned().unwrap_or_default();
+                if parent.is_empty() || self.visible(&parent, false) {
+                    break;
+                }
+                self.lift(&parent);
+            }
+        }
+        let parent = if relative {
+            self.parents.get(&target_text).cloned().unwrap_or_default()
+        } else {
+            target_text.clone()
+        };
+        require_ordinary_parent(&parent, &self.parents, &self.empty_nodes)?;
+        self.promoted.remove(sid);
+        if let Some(old_parent) = self.parents.get(sid).cloned() {
+            if let Some(siblings) = self.children.get_mut(&old_parent) {
+                if let Some(index) = siblings.iter().position(|item| item == sid) {
+                    siblings.remove(index);
+                }
+            }
+        }
+        let siblings = self.children.entry(parent.clone()).or_default();
+        let index = if relative {
+            siblings
+                .iter()
+                .position(|item| item == &target_text)
+                .map(|index| index + usize::from(placement == "after"))
+                .unwrap_or(siblings.len())
+        } else {
+            siblings.len()
+        };
+        siblings.insert(index, sid.to_string());
+        self.parents.insert(sid.to_string(), parent);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Snapshot in the on-disk `conversation-tree.json` shape, bumping the revision when dirty.
+    pub fn saved_layout(&mut self) -> Value {
+        if self.dirty {
+            self.revision += 1;
+            self.dirty = false;
+        }
+        json!({
+            "revision": self.revision,
+            "projects": self.projects,
+            "children": self.children,
+            "promoted": self.promoted,
+            "empty_nodes": self.empty_nodes,
+        })
+    }
+}
+
+/// `conversation_tree.parent_metadata`: `tree_parent` for a fork, rejecting ordinary children
+/// whose saved parent chain lies inside a workflow flow unless `flow_task`.
+pub fn parent_metadata(home: &Path, parent: Option<&str>, flow_task: bool) -> Result<Value, String> {
+    let Some(parent) = parent.filter(|parent| !parent.is_empty()) else {
+        return Ok(json!({}));
+    };
+    if !flow_task {
+        let data = load_saved_layout(&tree_path(home))?.ok_or_else(|| TREE_READ_ERROR.to_string())?;
+        if data.as_object().is_none_or(|object| object.is_empty()) {
+            return Ok(json!({"tree_parent": parent}));
+        }
+        let empty = data.get("empty_nodes").and_then(Value::as_object);
+        if empty.is_some_and(|nodes| !nodes.is_empty()) {
+            let children = children_map(data.get("children"));
+            let parents = parents_of(&children);
+            let empty = empty.cloned().unwrap_or_default();
+            require_ordinary_parent(parent, &parents, &empty)?;
+        }
+    }
+    Ok(json!({"tree_parent": parent}))
+}
+
+pub const REFERENCE_ERROR: &str = "Invalid conversation references.";
+pub const MEMBER_ERROR: &str = "Choose a conversation in this project.";
+
+fn valid_member_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid != "."
+        && sid != ".."
+        && Path::new(sid).file_name().and_then(|name| name.to_str()) == Some(sid)
+}
+
+/// `conversation_tree.member` validation followed by `attachments.conversation_references`.
+/// `lookup` supplies `session.info(sessions_dir / sid)`; invalid ids or project members fail.
+pub fn references_with(
+    ids: &[String],
+    project: Option<&str>,
+    lookup: &mut dyn FnMut(&str) -> Option<Value>,
+) -> Result<String, String> {
+    let mut refs = Vec::new();
+    for sid in crate::attachments::unique_ids(ids) {
+        if !valid_member_id(&sid) {
+            return Err(MEMBER_ERROR.to_string());
+        }
+        let info = lookup(&sid).ok_or_else(|| MEMBER_ERROR.to_string())?;
+        let member = python_truthy(info.get("interactive"))
+            && info.get("id").and_then(Value::as_str) == Some(sid.as_str())
+            && project_path(&info) == project;
+        if !member {
+            return Err(MEMBER_ERROR.to_string());
+        }
+        let title = info.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+        refs.push((sid, title));
+    }
+    Ok(crate::attachments::conversation_references(&refs))
+}
+
+/// `conversation_tree.insert_references`: place validated, server-named references between the
+/// user's stretches of text using Unicode scalar offsets.
+pub fn insert_references_with(
+    text: &str,
+    ids: &[String],
+    offsets: &[i64],
+    project: Option<&str>,
+    lookup: &mut dyn FnMut(&str) -> Option<Value>,
+) -> Result<String, String> {
+    if ids.len() != offsets.len() {
+        return Err(REFERENCE_ERROR.to_string());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut start = 0usize;
+    for (sid, offset) in ids.iter().zip(offsets) {
+        let Ok(offset) = usize::try_from(*offset) else {
+            return Err(REFERENCE_ERROR.to_string());
+        };
+        if offset < start || offset > chars.len() {
+            return Err(REFERENCE_ERROR.to_string());
+        }
+        out.extend(&chars[start..offset]);
+        let reference = references_with(std::slice::from_ref(sid), project, lookup)?;
+        out.push_str(&reference);
+        start = offset;
+    }
+    out.extend(&chars[start..]);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,6 +1272,292 @@ mod tests {
         assert_eq!(
             update_flow(&broken, "/work/a", "empty-f1", &FlowUpdate::default()).unwrap_err(),
             TREE_READ_ERROR
+        );
+    }
+
+    fn session(id: &str, project: &str, asked: f64, extra: Value) -> Value {
+        let mut value = json!({
+            "id": id,
+            "interactive": true,
+            "project": project,
+            "title": id,
+            "asked": asked,
+        });
+        if let Some(extra) = extra.as_object() {
+            for (key, item) in extra {
+                value[key] = item.clone();
+            }
+        }
+        value
+    }
+
+    fn row_ids(tree: &Tree, archived: bool, include_empty: bool) -> Vec<(String, String, usize)> {
+        tree.walk(archived, include_empty)
+            .unwrap()
+            .into_iter()
+            .map(|(node, parent, depth)| (node["id"].as_str().unwrap().to_string(), parent, depth))
+            .collect()
+    }
+
+    #[test]
+    fn tree_constructs_orders_regroups_promotions_and_walks() {
+        let found = vec![
+            session("a", "/work/a", 3.0, json!({})),
+            session("b", "/work/a", 2.0, json!({"tree_parent": "a"})),
+            session("d", "/work/a", 1.0, json!({"pinned": true})),
+        ];
+        let tree = Tree::new(&found, &["/work/a".to_string()], &json!({})).unwrap();
+        assert_eq!(row_ids(&tree, false, false), vec![
+            ("d".to_string(), String::new(), 0),
+            ("a".to_string(), String::new(), 0),
+            ("b".to_string(), "a".to_string(), 1),
+        ]);
+        assert!(tree.dirty);
+
+        let saved = layout();
+        let found = vec![
+            session("s1", "/work/a", 1.0, json!({"archived": true})),
+            session("s2", "/work/a", 2.0, json!({})),
+            session("s3", "/work/b", 3.0, json!({})),
+        ];
+        let tree = Tree::new(&found, &[], &saved).unwrap();
+        assert_eq!(row_ids(&tree, false, false), vec![
+            ("s2".to_string(), String::new(), 0),
+            ("s3".to_string(), String::new(), 0),
+        ]);
+        let with_empty = row_ids(&tree, false, true);
+        assert_eq!(with_empty[0], ("empty-f1".to_string(), String::new(), 0));
+        assert_eq!(with_empty[1], ("s2".to_string(), "empty-f1".to_string(), 1));
+        assert!(with_empty.contains(&("s3".to_string(), "empty-f2".to_string(), 1)));
+
+        let mut found = found;
+        found[0]["archived"] = json!(false);
+        let regrouped = Tree::new(&found, &[], &saved).unwrap();
+        assert_eq!(row_ids(&regrouped, false, false), vec![
+            ("s2".to_string(), String::new(), 0),
+            ("s3".to_string(), String::new(), 0),
+            ("s1".to_string(), String::new(), 0),
+        ]);
+        assert!(!regrouped.dirty);
+    }
+
+    #[test]
+    fn tree_edits_empty_nodes_and_moves_projects() {
+        let found = vec![session("s1", "/work/a", 5.0, json!({}))];
+        let saved = json!({
+            "revision": 3,
+            "projects": ["/work/a", "/work/b"],
+            "children": {"": ["s1"]},
+            "promoted": {},
+            "empty_nodes": {}
+        });
+        let mut tree = Tree::new(&found, &[], &saved).unwrap();
+        assert!(!tree.dirty);
+
+        tree.edit_empty(&json!({"project": "/work/a", "action": "create"})).unwrap();
+        let created = tree.created_id.clone().unwrap();
+        assert!(created.starts_with("empty-"));
+        assert_eq!(created.len(), "empty-".len() + 32);
+        assert_eq!(tree.children[""], vec!["s1".to_string(), created.clone()]);
+        assert_eq!(tree.nodes[&created]["title"], "");
+        tree.edit_empty(&json!({"project": "/work/a", "id": created, "action": "rename",
+            "title": "  new\n name "}))
+            .unwrap();
+        assert_eq!(tree.nodes[&created]["title"], "new name");
+        assert_eq!(tree.empty_nodes[&created]["title"], "new name");
+
+        tree.move_project(Some("/work/b"), Some("/work/a"), Some("before")).unwrap();
+        assert_eq!(tree.projects, vec!["/work/b", "/work/a"]);
+        assert_eq!(
+            tree.move_project(Some("/work/a"), Some("/work/a"), Some("before")).unwrap_err(),
+            MOVE_PROJECT_ERROR
+        );
+        assert_eq!(
+            tree.move_project(Some("/work/a"), Some("/work/b"), Some("inside")).unwrap_err(),
+            MOVE_PROJECT_ERROR
+        );
+
+        let error = tree
+            .edit_empty(&json!({"project": "/work/missing", "action": "create"}))
+            .unwrap_err();
+        assert_eq!(error, CHOOSE_PROJECT);
+        let error = tree
+            .edit_empty(&json!({"project": "/work/a", "id": "s1", "action": "rename", "title": "x"}))
+            .unwrap_err();
+        assert_eq!(error, CHOOSE_EMPTY_NODE);
+        tree.edit_empty(&json!({"project": "/work/a", "id": created, "action": "delete"})).unwrap();
+        assert!(!tree.nodes.contains_key(&created));
+        assert_eq!(tree.children[""], vec!["s1".to_string()]);
+        let saved = tree.saved_layout();
+        assert_eq!(saved["revision"], 4);
+        assert!(!tree.dirty);
+    }
+
+    #[test]
+    fn tree_moves_visible_ancestors_rejects_subtrees_and_flow_items() {
+        let found = vec![
+            session("a", "/work/a", 4.0, json!({"archived": true})),
+            session("b", "/work/a", 3.0, json!({"tree_parent": "a"})),
+            session("c", "/work/a", 2.0, json!({"tree_parent": "a"})),
+            session("d", "/work/a", 1.0, json!({})),
+        ];
+        let saved = json!({
+            "revision": 1,
+            "projects": ["/work/a"],
+            "children": {"": ["a", "d"], "a": ["b", "c"]},
+            "promoted": {},
+            "empty_nodes": {}
+        });
+        let mut tree = Tree::new(&found, &[], &saved).unwrap();
+        assert_eq!(
+            row_ids(&tree, false, false),
+            vec![
+                ("b".to_string(), String::new(), 0),
+                ("c".to_string(), String::new(), 0),
+                ("d".to_string(), String::new(), 0),
+            ]
+        );
+        tree.move_node(Some("d"), Some("b"), Some("after"), Some("/work/a")).unwrap();
+        assert_eq!(tree.promoted["b"], "a");
+        assert_eq!(tree.promoted["c"], "a");
+        assert_eq!(tree.children[""], vec!["a", "b", "d", "c"]);
+        assert_eq!(
+            row_ids(&tree, false, false),
+            vec![
+                ("b".to_string(), String::new(), 0),
+                ("d".to_string(), String::new(), 0),
+                ("c".to_string(), String::new(), 0),
+            ]
+        );
+
+        let mut unarchived = found.clone();
+        unarchived[0]["archived"] = json!(false);
+        let regrouped = Tree::new(&unarchived, &[], &tree.saved_layout()).unwrap();
+        assert_eq!(
+            row_ids(&regrouped, false, false),
+            vec![
+                ("a".to_string(), String::new(), 0),
+                ("b".to_string(), "a".to_string(), 1),
+                ("c".to_string(), "a".to_string(), 1),
+                ("d".to_string(), String::new(), 0),
+            ]
+        );
+
+        let mut plain = Tree::new(&unarchived, &[], &saved).unwrap();
+        assert_eq!(
+            plain.move_node(Some("a"), Some("c"), Some("inside"), Some("/work/a")).unwrap_err(),
+            MOVE_SUBTREE_ERROR
+        );
+        assert_eq!(
+            plain.move_node(Some("d"), Some("c"), Some("inside"), Some("/work/other")).unwrap_err(),
+            CHOOSE_VISIBLE
+        );
+        assert_eq!(
+            plain.move_node(Some("d"), Some(""), Some("before"), Some("/work/a")).unwrap_err(),
+            CHOOSE_DESTINATION
+        );
+        plain.move_node(Some("d"), Some("c"), Some("root"), Some("/work/a")).unwrap();
+        assert_eq!(
+            plain.move_node(Some("b"), Some("missing"), Some("after"), Some("/work/a")).unwrap_err(),
+            CHOOSE_VISIBLE
+        );
+
+        let flow_tree = Tree::new(
+            &[
+                session("s2", "/work/a", 2.0, json!({})),
+                session("z", "/work/a", 1.0, json!({})),
+            ],
+            &[],
+            &layout(),
+        )
+        .unwrap();
+        let mut flow_tree = flow_tree;
+        assert_eq!(
+            flow_tree.move_node(Some("s2"), None, Some("root"), Some("/work/a")).unwrap_err(),
+            MOVE_FLOW_ITEM
+        );
+    }
+
+    #[test]
+    fn parent_metadata_rejects_children_in_flows_and_reads_saved_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        write_tree(&home, &layout());
+        assert_eq!(
+            parent_metadata(&home, None, false).unwrap(),
+            json!({})
+        );
+        assert_eq!(parent_metadata(&home, Some(""), false).unwrap(), json!({}));
+        assert_eq!(
+            parent_metadata(&home, Some("s1"), false).unwrap(),
+            json!({"tree_parent": "s1"})
+        );
+        assert_eq!(
+            parent_metadata(&home, Some("empty-f1"), true).unwrap(),
+            json!({"tree_parent": "empty-f1"})
+        );
+        assert_eq!(
+            parent_metadata(&home, Some("empty-f1"), false).unwrap_err(),
+            FLOW_ORDINARY_PARENT
+        );
+        assert_eq!(
+            parent_metadata(&home, Some("s2"), false).unwrap_err(),
+            FLOW_ORDINARY_PARENT
+        );
+        let empty_home = dir.path().join("empty");
+        assert_eq!(
+            parent_metadata(&empty_home, Some("s1"), false).unwrap(),
+            json!({"tree_parent": "s1"})
+        );
+        let broken = dir.path().join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(tree_path(&broken), "{bad").unwrap();
+        assert_eq!(
+            parent_metadata(&broken, Some("s1"), false).unwrap_err(),
+            TREE_READ_ERROR
+        );
+        assert_eq!(parent_metadata(&broken, None, false).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn references_and_insert_references_use_project_members_and_unicode_offsets() {
+        let members = |sid: &str| match sid {
+            "a" => Some(json!({"id": "a", "interactive": true, "project": "/p", "title": "A <first>"})),
+            "b" => Some(json!({"id": "b", "interactive": true, "project": "/p", "title": "B"})),
+            "other" => Some(json!({"id": "other", "interactive": true, "project": "/q", "title": "O"})),
+            _ => None,
+        };
+        let mut lookup = members;
+        let refs = references_with(&["a".to_string(), "b".to_string(), "a".to_string()], Some("/p"), &mut lookup)
+            .unwrap();
+        assert_eq!(refs.matches("conversation_references").count(), 2);
+        assert_eq!(refs.matches("\"id\": \"a\"").count(), 1);
+        assert!(refs.contains("\"title\": \"A \\u003cfirst\\u003e\""));
+        assert_eq!(crate::attachments::reference_titles(&refs), "A <first> · B");
+        assert_eq!(references_with(&["other".to_string()], Some("/p"), &mut lookup).unwrap_err(), MEMBER_ERROR);
+        assert_eq!(references_with(&["missing".to_string()], Some("/p"), &mut lookup).unwrap_err(), MEMBER_ERROR);
+        assert_eq!(references_with(&["../x".to_string()], Some("/p"), &mut lookup).unwrap_err(), MEMBER_ERROR);
+
+        let text = "🔍比较和。";
+        let ids = vec!["a".to_string(), "b".to_string()];
+        let inserted = insert_references_with(text, &ids, &[3, 4], Some("/p"), &mut lookup).unwrap();
+        let first = references_with(&ids[..1], Some("/p"), &mut lookup).unwrap();
+        let second = references_with(&ids[1..], Some("/p"), &mut lookup).unwrap();
+        assert_eq!(inserted, format!("🔍比较{first}和{second}。"));
+        assert_eq!(crate::attachments::reference_titles(&inserted), "🔍比较A <first>和B。");
+        for bad in [vec![-1, 2], vec![3, 2], vec![1, 6], vec![7, 8]] {
+            assert_eq!(
+                insert_references_with(text, &ids, &bad, Some("/p"), &mut lookup).unwrap_err(),
+                REFERENCE_ERROR
+            );
+        }
+        assert_eq!(
+            insert_references_with(text, &ids, &[1], Some("/p"), &mut lookup).unwrap_err(),
+            REFERENCE_ERROR
+        );
+        assert_eq!(
+            insert_references_with(text, &["other".to_string()], &[0], Some("/p"), &mut lookup).unwrap_err(),
+            MEMBER_ERROR
         );
     }
 }
