@@ -5,7 +5,7 @@
 
 use crate::context_limits;
 use crate::model_metadata::{self, EffortTable, DEFAULT_EFFORTS, LEVELS};
-use crate::session_settings::python_string;
+use crate::session_settings::{provider_defaults, python_string};
 use serde_json::{Map, Value, json};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -117,7 +117,7 @@ impl AuthState {
     }
 }
 
-fn provided_provider(config: &Map<String, Value>) -> String {
+pub(crate) fn provided_provider(config: &Map<String, Value>) -> String {
     config
         .get("provider")
         .filter(|value| truthy(value))
@@ -125,7 +125,7 @@ fn provided_provider(config: &Map<String, Value>) -> String {
         .unwrap_or_else(|| RESPONSES.to_string())
 }
 
-fn auth_mode(config: &Map<String, Value>) -> String {
+pub(crate) fn auth_mode(config: &Map<String, Value>) -> String {
     config
         .get("auth")
         .filter(|value| truthy(value))
@@ -139,6 +139,150 @@ fn api_base_or_default(config: &Map<String, Value>) -> String {
         .filter(|value| truthy(value))
         .map(python_string)
         .unwrap_or_else(|| OPENAI_API_BASE.to_string())
+}
+
+pub const DEFAULT_COPILOT_INSTALL_HINT: &str =
+    "Install Copilot support with Python 3.11+: uv tool install --python 3.12 \"freehand-ai[copilot]\". \
+The desktop app uses that installation when both are the same version.";
+pub const GOOGLE_INSTALL: &str = "Vertex AI needs Google's sign-in library: pip install 'freehand-ai[vertex]'";
+pub const GOOGLE_LOGIN: &str = "Not signed in to Google Cloud. Run `gcloud auth application-default login`.";
+
+/// `providers.key_env`: a config-named key variable, or the provider's own variable at its own address.
+pub(crate) fn provider_key_env(config: &Map<String, Value>, default_base: &str, default_env: &str) -> String {
+    if let Some(named) = config.get("api_key_env").filter(|value| truthy(value)) {
+        return python_string(named);
+    }
+    let own = default_base.trim_end_matches('/');
+    let raw_base = match config.get("api_base").filter(|value| truthy(value)) {
+        Some(value) => python_string(value),
+        None => own.to_string(),
+    };
+    if !own.is_empty() && raw_base.trim_end_matches('/') == own {
+        default_env.to_string()
+    } else {
+        String::new()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopilotState {
+    pub available: bool,
+    pub ready: bool,
+    pub install_hint: String,
+}
+
+impl Default for CopilotState {
+    fn default() -> Self {
+        Self {
+            available: false,
+            ready: false,
+            install_hint: DEFAULT_COPILOT_INSTALL_HINT.to_string(),
+        }
+    }
+}
+
+/// Injected sign-in/environment state for `session.credentials_problem` and `connections.credential`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialState {
+    pub has_login: bool,
+    /// `auth.Store().api_keys()`: saved keys by variable name (nonempty strings).
+    pub saved_keys: BTreeMap<String, String>,
+    /// `os.environ` values the caller exposes; an empty value counts as unset, like `os.environ.get`.
+    pub env: BTreeMap<String, String>,
+    /// `auth.google_problem()`: `None` means the Google sign-in looks usable.
+    pub google_problem: Option<String>,
+    pub copilot: CopilotState,
+}
+
+impl CredentialState {
+    pub fn auth_state(&self) -> AuthState {
+        let mut keys = self.saved_keys.clone();
+        for (name, value) in &self.env {
+            if !value.is_empty() {
+                keys.insert(name.clone(), value.clone());
+            }
+        }
+        AuthState { has_login: self.has_login, api_keys: keys }
+    }
+
+    /// `providers.api_key`: environment first (when nonempty), then saved, trimmed; empty is missing.
+    pub fn resolved_api_key(&self, name: &str) -> Option<String> {
+        let raw = match self.env.get(name) {
+            Some(value) if !value.is_empty() => Some(value.as_str()),
+            _ => self.saved_keys.get(name).map(String::as_str),
+        };
+        let trimmed = raw.unwrap_or("").trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+
+    pub fn has_env(&self, name: &str) -> bool {
+        self.env.get(name).is_some_and(|value| !value.is_empty())
+    }
+
+    pub fn has_saved(&self, name: &str) -> bool {
+        self.saved_keys.get(name).is_some_and(|value| !value.is_empty())
+    }
+}
+
+/// `session.credentials_problem`: why this config has nothing to sign requests with, or `None` when it has
+/// (and for services that may need no key).
+pub fn credentials_problem(config: &Map<String, Value>, state: &CredentialState) -> Result<Option<String>, String> {
+    let name = provided_provider(config);
+    let (default_base, default_env) = provider_defaults(&name).ok_or_else(|| {
+        format!("unknown provider '{name}'; choose one of openai-responses, openai-chat, anthropic, copilot")
+    })?;
+    if name == "copilot" {
+        if !state.copilot.available {
+            return Ok(Some(state.copilot.install_hint.clone()));
+        }
+        return Ok((!state.copilot.ready)
+            .then(|| "Not signed in with GitHub Copilot. Run `freehand login copilot`.".to_string()));
+    }
+    let mode = auth_mode(config);
+    let env = provider_key_env(config, default_base, default_env);
+    if mode == "google" {
+        return Ok(state.google_problem.clone());
+    }
+    if mode == "none" || name == "openai-chat" {
+        return Ok(None);
+    }
+    let raw_base = match config.get("api_base").filter(|value| truthy(value)) {
+        Some(value) => python_string(value),
+        None => default_base.to_string(),
+    };
+    if raw_base.trim_end_matches('/') != default_base.trim_end_matches('/') {
+        return Ok(None);
+    }
+    if name == RESPONSES && matches!(mode.as_str(), "auto" | "chatgpt") && state.has_login {
+        return Ok(None);
+    }
+    if matches!(mode.as_str(), "auto" | "api_key") && state.resolved_api_key(&env).is_some() {
+        return Ok(None);
+    }
+    if name == "anthropic" {
+        let hint = if env == "ANTHROPIC_API_KEY" {
+            "ANTHROPIC_API_KEY"
+        } else {
+            "the configured key variable"
+        };
+        return Ok(Some(format!(
+            "No Anthropic API key. Save one with `freehand login anthropic`, or set {hint}.\n\
+(Claude subscriptions cannot be used; Claude models need an API key.)"
+        )));
+    }
+    if mode == "chatgpt" {
+        return Ok(Some("Not signed in with ChatGPT. Run `freehand login`.".to_string()));
+    }
+    let hint = if env == OPENAI_API_KEY_ENV {
+        "OPENAI_API_KEY"
+    } else {
+        "the configured key variable"
+    };
+    Ok(Some(format!(
+        "Not signed in. One of these sets Freehand up:\n  freehand login             sign in with ChatGPT \
+(uses your Plus or Pro plan)\n  freehand login openai      save an OpenAI API key (or set {hint})\n  \
+freehand login anthropic   save an Anthropic API key and use Claude models"
+    )))
 }
 
 /// `agent.plan_signs`: whether the ChatGPT sign-in signs this config's calls.

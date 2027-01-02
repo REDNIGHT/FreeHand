@@ -44,7 +44,7 @@ pub fn settings_path(home: &Path) -> PathBuf {
     home.join("config.json")
 }
 
-fn validate_model_providers(rules: &Value) -> Result<(), String> {
+pub(crate) fn validate_model_providers(rules: &Value) -> Result<(), String> {
     let Some(rules) = rules.as_object() else {
         return Err(MODEL_PROVIDERS_ERROR.to_string());
     };
@@ -131,7 +131,7 @@ fn validate_compaction_body(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_compaction(value: Option<&Value>) -> Result<(), String> {
+pub(crate) fn validate_compaction(value: Option<&Value>) -> Result<(), String> {
     let Some(value) = value else {
         return Ok(());
     };
@@ -683,7 +683,7 @@ pub(crate) fn python_string(value: &Value) -> String {
     }
 }
 
-fn provider_defaults(name: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn provider_defaults(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
         "openai-responses" => Some(("https://api.openai.com/v1", "OPENAI_API_KEY")),
         "anthropic" => Some(("https://api.anthropic.com", "ANTHROPIC_API_KEY")),
@@ -710,8 +710,8 @@ pub fn connection_identity(config: &Map<String, Value>) -> Result<ConnectionIden
         Some(other) => return Err(format!("unknown provider {}", python_string(other))),
     };
     let (default_base, default_env) = provider_defaults(&provider)
-        .ok_or_else(|| format!("unknown provider '{provider}'; choose one of openai-responses, anthropic, \
-openai-chat, copilot"))?;
+        .ok_or_else(|| format!("unknown provider '{provider}'; choose one of openai-responses, openai-chat, \
+anthropic, copilot"))?;
     let own = default_base.trim_end_matches('/');
     let raw_base = match config.get("api_base").filter(|value| python_truthy(Some(value))) {
         Some(value) => python_string(value),

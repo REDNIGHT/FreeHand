@@ -33,6 +33,7 @@ pub mod project_rules;
 pub mod project_skills;
 pub mod remote_rows;
 pub mod model;
+pub mod model_catalog;
 pub mod model_metadata;
 pub mod models;
 pub mod pacing;

@@ -893,6 +893,44 @@
 `PRICING` 价格数值与 `catalog_pricing`/`cached_pricing` 仍未移植；模型输入超过基础 JSON 类型的异常分支按纯 Rust
 约定绕过。`session_settings::python_string` 改为 `pub(crate)` 供 `session_model` 复用。
 
+## 2027-01-03 03:35 定时任务批次复刻记录（连接校验、凭据状态与模型目录价格同步）
+
+- [x] **R1** `connection_profiles.rs` 补 `connections.validate` / `valid_icon` / `clean_models` / `saved_models_at` 与
+  `workbench.endpoint` / `validate_advanced`：`endpoint` 对齐 Python 规则（含 `require` 抛出的 `ValueError`
+  被自身 `except` 捕获、所有地址校验失败统一为 `Invalid endpoint URL.`，以及 HTTP 仅回环、用户信息/查询/片段拒绝、
+  IPv6 方括号校验与尾 `/` 截断）；`validate_advanced` 覆盖 `compaction`（复用 `session_settings` 校验）、`gateway`
+  的键集合/模型路由/地址/账户/键变量名、provider/auth/api_key_env/service_tier/context_window/max_output_tokens/
+  image_max_bytes/model_options/request_extra/shell_environment_policy/超时/重试/空闲超时/布尔开关/未知字符串键；
+  `validate` 加上连接允许键集合、100000 字符 Python `json.dumps` 长度、Null 字段剔除、默认 provider、Anthropic
+  禁止 `auth=none`、Copilot 官方地址与限制、Google Vertex AI 的 provider/Claude 地址正则校验、ChatGPT 官方 Responses
+  地址校验、地址占位符拒绝与规范化；`valid_icon` 校验 `{text,color}` 与 1–2 可打印字符/`#RRGGBB`；`clean_models`
+  去空白/去重/1000 条与单条 1000 字符、控制字符检查及 100000 字符 JSON 长度；`saved_models_at(home, cfg)` 读取
+  profile 模型列表并核对 gateway 与连接身份；新增 1 个综合单测。
+- [x] **R2** `session_model.rs` 新增 `CredentialState` / `CopilotState` / 默认 Copilot 安装提示与 Google 错误常量、
+  `provider_key_env` 与 `credentials_problem`，`connection_profiles::credential` 对齐 `connections.credential`：
+  注入登录态、已保存 key、环境变量表、Google 登录问题与 Copilot available/ready/install_hint；`credentials_problem`
+  覆盖 Copilot 安装/未登录/就绪、Google 问题透传、`auth=none`/openai-chat 放行、自定义地址放行、OpenAI 官方地址
+  登录态与 API key 判定、Anthropic 默认/自定义键变量文案、ChatGPT 未登录与通用登录引导原文；`credential` 返回
+  `{source,variable,ready,saved}`，区分 sign-in/environment/saved/none 且 `saved` 独立反映已保存 key；新增 1 个
+  综合单测覆盖凭据文案、来源优先级与 `saved_models_at` profile 匹配/失效。
+- [x] **R3** 新增 `model_catalog.rs` 并登记 `lib.rs`：`catalog_price`/`catalog_prices` 对齐 `session._catalog_price`
+  与 `catalog_prices`（输入/输出/缓存价转每 token 价格、缓存写缺省回落输入价、单个 context 分层生成 `long` 与
+  `long_above`、生产方 `canonical_model_id` 优先、否则取出现次数最多的价格且首个平局者胜）；`catalog_updates`
+  合并 `modelmetadata.build` 能力、服务商模型 `display_name`（精确 ID 与裸名）和目录价格；`sync_catalog_at`/
+  `sync_catalog_with` 通过注入 fetch 拉取目录，按 Python 语义合并既有 `models.json`（保留旧条目字段、`fetched`、
+  目录 efforts 为空时回落旧 efforts、写入 `catalog_synced`），返回更新条数且空目录/禁用地址返回 0；`catalog_due_at`
+  对齐 `model_catalog_auto is True`/地址启用/24 小时 TTL/1 小时失败重试窗口；`models_stale_at` 对齐 24 小时列表
+  过期判断；新增 4 个单测覆盖价格、分层与异常字段、同步合并与 efforts 替换、opt-in/TTL/重试与过期判定。
+
+说明：`connections.validate` 的键遍历顺序与 `catalog_prices`/`catalog_updates` 的服务商/模型遍历顺序跟随
+`serde_json::Map`（BTreeMap 排序）而非 Python 输入插入顺序，多错误同时存在时首个报错或平局价格可能与原始 JSON
+文本顺序不同；`python_json_len` 对连接配置中的浮点数字体按 `serde_json` 输出长度计算（常规整数/字符串/Unicode
+与 Python 一致，极端浮点指数格式可能有长度差）；新连接校验/凭据函数不直接读环境或 auth.json，由调用方构造
+`CredentialState`；`saved_models_at` 显式接收 home 参数。`model_catalog` 背景线程 `sync_catalog_later` 的
+`CATALOG_AUTO`/线程锁、`auth.get_json` 网络层及 `refresh_models` 服务商模型列表刷新未移植（由调用方注入 fetch
+并驱动 sync）；`models_stale_at` 遇非数值 `fetched` 返回错误字符串以对应 Python `float()` 异常；`catalog_prices`
+保留 Python 对 bool 作为数字的宽松判定。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
