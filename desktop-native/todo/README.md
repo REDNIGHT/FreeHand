@@ -692,6 +692,26 @@
 说明：`flow_doc.operate` 的 checkout target/check_send 前置守卫、会话 cwd/settings 来源装配以及
 `task_turn.start` 的监听器与发送动作仍由调用方接入；`conversation_tree` 完整布局编辑/重建不在本批。
 
+## 2027-01-02 17:27 手动触发批次复刻记录（Git 能力选择、项目规则 IO 与对话分支守卫）
+
+- [x] **I1** 对齐 `git_executable.py`：新增 `git_executable.rs`，复刻六个受支持参数族的能力探测
+  `git_command`/`git_command_for`、macOS 本地 Git 候选选择（系统 Git 探针、空仓库 init、状态码
+  128/129、worktree 输出前缀与 NUL 结尾校验、2 秒超时与临时目录清理）、`GIT_*` 环境隔离、
+  `unsupported_option` 升级提示以及容量 8 的探测结果 LRU 缓存与 `clear_probe_cache`。
+- [x] **I2** 对齐 `project_rules.py` 文件系统侧：新增 `project_rules.rs`，复刻 `safepath` 的
+  `check_within`/`make_parents` 非跟随检查、固定与分组规则文件枚举排序、`catalog` 首批失败保留
+  列表/模板并写 `error`、`read`/`read_value` 的普通文件与 1 MB 限制及严格 UTF-8 报错、
+  `save` 的 `previous` 冲突、仅导入 `AGENTS.md`、源文件冲突、CRLF 保持、大小限制与保留权限的
+  临时文件原子替换；`flow_doc::utf8_decode_message` 提升为 `pub(crate)` 复用。
+- [x] **I3** 对齐 `conversation_branch.py`：新增 `conversation_branch.rs`，复刻 `worktree.json`
+  的 `read`/`assigned`/`merge_prefs`/`save_merge`/`save`/`initialize`（无效记录不覆盖、分支或目录
+  变化清理 AI 权限、`hg` 选择移除陈旧 `hgRef`、验证移动不覆盖同伴分配）、`hg_root`/`current`
+  只读优先的仓库与分支读取、`preview` 的 Git/Hg 标签与 bookmark/目标解析、`check_flow` 与
+  `check_send` 的工作树/分支/工作目录守卫及流绑定错误文案。
+
+说明：本批新增能力尚未接入现有 `server_compat`/`workflow` 调用点；`conversation_branch.describe`/
+`change` 与 `workflow_checkout.py` 的 `check_target`/`restore_files`/`rebind_restored` 仍未移植。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

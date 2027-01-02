@@ -350,7 +350,7 @@ pub fn resolve_document_file(
     Ok(path)
 }
 
-fn utf8_decode_message(bytes: &[u8], error: &std::str::Utf8Error) -> String {
+pub(crate) fn utf8_decode_message(bytes: &[u8], error: &std::str::Utf8Error) -> String {
     let position = error.valid_up_to();
     let byte = bytes.get(position).copied().unwrap_or(0);
     let reason = if error.error_len().is_none() {
