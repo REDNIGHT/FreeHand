@@ -248,6 +248,30 @@ const SERVICES: &[ServicePreset] = &[
     },
 ];
 
+/// Built-in service names in `session.SERVICES` order.
+pub(crate) fn service_names() -> Vec<&'static str> {
+    SERVICES.iter().map(|entry| entry.name).collect()
+}
+
+/// `(label, auth, api_base, deployment)` for `connections.service_preset`.
+pub(crate) fn service_preset_header(
+    service: &str,
+) -> Option<(&'static str, Option<&'static str>, Option<&'static str>, bool)> {
+    let entry = preset(service)?;
+    let deployment = matches!(entry.name, "azure" | "azure-claude");
+    Some((entry.label, entry.auth, entry.api_base, deployment))
+}
+
+/// The Python regex text for a service address place (`session.PLACES[place][0].pattern`).
+pub(crate) fn place_pattern(place: &str) -> Option<&'static str> {
+    match place {
+        "region" => Some("[a-z]{2}(?:-[a-z]+)+-\\d{1,2}"),
+        "resource" => Some("[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"),
+        "project" => Some("[a-z][a-z0-9-]{4,28}[a-z0-9]"),
+        _ => None,
+    }
+}
+
 /// The display label of a built-in service.
 pub fn service_label(service: &str) -> Option<&'static str> {
     preset(service).map(|entry| entry.label)
@@ -338,7 +362,7 @@ fn valid_place(place: &str, value: &str) -> bool {
     }
 }
 
-fn place_description(place: &str) -> Option<&'static str> {
+pub(crate) fn place_description(place: &str) -> Option<&'static str> {
     match place {
         "region" => Some("a region name like us-east-1"),
         "resource" => Some("a resource name like my-resource"),

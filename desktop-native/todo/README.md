@@ -931,6 +931,42 @@
 并驱动 sync）；`models_stale_at` 遇非数值 `fetched` 返回错误字符串以对应 Python `float()` 异常；`catalog_prices`
 保留 Python 对 bool 作为数字的宽松判定。
 
+## 2027-01-03 04:35 定时任务批次复刻记录（服务预设/连接总览、新会话配置与 picker 配置）
+
+- [x] **S1** 连接预设与总览：`service_presets.rs` 增加 `service_names`（保持 `SERVICES` 顺序）、
+  `service_preset_header`（label/auth/api_base/deployment）与 `place_pattern`，并把 `place_description` 开放为
+  `pub(crate)`；`connection_profiles::service_preset_with_env`/`service_preset` 对齐 `connections.service_preset`：
+  预设配置去掉 `label`/`region`/`deployment`，用 `service_settings` 回填地址（Azure/Vertex 缺占位时忽略 ValueError
+  保留模板地址），始终写入 `auth`（缺省 `api_key`），输出 `places`（value/pattern/what）与 `address`，仅
+  Azure 两个预设带 `deployment: true`，Google 预设带 `signin` 文本；`overview_at` 对齐 `connections.overview`：
+  `read_settings` + `materialize`，逐 profile 输出 id/name/config/credential/default_model（Responses=
+  gpt-6.1-sol、Anthropic=claude-opus-5-5、Chat=nil、Copilot=auto）/icon（仅 valid_icon 保留）与 models（仅列表保留），
+  并在 5 个固定预设（custom/copilot/chatgpt/ollama/lmstudio）后按顺序列出全部内置服务预设；新增 2 个单测覆盖
+  Bedrock/Azure/Vertex/DeepSeek 预设字段、环境占位填充、总览条目与凭据刷新。
+- [x] **S2** 新会话配置：新增 `compaction_settings.rs`，`defaults` 对齐 `compaction_settings.defaults`（enabled
+  缺省 true，无 `threshold_tokens` 时补 `threshold_percent: 80`），`for_window` 对齐 `for_window`（移除百分比并按
+  `max(1, int(window*percent/100+0.5))` 转 `threshold_tokens`，窗口缺失/0 写 null）；新增 `session_config.rs`，公开
+  `DEFAULT_MODEL`/`USER_SETTINGS` 与 `default_model_for`，`new_config_at` 对齐 `session.new_config`：可选恢复
+  `connection`（先清 `CONNECTION_SETTINGS` 再合并 connection 与 `model_defaults` 并写 `connection_id`）、活动
+  gateway 路由（provider override 清 gateway）、按 provider 默认值初始化、按 `same` 规则复制用户设置、交互会话补
+  `max_turns: null`/`reasoning_summary: "auto"`/`progress_updates: true` 与 compaction 默认、记录 `model_defaults`
+  快照、调用 `model_changes`（上下文窗口与模型选项、effort 拟合，仅读一次 `models.json`）、应用 overrides、补算
+  `context_window`（缺键分支）、非 persistent 时 `fit_effort`、compaction 百分比换算，最后按最终地址计算
+  `api_key_env`（自建地址才用 provider 自带变量，否则命名变量或 null）；新增 3 个单测覆盖默认/交互/压缩比例、
+  provider override/gateway 路由/连接恢复与模型切换、目录上下文窗口/同步 efforts/自有地址 key 规则。
+- [x] **S3** picker 配置：`connection_profiles::picker_config_at` 对齐 `connections.picker_config`：`read_settings`
+  + `materialize` 查找 profile，以该 profile 的 provider 调 `new_config_at(interactive=True)`，清除
+  `CONNECTION_SETTINGS`/`accounts`/`model_defaults`/`connection_id`，重置 provider 默认 `api_base`/`api_key_env`/
+  `auth: auto`/`gateway: null` 后覆盖 profile 配置，重算 `providers.key_env`、缺省 `model` 写 provider 默认值、
+  有 profile gateway 时套用 `gateway_route` 并写回 `connection_id`；新增 1 个单测覆盖本地配置与活动 gateway
+  隔离、profile gateway 路由、空模型与缺失连接报错。
+
+说明：`overview_at` 的 `items` 遍历顺序与 Python 插入顺序一致性问题沿用 `serde_json::Map`（按 id 排序）边界；
+`overview_at` 对地址占位使用进程环境（与 Python 一致），单测可用 `service_preset_with_env` 注入环境；总览与
+picker 的认证状态由调用方注入 `CredentialState`/`AuthState`，不直接读 auth.json；`new_config_at` 对畸形
+`connection.model_defaults` 按空对象忽略、`context_window` 非整数时按未知窗口计算 `for_window`，而 `cwd` 用
+lossy 字符串；`compaction_settings.edit`/`compaction.settings` 与 `connections.mutate` 仍未移植。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

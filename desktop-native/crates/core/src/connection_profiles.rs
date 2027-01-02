@@ -2,14 +2,18 @@
 //! `materialize`, `activate`, `switch_provider` and `set_default_provider`.
 
 use crate::attachments::{OUTPUT_MAX, OUTPUT_MIN};
-use crate::service_presets::{service_label, service_of, service_preset_config};
+use crate::service_presets::{
+    place_description, place_pattern, service_label, service_names, service_of, service_places_with_env,
+    service_preset_config, service_preset_header, service_settings_with_env,
+};
+use crate::session_config::{DEFAULT_MODEL, default_model_for, new_config_at};
 use crate::session_model::{
-    CredentialState, auth_mode, plan_signs, provided_provider, provider_key_env,
+    AuthState, CredentialState, RESPONSES, auth_mode, plan_signs, provided_provider, provider_key_env,
 };
 use crate::session_settings::{
-    CONNECTION_SETTINGS, ConnectionIdentity, PROVIDER_SETTINGS, connection_identity, load_settings, lock_settings,
-    provider_defaults, python_string, python_truthy, read_settings, sync_connection, validate_compaction,
-    validate_model_providers, write_settings,
+    CONNECTION_SETTINGS, ConnectionIdentity, PROVIDER_SETTINGS, connection_identity, gateway_route, load_settings,
+    lock_settings, provider_defaults, python_string, python_truthy, read_settings, sync_connection,
+    validate_compaction, validate_model_providers, write_settings,
 };
 use serde_json::{Map, Value, json};
 use std::collections::hash_map::DefaultHasher;
@@ -824,6 +828,182 @@ pub fn credential(config: &Map<String, Value>, state: &CredentialState) -> Resul
     ]))
 }
 
+/// `connections.service_preset` with an injected environment reader: one built-in service as the
+/// Models page offers it, including open address places, their patterns and the Sign-in problem.
+pub fn service_preset_with_env<F>(
+    service: &str,
+    google_problem: Option<&str>,
+    env: F,
+) -> Result<Value, String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let Some(mut config) = service_preset_config(service) else {
+        return Err(format!("unknown service preset '{service}'"));
+    };
+    config.remove("region");
+    if let Ok(settings) = service_settings_with_env(service, None, None, |name| env(name)) {
+        for (key, value) in settings {
+            config.insert(key, value);
+        }
+    }
+    let (label, auth, address, deployment) = service_preset_header(service)
+        .ok_or_else(|| format!("unknown service preset '{service}'"))?;
+    config.insert("auth".to_string(), json!(auth.unwrap_or("api_key")));
+    let mut places = Map::new();
+    for (place, value) in service_places_with_env(service, |name| env(name)) {
+        let mut info = Map::new();
+        info.insert("value".to_string(), Value::String(value));
+        info.insert(
+            "pattern".to_string(),
+            Value::String(place_pattern(&place).unwrap_or("").to_string()),
+        );
+        info.insert(
+            "what".to_string(),
+            Value::String(place_description(&place).unwrap_or("").to_string()),
+        );
+        places.insert(place, Value::Object(info));
+    }
+    let mut result = Map::new();
+    result.insert("id".to_string(), json!(service));
+    result.insert("name".to_string(), json!(label));
+    result.insert("config".to_string(), Value::Object(config));
+    if !places.is_empty() {
+        result.insert("places".to_string(), Value::Object(places));
+        result.insert("address".to_string(), json!(address.unwrap_or("")));
+    }
+    if deployment {
+        result.insert("deployment".to_string(), json!(true));
+    }
+    if auth == Some("google") {
+        result.insert("signin".to_string(), json!(google_problem.unwrap_or("")));
+    }
+    Ok(Value::Object(result))
+}
+
+/// `connections.service_preset` using the process environment for service address places.
+pub fn service_preset(service: &str, google_problem: Option<&str>) -> Result<Value, String> {
+    service_preset_with_env(service, google_problem, |name| std::env::var(name).ok())
+}
+
+/// `connections.overview`: the active profile, every saved connection with its credential state,
+/// default model, optional icon and saved model list, and the built-in plus fixed presets.
+pub fn overview_at(home: &Path, state: &CredentialState) -> Result<Value, String> {
+    let settings = read_settings(home)?;
+    let data = materialize(&settings)?;
+    let profiles = data
+        .get("connections")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    for (cid, profile) in profiles {
+        let config_value = profile.get("config").cloned().unwrap_or_else(|| json!({}));
+        let config = config_value.as_object().cloned().unwrap_or_default();
+        let credential_value = credential(&config, state)?;
+        let provider = provided_provider(&config);
+        let icon = profile.get("icon").filter(|value| valid_icon(value)).cloned().unwrap_or(Value::Null);
+        let models = profile
+            .get("models")
+            .filter(|value| value.is_array())
+            .cloned()
+            .unwrap_or(Value::Null);
+        let mut item = Map::new();
+        item.insert("id".to_string(), json!(cid));
+        item.insert("name".to_string(), profile.get("name").cloned().unwrap_or(Value::Null));
+        item.insert("config".to_string(), config_value);
+        item.insert("credential".to_string(), Value::Object(credential_value));
+        item.insert("default_model".to_string(), default_model_for(&provider));
+        item.insert("icon".to_string(), icon);
+        item.insert("models".to_string(), models);
+        items.push(Value::Object(item));
+    }
+    let mut presets = vec![
+        json!({"id": "custom", "name": "Custom compatible service",
+               "config": {"provider": "openai-chat", "auth": "api_key"}}),
+        json!({"id": "copilot", "name": "GitHub Copilot", "config": {"provider": "copilot", "auth": "auto"}}),
+        json!({"id": "chatgpt", "name": "ChatGPT sign-in",
+               "config": {"provider": "openai-responses", "auth": "chatgpt"}}),
+        json!({"id": "ollama", "name": "Ollama (local)",
+               "config": {"provider": "openai-chat", "api_base": "http://localhost:11434/v1", "auth": "none"}}),
+        json!({"id": "lmstudio", "name": "LM Studio (local)",
+               "config": {"provider": "openai-chat", "api_base": "http://localhost:1234/v1", "auth": "none"}}),
+    ];
+    for service in service_names() {
+        presets.push(service_preset_with_env(
+            service,
+            state.google_problem.as_deref(),
+            |name| std::env::var(name).ok(),
+        )?);
+    }
+    Ok(json!({
+        "active": data.get("active_connection").cloned().unwrap_or(Value::Null),
+        "items": items,
+        "presets": presets,
+    }))
+}
+
+/// `connections.picker_config`: the config a new session would get with saved connection `cid`
+/// active, without activating it or letting the active connection's gateway leak into it.
+pub fn picker_config_at(home: &Path, cid: &str, cwd: &Path, auth: &AuthState) -> Result<Value, String> {
+    let settings = read_settings(home)?;
+    let data = materialize(&settings)?;
+    let config = data
+        .get("connections")
+        .and_then(Value::as_object)
+        .and_then(|profiles| profiles.get(cid))
+        .and_then(|profile| profile.get("config"))
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| CONNECTION_NOT_FOUND.to_string())?;
+    let provider = config
+        .get("provider")
+        .filter(|value| python_truthy(Some(value)))
+        .map(python_string)
+        .unwrap_or_else(|| RESPONSES.to_string());
+    let mut overrides = Map::new();
+    overrides.insert("provider".to_string(), Value::String(provider.clone()));
+    let Value::Object(mut cfg) = new_config_at(home, cwd, true, Some(&overrides), None, None, auth)? else {
+        return Err("new_config did not return an object".to_string());
+    };
+    for key in CONNECTION_SETTINGS.iter().chain(&["accounts", "model_defaults", "connection_id"]) {
+        cfg.remove(*key);
+    }
+    let (default_base, default_env) = provider_defaults(&provider).ok_or_else(|| {
+        format!("unknown provider '{provider}'; choose one of openai-responses, openai-chat, anthropic, copilot")
+    })?;
+    cfg.insert("provider".to_string(), Value::String(provider.clone()));
+    cfg.insert("api_base".to_string(), Value::String(default_base.to_string()));
+    cfg.insert("api_key_env".to_string(), Value::Null);
+    cfg.insert("auth".to_string(), json!("auto"));
+    cfg.insert("gateway".to_string(), Value::Null);
+    for (key, value) in &config {
+        cfg.insert(key.clone(), value.clone());
+    }
+    let key_env = provider_key_env(&cfg, default_base, default_env);
+    cfg.insert(
+        "api_key_env".to_string(),
+        if key_env.is_empty() { Value::Null } else { Value::String(key_env) },
+    );
+    cfg.entry("model".to_string())
+        .or_insert_with(|| default_model_for(&provider));
+    if let Some(gateway) = config.get("gateway").filter(|value| python_truthy(Some(value))) {
+        let model = config
+            .get("model")
+            .filter(|value| python_truthy(Some(value)))
+            .map(python_string)
+            .unwrap_or_else(|| DEFAULT_MODEL.to_string());
+        let route = gateway_route(&model, gateway)?;
+        if let Some(route) = route.as_object() {
+            for (key, value) in route {
+                cfg.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    cfg.insert("connection_id".to_string(), json!(cid));
+    Ok(Value::Object(cfg))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1406,6 +1586,232 @@ variable.\n(Claude subscriptions cannot be used; Claude models need an API key.)
         // Duplicate profiles use their own files; invalid settings yield no saved list.
         let empty = tempdir().unwrap();
         assert_eq!(saved_models_at(empty.path(), &cfg).unwrap(), None);
+    }
+
+    fn env_map(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: std::collections::HashMap<String, String> =
+            pairs.iter().map(|(key, value)| ((*key).into(), (*value).into())).collect();
+        move |name: &str| map.get(name).cloned()
+    }
+
+    #[test]
+    fn service_presets_include_places_address_deployment_and_google_signin() {
+        let bedrock = service_preset_with_env("bedrock", None, env_map(&[("AWS_REGION", "eu-west-1")])).unwrap();
+        assert_eq!(bedrock["id"], "bedrock");
+        assert_eq!(bedrock["name"], "Amazon Bedrock");
+        assert_eq!(bedrock["address"], "https://bedrock-runtime.{region}.amazonaws.com/anthropic");
+        assert_eq!(
+            bedrock["config"],
+            json!({
+                "provider": "anthropic", "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
+                "api_base": "https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic",
+                "model": "global.anthropic.claude-opus-5-5", "auth": "api_key"
+            })
+        );
+        assert_eq!(
+            bedrock["places"]["region"],
+            json!({"value": "eu-west-1", "pattern": "[a-z]{2}(?:-[a-z]+)+-\\d{1,2}",
+                   "what": "a region name like us-east-1"})
+        );
+        assert!(bedrock.get("deployment").is_none());
+        assert!(bedrock.get("signin").is_none());
+
+        let azure = service_preset_with_env("azure", None, env_map(&[])).unwrap();
+        assert_eq!(azure["config"]["api_base"], "https://{resource}.openai.azure.com/openai/v1");
+        assert_eq!(azure["address"], "https://{resource}.openai.azure.com/openai/v1");
+        assert_eq!(
+            azure["places"]["resource"],
+            json!({"value": "", "pattern": "[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?",
+                   "what": "a resource name like my-resource"})
+        );
+        assert_eq!(azure["deployment"], true);
+        assert_eq!(azure["config"]["model"], "gpt-6.1-sol");
+        assert!(azure["config"].get("resource").is_none());
+
+        let vertex = service_preset_with_env(
+            "vertex",
+            Some("Not signed in to Google Cloud."),
+            env_map(&[("GOOGLE_CLOUD_PROJECT", "my-project-1")]),
+        )
+        .unwrap();
+        assert_eq!(vertex["config"]["auth"], "google");
+        assert_eq!(
+            vertex["config"]["api_base"],
+            "https://aiplatform.googleapis.com/v1/projects/my-project-1/locations/global/endpoints/openapi"
+        );
+        assert_eq!(vertex["places"]["project"]["value"], "my-project-1");
+        assert_eq!(vertex["signin"], "Not signed in to Google Cloud.");
+        assert_eq!(
+            service_preset_with_env("vertex", None, env_map(&[])).unwrap()["signin"],
+            ""
+        );
+
+        let deepseek = service_preset_with_env("deepseek", None, env_map(&[])).unwrap();
+        assert_eq!(
+            deepseek["config"],
+            json!({
+                "provider": "openai-chat", "api_key_env": "DEEPSEEK_API_KEY",
+                "api_base": "https://api.deepseek.com/v1", "model": "deepseek-v4-pro", "auth": "api_key"
+            })
+        );
+        assert!(deepseek.get("places").is_none());
+        assert!(deepseek.get("address").is_none());
+        assert!(deepseek.get("deployment").is_none());
+        assert!(service_preset_with_env("missing", None, env_map(&[])).is_err());
+    }
+
+    #[test]
+    fn overview_lists_saved_profiles_for_their_credentials_and_builtin_presets() {
+        let dir = tempdir().unwrap();
+        let home = dir.path();
+        crate::session_settings::write_settings(
+            home,
+            &json!({
+                "provider": "openai-chat", "api_base": "https://a.example/v1", "model": "m",
+                "api_key_env": "K", "active_connection": "work",
+                "connections": {
+                    "work": {
+                        "name": "Work",
+                        "config": {"provider": "openai-chat", "api_base": "https://a.example/v1",
+                                   "api_key_env": "K", "model": "m"},
+                        "icon": {"text": "LP", "color": "#7744ee"},
+                        "models": ["a", "b"]
+                    },
+                    "bad": {
+                        "name": "Bad",
+                        "config": {"provider": "openai-chat", "api_base": "https://b.example/v1",
+                                   "model": "m", "auth": "none"},
+                        "icon": {"text": "ABC", "color": "#fff"},
+                        "models": "not-a-list"
+                    },
+                    "claude": {
+                        "name": "Claude",
+                        "config": {"provider": "anthropic", "auth": "none"}
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        let mut state = CredentialState {
+            has_login: false,
+            saved_keys: BTreeMap::new(),
+            env: BTreeMap::new(),
+            google_problem: Some("Not signed in to Google Cloud.".to_string()),
+            copilot: crate::session_model::CopilotState::default(),
+        };
+        let overview = overview_at(home, &state).unwrap();
+        assert_eq!(overview["active"], "work");
+        let items = overview["items"].as_array().unwrap();
+        let find = |id: &str| {
+            items
+                .iter()
+                .find(|item| item["id"] == id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .clone()
+        };
+        let work = find("work");
+        assert_eq!(work["name"], "Work");
+        assert_eq!(work["config"]["api_key_env"], "K");
+        assert_eq!(
+            work["credential"],
+            json!({"source": "", "variable": "K", "ready": false, "saved": false})
+        );
+        assert_eq!(work["default_model"], Value::Null);
+        assert_eq!(work["icon"], json!({"text": "LP", "color": "#7744ee"}));
+        assert_eq!(work["models"], json!(["a", "b"]));
+        let bad = find("bad");
+        assert_eq!(
+            bad["credential"],
+            json!({"source": "none", "variable": "", "ready": true, "saved": false})
+        );
+        assert_eq!(bad["icon"], Value::Null);
+        assert_eq!(bad["models"], Value::Null);
+        let claude = find("claude");
+        assert_eq!(claude["default_model"], "claude-opus-5-5");
+        assert_eq!(claude["icon"], Value::Null);
+        assert_eq!(claude["models"], Value::Null);
+
+        state.saved_keys.insert("K".to_string(), "saved".to_string());
+        let refreshed = overview_at(home, &state).unwrap();
+        let work = refreshed["items"].as_array().unwrap().iter().find(|item| item["id"] == "work").unwrap();
+        assert_eq!(
+            work["credential"],
+            json!({"source": "saved", "variable": "K", "ready": true, "saved": true})
+        );
+
+        let presets = overview["presets"].as_array().unwrap();
+        let ids: Vec<&str> = presets.iter().map(|preset| preset["id"].as_str().unwrap()).collect();
+        assert_eq!(&ids[..5], &["custom", "copilot", "chatgpt", "ollama", "lmstudio"]);
+        assert_eq!(ids.len(), 28);
+        assert_eq!(ids[5], "openai");
+        assert_eq!(ids[27], "vertex-claude");
+        assert_eq!(presets[0]["name"], "Custom compatible service");
+        assert_eq!(presets[0]["config"], json!({"provider": "openai-chat", "auth": "api_key"}));
+        assert_eq!(
+            presets[3]["config"],
+            json!({"provider": "openai-chat", "api_base": "http://localhost:11434/v1", "auth": "none"})
+        );
+        let vertex = presets.iter().find(|preset| preset["id"] == "vertex").unwrap();
+        assert_eq!(vertex["signin"], "Not signed in to Google Cloud.");
+    }
+
+    #[test]
+    fn picker_config_isolates_saved_profiles_from_active_gateway_and_routes_profile_gateway() {
+        let dir = tempdir().unwrap();
+        let home = dir.path();
+        let cwd = dir.path().join("project");
+        crate::session_settings::write_settings(
+            home,
+            &json!({
+                "provider": "openai-responses", "model": "gpt-6.1-sol", "api_key_env": "OPENAI_API_KEY",
+                "gateway": {"api_base": "https://active-gw.example/v1", "api_key_env": "ACTIVE_KEY"},
+                "model_options": {"gpt-6.1-sol": {"context_window": 111}},
+                "connections": {
+                    "local": {
+                        "name": "Local",
+                        "config": {"provider": "openai-chat", "api_base": "http://localhost:9000/v1",
+                                   "auth": "none", "model": "local-model"}
+                    },
+                    "gw": {
+                        "name": "GW",
+                        "config": {"provider": "openai-chat", "model": "custom",
+                                   "gateway": {"api_base": "https://gw.example/v1", "api_key_env": "GW_KEY",
+                                               "model_providers": {"custom": "openai-chat"}}}
+                    },
+                    "empty": {"name": "Empty", "config": {"provider": "openai-chat", "auth": "none"}}
+                }
+            }),
+        )
+        .unwrap();
+        let auth = AuthState::default();
+        let local = picker_config_at(home, "local", &cwd, &auth).unwrap();
+        assert_eq!(local["provider"], "openai-chat");
+        assert_eq!(local["api_base"], "http://localhost:9000/v1");
+        assert_eq!(local["model"], "local-model");
+        assert_eq!(local["auth"], "none");
+        assert_eq!(local["api_key_env"], Value::Null);
+        assert_eq!(local["gateway"], Value::Null);
+        assert_eq!(local["connection_id"], "local");
+        assert!(local.get("accounts").is_none());
+        assert!(local.get("model_defaults").is_none());
+        assert!(local.get("model_options").is_none());
+
+        let gw = picker_config_at(home, "gw", &cwd, &auth).unwrap();
+        assert_eq!(gw["provider"], "openai-chat");
+        assert_eq!(gw["api_base"], "https://gw.example/v1");
+        assert_eq!(gw["model"], "custom");
+        assert_eq!(gw["api_key_env"], "GW_KEY");
+        assert_eq!(gw["auth"], "api_key");
+        assert_eq!(gw["connection_id"], "gw");
+        assert_eq!(gw["gateway"]["api_key_env"], "GW_KEY");
+        assert!(gw.get("model_defaults").is_none());
+
+        let empty = picker_config_at(home, "empty", &cwd, &auth).unwrap();
+        assert_eq!(empty["model"], Value::Null);
+        assert_eq!(empty["api_key_env"], Value::Null);
+        assert_eq!(empty["connection_id"], "empty");
+
+        assert_eq!(picker_config_at(home, "missing", &cwd, &auth).unwrap_err(), "Connection not found.");
     }
 
 }
