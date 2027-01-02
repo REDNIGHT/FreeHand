@@ -811,6 +811,25 @@
 说明：`attachments.prepare` 超限重编码仍待接入图像编解码路径；`write_settings`/`save_setting` 写侧
 与 `workflow.py` 运行时 `Workflow` 类方法待后续批次。
 
+## 2027-01-02 23:27 定时任务批次复刻记录（设置写入、项目分组与侧边栏列表查询）
+
+- [x] **O1** `session_settings.rs` 补设置写侧对齐 `session.write_settings`/`save_setting`/`sync_connection`：
+  `atomic_write_json` 以临时兄弟文件写入 Python `indent=1` JSON 并原子替换、失败清理临时文件；`write_settings`
+  写 `config.json`；`sync_connection` 仅同步 13 个 `CONNECTION_SETTINGS` 键到活动 profile 的 `config`（缺省/非对象
+  无副作用）；`save_setting` 持有共享 `config.lock`，读取失败或非对象时拒绝覆盖；新增 3 个单测。
+- [x] **O2** 新增 `sidebar_projects.rs` 并登记 `lib.rs`，对齐 `server.py::Hub` 的项目列表编排：
+  `project_names`（真值别名 + 最短唯一尾路径 + 根/相对/`./`/双斜杠边界）、`project_matches`/`path_name`（casefold
+  与目录名匹配）、`row`（标题/项目别名/分支/waiting/no_messages/calls/busy/question_count/pinned/archived 及 live
+  状态）、`projects`/`projects_at`（`web_projects` 的 `unloaded`/`added`/`hidden`/`names`，cwd 保留例外，缺失标记，
+  archived 计数，未加载空项目，按最后询问排序，pinned 优先，每项目 60 条上限及 `every` 豁免，`sessions=false`）；
+  新增 6 个单测。
+- [x] **O3** `sidebar_projects::sidebar` 对齐 `Hub.sidebar` 分页列表查询：`projects`/`conversations`/`sessions`
+  三种列表、未加载项目/非交互/已归档过滤、`q` 去空白并 casefold 匹配标题或项目名、pinned 稳定置顶、十进制
+  `offset`/`pages` 默认与切片、`{rows,total,matches}` 响应及 `Choose a sidebar list.` 错误；新增 1 个单测。
+
+说明：`write_settings` 的对象键顺序为 serde_json 的字典序（JSON 语义与内容不变）；`projects` 的 `found`
+入参沿用 `Hub.projects` 约定（调用方已按 unloaded 过滤，`sidebar` 会自行过滤并排序）。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

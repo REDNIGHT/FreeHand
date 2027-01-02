@@ -1,16 +1,18 @@
 //! User settings loading from `session.py`: `settings_path` / `read_settings` / `load_settings` /
 //! `unloaded_projects`, including gateway model-provider and compaction validation.
 
+use crate::task_values::task_file_text;
 use serde_json::{Map, Value, json};
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MODEL_PROVIDERS_ERROR: &str = "gateway.model_providers must map model IDs or prefixes ending in * to \
 openai-responses, openai-chat or anthropic.";
 const SAFE_INTEGER_MAX: i64 = 9_007_199_254_740_991;
 
-fn python_truthy(value: Option<&Value>) -> bool {
+pub(crate) fn python_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
@@ -361,12 +363,117 @@ pub fn apply_conversation_settings(home: &Path, cfg: &mut Map<String, Value>) ->
     ConversationSettings { changed, reload_prompt }
 }
 
+static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+
+struct SettingsLock {
+    file: File,
+}
+
+impl Drop for SettingsLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+fn lock_settings(home: &Path) -> Result<SettingsLock, String> {
+    fs::create_dir_all(home).map_err(|error| error.to_string())?;
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(home.join("config.lock"))
+        .map_err(|error| error.to_string())?;
+    file.lock().map_err(|error| error.to_string())?;
+    Ok(SettingsLock { file })
+}
+
+/// `session._atomic_write_json`: write a temporary sibling and replace the target atomically,
+/// removing the temporary file when writing or replacing fails.
+pub fn atomic_write_json(path: &Path, data: &Value) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Err(format!("{} has no parent directory", path.display()));
+    };
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let filename = path.file_name().and_then(|name| name.to_str()).unwrap_or("config.json");
+    let serial = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{filename}.{}.{:06x}.tmp", std::process::id(), serial & 0xff_ffff));
+    let result = fs::write(&tmp, task_file_text(data)).and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map_err(|error| error.to_string())
+}
+
+/// `session.write_settings`: write `config.json` through a temporary file so an interrupted
+/// write leaves the old settings in place.
+pub fn write_settings(home: &Path, data: &Value) -> Result<(), String> {
+    atomic_write_json(&settings_path(home), data)
+}
+
+const CONNECTION_SETTINGS: [&str; 13] = [
+    "provider",
+    "gateway",
+    "reasoning_effort",
+    "model",
+    "api_base",
+    "auth",
+    "api_key_env",
+    "request_extra",
+    "context_window",
+    "max_output_tokens",
+    "image_max_bytes",
+    "model_options",
+    "service_tier",
+];
+
+/// `session.sync_connection`: keep the active connection profile's `config` in step with the
+/// provider settings stored at the top level.
+pub fn sync_connection(data: &mut Map<String, Value>) {
+    let Some(cid) = data.get("active_connection").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
+        return;
+    };
+    let cid = cid.to_string();
+    let Some(profiles) = data.get("connections").and_then(Value::as_object) else {
+        return;
+    };
+    if !profiles.get(&cid).is_some_and(Value::is_object) {
+        return;
+    }
+    let mut config = Map::new();
+    for key in CONNECTION_SETTINGS {
+        if let Some(value) = data.get(key) {
+            config.insert(key.to_string(), value.clone());
+        }
+    }
+    if let Some(profile) = data
+        .get_mut("connections")
+        .and_then(Value::as_object_mut)
+        .and_then(|profiles| profiles.get_mut(&cid))
+        .and_then(Value::as_object_mut)
+    {
+        profile.insert("config".to_string(), Value::Object(config));
+    }
+}
+
+/// `session.save_setting`: under the shared `config.lock`, read the settings, set one key, sync
+/// the active connection profile and write atomically. An unreadable/invalid file is left alone.
+pub fn save_setting(home: &Path, key: &str, value: Value) -> Result<(), String> {
+    let _lock = lock_settings(home)?;
+    let settings = read_settings(home)?;
+    let Value::Object(mut data) = settings else {
+        return Err(format!("{} must hold a JSON object", settings_path(home).display()));
+    };
+    data.insert(key.to_string(), value);
+    sync_connection(&mut data);
+    write_settings(home, &Value::Object(data))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    fn write_settings(home: &Path, value: Value) {
+    fn write_raw_settings(home: &Path, value: Value) {
         fs::write(settings_path(home), serde_json::to_string(&value).unwrap()).unwrap();
     }
 
@@ -399,7 +506,7 @@ from the defaults.",
         let dir = tempdir().unwrap();
         let good = json!({"gateway": {"model_providers": {"gpt-*": "openai-chat", "claude": "anthropic",
                                                            "*": "openai-responses"}}});
-        write_settings(dir.path(), good.clone());
+        write_raw_settings(dir.path(), good.clone());
         assert_eq!(read_settings(dir.path()).unwrap(), good);
         for bad in [
             json!({"gateway": {"model_providers": []}}),
@@ -411,11 +518,11 @@ from the defaults.",
             json!({"gateway": {"model_providers": {"gpt": true}}}),
             json!({"gateway": {"model_providers": {format!("{}x", "a".repeat(1000)): "anthropic"}}}),
         ] {
-            write_settings(dir.path(), bad);
+            write_raw_settings(dir.path(), bad);
             assert_eq!(read_settings(dir.path()).unwrap_err(), MODEL_PROVIDERS_ERROR);
         }
         let ignored = json!({"gateway": null, "compaction": null});
-        write_settings(dir.path(), ignored.clone());
+        write_raw_settings(dir.path(), ignored.clone());
         assert_eq!(read_settings(dir.path()).unwrap(), ignored);
     }
 
@@ -429,7 +536,7 @@ from the defaults.",
             json!({"compaction": {"enabled": false, "threshold_tokens": null, "reserve_tokens": 0,
                                   "keep_recent_tokens": 20, "model_overrides": {"a/b": {"threshold_tokens": 5}}}}),
         ] {
-            write_settings(dir.path(), good.clone());
+            write_raw_settings(dir.path(), good.clone());
             assert_eq!(read_settings(dir.path()).unwrap(), good);
         }
         let errors = [
@@ -465,11 +572,11 @@ from the defaults.",
              "compaction.reserve_tokens must be a non-negative safe integer"),
         ];
         for (value, message) in errors {
-            write_settings(dir.path(), value);
+            write_raw_settings(dir.path(), value);
             let error = read_settings(dir.path()).unwrap_err();
             assert_eq!(error, format!("{}: {message}", settings_path(dir.path()).display()));
         }
-        write_settings(dir.path(), json!({"compaction": {"x": 1}, "web_projects": {"unloaded": {"/a": 1}}}));
+        write_raw_settings(dir.path(), json!({"compaction": {"x": 1}, "web_projects": {"unloaded": {"/a": 1}}}));
         assert_eq!(load_settings(dir.path()), json!({}));
         assert_eq!(unloaded_projects(dir.path()), json!({}));
     }
@@ -541,12 +648,12 @@ from the defaults.",
     fn gateway_and_conversation_settings_overlay_boolean_preferences() {
         let dir = tempdir().unwrap();
         assert_eq!(gateway(dir.path()), None);
-        write_settings(dir.path(), json!({"gateway": "text"}));
+        write_raw_settings(dir.path(), json!({"gateway": "text"}));
         assert_eq!(gateway(dir.path()), None);
-        write_settings(dir.path(), json!({"gateway": {"api_base": ""}}));
+        write_raw_settings(dir.path(), json!({"gateway": {"api_base": ""}}));
         assert_eq!(gateway(dir.path()), None);
         let gw = json!({"gateway": {"api_base": "https://gw.example/v1", "api_key_env": "K"}});
-        write_settings(dir.path(), gw.clone());
+        write_raw_settings(dir.path(), gw.clone());
         assert_eq!(gateway(dir.path()), gw.get("gateway").cloned());
 
         let mut cfg = Map::new();
@@ -554,7 +661,7 @@ from the defaults.",
         cfg.insert("request_user_input".to_string(), json!(false));
         cfg.insert("next_question".to_string(), json!(0));
         cfg.insert("keep".to_string(), json!("x"));
-        write_settings(dir.path(), json!({"progress_updates": false, "request_user_input": "no",
+        write_raw_settings(dir.path(), json!({"progress_updates": false, "request_user_input": "no",
                                           "next_question": true}));
         let result = apply_conversation_settings(dir.path(), &mut cfg);
         assert_eq!(result, ConversationSettings { changed: true, reload_prompt: true });
@@ -567,7 +674,7 @@ from the defaults.",
 
         cfg.insert("progress_updates".to_string(), json!(1));
         cfg.remove("next_question");
-        write_settings(dir.path(), json!({"progress_updates": true, "next_question": false}));
+        write_raw_settings(dir.path(), json!({"progress_updates": true, "next_question": false}));
         let result = apply_conversation_settings(dir.path(), &mut cfg);
         assert_eq!(result, ConversationSettings { changed: true, reload_prompt: true });
         assert_eq!(cfg["progress_updates"], true);
@@ -577,7 +684,7 @@ from the defaults.",
         let mut only_next = Map::new();
         only_next.insert("progress_updates".to_string(), json!(true));
         only_next.insert("request_user_input".to_string(), json!(true));
-        write_settings(dir.path(), json!({"next_question": true}));
+        write_raw_settings(dir.path(), json!({"next_question": true}));
         let result = apply_conversation_settings(dir.path(), &mut only_next);
         assert_eq!(result, ConversationSettings { changed: true, reload_prompt: false });
         assert_eq!(only_next["next_question"], true);
@@ -603,8 +710,108 @@ from the defaults.",
             (json!({"web_projects": {"unloaded": ["/a"]}}), json!(["/a"])),
             (json!({"web_projects": []}), json!({})),
         ] {
-            write_settings(dir.path(), value);
+            write_raw_settings(dir.path(), value);
             assert_eq!(unloaded_projects(dir.path()), expected);
+        }
+    }
+
+    #[test]
+    fn write_settings_uses_indent_one_json_and_leaves_no_temp_files() {
+        let dir = tempdir().unwrap();
+        let home = dir.path().join("nested/home");
+        let data = json!({"值": "中文", "z": [1, 2], "empty": {}});
+        write_settings(&home, &data).unwrap();
+        let text = fs::read_to_string(settings_path(&home)).unwrap();
+        assert_eq!(text, task_file_text(&data));
+        assert_eq!(text, "{\n \"empty\": {},\n \"z\": [\n  1,\n  2\n ],\n \"值\": \"中文\"\n}\n");
+        assert_eq!(read_settings(&home).unwrap(), data);
+        let leftover: Vec<_> = fs::read_dir(&home)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftover.is_empty());
+        write_settings(&home, &json!({"ok": true})).unwrap();
+        assert_eq!(read_settings(&home).unwrap(), json!({"ok": true}));
+    }
+
+    #[test]
+    fn sync_connection_updates_only_the_active_profile_config_subset() {
+        let mut data = json!({
+            "active_connection": "work",
+            "provider": "anthropic",
+            "model": "claude-opus-5-5",
+            "gateway": null,
+            "api_key_env": "ANTHROPIC_API_KEY",
+            "web_theme": "dark",
+            "compaction": {"enabled": true},
+            "connections": {
+                "work": {"label": "Work", "config": {"stale": true}, "extra": 1},
+                "other": {"config": {"keep": true}},
+            },
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        sync_connection(&mut data);
+        assert_eq!(
+            data["connections"]["work"]["config"],
+            json!({"api_key_env": "ANTHROPIC_API_KEY", "gateway": null, "model": "claude-opus-5-5",
+                   "provider": "anthropic"})
+        );
+        assert_eq!(data["connections"]["work"]["label"], "Work");
+        assert_eq!(data["connections"]["work"]["extra"], 1);
+        assert_eq!(data["connections"]["other"]["config"], json!({"keep": true}));
+
+        for value in [
+            json!({"active_connection": "", "provider": "x", "connections": {"a": {"config": {}}}}),
+            json!({"active_connection": "missing", "provider": "x", "connections": {"a": {"config": {}}}}),
+            json!({"active_connection": "a", "provider": "x", "connections": []}),
+            json!({"active_connection": "a", "provider": "x", "connections": {"a": "not-an-object"}}),
+            json!({"active_connection": 1, "provider": "x", "connections": {"1": {"config": {}}}}),
+        ] {
+            let mut object = value.as_object().unwrap().clone();
+            let before = Value::Object(object.clone());
+            sync_connection(&mut object);
+            assert_eq!(Value::Object(object), before);
+        }
+    }
+
+    #[test]
+    fn save_setting_locks_syncs_and_refuses_to_overwrite_bad_settings() {
+        let dir = tempdir().unwrap();
+        let home = dir.path().join("fresh/home");
+        save_setting(&home, "model", json!("claude-opus-5-5")).unwrap();
+        assert_eq!(read_settings(&home).unwrap(), json!({"model": "claude-opus-5-5"}));
+        assert!(home.join("config.lock").exists());
+
+        write_raw_settings(
+            &home,
+            json!({
+                "active_connection": "work",
+                "connections": {"work": {"label": "Work", "config": {"stale": true}}},
+                "provider": "anthropic",
+                "gateway": null,
+                "web_theme": "dark",
+            }),
+        );
+        save_setting(&home, "model", json!("claude-sonnet-5")).unwrap();
+        let saved = read_settings(&home).unwrap();
+        assert_eq!(saved["model"], "claude-sonnet-5");
+        assert_eq!(saved["web_theme"], "dark");
+        assert_eq!(saved["connections"]["work"]["label"], "Work");
+        assert_eq!(
+            saved["connections"]["work"]["config"],
+            json!({"gateway": null, "model": "claude-sonnet-5", "provider": "anthropic"})
+        );
+        assert!(!fs::read_dir(&home)
+            .unwrap()
+            .any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+
+        for raw in ["{broken", "[]", r#"{"compaction": {"x": 1}}"#] {
+            fs::write(settings_path(&home), raw).unwrap();
+            assert!(save_setting(&home, "web_theme", json!("light")).is_err());
+            assert_eq!(fs::read_to_string(settings_path(&home)).unwrap(), raw);
         }
     }
 }
