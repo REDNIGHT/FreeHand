@@ -791,6 +791,26 @@
 说明：`attachments.prepare` 的超限重编码仍待接入图像编解码路径；`imagefiles._store`/`capture`/
 `outgoing` 与 provider 块替换尚未移植；侧边栏 `unloaded_projects`/项目列表逻辑待后续批次。
 
+## 2027-01-02 22:27 定时任务批次复刻记录（图片快照捕获/发送、会话设置读取与网关路由）
+
+- [x] **N1** 补全 `image_files.rs` 对齐 `runtime/imagefiles.py` 的快照与发送流程：`store`
+  （SHA-256 命名、0700 目录、目录/目标软链拒绝、临时文件写入与失败清理、replace 重试）、`capture`
+  （pending `data:image/;base64,` 严格解码与尺寸/完整帧校验、本地路径/`file:` 快照、scheme 忽略、
+  `workdir`/`image_max_bytes` 限制，错误转为 `[harness] image not sent: ...` 并保留 `cache_control`）、
+  `outgoing`（`freehand-image:` 摘要校验、软链/缺失/篡改拒绝、按 provider 展开 data URL 与错误块差异）及
+  严格 base64 编解码；新增 5 个单测。
+- [x] **N2** 新增 `session_settings.rs` 对齐 `session.settings_path`/`read_settings`/`load_settings`/
+  `unloaded_projects`：缺失返回 `{}`、不可读/非法 JSON/非对象错误文案、`gateway.model_providers`
+  与前缀/空白/provider 校验、`compaction` 百分比/token 预算/`model_overrides` 校验、`load_settings`
+  容错与 `unloaded_projects` 的 falsy/truthy 形状；新增 4 个单测。
+- [x] **N3** `session_settings.rs` 新增 `gateway`/`gateway_provider`/`gateway_route` 与
+  `apply_conversation_settings`：模型 ID 精确与最长 `*` 前缀覆盖、`claude-`/`gemini-`/聊天模型族边界
+  匹配、路由 `api_base` 去尾斜杠与 Anthropic `anthropic_api_base`/`/v1` 规则、布尔会话偏好覆盖与
+  `reload_prompt` 标记；新增 2 个单测。
+
+说明：`attachments.prepare` 超限重编码仍待接入图像编解码路径；`write_settings`/`save_setting` 写侧
+与 `workflow.py` 运行时 `Workflow` 类方法待后续批次。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |

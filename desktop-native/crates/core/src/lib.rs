@@ -58,6 +58,7 @@ pub mod scheduler;
 pub mod server_compat;
 pub mod session_info;
 pub mod session_files;
+pub mod session_settings;
 pub mod project;
 pub mod markdown_ext;
 pub mod util;
