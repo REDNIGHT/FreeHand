@@ -673,7 +673,7 @@ pub fn file_search_roots(home: &Path, cwd: &Path, project: Option<&Path>) -> Vec
     roots
 }
 
-fn python_string(value: &Value) -> String {
+pub(crate) fn python_string(value: &Value) -> String {
     match value {
         Value::Null => "None".to_string(),
         Value::Bool(flag) => if *flag { "True" } else { "False" }.to_string(),

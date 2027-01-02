@@ -860,6 +860,39 @@
 + 时间哈希生成 12 位小写 hex（格式同 `uuid.uuid4().hex[:12]`，未引入 uuid 依赖）；`activate` 的连接不存在错误为纯文本
 `Connection not found.`，未携带 WorkbenchError 的 404 状态码。
 
+## 2027-01-03 02:36 定时任务批次复刻记录（模型元数据、模型努力度与上下文窗口）
+
+- [x] **Q1** 新增 `model_metadata.rs` 并登记 `lib.rs`，对齐 `modelmetadata.py`：
+  `clean`/`capabilities`（类型严格的上下文/输出上限、输入模态排序去重、推理布尔）、`build`（精确 ID 优先、
+  仅在不遮蔽精确 ID 时补裸别名、多来源合并取最小上限/模态交集/推理全真）、`effort_levels`
+  （`effort`/`toggle` 选项转为 `LEVELS` 顺序字符串，仅预算选项返回 `None`）、`clean_efforts`/`build_efforts`
+  （按 API 主机或 provider 名分服务表，同主机多来源取交集）、`efforts`（主机后缀映射 `HOST_PROVIDERS` + 精确主机，
+  模型名/去 `@` 名/末段名/`@default` 查找）、`bundled_efforts`/`bundled`/`lookup`（编译期内嵌
+  `src/freehand/model-metadata.json`，`OnceLock` 缓存）；`url_hostname` 对齐 `urllib.parse` 的 scheme/netloc/
+  userinfo/IPv6/端口与空白清洗规则；新增 7 个单测（含内置快照抽查）。
+- [x] **Q2** 新增 `session_model.rs` 并登记 `lib.rs`，对齐 `session.py` 及 `agent.py` 的模型辅助：
+  `AuthState`（注入登录状态与已解析 API key）、`plan_signs`（provider/api_base/auth/api_key_env/登录规则）、
+  `supports_persistent`（`gpt-6.3-astra`、OpenAI Responses 自有地址、无 gateway、auth 为 auto/api_key 且不需
+  ChatGPT 登录）、`model_efforts`（同步表→内置表→默认固定等级，支持时追加 `persistent`）、`fit_effort`
+  （最近固定等级、平局取更高、不为固定等级落到 `none`、支持 `persistent` 与空列表保持原值）、`model_changes`
+  （`model_options` 真值时写入四个连接默认键与默认 `reasoning_effort`，忽略 null 选项覆盖，`context_limits::resolve`
+  解析上下文窗口，同模型 `persistent` 不再拟合，否则调用 `model_efforts` 拟合）、`apply_run_overrides`
+  （仅模型切换时跑 `model_changes`，随后显式覆盖写回，重复保存模型跳过）；读侧 `models_cache_at`/
+  `synced_efforts_at`/`model_efforts_at`（读 `$FREEHAND_HOME/models.json`，缺失/坏 JSON/非对象回落 `{}`，
+  `efforts` 经 `clean_efforts`）；新增 6 个单测。
+- [x] **Q3** `session_model.rs` 补上下文窗口与模型元数据：`CONTEXT_WINDOWS`（62 项内置表）、`PRICING_MODELS`
+  （`agent.PRICING` 53 个模型键，仅用于 `base_model` 家族匹配）、`model_slug`/`base_model`（去 `@`/provider 前缀/
+  `:tag`，精确定价键→家族子串→最长价格后缀）、`context_window_with`/`context_window_at`（缓存清理结果→内置表精确/
+  去前缀/小写→内置快照）、`model_metadata_with`/`model_metadata_at`（内置快照按原名或 base_model 回落，叠加清理后的
+  缓存条目并重算上下文窗口）、`model_changes_at`/`apply_run_overrides_at`（从 `models.json` 一次读取 catalog 与
+  efforts 并接入 lookup）；新增 4 个单测。
+
+说明：`model_metadata` 的内置快照由 `include_str!` 编译进核心层（Python 侧快照更新后需重新编译 Rust）；
+`session_model::AuthState` 目前由调用方注入 `has_login` 与已解析 key，`providers.api_key` 为直接读环境/`auth.json`
+尚未移植；`models_cache_at` 不做进程内 stamp 缓存（每次按当前文件内容读取）；`PRICING_MODELS` 只复刻定价表键名，
+`PRICING` 价格数值与 `catalog_pricing`/`cached_pricing` 仍未移植；模型输入超过基础 JSON 类型的异常分支按纯 Rust
+约定绕过。`session_settings::python_string` 改为 `pub(crate)` 供 `session_model` 复用。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
