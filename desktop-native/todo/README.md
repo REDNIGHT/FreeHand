@@ -830,6 +830,36 @@
 说明：`write_settings` 的对象键顺序为 serde_json 的字典序（JSON 语义与内容不变）；`projects` 的 `found`
 入参沿用 `Hub.projects` 约定（调用方已按 unloaded 过滤，`sidebar` 会自行过滤并排序）。
 
+## 2027-01-03 01:36 定时任务批次复刻记录（额外目录、连接配置与服务预设）
+
+- [x] **P1** `session_settings.rs` 补 `session.py` 设置辅助与连接守卫：
+  `additional_directories_with`/`additional_directories`（按项目解析后的 key 读取、绝对路径字符串去重保序、保留已缺失目录）、
+  `local_path`（仅展开当前用户 `~`/`~/...`，`~user` 按原文报错）、`set_additional_directory`（去首尾空白与成对引号、
+  相对 cwd 解析、非目录与项目自身拒绝、共享 `config.lock`、写回 `additional_directories`、移除时优先匹配原路径以保留
+  失效链接指向的目标）、`file_search_roots`（cwd 起头，仅追加仍存在且非符号链接的已保存目录）；`connection_identity`
+  对齐 `connections.identity`（provider 默认 base/key_env、`auto` 在非默认地址或非 Responses 时转 `api_key`）；
+  `save_session_setting` 仅当活动连接 ID、gateway 与连接身份一致时写入并 `sync_connection`，否则静默跳过；新增 2 单测
+  （含失效符号链接移除场景）。
+- [x] **P2** 新增 `service_presets.rs` 并登记 `lib.rs`，对齐 `session.py` 的 23 个内置服务预设：
+  `service_label`/`service_preset_config`；`service_places_with_env`/`service_places`（提取地址 `{place}`，
+  region 读 `AWS_REGION`/`AWS_DEFAULT_REGION`，project 读 `GOOGLE_CLOUD_PROJECT`/`CLOUDSDK_CORE_PROJECT`/`GCLOUD_PROJECT`，
+  只采纳 trim 后匹配的值，否则回落到预设 `region`）；`place_problem`（空值/格式不符的原文提示，region/resource/project
+  三个模式手写校验）；`service_settings_with_env`/`service_settings`（填充地址、空值回落默认、校验失败返回错误、
+  透传 `api_key_env`/`model`/`auth`，非空 `model` 覆盖预设）；`service_of`（provider 匹配 + 模板字面量/占位符全串匹配，
+  防止 Azure 等地址被后缀绕过）；新增 4 个单测（含注入环境以避免宿主变量干扰）。
+- [x] **P3** 新增 `connection_profiles.rs` 并登记 `lib.rs`，对齐 `connections.py` 与 `session.set_default_provider`：
+  `config_of`、`label`（copilot/Gateway/服务预设标签按 key_env 一致才采用，否则 `Current connection`）、`materialize`
+  （校验 connections 对象与 ≤100 条及每条 name/config 形状、缺省 active 时补 `current` 或新建 12 位小写 hex ID、同步活动
+  profile）、`activate`（切出前同步旧 profile、清除顶层 13 个连接键、写入目标 profile config、缺 provider 补
+  `openai-responses`）、`switch_provider`（忽略 null extra 字段、按 identity 复用已有 profile 否则新建、按
+  `PROVIDER_SETTINGS` 顺序返回变更时被丢弃且不在 extra 中的旧字段、保留其他 profile 与 web_theme 等无关设置）、
+  `set_default_provider`（`config.lock` 下读取/写回，坏配置原样保留）；新增 4 个单测。与 Python 真值片段核对了标签、
+  `service_places`/`service_settings`、`service_of`（Bedrock/Azure 边界）及 `switch_provider` 丢弃字段和 profile config。
+
+说明：`place_problem` 对未知 place 返回 `None`（Python 会 KeyError），调用点均来自预设占位符；新连接 ID 用进程内计数
++ 时间哈希生成 12 位小写 hex（格式同 `uuid.uuid4().hex[:12]`，未引入 uuid 依赖）；`activate` 的连接不存在错误为纯文本
+`Connection not found.`，未携带 WorkbenchError 的 404 状态码。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
