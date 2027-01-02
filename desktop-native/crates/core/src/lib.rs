@@ -55,6 +55,7 @@ pub mod workflow_checkout;
 pub mod terminal;
 pub mod scheduler;
 pub mod server_compat;
+pub mod session_info;
 pub mod project;
 pub mod markdown_ext;
 pub mod util;

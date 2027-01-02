@@ -5,7 +5,7 @@
 use crate::task_store::atomic_write_json;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,9 @@ pub const TREE_FLOW_MISSING: &str =
 pub const RESTORE_READ_ERROR: &str =
     "Cannot read the parent flow. 无法读取原流信息，未恢复对话。";
 pub const RESTORE_CHANGED_ERROR: &str = "The parent flow changed. 原流归属已变化，未恢复对话。";
+pub const TREE_CHANGED_ERROR: &str = "The tree changed. Refresh and try again.";
+pub const FLOW_LAYOUT_ERROR: &str = "Cannot read file: conversation-tree.json";
+const FLOW_FILE: &str = "waterfall.json";
 
 pub fn tree_path(home: &Path) -> PathBuf {
     home.join(TREE_FILE)
@@ -376,6 +379,276 @@ pub fn update_flow(
     Ok((flow_value, children))
 }
 
+/// Error raised by `conversation_tree.layout`: `TreeError` maps to HTTP 409, while an
+/// unreadable layout with `require_flows` uses `WorkbenchError(..., 409, code="flow_layout")`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutError {
+    pub message: String,
+    pub status: u16,
+    pub code: Option<String>,
+}
+
+impl LayoutError {
+    fn tree(message: impl Into<String>) -> Self {
+        Self { message: message.into(), status: 409, code: None }
+    }
+
+    fn flow_layout() -> Self {
+        Self {
+            message: FLOW_LAYOUT_ERROR.to_string(),
+            status: 409,
+            code: Some("flow_layout".to_string()),
+        }
+    }
+
+    fn io(message: String) -> Self {
+        Self { message, status: 500, code: None }
+    }
+}
+
+/// Which drag/edit payload `layout` applies after loading and validating the revision.
+#[derive(Debug, Clone, Copy)]
+pub enum LayoutChange<'a> {
+    Move(&'a Value),
+    Node(&'a Value),
+}
+
+fn is_falsy_layout(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(flag) => !*flag,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(map) => map.is_empty(),
+    }
+}
+
+fn any_flow_file(path: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| entry.path().join(FLOW_FILE).exists())
+}
+
+fn layout_unreadable(
+    home: &Path,
+    found: &[Value],
+    projects: &[String],
+    require_flows: bool,
+    mutating: bool,
+) -> Result<Tree, LayoutError> {
+    if require_flows {
+        return Err(LayoutError::flow_layout());
+    }
+    if mutating {
+        return Err(LayoutError::tree(TREE_READ_ERROR));
+    }
+    let mut tree = Tree::new(found, projects, &json!({})).map_err(LayoutError::tree)?;
+    tree.prune_home(home);
+    Ok(tree)
+}
+
+fn now_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
+}
+
+fn revision_matches(value: Option<&Value>, revision: u64) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => (*flag && revision == 1) || (!*flag && revision == 0),
+        Some(Value::Number(number)) => {
+            number.as_u64() == Some(revision)
+                || number.as_i64().is_some_and(|value| value >= 0 && value as u64 == revision)
+                || number
+                    .as_f64()
+                    .is_some_and(|value| value.fract() == 0.0 && value >= 0.0 && value == revision as f64)
+        }
+        _ => false,
+    }
+}
+
+fn layout_impl(
+    home: &Path,
+    found: &[Value],
+    projects: &[String],
+    change: Option<LayoutChange<'_>>,
+    edit: Option<&mut dyn FnMut(&mut Tree) -> Result<(), String>>,
+    require_flows: bool,
+) -> Result<Tree, LayoutError> {
+    let path = tree_path(home);
+    let mutating = change.is_some() || edit.is_some();
+    let _guard = lock_settings(home).map_err(LayoutError::io)?;
+    let saved = match load_saved_layout(&path) {
+        Ok(value) => value,
+        Err(_) => return layout_unreadable(home, found, projects, require_flows, mutating),
+    };
+    let saved_was_none = saved.is_none();
+    if saved.is_none() {
+        let backup = path.with_file_name(format!("{TREE_FILE}.corrupt-{}", now_nanos()));
+        if fs::rename(&path, &backup).is_err() {
+            return layout_unreadable(home, found, projects, require_flows, mutating);
+        }
+    }
+    if saved.as_ref().is_none_or(is_falsy_layout) {
+        let has_flow = any_flow_file(&home.join("sessions")) || any_flow_file(&home.join("trash"));
+        if has_flow {
+            return layout_unreadable(home, found, projects, require_flows, mutating);
+        }
+    }
+    let empty = json!({});
+    let saved_ref = saved.as_ref().unwrap_or(&empty);
+    let mut tree = Tree::new(found, projects, saved_ref).map_err(LayoutError::tree)?;
+    tree.prune_home(home);
+    if saved_was_none {
+        tree.revision = (now_nanos() / 1_000) as u64;
+        tree.dirty = true;
+    } else if let Some(edit) = edit {
+        edit(&mut tree).map_err(LayoutError::tree)?;
+    } else if let Some(change) = change {
+        let payload = match change {
+            LayoutChange::Move(value) | LayoutChange::Node(value) => value,
+        };
+        if !revision_matches(payload.get("revision"), tree.revision) {
+            return Err(LayoutError::tree(TREE_CHANGED_ERROR));
+        }
+        match change {
+            LayoutChange::Node(node) => tree.edit_empty(node).map_err(LayoutError::tree)?,
+            LayoutChange::Move(moving) if moving.get("kind").and_then(Value::as_str) == Some("project") => {
+                tree.move_project(
+                    moving.get("id").and_then(Value::as_str),
+                    moving.get("target").and_then(Value::as_str),
+                    moving.get("placement").and_then(Value::as_str),
+                )
+                .map_err(LayoutError::tree)?;
+            }
+            LayoutChange::Move(moving) => {
+                tree.move_node(
+                    moving.get("id").and_then(Value::as_str),
+                    moving.get("target").and_then(Value::as_str),
+                    moving.get("placement").and_then(Value::as_str),
+                    moving.get("project").and_then(Value::as_str),
+                )
+                .map_err(LayoutError::tree)?;
+            }
+        }
+    }
+    if tree.dirty {
+        tree.revision = tree.revision.checked_add(1).ok_or_else(|| LayoutError::tree(TREE_READ_ERROR))?;
+        let payload = json!({
+            "revision": tree.revision,
+            "projects": &tree.projects,
+            "children": &tree.children,
+            "promoted": &tree.promoted,
+            "empty_nodes": &tree.empty_nodes,
+        });
+        atomic_write_json(&path, &payload).map_err(LayoutError::io)?;
+    }
+    if saved_was_none && mutating {
+        return Err(LayoutError::tree(TREE_CHANGED_ERROR));
+    }
+    Ok(tree)
+}
+
+/// `conversation_tree.layout` without an edit callback: optionally apply a revision-checked drag
+/// (`move`/`node`) and atomically persist dirty changes under the shared config lock.
+pub fn layout_file(
+    home: &Path,
+    found: &[Value],
+    projects: &[String],
+    change: Option<LayoutChange<'_>>,
+    require_flows: bool,
+) -> Result<Tree, LayoutError> {
+    layout_impl(home, found, projects, change, None, require_flows)
+}
+
+/// `conversation_tree.layout(..., edit=...)`: mutate the loaded layout through a callback; a
+/// callback error aborts before writing, while a dirty tree is persisted after it returns.
+pub fn layout_edit(
+    home: &Path,
+    found: &[Value],
+    projects: &[String],
+    edit: &mut dyn FnMut(&mut Tree) -> Result<(), String>,
+    require_flows: bool,
+) -> Result<Tree, LayoutError> {
+    layout_impl(home, found, projects, None, Some(edit), require_flows)
+}
+
+/// `session.session_lock_path`: POSIX stores the active-turn lock under the session; Windows uses a
+/// hashed name under `locks/` so the folder can be moved while locked.
+pub fn session_lock_path(home: &Path, path: &Path) -> PathBuf {
+    let _ = home;
+    if !cfg!(windows) {
+        return path.join(".state").join("session.lock");
+    }
+    #[cfg(windows)]
+    {
+        use sha2::{Digest, Sha256};
+        let raw = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        let digest = Sha256::digest(raw.as_bytes());
+        let hex: String = digest[..6].iter().map(|byte| format!("{byte:02x}")).collect();
+        let name = path.file_name().and_then(|part| part.to_str()).unwrap_or("session");
+        return home.join("locks").join(format!("{name}-{hex}.lock"));
+    }
+    #[allow(unreachable_code)]
+    path.join(".state").join("session.lock")
+}
+
+/// `workbench.locked`: probe the session's active-turn lock without blocking; missing or
+/// unreadable lock files report idle.
+pub fn workbench_locked(home: &Path, path: &Path) -> bool {
+    let lock_path = session_lock_path(home, path);
+    let Ok(file) = File::open(lock_path) else {
+        return false;
+    };
+    match file.try_lock_shared() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Error(_)) => false,
+    }
+}
+
+fn workbench_outcome(path: &Path) -> Option<Value> {
+    let bytes = fs::read(path.join(".state").join("workbench.json")).ok()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let object = value.as_object()?;
+    object.get("outcome").cloned()
+}
+
+/// `conversation_tree.status` with an explicit session directory and metadata object.
+pub fn status_at(home: &Path, path: Option<&Path>, meta: Option<&Value>) -> &'static str {
+    if let Some(path) = path {
+        if workbench_locked(home, path) {
+            return "running";
+        }
+    }
+    let outcome = path.and_then(workbench_outcome);
+    let state = if outcome.as_ref().is_some_and(|value| !is_falsy_layout(value)) {
+        outcome.unwrap_or(Value::Null)
+    } else {
+        match meta.and_then(Value::as_object) {
+            Some(object) => object.get("status").cloned().unwrap_or_else(|| json!("idle")),
+            None => Value::Null,
+        }
+    };
+    match state.as_str() {
+        Some("idle" | "replied" | "done") => "idle",
+        _ => "failed",
+    }
+}
+
+/// `conversation_tree.status(info)`: active-turn lock wins, then `.state/workbench.json` outcome,
+/// then `info.meta.status`; only idle/replied/done count as idle.
+pub fn status(home: &Path, info: &Value) -> &'static str {
+    let path = info.get("path").and_then(Value::as_str).map(Path::new);
+    status_at(home, path, info.get("meta"))
+}
+
 pub const INVALID_TREE: &str = "Invalid conversation tree.";
 pub const FLOW_ORDINARY_PARENT: &str =
     "Use the workflow panel or flow create from a pinned conversation. 流内不能添加普通对话或空节点。";
@@ -727,6 +1000,44 @@ impl Tree {
         self.dirty = true;
     }
 
+    /// `Tree._prune`: drop saved parents that no longer exist on disk. Folders under `sessions/`
+    /// and `trash/` (including trash collision suffixes like `sid-2`) keep a session reachable;
+    /// an unreadable directory aborts pruning without touching the tree.
+    pub fn prune_home(&mut self, home: &Path) {
+        let mut missing: BTreeSet<String> = self
+            .parents
+            .keys()
+            .filter(|sid| !self.nodes.contains_key(*sid))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let folders = [home.join("sessions"), home.join("trash")];
+        for (index, folder) in folders.iter().enumerate() {
+            let entries = match fs::read_dir(folder) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(_) => return,
+            };
+            for entry in entries {
+                let Ok(entry) = entry else { return };
+                let name = entry.file_name().to_string_lossy().into_owned();
+                missing.remove(&name);
+                if index == 1 {
+                    if let Some((prefix, suffix)) = name.rsplit_once('-') {
+                        if !suffix.is_empty() && suffix.chars().all(|ch| ch.is_numeric()) {
+                            missing.remove(prefix);
+                        }
+                    }
+                }
+            }
+        }
+        if !missing.is_empty() {
+            self.remove_missing(&missing);
+        }
+    }
+
     /// `Tree.walk`: visible rows in order with hidden parents promoting children in place.
     pub fn walk(&self, archived: bool, include_empty: bool) -> Result<Vec<TreeRow>, String> {
         let regrouped = if archived && !self.promoted.is_empty() {
@@ -1015,6 +1326,65 @@ fn valid_member_id(sid: &str) -> bool {
         && sid != "."
         && sid != ".."
         && Path::new(sid).file_name().and_then(|name| name.to_str()) == Some(sid)
+}
+
+/// `conversation_tree.member`: read a session through `session.info` and require an interactive
+/// conversation with matching id and project.
+pub fn member(home: &Path, sid: &str, project: Option<&str>) -> Result<Value, String> {
+    if !valid_member_id(sid) {
+        return Err(MEMBER_ERROR.to_string());
+    }
+    let info = crate::session_info::info(&crate::session_info::sessions_dir(home).join(sid))?;
+    let matches = python_truthy(info.get("interactive"))
+        && info.get("id").and_then(Value::as_str) == Some(sid)
+        && project_path(&info) == project;
+    if matches {
+        Ok(info)
+    } else {
+        Err(MEMBER_ERROR.to_string())
+    }
+}
+
+/// `conversation_tree.references`: resolve project members from the session store and build the
+/// escaped conversation-reference wire block.
+pub fn references(home: &Path, ids: &[String], project: Option<&str>) -> Result<String, String> {
+    let mut refs = Vec::new();
+    for sid in crate::attachments::unique_ids(ids) {
+        let info = member(home, &sid, project)?;
+        let title = info.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+        refs.push((sid, title));
+    }
+    Ok(crate::attachments::conversation_references(&refs))
+}
+
+/// `conversation_tree.insert_references`: insert validated reference blocks with the same
+/// non-negative, nondecreasing Unicode scalar offsets.
+pub fn insert_references(
+    home: &Path,
+    text: &str,
+    ids: &[String],
+    offsets: &[i64],
+    project: Option<&str>,
+) -> Result<String, String> {
+    if ids.len() != offsets.len() {
+        return Err(REFERENCE_ERROR.to_string());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut start = 0usize;
+    for (sid, offset) in ids.iter().zip(offsets) {
+        let Ok(offset) = usize::try_from(*offset) else {
+            return Err(REFERENCE_ERROR.to_string());
+        };
+        if offset < start || offset > chars.len() {
+            return Err(REFERENCE_ERROR.to_string());
+        }
+        out.extend(&chars[start..offset]);
+        out.push_str(&references(home, std::slice::from_ref(sid), project)?);
+        start = offset;
+    }
+    out.extend(&chars[start..]);
+    Ok(out)
 }
 
 /// `conversation_tree.member` validation followed by `attachments.conversation_references`.
@@ -1560,4 +1930,246 @@ mod tests {
             MEMBER_ERROR
         );
     }
+    #[test]
+    fn layout_file_persists_missing_tree_and_checks_python_revision_equality() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let found = vec![
+            session("s1", "/work/a", 1.0, json!({})),
+            session("s2", "/work/a", 2.0, json!({})),
+        ];
+        for sid in ["s1", "s2"] {
+            fs::create_dir_all(home.join("sessions").join(sid)).unwrap();
+        }
+        let projects = vec!["/work/a".to_string()];
+        let tree = layout_file(&home, &found, &projects, None, false).unwrap();
+        assert_eq!(tree.revision, 1);
+        assert_eq!(tree.children[""], vec!["s2".to_string(), "s1".to_string()]);
+        let saved: Value = serde_json::from_str(&fs::read_to_string(tree_path(&home)).unwrap()).unwrap();
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(saved["projects"], json!(["/work/a"]));
+        assert_eq!(saved["children"][""], json!(["s2", "s1"]));
+        let again = layout_file(&home, &found, &projects, None, false).unwrap();
+        assert_eq!(again.revision, 1);
+        assert!(!again.dirty);
+
+        let wrong = json!({"revision": 0, "id": "s1", "target": "s2", "placement": "after", "project": "/work/a"});
+        let error = layout_file(&home, &found, &projects, Some(LayoutChange::Move(&wrong)), false).unwrap_err();
+        assert_eq!(error, LayoutError::tree(TREE_CHANGED_ERROR));
+        let float_rev = json!({"revision": 1.0, "id": "s2", "target": "s1", "placement": "after",
+                               "project": "/work/a"});
+        let moved = layout_file(&home, &found, &projects, Some(LayoutChange::Move(&float_rev)), false).unwrap();
+        assert_eq!(moved.children[""], vec!["s1".to_string(), "s2".to_string()]);
+        assert_eq!(moved.revision, 2);
+
+        let bool_home = dir.path().join("bool");
+        let one = vec![session("s1", "/work/a", 1.0, json!({}))];
+        let node = json!({"revision": false, "project": "/work/a", "action": "create"});
+        let created = layout_file(&bool_home, &one, &projects, Some(LayoutChange::Node(&node)), false).unwrap();
+        assert_eq!(created.revision, 1);
+        assert!(created.created_id.as_deref().is_some_and(|id| id.starts_with("empty-")));
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(tree_path(&bool_home)).unwrap()).unwrap();
+        assert_eq!(saved["revision"], 1);
+        assert!(saved["empty_nodes"].as_object().unwrap().contains_key(created.created_id.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn layout_corrupt_backup_flow_layout_and_unreadable_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("flow");
+        fs::create_dir_all(home.join("sessions").join("s1")).unwrap();
+        fs::write(home.join("sessions").join("s1").join("waterfall.json"), "{}").unwrap();
+        fs::write(tree_path(&home), "{bad").unwrap();
+        let error = layout_file(&home, &[], &[], None, true).unwrap_err();
+        assert_eq!(error.message, FLOW_LAYOUT_ERROR);
+        assert_eq!(error.status, 409);
+        assert_eq!(error.code.as_deref(), Some("flow_layout"));
+        assert!(!tree_path(&home).exists());
+        let backups: Vec<_> = fs::read_dir(&home)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("conversation-tree.json.corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let again = layout_file(&home, &[], &[], None, true).unwrap_err();
+        assert_eq!(again.code.as_deref(), Some("flow_layout"));
+
+        let home = dir.path().join("recover");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(tree_path(&home), "{bad").unwrap();
+        let found = vec![session("s1", "/work/a", 1.0, json!({}))];
+        let change = json!({"revision": 1, "id": "s1", "placement": "root"});
+        let error =
+            layout_file(&home, &found, &[], Some(LayoutChange::Move(&change)), false).unwrap_err();
+        assert_eq!(error, LayoutError::tree(TREE_CHANGED_ERROR));
+        let saved: Value = serde_json::from_str(&fs::read_to_string(tree_path(&home)).unwrap()).unwrap();
+        assert!(saved["revision"].as_u64().unwrap() > 0);
+        assert_eq!(saved["children"][""], json!(["s1"]));
+        assert!(fs::read_dir(&home)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("conversation-tree.json.corrupt-")));
+
+        let readonly_home = dir.path().join("readonly");
+        fs::create_dir_all(&readonly_home).unwrap();
+        fs::write(tree_path(&readonly_home), "{bad").unwrap();
+        let tree = layout_file(&readonly_home, &found, &[], None, false).unwrap();
+        assert!(tree.revision > 0);
+        assert!(tree_path(&readonly_home).is_file());
+
+        let unreadable = dir.path().join("unreadable");
+        fs::create_dir_all(tree_path(&unreadable)).unwrap();
+        let error = layout_file(&unreadable, &found, &[], None, true).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("flow_layout"));
+        let error = layout_file(&unreadable, &found, &[], Some(LayoutChange::Move(&change)), false).unwrap_err();
+        assert_eq!(error, LayoutError::tree(TREE_READ_ERROR));
+        let fallback = layout_file(&unreadable, &found, &[], None, false).unwrap();
+        assert_eq!(fallback.nodes["s1"]["id"], "s1");
+        assert!(tree_path(&unreadable).is_dir());
+    }
+
+    #[test]
+    fn layout_edit_persists_callback_changes_and_aborts_on_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        write_tree(&home, &layout());
+        let found = vec![
+            session("s1", "/work/a", 1.0, json!({})),
+            session("s2", "/work/a", 2.0, json!({})),
+            session("s3", "/work/b", 3.0, json!({})),
+        ];
+        for sid in ["s1", "s2", "s3"] {
+            fs::create_dir_all(home.join("sessions").join(sid)).unwrap();
+        }
+        let projects = vec!["/work/a".to_string(), "/work/b".to_string()];
+        let mut rename = |tree: &mut Tree| tree.edit_empty(&json!({
+            "project": "/work/a", "action": "rename", "id": "empty-f1", "title": "  New   name "
+        }));
+        let tree = layout_edit(&home, &found, &projects, &mut rename, true).unwrap();
+        assert_eq!(tree.revision, 5);
+        assert_eq!(tree.empty_nodes["empty-f1"]["title"], "New name");
+        let saved: Value = serde_json::from_str(&fs::read_to_string(tree_path(&home)).unwrap()).unwrap();
+        assert_eq!(saved["revision"], 5);
+        assert_eq!(saved["empty_nodes"]["empty-f1"]["title"], "New name");
+        assert_eq!(saved["empty_nodes"]["empty-f1"]["flow"]["branch"], "main");
+
+        let mut abort = |_tree: &mut Tree| Err::<(), String>("stop".to_string());
+        let error = layout_edit(&home, &found, &projects, &mut abort, true).unwrap_err();
+        assert_eq!(error.message, "stop");
+        assert_eq!(error.status, 409);
+        let saved: Value = serde_json::from_str(&fs::read_to_string(tree_path(&home)).unwrap()).unwrap();
+        assert_eq!(saved["revision"], 5);
+        assert_eq!(saved["empty_nodes"]["empty-f1"]["title"], "New name");
+    }
+
+    #[test]
+    fn layout_prunes_missing_saved_parents_but_keeps_trash_collisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = vec![
+            session("s1", "/work/a", 1.0, json!({})),
+            session("s3", "/work/b", 3.0, json!({})),
+        ];
+        let projects = vec!["/work/a".to_string(), "/work/b".to_string()];
+        let kept_home = dir.path().join("kept");
+        write_tree(&kept_home, &layout());
+        for sid in ["s1", "s3"] {
+            fs::create_dir_all(kept_home.join("sessions").join(sid)).unwrap();
+        }
+        fs::create_dir_all(kept_home.join("trash").join("s2-17")).unwrap();
+        let kept = layout_file(&kept_home, &found, &projects, None, true).unwrap();
+        assert_eq!(kept.children["empty-f1"], vec!["s2".to_string()]);
+        assert_eq!(kept.revision, 4);
+
+        let pruned_home = dir.path().join("pruned");
+        write_tree(&pruned_home, &layout());
+        for sid in ["s1", "s3"] {
+            fs::create_dir_all(pruned_home.join("sessions").join(sid)).unwrap();
+        }
+        let pruned = layout_file(&pruned_home, &found, &projects, None, true).unwrap();
+        assert!(!pruned.children.get("empty-f1").is_some_and(|ids| ids.contains(&"s2".to_string())));
+        assert_eq!(pruned.revision, 5);
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(tree_path(&pruned_home)).unwrap()).unwrap();
+        assert_eq!(saved["children"]["empty-f1"], json!([]));
+    }
+
+    #[test]
+    fn status_uses_active_lock_outcome_and_meta_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let path = home.join("sessions").join("s1");
+        fs::create_dir_all(path.join(".state")).unwrap();
+        let info = json!({"path": path.to_string_lossy(), "meta": {"status": "error"}});
+        assert_eq!(status(&home, &info), "failed");
+        fs::write(path.join(".state").join("workbench.json"), r#"{"outcome": "done"}"#).unwrap();
+        assert_eq!(status(&home, &info), "idle");
+        fs::write(path.join(".state").join("workbench.json"), "{bad").unwrap();
+        assert_eq!(status(&home, &info), "failed");
+        let replied = json!({"path": path.to_string_lossy(), "meta": {"status": "replied"}});
+        assert_eq!(status(&home, &replied), "idle");
+        let missing_meta = json!({"path": path.to_string_lossy(), "meta": {}});
+        assert_eq!(status(&home, &missing_meta), "idle");
+        let null_meta = json!({"path": path.to_string_lossy(), "meta": {"status": null}});
+        assert_eq!(status(&home, &null_meta), "failed");
+        fs::write(path.join(".state").join("workbench.json"), r#"{"outcome": ""}"#).unwrap();
+        assert_eq!(status(&home, &replied), "idle");
+
+        let lock_path = path.join(".state").join("session.lock");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .unwrap();
+        lock.lock().unwrap();
+        fs::write(path.join(".state").join("workbench.json"), r#"{"outcome": "done"}"#).unwrap();
+        assert_eq!(status(&home, &replied), "running");
+        lock.unlock().unwrap();
+        assert_eq!(status(&home, &replied), "idle");
+        assert_eq!(session_lock_path(&home, &path), lock_path);
+    }
+
+    #[test]
+    fn member_references_and_insert_references_read_session_infos() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let base = crate::session_info::sessions_dir(home);
+        for (sid, project, title) in [("a", "/p", "A <first>"), ("b", "/p", "B"), ("other", "/q", "O")] {
+            let path = base.join(sid);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("session.json"),
+                json!({"id": sid, "interactive": true, "project": project, "title": title}).to_string(),
+            )
+            .unwrap();
+        }
+        let info = member(home, "a", Some("/p")).unwrap();
+        assert_eq!(info["title"], "A <first>");
+        assert_eq!(member(home, "other", Some("/p")).unwrap_err(), MEMBER_ERROR);
+        assert_eq!(member(home, "../a", Some("/p")).unwrap_err(), MEMBER_ERROR);
+        assert_eq!(member(home, "", Some("/p")).unwrap_err(), MEMBER_ERROR);
+        assert_eq!(member(home, "missing", Some("/p")).unwrap_err(), MEMBER_ERROR);
+        let refs = references(home, &["a".to_string(), "b".to_string(), "a".to_string()], Some("/p")).unwrap();
+        assert_eq!(refs.matches("\"id\": \"a\"").count(), 1);
+        assert!(refs.contains("\"title\": \"A \\u003cfirst\\u003e\""));
+        let text = "🔍比较和。";
+        let ids = vec!["a".to_string(), "b".to_string()];
+        let inserted = insert_references(home, text, &ids, &[3, 4], Some("/p")).unwrap();
+        assert_eq!(crate::attachments::reference_titles(&inserted), "🔍比较A <first>和B。");
+        assert_eq!(
+            insert_references(home, text, &ids, &[1], Some("/p")).unwrap_err(),
+            REFERENCE_ERROR
+        );
+        assert_eq!(
+            insert_references(home, "x", &["other".to_string()], &[0], Some("/p")).unwrap_err(),
+            MEMBER_ERROR
+        );
+        assert_eq!(
+            insert_references(home, "x", &["a".to_string()], &[-1], Some("/p")).unwrap_err(),
+            REFERENCE_ERROR
+        );
+    }
+
 }

@@ -750,6 +750,27 @@
 说明：`conversation_tree.layout` 的共享锁、损坏布局备份与 `session.info`/目录扫描接线，以及
 附件图片重编码（Pillow 路径）仍留待后续批次。
 
+## 2027-01-02 20:27 定时任务批次复刻记录（对话树文件级布局、状态判定与会话信息读取）
+
+- [x] **L1** 对齐 `conversation_tree.py::layout` 文件层：`conversation_tree.rs` 新增
+  `layout_file`/`layout_edit`（共享 `config.lock`、损坏布局重命名 `.corrupt-<ns>`、
+  `sessions/*/waterfall.json`/`trash/*/waterfall.json` 缺失守卫、`flow_layout` 409 错误、
+  读取失败只读回落与变更拒绝、Python 数值/布尔 revision 相等、回调失败不落盘、脏树原子写回
+  `revision/projects/children/promoted/empty_nodes` 与恢复后 stale 错误），并补 `Tree::prune_home`
+  对齐 `_prune` 的 sessions/trash 目录扫描（含 trash 冲突后缀）与缺失父节点裁剪。
+- [x] **L2** 对齐 `conversation_tree.status` 与 `workbench.locked`：新增 `session_lock_path`、
+  `workbench_locked`（共享锁非阻塞探测）、`status_at`/`status`（运行锁优先，其次
+  `.state/workbench.json` 的 truthy `outcome`，最后 `info.meta.status`，仅 idle/replied/done 为
+  idle）。
+- [x] **L3** 新增 `session_info.rs` 对齐 `session.info`/`_details`/`first_user_text`/`clip_title`：
+  读取 `session.json`、`.state/meta.json`、`messages.json`（asked/has_messages/command_title）、
+  `transcript.json` 标题回退（`</context>` 截断、分片 content、conversation references 标题与
+  `<q>` quoted_title、80 字符词边界裁剪）；`conversation_tree.rs` 新增 `member`/`references`/
+  `insert_references` 真实接线，复用既有注入式 `references_with`/`insert_references_with`。
+
+说明：`layout` 的会话全量扫描（`session.all_sessions` 及 sidebar_visible 过滤）仍由调用方传入
+`found`；`attachments.prepare` 图片重编码与 `workflow.py` 运行时 `Workflow` 类方法待后续批次。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
