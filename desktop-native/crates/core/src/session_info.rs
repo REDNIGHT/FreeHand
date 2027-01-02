@@ -1,11 +1,15 @@
-//! Session metadata and title fallback from `session.py`: `info` / `_details`, first user text
-//! with context and conversation-reference handling, and `clip_title`.
+//! Session metadata and title fallback from `session.py`: `info` / `_details`, sidebar
+//! visibility and scanning, first user text with context and conversation-reference handling,
+//! and `clip_title`.
 
 use crate::attachments;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 fn python_truthy(value: Option<&Value>) -> bool {
@@ -171,11 +175,11 @@ pub fn first_user_text(path: &Path) -> String {
     fallback_title(path)
 }
 
-/// `session._details` with the optional title fallback toggled.
-pub fn info_with_title(path: &Path, with_title: bool) -> Result<Value, String> {
-    let mut data = parse_header(path)?;
-    if data.as_object().is_none_or(|object| object.is_empty()) {
-        return Ok(json!({}));
+/// `session._details`: enrich a parsed header object with meta/messages state, timestamps, title
+/// and path. Unlike `info`, an empty header is still detailed (used by the sidebar cache).
+pub fn details_with_header(path: &Path, mut data: Value, with_title: bool) -> Result<Value, String> {
+    if !data.is_object() {
+        data = json!({});
     }
     let meta = read_meta(path)?;
     let meta_filled = python_truthy(Some(&meta));
@@ -231,10 +235,254 @@ pub fn info_with_title(path: &Path, with_title: bool) -> Result<Value, String> {
     Ok(data)
 }
 
+/// `session._details` with a freshly read header.
+pub fn info_with_title(path: &Path, with_title: bool) -> Result<Value, String> {
+    let data = parse_header(path)?;
+    if data.as_object().is_none_or(|object| object.is_empty()) {
+        return Ok(json!({}));
+    }
+    details_with_header(path, data, with_title)
+}
+
 /// `session.info(d)`: missing or non-object `session.json` returns `{}`; otherwise the header
 /// enriched with turns, updated/asked timestamps, message visibility, title and meta.
 pub fn info(path: &Path) -> Result<Value, String> {
     info_with_title(path, true)
+}
+
+/// `session.sidebar_visible`: retained conversations, messages or flow tasks stay in the sidebar.
+pub fn sidebar_visible(home: &Path, session: &Value) -> bool {
+    if python_truthy(session.get("turns"))
+        || python_truthy(session.get("has_messages"))
+        || python_truthy(session.get("keep_empty"))
+    {
+        return true;
+    }
+    let Some(parent) = session.get("tree_parent").and_then(Value::as_str) else {
+        return false;
+    };
+    if !parent.starts_with("empty-") {
+        return false;
+    }
+    if let Some(path) = session.get("path").and_then(Value::as_str)
+        && Path::new(path).join("waterfall.json").exists()
+    {
+        return true;
+    }
+    let archived = python_truthy(session.get("archived"));
+    let Some(id) = session.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    crate::conversation_tree::registered_archive(home, archived, Some(parent), id).unwrap_or(false)
+}
+
+/// `session.all_sessions`: every visible session, most recently asked first.
+pub fn all_sessions(home: &Path) -> Result<Vec<Value>, String> {
+    let root = sessions_dir(home);
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if !path.is_dir() || !path.join("session.json").exists() {
+            continue;
+        }
+        let item = info(&path)?;
+        if sidebar_visible(home, &item) {
+            found.push(item);
+        }
+    }
+    found.sort_by(|left, right| {
+        let left = left.get("asked").and_then(Value::as_f64).unwrap_or(0.0);
+        let right = right.get("asked").and_then(Value::as_f64).unwrap_or(0.0);
+        right.partial_cmp(&left).unwrap_or(Ordering::Equal)
+    });
+    Ok(found)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    inode: u64,
+    size: u64,
+    mtime_ns: i128,
+    ctime_ns: i128,
+}
+
+#[cfg(unix)]
+fn file_stamp(path: &Path) -> Result<Option<FileStamp>, String> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some(FileStamp {
+            inode: meta.ino(),
+            size: meta.size(),
+            mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
+            ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+        })),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[cfg(not(unix))]
+fn file_stamp(path: &Path) -> Result<Option<FileStamp>, String> {
+    match fs::metadata(path) {
+        Ok(meta) => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos() as i128)
+                .unwrap_or(0);
+            Ok(Some(FileStamp {
+                inode: 0,
+                size: meta.len(),
+                mtime_ns: modified,
+                ctime_ns: 0,
+            }))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamps {
+    meta: Option<FileStamp>,
+    messages: Option<FileStamp>,
+    transcript: Option<FileStamp>,
+}
+
+#[derive(Clone)]
+struct SidebarEntry {
+    stamp: FileStamp,
+    header: Value,
+    files: Option<FileStamps>,
+    summary: Option<Value>,
+}
+
+impl SidebarEntry {
+    fn new(path: &Path, stamp: FileStamp) -> Result<Self, String> {
+        Ok(Self {
+            stamp,
+            header: parse_header(path)?,
+            files: None,
+            summary: None,
+        })
+    }
+
+    fn read(&mut self, path: &Path) -> Result<Value, String> {
+        let transcript = if python_truthy(self.header.get("title")) {
+            None
+        } else {
+            file_stamp(&path.join("transcript.json"))?
+        };
+        let files = FileStamps {
+            meta: file_stamp(&path.join(".state").join("meta.json"))?,
+            messages: file_stamp(&path.join("messages.json"))?,
+            transcript,
+        };
+        if self.files.as_ref() != Some(&files) {
+            let mut summary = details_with_header(path, self.header.clone(), true)?;
+            if let Some(meta) = summary.get("meta").and_then(Value::as_object) {
+                let mut kept = Map::new();
+                for key in ["status", "model_calls", "bash_calls"] {
+                    if let Some(value) = meta.get(key) {
+                        kept.insert(key.to_string(), value.clone());
+                    }
+                }
+                if let Some(object) = summary.as_object_mut() {
+                    object.insert("meta".to_string(), Value::Object(kept));
+                }
+            }
+            self.summary = Some(summary);
+            self.files = Some(files);
+        }
+        Ok(self.summary.clone().unwrap_or_else(|| json!({})))
+    }
+}
+
+/// Per-server `session.SidebarIndex`: cache session summaries by file stamps, re-reading only
+/// when `session.json` (or meta/messages/needed transcript) changes.
+pub struct SidebarIndex {
+    home: PathBuf,
+    entries: Mutex<HashMap<PathBuf, SidebarEntry>>,
+}
+
+impl SidebarIndex {
+    pub fn new(home: &Path) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// `SidebarIndex.unload`: release cached summaries for one project while keeping headers.
+    pub fn unload(&self, project: &str) {
+        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        for entry in entries.values_mut() {
+            if project_path(&entry.header) == Some(project) {
+                entry.summary = None;
+                entry.files = None;
+            }
+        }
+    }
+
+    /// `SidebarIndex.read`: scan session directories, applying `include` to each header before
+    /// loading its details, and keep only sidebar-visible sessions.
+    pub fn read(&self, include: &dyn Fn(&Value) -> bool) -> Result<Vec<Value>, String> {
+        let mut guard = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let root = sessions_dir(&self.home);
+        if !root.is_dir() {
+            guard.clear();
+            return Ok(Vec::new());
+        }
+        let mut paths = Vec::new();
+        for item in fs::read_dir(&root).map_err(|error| error.to_string())? {
+            let item = item.map_err(|error| error.to_string())?;
+            let path = item.path();
+            if path.is_dir() {
+                paths.push(path);
+            }
+        }
+        let previous = guard.clone();
+        let mut entries = HashMap::new();
+        let mut found = Vec::new();
+        for path in paths {
+            let Some(stamp) = file_stamp(&path.join("session.json"))? else {
+                continue;
+            };
+            let entry = match previous.get(&path) {
+                Some(entry) if entry.stamp == stamp => entry.clone(),
+                _ => SidebarEntry::new(&path, stamp)?,
+            };
+            let include_entry = include(&entry.header);
+            entries.insert(path.clone(), entry);
+            if !include_entry {
+                continue;
+            }
+            let result = entries
+                .get_mut(&path)
+                .ok_or_else(|| "sidebar entry vanished".to_string())
+                .and_then(|entry| entry.read(&path));
+            match result {
+                Ok(summary) => {
+                    if sidebar_visible(&self.home, &summary) {
+                        found.push(summary);
+                    }
+                }
+                Err(error) => {
+                    if !path.join("session.json").exists() {
+                        continue;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        *guard = entries;
+        Ok(found)
+    }
 }
 
 #[cfg(test)]
@@ -380,5 +628,154 @@ mod tests {
         assert_eq!(clip_title("一二三四五六七八九十十一", 10), "一二三四五六七八九…");
         assert_eq!(clip_title("short", 80), "short");
         assert_eq!(clip_title("exact", 5), "exact");
+    }
+
+    fn write_messages(dir: &Path, records: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("messages.json"), records).unwrap();
+    }
+
+    #[test]
+    fn all_sessions_filters_visible_rows_and_sorts_by_asked_desc() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let base = sessions_dir(home);
+        let older = base.join("older");
+        write_session(&older, json!({"id": "older", "project": "/p"}));
+        write_messages(&older, r#"[{"time": 2000000000}]"#);
+        let newer = base.join("newer");
+        write_session(&newer, json!({"id": "newer", "project": "/p"}));
+        write_messages(&newer, r#"[{"time": 3000000000}]"#);
+
+        let draft = base.join("draft");
+        write_session(&draft, json!({"id": "draft", "project": "/p"}));
+        let kept = base.join("kept");
+        write_session(&kept, json!({"id": "kept", "project": "/p", "keep_empty": true}));
+
+        let archived = base.join("archived");
+        write_session(
+            &archived,
+            json!({"id": "archived", "project": "/p", "tree_parent": "empty-flow", "archived": true}),
+        );
+        let unregistered = base.join("unregistered");
+        write_session(
+            &unregistered,
+            json!({"id": "unregistered", "tree_parent": "empty-flow", "archived": true}),
+        );
+        let flow_task = base.join("flow_task");
+        write_session(
+            &flow_task,
+            json!({"id": "flow_task", "tree_parent": "empty-other"}),
+        );
+        fs::write(flow_task.join("waterfall.json"), "{}").unwrap();
+
+        fs::write(
+            crate::conversation_tree::tree_path(home),
+            json!({
+                "revision": 2,
+                "projects": ["/p"],
+                "children": {"": ["empty-flow"], "empty-flow": ["archived"], "archived": []},
+                "promoted": {},
+                "empty_nodes": {
+                    "empty-flow": {
+                        "project": "/p",
+                        "title": "Flow",
+                        "flow": {"order": ["archived"]}
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let broken = base.join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("session.json"), "[]").unwrap();
+        write_messages(&broken, r#"[{"time": 4000000000}]"#);
+
+        let rows = all_sessions(home).unwrap();
+        let ids: Vec<&str> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
+        assert_eq!(&ids[..2], &["newer", "older"]);
+        assert!(ids.contains(&"kept"));
+        assert!(ids.contains(&"archived"));
+        assert!(ids.contains(&"flow_task"));
+        assert!(!ids.contains(&"draft"));
+        assert!(!ids.contains(&"unregistered"));
+        assert!(!ids.contains(&"broken"));
+        assert!(rows.windows(2).all(|pair| {
+            pair[0]["asked"].as_f64().unwrap() >= pair[1]["asked"].as_f64().unwrap()
+        }));
+        assert!(all_sessions(&home.join("missing")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sidebar_index_caches_filters_invalidates_and_unloads_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let base = sessions_dir(home);
+        let one = base.join("s1");
+        write_session(&one, json!({"id": "s1", "project": "/p"}));
+        fs::write(
+            one.join("transcript.json"),
+            json!({"items": [{"role": "user", "content": "Needle"}]}).to_string(),
+        )
+        .unwrap();
+        write_messages(&one, r#"[{"time": 10}]"#);
+        fs::write(
+            one.join(".state").join("meta.json"),
+            r#"{"turn": 1, "status": "idle", "model_calls": 2, "bash_calls": 3, "extra": 9}"#,
+        )
+        .unwrap();
+        let two = base.join("s2");
+        write_session(&two, json!({"id": "s2", "project": "/q"}));
+        write_messages(&two, r#"[{"time": 20}]"#);
+        let broken = base.join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        fs::write(broken.join("session.json"), "[]").unwrap();
+        write_messages(&broken, r#"[{"time": 5}]"#);
+        let no_header = base.join("no_header");
+        fs::create_dir_all(&no_header).unwrap();
+
+        let index = SidebarIndex::new(home);
+        let rows = index.read(&|_| true).unwrap();
+        assert_eq!(rows.len(), 3);
+        let one_row = rows.iter().find(|row| row["id"] == "s1").unwrap();
+        assert_eq!(one_row["title"], "Needle");
+        assert_eq!(one_row["meta"], json!({"status": "idle", "model_calls": 2, "bash_calls": 3}));
+        let broken_row = rows.iter().find(|row| row["has_messages"] == true && row.get("id").is_none()).unwrap();
+        assert_eq!(broken_row["asked"], 5.0);
+        {
+            let entries = index.entries.lock().unwrap();
+            assert!(entries.get(&one).unwrap().summary.is_some());
+            assert!(entries.get(&one).unwrap().files.is_some());
+            assert!(entries.get(&two).unwrap().summary.is_some());
+        }
+
+        index.unload("/p");
+        {
+            let entries = index.entries.lock().unwrap();
+            assert!(entries.get(&one).unwrap().summary.is_none());
+            assert!(entries.get(&one).unwrap().files.is_none());
+            assert!(entries.get(&two).unwrap().summary.is_some());
+        }
+
+        fs::write(
+            one.join("transcript.json"),
+            json!({"items": [{"role": "user", "content": "Changed longer"}]}).to_string(),
+        )
+        .unwrap();
+        let only_q = index.read(&|header| header["project"] == "/q").unwrap();
+        assert_eq!(only_q.len(), 1);
+        assert_eq!(only_q[0]["id"], "s2");
+        let rows = index.read(&|_| true).unwrap();
+        let one_row = rows.iter().find(|row| row["id"] == "s1").unwrap();
+        assert_eq!(one_row["title"], "Changed longer");
+
+        fs::remove_dir_all(&two).unwrap();
+        let rows = index.read(&|_| true).unwrap();
+        assert!(rows.iter().all(|row| row.get("id") != Some(&json!("s2"))));
+        let entries = index.entries.lock().unwrap();
+        assert!(!entries.contains_key(&two));
+        assert!(!entries.contains_key(&no_header));
     }
 }

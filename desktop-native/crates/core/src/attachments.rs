@@ -3,6 +3,9 @@
 
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 
 pub const INPUT_MAX: usize = 20_000_000;
 pub const IMAGES_MAX: usize = 8;
@@ -15,10 +18,20 @@ fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
 
+/// `attachments.read`: read at most `INPUT_MAX + 1` bytes so callers can reject oversized files
+/// without loading them whole.
+pub fn read(path: &Path) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let mut data = Vec::new();
+    file.take(INPUT_MAX as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| error.to_string())?;
+    Ok(data)
+}
+
 /// `attachments.conversation_references`: Python's default `json.dumps` spacing, keeping non-ASCII
 /// text while escaping angle brackets so the wire block cannot close early.
-pub fn conversation_references(refs: &[(String, String)]) -> String {
-    let items: Vec<String> = refs
+pub fn conversation_references(refs: &[(String, String)]) -> String {    let items: Vec<String> = refs
         .iter()
         .map(|(id, title)| format!("{{\"id\": {}, \"title\": {}}}", json_string(id), json_string(title)))
         .collect();
@@ -188,5 +201,20 @@ mod tests {
     fn unique_ids_keep_first_occurrence() {
         let ids = vec!["a".to_string(), "b".to_string(), "a".to_string(), "c".to_string()];
         assert_eq!(unique_ids(&ids), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn read_caps_at_input_max_plus_one_and_surfaces_open_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("small.bin");
+        std::fs::write(&small, b"image").unwrap();
+        assert_eq!(read(&small).unwrap(), b"image");
+        assert!(read(&dir.path().join("missing.bin")).is_err());
+
+        let huge = dir.path().join("huge.bin");
+        let file = File::create(&huge).unwrap();
+        file.set_len(INPUT_MAX as u64 + 10).unwrap();
+        let bytes = read(&huge).unwrap();
+        assert_eq!(bytes.len(), INPUT_MAX + 1);
     }
 }

@@ -771,6 +771,26 @@
 说明：`layout` 的会话全量扫描（`session.all_sessions` 及 sidebar_visible 过滤）仍由调用方传入
 `found`；`attachments.prepare` 图片重编码与 `workflow.py` 运行时 `Workflow` 类方法待后续批次。
 
+## 2027-01-02 21:27 定时任务批次复刻记录（侧边栏会话扫描、会话文件工具与图片帧检查）
+
+- [x] **M1** 对齐 `session.sidebar_visible`/`all_sessions` 与 `SidebarIndex`：`session_info.rs`
+  拆出 `details_with_header`（支持空/损坏 header 的侧边栏摘要读取），新增 `sidebar_visible`、
+  `all_sessions`（`sessions/*/session.json` 扫描、truthy turns/has_messages/keep_empty、
+  `empty-` 流任务 waterfall/归档注册判定、按 `asked` 降序）和 `SidebarIndex`（`new`/`unload`/`read`，
+  按 session/meta/messages/按需 transcript 的文件戳缓存摘要、header 过滤前移、摘要 meta 仅保留
+  `status`/`model_calls`/`bash_calls`、会话被移走时跳过、目录消失清理缓存）。
+- [x] **M2** 新增 `session_files.rs` 对齐 `session.matching_sessions`/`find`/`copy_journal`：
+  前缀目录匹配、唯一匹配查找、journal 只复制完整行（256KB 分块、临时文件原子替换、无完整行不覆盖、
+  源缺失为空操作、清理临时文件）。
+- [x] **M3** 新增 `image_files.rs` 并补 `attachments::read`：对齐 `runtime/imagefiles.py` 的
+  `image_mime`、`complete_png`/`looks_complete`（PNG 分块边界与 CRC32、JPEG/GIF/WEBP 帧检查）、
+  `read_limited`（普通文件、limit+1 上限、完整帧校验）与 `local_path`/`local_data`（file URL 解码、
+  Windows 盘符/UNC 拒绝、NUL 拒绝、工作目录/临时目录/home images 越界保护）；`attachments::read`
+  限制读取 `INPUT_MAX + 1` 字节。
+
+说明：`attachments.prepare` 的超限重编码仍待接入图像编解码路径；`imagefiles._store`/`capture`/
+`outgoing` 与 provider 块替换尚未移植；侧边栏 `unloaded_projects`/项目列表逻辑待后续批次。
+
 ## 任务索引
 
 | 编号 | 优先级 | 主题 | 主要参考 |
